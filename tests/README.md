@@ -269,7 +269,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `_BaselineLength`: stale only when the length changes; `None` never stale
 - fake env whose reward scales with the ramped length: hill-climb loop can improve at every ramp stage (regression for rewards from different lengths being compared), final best reward is measured at full length, exactly one extra incumbent episode per length change (plus one at sim 1 when a cold-start baseline exists)
 - mirrored-ES (`WeightedLinearPolicy`) branch: incumbent re-scored per length change, cold-start baseline re-scored at sim 1, no-ramp unchanged
-- genetic / CMA-ES loops re-score the champion at each length change (re-score episodes are not sims); a worse offspring generation leaves the champion object and weights file intact; no extra episode when no champion exists yet
+- genetic / CMA-ES loops re-score the champion at each length change (re-score episodes are not sims); a worse offspring generation leaves the champion object and weights file intact; no extra episode when no champion exists yet (checked on the gen-1 step); parallel (evaluator) CMA-ES path makes exactly one single-candidate `[champion]` call per ramp step at 50/75/100 %, before that generation's batch, with no episodes on the main env
 - Q-learning loop resets its baseline at each length change with zero extra episodes
 - no-ramp (env without adjustable limit): no re-evaluation, episode counts and `improved` flags unchanged
 

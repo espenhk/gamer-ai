@@ -308,20 +308,75 @@ class TestPopulationRamp(unittest.TestCase):
         self.assertEqual(final_file, snap["file"])
         self.assertLessEqual(policy.champion_reward, -2.0)
 
-    def test_fresh_run_champion_needs_no_rescore(self):
-        """No champion yet (-inf): the first length change costs no extra episode."""
+    def test_no_rescore_at_first_step_without_champion(self):
+        """Gen 1 changes the length 100 -> 25 with champion reward -inf: no extra episode."""
         from games.tmnf.policies import GeneticPolicy
 
         gp = GeneticPolicy(population_size=3, elite_k=1, mutation_scale=0.1)
         gp.initialize_random()
         env = _LengthEnv(reward_fn=lambda limit, action: -limit)
+        resets_after_gen1 = []
+        orig = gp.evaluate_and_evolve
+
+        def wrapped(rewards):
+            if not resets_after_gen1:
+                resets_after_gen1.append(env.resets)
+            return orig(rewards)
+
+        gp.evaluate_and_evolve = wrapped
         wf = _tmp_weights()
         try:
-            # n_generations=1: single stage at full length, loop sets 100 == initial -> no change.
-            _greedy_loop_genetic(env=env, policy=gp, n_generations=1, weights_file=wf, adaptive_mutation=False)
+            _greedy_loop_genetic(env=env, policy=gp, n_generations=8, weights_file=wf, adaptive_mutation=False)
         finally:
             os.unlink(wf)
-        self.assertEqual(env.resets, 3)
+        self.assertEqual(resets_after_gen1, [3])  # exactly the population, no re-score
+
+    def test_cmaes_parallel_path_rescores_champion_via_evaluator(self):
+        """Parallel path: one single-candidate `[champion]` call per ramp step, before that batch."""
+        import types
+
+        from test_cmaes_policy import _make_tmnf_policy
+
+        from framework.parallel_eval import EpisodeResult
+
+        policy = _make_tmnf_policy(population_size=4, initial_sigma=0.3)
+        policy.initialize_random()
+        calls = []  # (n_candidates, episode_time_limit_s, flat_weights of first candidate, champion flat)
+
+        def evaluate(candidates, *, warmup_action=None, warmup_steps=0, episode_time_limit_s=None):
+            champ = policy._champion
+            calls.append(
+                (
+                    len(candidates),
+                    episode_time_limit_s,
+                    np.array(candidates[0].flat_weights),
+                    None if champ is None else np.array(champ.to_flat()),
+                )
+            )
+            return [
+                EpisodeResult(
+                    individual_idx=c.individual_idx,
+                    reward=-episode_time_limit_s,
+                    info={},
+                    trace=None,
+                    total_steps=1,
+                )
+                for c in candidates
+            ]
+
+        evaluator = types.SimpleNamespace(n_workers=2, evaluate=evaluate)
+        env = _LengthEnv()
+        wf = _tmp_weights()
+        try:
+            _greedy_loop_cmaes(env=env, policy=policy, n_generations=8, weights_file=wf, evaluator=evaluator)
+        finally:
+            os.unlink(wf)
+        self.assertEqual(env.resets, 0)  # no episodes on the main env
+        self.assertEqual([c[0] for c in calls], [4, 4, 1, 4, 4, 1, 4, 4, 1, 4, 4])
+        singles = [c for c in calls if c[0] == 1]
+        self.assertEqual([c[1] for c in singles], [50.0, 75.0, 100.0])
+        for _, _, cand_w, champ_w in singles:
+            np.testing.assert_allclose(cand_w, champ_w)
 
 
 if __name__ == "__main__":

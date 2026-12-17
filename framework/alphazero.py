@@ -38,8 +38,8 @@ logger = logging.getLogger(__name__)
 # These names match the CLI ``--game`` choices in main.py — note that the
 # Assetto Corsa game's name is ``"assetto"`` (not the directory name
 # ``assetto_corsa``).  MineRL uses a JVM subprocess; Atari/ALE does not expose
-# a validated clone path; gym_classic's envs are plain Python but its wrapper has
-# no ``clone()`` yet.  The ``test_gated_off_non_cloneable_games`` test iterates
+# a validated clone path; gym_classic's and gym_mujoco's wrappers have
+# no ``clone()`` yet (MuJoCo state is copyable via qpos/qvel; follow-up).  The ``test_gated_off_non_cloneable_games`` test iterates
 # this whole set, so any drift between names here and the actual ``game_name``
 # strings is caught.
 _NON_CLONEABLE_GAMES: frozenset[str] = frozenset(
@@ -54,6 +54,7 @@ _NON_CLONEABLE_GAMES: frozenset[str] = frozenset(
         "assetto",
         "atari",
         "gym_classic",
+        "gym_mujoco",
         "minerl",
     }
 )

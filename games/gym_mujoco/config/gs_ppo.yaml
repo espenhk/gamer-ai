@@ -1,0 +1,33 @@
+# Grid search: PPO on Hopper-v5
+#
+# On-policy and less sample-efficient than SAC on MuJoCo, but cheap per step.
+#
+# Primary axes:
+#   learning_rate — optimiser step size.
+#   batch_size    — minibatch size per PPO gradient step.
+#
+# Combos: 2 x 2 = 4
+
+base_name: "gs_gym_mujoco_ppo_v1"
+game: gym_mujoco
+
+training_params:
+  map_name: Hopper-v5
+  speed: 1.0
+  n_sims: 20
+  in_game_episode_s: 20.0
+  policy_type: ppo
+
+  # --- Search axes (top-level keys are promoted into policy_params by grid_search.py) ---
+  learning_rate: [0.0003, 0.001]
+  batch_size: [64, 128]
+
+  policy_params:
+    total_timesteps: 200000
+    n_steps: 2048
+
+reward_params:
+  native_reward_scale: 1.0
+  step_penalty: 0.0
+  finish_bonus: 0.0
+  crash_penalty: 0.0

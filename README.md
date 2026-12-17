@@ -94,6 +94,7 @@ python main.py my_experiment --game beamng         # BeamNG.drive (requires beam
 python main.py my_experiment --game assetto        # Assetto Corsa (requires assetto-corsa-rl)
 python main.py my_experiment --game car_racing     # gymnasium CarRacing-v2 (requires gymnasium[box2d])
 python main.py my_experiment --game gym_classic    # CartPole / MountainCar / Acrobot / Pendulum / LunarLander (pure Python)
+python main.py my_experiment --game gym_mujoco     # Hopper / HalfCheetah / Walker2d / Ant / Humanoid (requires gymnasium[mujoco] + deep_rl)
 python main.py my_experiment --game rocket_league  # Rocket League (requires rlgym + Bakkesmod)
 python main.py my_experiment --game iracing        # iRacing (requires pyirsdk)
 

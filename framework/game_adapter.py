@@ -101,5 +101,6 @@ GAME_ADAPTERS: dict[str, Callable[[], GameAdapter]] = {
     "iracing": lambda: __import__("games.iracing.adapter", fromlist=["make_adapter"]).make_adapter(),
     "atari": lambda: __import__("games.atari.adapter", fromlist=["make_adapter"]).make_adapter(),
     "gym_classic": lambda: __import__("games.gym_classic.adapter", fromlist=["make_adapter"]).make_adapter(),
+    "gym_mujoco": lambda: __import__("games.gym_mujoco.adapter", fromlist=["make_adapter"]).make_adapter(),
     "minerl": lambda: __import__("games.minerl.adapter", fromlist=["make_adapter"]).make_adapter(),
 }

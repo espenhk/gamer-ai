@@ -157,6 +157,9 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                         improved=improved,
                         throttle_counts=[0, 0, 0],
                         total_steps=total_steps,
+                        # Games that classify the terminal step (``info["termination_reason"]``,
+                        # e.g. gym_mujoco's crash/timeout) get it in their analytics; others stay None.
+                        termination_reason=info.get("termination_reason"),
                     )
                 )
                 logger.info("ep %d  r=%+.1f  steps=%d%s", sim_idx, reward, total_steps, "  *best*" if improved else "")

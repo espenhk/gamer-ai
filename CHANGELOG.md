@@ -38,6 +38,33 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `GymRewardCalculator`, `GymnasiumEnv`), documented in
   `docs/framework/gym_support.md`, so a second Gymnasium family (the planned
   `gym_mujoco`) can reuse it instead of copying `games/gym_classic/`.
+- **New game: `gym_mujoco`** (issue #216, PR 2 of 2; stacked on the `gym_classic`
+  PR) — Gymnasium MuJoCo locomotion: `Hopper-v5`, `HalfCheetah-v5`,
+  `Walker2d-v5`, `Ant-v5` and `Humanoid-v5`, selected with `map_name` in
+  `games/gym_mujoco/config/training_params.yaml`. Needs `gymnasium[mujoco]`
+  (new optional Poetry group `gym_mujoco`; the `mujoco` wheel is on PyPI, no
+  licence) and, for the policies, `deep_rl`. Per-env observation tables with
+  documented dimension names and hand-chosen scales for the unbounded
+  features. Only the SB3 continuous-control policies (`sac`, `td3`, `ppo`,
+  `a2c`, `recurrent_ppo`) can drive the 3-17 continuous action dims; the
+  steer/accel/brake policies (`hill_climbing`, `neural_net`, `genetic`,
+  `cmaes`, `neural_dqn`, `reinforce`, `lstm`) are gated off with a clear error
+  (they threshold every head after the first to {0, 1}) and `alphazero_mcts`
+  is gated off (no `clone()`). Smoke test:
+  `python main.py smoke --game gym_mujoco --no-interrupt`. Reward keys
+  `native_reward_scale`, `step_penalty`, `finish_bonus`, `crash_penalty`
+  (`crash_penalty` fires when the robot falls); grid templates `gs_sac.yaml`,
+  `gs_ppo.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices of
+  `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
+  `gym-mujoco` job).
+
+### Changed
+
+- The SB3 training loop (`framework/sb3_support.py`) now copies
+  `info["termination_reason"]` from each episode's terminal step into
+  `GreedySimResult.termination_reason` (previously always `None`), so games
+  that classify terminal steps (gym_mujoco: crash = fell / timeout) get
+  outcome plots under SB3 policies. No effect on games that do not set it.
 
 
 ---

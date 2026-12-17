@@ -13,7 +13,9 @@ from framework.policies import POLICY_REGISTRY
 from games.gym_mujoco.policies import SUPPORTED_POLICY_TYPES
 
 #: policy types that follow the steer/accel/brake head convention and so cannot drive k > 1 continuous joints
-GATED = ("hill_climbing", "neural_net", "genetic", "cmaes", "neural_dqn", "reinforce", "lstm")
+GATED = ("hill_climbing", "neural_net", "genetic", "cmaes", "lstm")
+#: pick rows of the game's discrete_actions table, so they are not gated (README: table-based tier)
+TABLE_BASED = ("neural_dqn", "reinforce", "qr_dqn", "epsilon_greedy", "ucb_q")
 
 
 @pytest.fixture
@@ -143,6 +145,21 @@ def test_steer_accel_brake_policies_are_gated_off_with_a_pointer_to_sb3(adapter,
     assert any(alt in hint for alt in SUPPORTED_POLICY_TYPES)
 
 
+@pytest.mark.parametrize("policy_type", TABLE_BASED)
+def test_table_based_policies_are_not_gated(adapter, policy_type):
+    _spec(adapter, {})
+    ok, hint = POLICY_REGISTRY[policy_type].compatible_with("gym_mujoco")
+    assert ok, f"{policy_type} picks discrete_actions rows and must not be gated: {hint}"
+
+
+def test_table_sizes_documented_in_readme(adapter):
+    rows = {
+        e: _spec(adapter, {"map_name": e}).discrete_actions.shape[0]
+        for e in ("Hopper-v5", "HalfCheetah-v5", "Walker2d-v5", "Ant-v5", "Humanoid-v5")
+    }
+    assert rows == {"Hopper-v5": 27, "HalfCheetah-v5": 729, "Walker2d-v5": 729, "Ant-v5": 17, "Humanoid-v5": 35}
+
+
 @pytest.mark.parametrize("policy_type", SUPPORTED_POLICY_TYPES)
 def test_sb3_continuous_control_policies_are_accepted(adapter, policy_type):
     _spec(adapter, {})
@@ -170,3 +187,17 @@ def test_alphazero_is_gated_off():
 
     ok, hint = AlphaZeroMCTSPolicy.compatible_with("gym_mujoco")
     assert ok is False and "clone" in hint.lower()
+
+
+def test_registry_only_argument_restricts_the_gate_and_default_gates_everything():
+    from framework import policies as P
+
+    try:
+        P.register_continuous_action_incompatible("zz_game", {"a": "x"}, only={"a"})
+        assert P.check_continuous_action_compatible("zz_game", "a")[0] is False
+        assert P.check_continuous_action_compatible("zz_game", "b") == (True, None)
+        P.register_continuous_action_incompatible("zz_game", {"a": "x"})  # re-register without `only`
+        assert P.check_continuous_action_compatible("zz_game", "b")[0] is False
+    finally:
+        P._CONTINUOUS_ACTION_INCOMPATIBLE_GAMES.pop("zz_game", None)
+        P._CONTINUOUS_ACTION_ONLY.pop("zz_game", None)

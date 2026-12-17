@@ -7,12 +7,35 @@ this module only resolves the per-env facts and builds the reward calculator.
 from __future__ import annotations
 
 import importlib.util
+import logging
 from pathlib import Path
 
 from framework.gym_support import GymActionCodec, GymnasiumEnv
 from games.gym_mujoco.env_specs import DEFAULT_MAP_NAME, STEPS_PER_SECOND, MujocoEnvSpec, resolve_env_spec
 from games.gym_mujoco.obs_spec import build_obs_spec_for
 from games.gym_mujoco.reward import GymMujocoRewardCalculator, GymMujocoRewardConfig
+
+logger = logging.getLogger(__name__)
+
+_MAX_LOGGED_WARNINGS = 32
+_logged_warnings: set[str] = set()
+
+
+def _route_mujoco_warnings() -> None:
+    """Send MuJoCo's C-level warnings to ``logging`` instead of ``MUJOCO_LOG.TXT`` in the cwd.
+
+    MuJoCo otherwise appends e.g. the ``settotalmass`` deprecation warning of HalfCheetah to a file in
+    the working directory on every run.  Each distinct message is logged once (bounded set).
+    """
+    import mujoco  # noqa: PLC0415 — only reached after check_dependencies
+
+    def _on_warning(msg: str) -> None:
+        if msg not in _logged_warnings and len(_logged_warnings) < _MAX_LOGGED_WARNINGS:
+            _logged_warnings.add(msg)
+            logger.warning("MuJoCo: %s", msg)
+
+    mujoco.set_mju_user_warning(_on_warning)
+
 
 MUJOCO_HINT = (
     "{env} needs the MuJoCo physics bindings, which are not installed.  Install them with:\n"
@@ -42,6 +65,7 @@ def make_env(
     """
     spec = resolve_env_spec(map_name)
     check_dependencies(spec, map_name)
+    _route_mujoco_warnings()
 
     experiment_dir = Path(experiment_dir)
     reward_cfg_path = experiment_dir / "reward_config.yaml"

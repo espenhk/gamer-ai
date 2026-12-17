@@ -53,10 +53,15 @@ formatting, internal refactors with no behaviour change — can be skipped.
   documented dimension names and hand-chosen scales for the unbounded
   features. Only the SB3 continuous-control policies (`sac`, `td3`, `ppo`,
   `a2c`, `recurrent_ppo`) can drive the 3-17 continuous action dims; the
-  steer/accel/brake policies (`hill_climbing`, `neural_net`, `genetic`,
-  `cmaes`, `neural_dqn`, `reinforce`, `lstm`) are gated off with a clear error
-  (they threshold every head after the first to {0, 1}) and `alphazero_mcts`
-  is gated off (no `clone()`). Smoke test:
+  policies that threshold every head after the first to {0, 1}
+  (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`) are gated off
+  with a clear error, and `alphazero_mcts` is gated off (no `clone()`). The
+  table-based policies (`neural_dqn`, `reinforce`, `qr_dqn`, `epsilon_greedy`,
+  `ucb_q`) are not gated but run on a coarse `discrete_actions` table and are
+  not recommended. `register_continuous_action_incompatible` gained an
+  optional `only=` set so a game can gate just some policy types. The master
+  config bounds the off-policy `buffer_size` (100 000), and MuJoCo's C-level
+  warnings are routed to `logging` instead of `MUJOCO_LOG.TXT`. Smoke test:
   `python main.py smoke --game gym_mujoco --no-interrupt`. Reward keys
   `native_reward_scale`, `step_penalty`, `finish_bonus`, `crash_penalty`
   (`crash_penalty` fires when the robot falls); grid templates `gs_sac.yaml`,

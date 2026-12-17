@@ -27,6 +27,7 @@ training_params:
   policy_params:
     total_timesteps: 100000
     learning_starts: 5000
+    buffer_size: 100000   # bounded replay buffer (see README: Replay buffer size)
 
 reward_params:
   native_reward_scale: 1.0

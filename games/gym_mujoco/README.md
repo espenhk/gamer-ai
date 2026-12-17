@@ -79,10 +79,11 @@ the experiment-local copies to tune.
 | `use_env_episode_length` | `true` | Run every env at its **native Gymnasium step limit** (1000 steps), so returns are comparable with published numbers. `false` takes the length from `in_game_episode_s`. Absent counts as `false`. |
 | `in_game_episode_s` | `20.0` | Required by the framework; only sets the episode length when `use_env_episode_length` is `false`. The env is stepped at a **nominal 50 steps per second**, so the step cap is `in_game_episode_s × 50`; `20.0` reproduces Gymnasium's own 1000-step limit for every supported env. (The real simulation step is 8–50 ms depending on the env; the nominal rate only converts seconds to steps.) |
 | `max_episode_steps` | *(unset)* | Optional exact step cap; overrides `in_game_episode_s`. |
-| `discrete_levels` | `3` | Number of evenly spaced values per action dim in the `discrete_actions` table. Only used by table-based policies, which are gated off for this game; kept for API parity with `gym_classic`. |
+| `discrete_levels` | `3` | Number of evenly spaced values per action dim in the `discrete_actions` table. Resolution of the `discrete_actions` table used by the table-based policies (see Supported policies); ignored by the SB3 policies. |
 | `render_mode` | *(unset)* | Passed to `gymnasium.make` (`human` / `rgb_array`). |
 | `speed` | `1.0` | Unused — there is no game-speed multiplier. |
 | `policy_params.total_timesteps` | `5000` | SB3 env-step budget (the master is sized for a smoke run, about a minute on CPU; a real Hopper run wants ≥ 100 000 — see `gs_sac.yaml`). Without it the budget is `n_sims × steps_per_sim` (`steps_per_sim` default 1000). |
+| `policy_params.buffer_size` | `100000` | Replay-buffer capacity for the off-policy policies (`sac`, `td3`). Bounded on purpose, see [Replay buffer size](#replay-buffer-size). |
 | `n_sims`, `policy_type`, `policy_params`, … | | Standard framework keys; see the root `CLAUDE.md`. |
 
 The training loop's 25 % → 100 % **episode-length ramp is off** for this game
@@ -168,13 +169,16 @@ steer/accel/brake action: `WeightedLinearPolicy` and `NeuralNetPolicy` clip head
 **threshold heads 1.. to `{0, 1}`** (verified in `framework/policies.py`). With `k > 1` heads that
 leaves only head 0 continuous and every other joint a 2-level on/off signal, so `hill_climbing`,
 `neural_net`, `genetic` (a population of `WeightedLinearPolicy`) and `cmaes` (CMA-ES over
-`WeightedLinearPolicy` weights) cannot control a MuJoCo robot. The `neural_dqn`, `reinforce` and
-`lstm` shells reuse the same encoding conventions and are gated with them. Fixing this properly
+`WeightedLinearPolicy` weights) cannot control a MuJoCo robot. `lstm` has the same problem (a
+hard-coded tanh steer head plus two thresholded heads, `framework/lstm.py`). `neural_dqn` and
+`reinforce` do **not**: they choose a row of the game's `discrete_actions` table, like `qr_dqn`,
+`epsilon_greedy` and `ucb_q`, so they are not gated (see the table tier below). Fixing this properly
 means a continuous-head variant of those policies, which changes their weight-file semantics, so it
 is deliberately **not** part of this game; the SB3 policies already cover the use case.
 
-`GymMujocoAdapter` registers this with `register_continuous_action_incompatible("gym_mujoco", …)`,
-so selecting a gated policy fails immediately (before any env is built) with a pointer to the
+`GymMujocoAdapter` registers this with
+`register_continuous_action_incompatible("gym_mujoco", …, only={hill_climbing, neural_net, genetic, cmaes, lstm})`
+(the `only` argument leaves the table-based policies allowed), so selecting a gated policy fails immediately (before any env is built) with a pointer to the
 replacement:
 
 ```
@@ -188,11 +192,42 @@ to binary), which does not match game 'gym_mujoco''s action space.  Use 'sac' in
 | `sac`, `td3` | **supported** | Off-policy; the most sample-efficient on MuJoCo. `sac` is the safer first try. |
 | `ppo`, `a2c` | **supported** | On-policy. |
 | `recurrent_ppo` | **supported** | PPO with an LSTM policy. |
-| `hill_climbing`, `neural_net`, `genetic`, `cmaes` | gated off | Thresholded heads (above). |
-| `neural_dqn`, `reinforce`, `lstm` | gated off | Same encoding as the above. |
+| `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm` | gated off | Thresholded heads 1.. (above). |
 | `alphazero_mcts` | gated off | The wrapper has no `clone()`. MuJoCo state is copyable via `qpos`/`qvel`, so a real `clone()` is possible future work. |
-| `qr_dqn`, `epsilon_greedy`, `ucb_q` | **not supported** | Not gated by the shared registry (they work on the `discrete_actions` table), but not run for this game: a table of 27 rows (Hopper) down to 17 axis-aligned rows (Ant) makes locomotion a coarse bang-bang problem, and the tabular ones would need `n_bins ** 11+` states. |
+| `neural_dqn`, `reinforce`, `qr_dqn`, `epsilon_greedy`, `ucb_q` | runs, **not recommended** | Table-based tier, see below. |
 | `sc2_*` | n/a | SC2 only. |
+
+**Table-based tier (not recommended).** `neural_dqn`, `reinforce`, `qr_dqn`, `epsilon_greedy` and
+`ucb_q` are not gated: they pick one row of the `discrete_actions` table and the codec sends that
+row's per-joint values. The table is small and coarse: the full 3-level grid while `3**k ≤ 4096`
+(Hopper 27 rows, HalfCheetah and Walker2d 729) and `2k + 1` axis-aligned rows otherwise (zero action
+and ±1 on one joint at a time: Ant 17, Humanoid 35); `discrete_levels` changes the grid resolution.
+Such a table cannot express coordinated multi-joint control (the axis-aligned ones move one joint at
+a time), so these policies are not expected to learn locomotion, and the tabular ones would also
+need `n_bins ** 11+` states. They are listed so the behaviour is not a surprise, not as a
+recommendation. What was run: `neural_dqn` and `reinforce` each completed 30 short episodes through
+`train_rl` on Hopper and on Humanoid (2-7 s, peak RSS 137-204 MB, with a 2000-transition replay
+buffer for DQN); every table row was used (the most-used row had 4-8 % of the steps, so the policy
+was not constant) and all episodes ended in `crash`, best returns 30-298, i.e. no learning
+claim. `qr_dqn`, `epsilon_greedy` and `ucb_q` were run to completion on Hopper and Humanoid by the
+reviewer of this PR; I did not re-run them.
+
+### Replay buffer size
+
+SB3's default `buffer_size` is 1 000 000 transitions, and the framework pickles the **whole**
+allocated buffer to `*_sb3_replay_buffer.pkl` at every checkpoint and when training ends (off-policy
+policies only). Each transition stores obs, next obs, action, reward, done and timeout as float32,
+i.e. `4 · (2·obs_dim + act_dim + 3)` bytes: Hopper 112 B, HalfCheetah 172 B, Ant 884 B,
+Humanoid 2 864 B (measured on SB3's `ReplayBuffer`). At the SB3 default that is about 2.8 GB for
+one Humanoid run and 0.9 GB for Ant, per run and per grid combination. The master config and
+`gs_sac.yaml` therefore set `buffer_size: 100000`, whose worst-case file is about **286 MB**
+(Humanoid), 88 MB (Ant) and 11-17 MB for the small envs. It is independent of `total_timesteps`
+(the smoke run's 5 000 steps never fill it; the file written is the allocated size either way), so
+it does not affect the documented smoke. For long runs raise it deliberately (replay capacity
+matters for SAC/TD3 on 10⁶-step runs) and budget the disk for `buffer_size × bytes per transition`;
+`policy_params.checkpoint_freq` (default 10 000 steps; `0` disables periodic saves, a final one is
+still written) sets how often the file is rewritten, and the rewrite is atomic, so peak disk use
+during a save is about twice the file size.
 
 The SB3 policies see the normalised `Box(−1, 1)` action space directly and observations divided
 by the `ObsSpec` scales (`NormalizeObsWrapper`). Install with `poetry install --with deep_rl`.
@@ -272,8 +307,8 @@ To sweep environments, make `map_name` a list in a grid file; each env gets its 
 
 ## Known limitations
 
-* **Only SB3 policies.** The framework's evolutionary / linear policies are gated off (see
-  [Supported policies](#supported-policies)). A continuous-head variant of `WeightedLinearPolicy` /
+* **Only SB3 policies are recommended.** The framework's evolutionary / linear policies and `lstm` are gated off,
+  and the table-based ones are not recommended (see [Supported policies](#supported-policies)). A continuous-head variant of `WeightedLinearPolicy` /
   `NeuralNetPolicy` would lift that, and is follow-up work.
 * **Training budget is env steps.** `n_sims` is only the fallback (`n_sims × 1000`); set
   `policy_params.total_timesteps`. The master's 5 000 is a smoke budget; real MuJoCo results need

@@ -15,5 +15,6 @@ policy_type: sac
 policy_params:
   total_timesteps: 5000
   learning_starts: 1000
+  buffer_size: 100000         # off-policy replay capacity; SB3's 1M default pickles ~2.8 GB (Humanoid) at every checkpoint
 
 # max_episode_steps: 1000     # optional: exact step cap, overrides in_game_episode_s

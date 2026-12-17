@@ -1267,14 +1267,14 @@ this game (`a2c` and `recurrent_ppo` were run manually, see the README table).
 
 ### test_gym_mujoco_env.py — env factory (mocked `gymnasium.make` + real MuJoCo envs)
 - mocked: each action head rescaled independently; Humanoid actions land on ±0.4; head names are actuator names; fall = `crash` (+ crash penalty), truncation = `timeout` (no bonus); step-cap precedence; no episode-length ramp; reward config read from the experiment dir; wrong observation length rejected; unsupported id fails before `gym.make`
-- missing `mujoco` raises an actionable `ImportError` before any env is built
+- missing `mujoco` raises an actionable `ImportError` before any env is built; MuJoCo's C-level warnings go to `logging` and no `MUJOCO_LOG.TXT` is created in the working directory
 - real (skip without `mujoco`): reset/step shapes and finiteness for all five envs; unactuated Hopper falls (`crash`) and resets; HalfCheetah only times out; per-head independence; seeded reset determinism
 
 ### test_gym_mujoco_adapter.py — game adapter + policy-compatibility gate
 - registered as `gym_mujoco` with the expected `config_dir`; experiment dir layout; `--track` overrides `map_name`; probe/warmup `None`; `decorate_reward_cfg` no-op
 - `GameSpec` per env: obs dim, head count, `discrete_actions` shape (full grid for Hopper, axis-aligned for Ant), track, `game_name`; default env is Hopper
 - unsupported env / missing `mujoco` raise at spec-build; `make_env_fn` builds a working env
-- gate: `hill_climbing`/`neural_net`/`genetic`/`cmaes`/`neural_dqn`/`reinforce`/`lstm` rejected for `gym_mujoco` with a hint naming an SB3 policy; `sac`/`td3`/`ppo`/`a2c`/`recurrent_ppo` accepted; the gate does not leak to other games; `train_rl`'s pre-flight check raises; `alphazero_mcts` gated off
+- gate: `hill_climbing`/`neural_net`/`genetic`/`cmaes`/`lstm` rejected for `gym_mujoco` with a hint naming an SB3 policy; `sac`/`td3`/`ppo`/`a2c`/`recurrent_ppo` and the table-based `neural_dqn`/`reinforce`/`qr_dqn`/`epsilon_greedy`/`ucb_q` accepted; table sizes per env match the README; the gate does not leak to other games; `train_rl`'s pre-flight check raises; `alphazero_mcts` gated off
 
 ### test_gym_mujoco_analytics.py — analytics plots and report
 - report contains the "Gym MuJoCo Metrics" table, outcome counts, the fall count, the solved-threshold line (Hopper 3800), and the plots on disk; no action histogram

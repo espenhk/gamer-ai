@@ -239,3 +239,24 @@ def test_real_env_seed_makes_reset_deterministic(tmp_path):
         np.testing.assert_array_equal(a, b)
     finally:
         env.close()
+
+
+@needs_mujoco
+def test_mujoco_warnings_go_to_logging_not_a_log_file(tmp_path, monkeypatch, caplog):
+    import logging
+
+    import mujoco
+
+    monkeypatch.chdir(tmp_path)
+    mujoco_env._logged_warnings.clear()
+    mujoco_env._route_mujoco_warnings()
+    try:
+        with caplog.at_level(logging.WARNING, logger=mujoco_env.logger.name):
+            env = make_env(
+                tmp_path, map_name="HalfCheetah-v5", max_episode_steps=2
+            )  # compiler emits a deprecation warning
+            env.close()
+        assert not (tmp_path / "MUJOCO_LOG.TXT").exists()
+        assert len(mujoco_env._logged_warnings) <= mujoco_env._MAX_LOGGED_WARNINGS
+    finally:
+        mujoco.set_mju_user_warning(None)

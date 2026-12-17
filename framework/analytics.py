@@ -1192,9 +1192,16 @@ def save_grid_summary(
         given, its headline metric supplies the fn, and the label / format
         unless those are passed explicitly.  An explicit ``task_metric_fn``
         wins outright: nothing is borrowed from *analytics*.
-    The grid summary's Finish Rate / Best Finish Time columns remain
-    racing-only (per-game gating is issue #445).
+    The capability flags on *analytics* gate the racing-only output: with
+    ``supports_finish_time=False`` the Finish Rate / Best Finish Time columns
+    and rows and the per-experiment task-metrics image link are omitted; with
+    ``supports_throttle=False`` the Accel % column and row are omitted (and the
+    best-run image link too when ``supports_path`` is also ``False``).  With
+    ``analytics=None`` or default flags the output is unchanged.
     """
+    spec = analytics or RACING_ANALYTICS
+    show_finish = spec.supports_finish_time
+    show_accel = spec.supports_throttle
     if analytics is not None and analytics.headline_fn is not None and task_metric_fn is None:
         task_metric_fn = analytics.headline_fn
         if task_metric_label == DEFAULT_TASK_METRIC_LABEL:
@@ -1249,14 +1256,19 @@ def save_grid_summary(
         "## Rankings by Task Metrics (config-independent)\n\n",
         f"Ranked by {task_metric_label}, then by best reward.\n\n",
         "![Task metrics comparison](comparison_task_metrics.png)\n\n",
-        f"| Rank | Experiment | {task_metric_label} | Finish Rate | Best Finish Time | Best Reward |\n",
-        "|------|-----------|---------------|-------------|-----------------|-------------|\n",
+        f"| Rank | Experiment | {task_metric_label}"
+        + (" | Finish Rate | Best Finish Time" if show_finish else "")
+        + " | Best Reward |\n",
+        "|------|-----------|---------------"
+        + ("|-------------|-----------------" if show_finish else "")
+        + "|-------------|\n",
     ]
     for rank, (name, s) in enumerate(ranked_by_progress, 1):
         prog = _fmt_task(s["task_metric"])
         fr = f"{s['finish_rate']:.1%}"
         bft = f"{s['best_finish_time_s']:.1f}s" if s["best_finish_time_s"] is not None else "—"
-        lines.append(f"| {rank} | {name} | {prog} | {fr} | {bft} | {s['best_reward']:+.1f} |\n")
+        fin_cells = f" {fr} | {bft} |" if show_finish else ""
+        lines.append(f"| {rank} | {name} | {prog} |{fin_cells} {s['best_reward']:+.1f} |\n")
     lines.append("\n")
 
     has_canonical = any(s.get("best_canonical_score") is not None for _, s in stats)
@@ -1268,16 +1280,21 @@ def save_grid_summary(
     if has_canonical:
         lines.append("![Canonical score comparison](comparison_canonical.png)\n\n")
     lines += [
-        "| Rank | Experiment | Best Reward | Best Canonical | Improvements | First Improv. Sim | Accel % | Greedy Time |\n",
-        "|------|-----------|-------------|-----------------|--------------|-------------------|---------|-------------|\n",
+        "| Rank | Experiment | Best Reward | Best Canonical | Improvements | First Improv. Sim |"
+        + (" Accel % |" if show_accel else "")
+        + " Greedy Time |\n",
+        "|------|-----------|-------------|-----------------|--------------|-------------------|"
+        + ("---------|" if show_accel else "")
+        + "-------------|\n",
     ]
     for rank, (name, s) in enumerate(ranked_by_reward, 1):
         fi = str(s["first_improvement_sim"]) if s["first_improvement_sim"] is not None else "—"
         acc = f"{s['accel_pct']:.0f}%" if s["accel_pct"] is not None else "—"
         rt = _fmt_duration(s["greedy_runtime_s"]) if s["greedy_runtime_s"] else "—"
         bcs = f"{s['best_canonical_score']:+.1f}" if s["best_canonical_score"] is not None else "—"
+        acc_cell = f" {acc} |" if show_accel else ""
         lines.append(
-            f"| {rank} | {name} | {s['best_reward']:+.1f} | {bcs} | {s['n_improvements']} | {fi} | {acc} | {rt} |\n"
+            f"| {rank} | {name} | {s['best_reward']:+.1f} | {bcs} | {s['n_improvements']} | {fi} |{acc_cell} {rt} |\n"
         )
     lines.append("\n")
 
@@ -1289,8 +1306,9 @@ def save_grid_summary(
         lines.append(
             f"---\n\n## {rank}. {name}\n\n"
             f"**Best reward: {s['best_reward']:+.1f}** | "
-            f"**{task_metric_label}: {_fmt_task(s['task_metric'])}** | "
-            f"**Finish rate: {s['finish_rate']:.1%}**\n\n"
+            f"**{task_metric_label}: {_fmt_task(s['task_metric'])}**"
+            + (f" | **Finish rate: {s['finish_rate']:.1%}**" if show_finish else "")
+            + "\n\n"
         )
         if varied_keys and data.training_params:
             reward_cfg = {}
@@ -1316,21 +1334,29 @@ def save_grid_summary(
             f"| Code version | `{data.code_version or 'unknown'}` |\n",
             f"| {task_metric_label} | {_fmt_task(s['task_metric'])} |\n",
             f"| Best canonical score | {bcs} |\n",
-            f"| Finish rate | {s['finish_rate']:.1%} |\n",
-            f"| Best finish time | {bft} |\n",
+        ]
+        if show_finish:
+            lines += [
+                f"| Finish rate | {s['finish_rate']:.1%} |\n",
+                f"| Best finish time | {bft} |\n",
+            ]
+        lines += [
             f"| Greedy improvements | {s['n_improvements']} |\n",
             f"| First improvement (sim) | {fi} |\n",
-            f"| Accel % of best run | {acc} |\n",
         ]
+        if show_accel:
+            lines.append(f"| Accel % of best run | {acc} |\n")
         if s["greedy_runtime_s"]:
             lines.append(f"| Greedy runtime | {_fmt_duration(s['greedy_runtime_s'])} |\n")
         lines.append("\n")
+        if spec.supports_path or spec.supports_throttle:
+            lines.append(f"![Best run path + throttle]({results_rel}/greedy_best_run.png)\n\n")
         lines += [
-            f"![Best run path + throttle]({results_rel}/greedy_best_run.png)\n\n",
             f"![Weight evolution]({results_rel}/greedy_weight_evolution.png)\n\n",
             f"![Reward trajectory]({results_rel}/reward_trajectory.png)\n\n",
-            f"![Task metrics]({results_rel}/task_metrics.png)\n\n",
         ]
+        if show_finish:
+            lines.append(f"![Task metrics]({results_rel}/task_metrics.png)\n\n")
 
     report_path = os.path.join(summary_dir, "summary.md")
     with open(report_path, "w", encoding="utf-8") as f:

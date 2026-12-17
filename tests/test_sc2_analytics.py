@@ -1,7 +1,7 @@
 """Tests for the SC2-specific analytics module (issue improvements 2a-2i).
 
 Covers:
-- SUPPORTS_THROTTLE / SUPPORTS_PATH flags
+- SC2_ANALYTICS capability flags (supports_throttle / supports_path / supports_finish_time)
 - plot_action_frequency: renders without error; skips when no data
 - plot_obs_averages: renders without error; skips when no data
 - plot_spatial_heatmap: renders without error; skips when no data

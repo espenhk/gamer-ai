@@ -21,15 +21,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - **Per-game analytics capability flags (#445):** `GameAnalytics` gained
   `supports_throttle`, `supports_path` and `supports_finish_time` (all default
-  `True`, so games that declare nothing are unchanged). Shared helpers skip
-  what a game cannot support: `plot_task_metrics(data, dir, analytics)` and
-  the racing rows of `_task_metrics_table_md` (finish time), the TMNF
-  `plot_probe_paths` / best-run path panel (path), and the TMNF/TORCS
-  throttle trace and accel/brake distribution plots (throttle); the helpers
-  take an optional `analytics` argument. SC2, Atari and MineRL declare all
-  three `False`. **Breaking (Python API):** the unused
+  `True`; games that declare nothing and `analytics=None` callers produce
+  byte-identical output). Gated outputs: `save_grid_summary` drops the Finish
+  Rate / Best Finish Time columns and rows (finish time) and the Accel %
+  column and row (throttle) from `summary.md`; `plot_task_metrics` and the
+  racing rows of `_task_metrics_table_md` honour finish time; the TMNF
+  probe-path / best-run path panel honour path; the TMNF/TORCS throttle trace
+  and accel/brake distribution plots honour throttle (helpers take an optional
+  `analytics` argument). SC2, Atari and MineRL declare all three `False`, so
+  their grid `summary.md` no longer shows racing finish/accel columns;
+  MineRL gained a `save_grid_summary` wrapper to forward its declaration.
+  `supports_path` is only consumed by TMNF helpers for now. The unused
   `games.sc2.analytics.SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants were
-  removed in favour of `SC2_ANALYTICS.supports_*`.
+  removed in favour of `SC2_ANALYTICS.supports_*` (a minor API removal; no
+  change to configs, weight files or experiment data).
 - **Single-run report no longer hardcodes racing columns (#443):** new
   `framework.analytics.GameAnalytics` declaration (greedy-table columns +
   headline task metric/label/formatter) passed to `_greedy_table_md`,

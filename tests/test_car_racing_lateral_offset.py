@@ -9,8 +9,15 @@ import tempfile
 import unittest
 
 import numpy as np
+import pytest
 
-from games.car_racing.env import CarRacingEnv
+# games.car_racing.env raises at import time without gymnasium[box2d], so the
+# whole module (including the synthetic-track tests) needs Box2D.  It runs in
+# the integration-tests.yml ``car-racing`` job, which installs it.
+pytest.importorskip("Box2D", reason="gymnasium[box2d] not installed", exc_type=ImportError)
+pytest.importorskip("pygame", reason="gymnasium[box2d] not installed", exc_type=ImportError)
+
+from games.car_racing.env import CarRacingEnv  # noqa: E402
 
 
 def _fwd(beta: float) -> np.ndarray:
@@ -41,7 +48,7 @@ class _Mixin:
 
 
 class TestSyntheticTrack(_Mixin, unittest.TestCase):
-    """Straight track at an arbitrary heading; no Box2D needed."""
+    """Straight track at an arbitrary heading, built without resetting the env."""
 
     def setUp(self):
         self.beta = 0.7
@@ -70,10 +77,6 @@ class TestSyntheticTrack(_Mixin, unittest.TestCase):
 class TestRealEnv(_Mixin, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        try:
-            from gymnasium.envs.box2d import CarRacing  # noqa: F401
-        except Exception:
-            raise unittest.SkipTest("gymnasium[box2d] not installed")
         from games.car_racing.env import make_env
 
         cls.env = make_env(tempfile.mkdtemp())

@@ -1,38 +1,55 @@
 #!/usr/bin/env python
 """Crash-restart supervisor for a single long-running training run (issue #489).
 
-Runs ``main.py <experiment> --game <game> --no-interrupt`` in a loop and
-restarts it whenever it exits non-zero.  Each restart resumes from the SB3
-checkpoint written by the crash-safe resume mechanism (issue #488), so a
+Restarts the training process whenever it exits non-zero.  Each restart resumes
+from the SB3 checkpoint written by the crash-safe resume mechanism (#488), so a
 crash costs at most ``checkpoint_freq`` env steps.
 
-Works anywhere Python does -- on your own machine just run::
+Two ways to say *what* to run (exactly one):
 
-    poetry run python scripts/run_supervised.py my_experiment --game tmnf
+* ``--grid-config games/tmnf/config/gs_sac_long_horizon.yaml`` -- supervises
+  ``grid_search.py <yaml> --no-interrupt``.  The single-combo grid config is
+  re-materialised into its experiment directory on every (re)start and
+  ``train_rl`` resumes from the checkpoint found there.  **Use this for the
+  SAC long-horizon run**: the experiment lands in
+  ``experiments/tmnf/sac/<track>/<base_name>/``.
+* ``<experiment>`` positional -- supervises ``main.py <experiment>``.  Note
+  that ``main.py`` derives the experiment directory from the *master*
+  ``training_params.yaml`` (so ``policy_type`` there picks the path), not from
+  anything you edited elsewhere.
 
-No cloud account is needed.  Two optional extras exist for unattended runs on
-a rented Azure VM:
+The experiment directory (for the ``RUN_COMPLETE`` marker and alert log) is
+computed up front with the same adapter call both entry points use, never
+guessed by searching the disk.
 
-* **Alerting** (``--alert-webhook`` / ``GAMER_AI_ALERT_WEBHOOK``): an HTTP POST
-  is sent when the run completes or the supervisor gives up.  The payload is
-  JSON with both ``text`` (Slack-compatible) and ``content``
-  (Discord-compatible) keys; ``--alert-format plain`` sends the bare message
-  as the body instead (ntfy.sh style).  Every alert is also appended to
-  ``--alert-log`` (default ``<experiment dir>/supervisor_alerts.log`` when
-  that directory can be located, else ``supervisor_alerts.log`` in the cwd).
-  Alert failures are logged and never crash the supervisor.
+Runs anywhere Python does -- no cloud account needed::
+
+    poetry run python scripts/run_supervised.py \\
+        --grid-config games/tmnf/config/gs_sac_long_horizon.yaml
+
+Optional extras for unattended runs:
+
+* **Alerting** (``--alert-webhook`` / ``GAMER_AI_ALERT_WEBHOOK``): a POST on
+  completion, on giving up, and if the VM deallocate fails.  JSON with ``text``
+  (Slack) and ``content`` (Discord) keys, or ``--alert-format plain`` (ntfy).
+  Every alert is also appended to ``supervisor_alerts.log`` in the experiment
+  directory.  Alert failures never crash the supervisor, and the webhook URL is
+  never logged.
 * **Cost stop** (``--deallocate-azure-vm``): after the final alert, the VM
-  deallocates *itself* through the Azure Instance Metadata Service + ARM, so
-  compute billing stops.  Requires the VM's managed identity to hold a role
-  that allows ``virtualMachines/deallocate`` on itself (the Terraform in
-  ``infrastructure/environment`` grants this).  Outside Azure the call fails
-  harmlessly and is logged.
+  deallocates itself via IMDS + ARM.  If that fails, a second alert says the VM
+  is still billing.  Needs a managed-identity role allowing
+  ``virtualMachines/deallocate`` on the VM (Terraform
+  ``enable_self_deallocate = true``).
+* **Crash-loop guard**: gives up (alert, then deallocate if enabled) after
+  ``--max-fast-failures`` consecutive attempts that each ran shorter than
+  ``--fast-failure-s``; the restart delay doubles per consecutive fast failure
+  (capped at ``--max-restart-delay``).  A run that crashes occasionally after
+  real progress keeps going indefinitely.
 
-A ``RUN_COMPLETE`` marker file is written on clean completion; if it exists
-at startup the supervisor exits 0 immediately without alerting or
-deallocating, so re-booting a finished VM to inspect results does not
-instantly shut it down again.  Delete the marker (or pass ``--ignore-marker``)
-to re-run.
+On clean completion a ``RUN_COMPLETE`` marker is written; if it exists at
+startup the supervisor exits 0 without alerting or deallocating (so rebooting
+a finished VM to collect results is safe).  Delete it or pass
+``--ignore-marker`` to train further.
 """
 
 from __future__ import annotations
@@ -54,6 +71,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MARKER_NAME = "RUN_COMPLETE"
 _IMDS = "http://169.254.169.254/metadata"
 _ARM = "https://management.azure.com"
+_USER_AGENT = "gamer-ai-supervisor/1.0"
 
 
 # --------------------------------------------------------------------------
@@ -71,7 +89,7 @@ def send_alert(
 ) -> None:
     """Append *message* to the alert log and POST it to the webhook, if any.
 
-    Never raises: alerting must not take down a multi-day run.
+    Never raises, and never logs the webhook URL (it is a secret).
     """
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     logger.info("ALERT: %s", message)
@@ -90,11 +108,18 @@ def send_alert(
         body = json.dumps({"text": message, "content": message}).encode("utf-8")
         ctype = "application/json"
     try:
-        req = urllib.request.Request(webhook_url, data=body, headers={"Content-Type": ctype}, method="POST")
+        req = urllib.request.Request(
+            webhook_url,
+            data=body,
+            headers={"Content-Type": ctype, "User-Agent": _USER_AGENT},
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=timeout_s):  # noqa: S310
             pass
     except Exception as exc:  # noqa: BLE001 - alerting is best-effort
-        logger.warning("webhook alert failed: %s", exc)
+        # Deliberately only the exception type: urllib messages (e.g. the
+        # ValueError for a malformed URL) can embed the secret URL.
+        logger.warning("webhook alert failed (%s)", type(exc).__name__)
 
 
 # --------------------------------------------------------------------------
@@ -109,11 +134,11 @@ def _http_json(url: str, *, method: str = "GET", headers: dict | None = None, ti
     return json.loads(raw) if raw else {}
 
 
-def deallocate_azure_vm(http: Callable = _http_json) -> bool:
-    """Deallocate the VM this process runs on via IMDS + ARM.  Returns success.
+def deallocate_azure_vm(http: Callable = _http_json) -> tuple[bool, str | None]:
+    """Deallocate the VM this process runs on via IMDS + ARM.
 
-    Deallocate (not just OS shutdown) is what stops compute billing; disks are
-    kept, so experiment results survive for later inspection.
+    Returns ``(ok, error_text)``.  Deallocate (not OS shutdown) is what stops
+    compute billing; disks are kept so results survive.
     """
     try:
         meta = http(f"{_IMDS}/instance/compute?api-version=2021-02-01", headers={"Metadata": "true"})
@@ -129,10 +154,10 @@ def deallocate_azure_vm(http: Callable = _http_json) -> bool:
         )
         http(url, method="POST", headers={"Authorization": f"Bearer {token}"})
         logger.info("Azure deallocate requested for VM %s", meta["name"])
-        return True
+        return True, None
     except Exception as exc:  # noqa: BLE001
         logger.error("Azure self-deallocate failed (VM keeps billing!): %s", exc)
-        return False
+        return False, f"{type(exc).__name__}: {exc}"
 
 
 # --------------------------------------------------------------------------
@@ -145,50 +170,110 @@ def supervise(
     *,
     max_restarts: int = 0,
     restart_delay_s: float = 30.0,
+    max_restart_delay_s: float = 900.0,
+    max_fast_failures: int = 5,
+    fast_failure_s: float = 600.0,
     run: Callable[..., "subprocess.CompletedProcess"] = subprocess.run,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[bool, int, int]:
-    """Run *cmd* until it exits 0 or *max_restarts* restarts are spent.
+    """Run *cmd* until it exits 0 or a give-up bound is hit.
 
-    ``max_restarts == 0`` means unlimited.  Returns ``(completed, last_exit_code,
+    Gives up when ``max_restarts`` (0 = unlimited) restarts are spent, or when
+    ``max_fast_failures`` (0 = unlimited) consecutive attempts each ran for
+    less than ``fast_failure_s``.  Returns ``(completed, last_exit_code,
     restarts_used)``.
     """
     attempt = 0
+    consecutive_fast = 0
     while True:
         attempt += 1
         logger.info("attempt %d: %s", attempt, " ".join(cmd))
+        started = clock()
         code = run(list(cmd), cwd=str(REPO_ROOT)).returncode
         if code == 0:
             return True, 0, attempt - 1
+        ran_s = clock() - started
+        consecutive_fast = consecutive_fast + 1 if ran_s < fast_failure_s else 0
         restarts_so_far = attempt - 1
-        logger.warning("exited with code %d; resumes from last checkpoint on restart", code)
+        logger.warning("exited with code %d after %.0f s (%d consecutive fast failures)", code, ran_s, consecutive_fast)
         if max_restarts > 0 and restarts_so_far >= max_restarts:
             return False, code, restarts_so_far
-        logger.info("waiting %.0f s before restart", restart_delay_s)
-        sleep(restart_delay_s)
+        if max_fast_failures > 0 and consecutive_fast >= max_fast_failures:
+            return False, code, restarts_so_far
+        delay = min(restart_delay_s * (2 ** max(consecutive_fast - 1, 0)), max_restart_delay_s)
+        logger.info("waiting %.0f s before restart", delay)
+        sleep(delay)
 
 
-def _experiment_dir(experiment: str, game: str) -> Path | None:
-    """Best-effort locate of experiments/<...>/<experiment>/ (None if absent)."""
-    root = REPO_ROOT / "experiments"
-    if not root.is_dir():
-        return None
-    for cand in sorted(root.glob(f"**/{experiment}")):
-        if cand.is_dir() and (cand / "training_params.yaml").exists():
-            return cand
-    return None
+# --------------------------------------------------------------------------
+# experiment directory (same computation as main.py / grid_search.py)
+# --------------------------------------------------------------------------
+
+
+def resolve_experiment_dir(
+    *,
+    game: str,
+    experiment: str | None = None,
+    grid_config: Path | None = None,
+    track: str | None = None,
+) -> Path:
+    """Experiment directory the supervised entry point will use (absolute).
+
+    * main.py mode: ``adapter.experiment_dir(name, <master training_params>, track)``
+      exactly as ``main.py::_run_one``.
+    * grid mode: ``adapter.experiment_dir(base_name, <the single combo>, track)``
+      exactly as ``grid_search.py::_setup_experiment_dir``.  The grid must
+      expand to a single combination.
+    """
+    import yaml  # noqa: PLC0415
+
+    sys.path.insert(0, str(REPO_ROOT))
+    from framework.game_adapter import GAME_ADAPTERS  # noqa: PLC0415
+
+    adapter = GAME_ADAPTERS[game]()
+    if grid_config is not None:
+        import grid_search as gs  # noqa: PLC0415
+
+        base_name, _g, cfg_track, t_spec, r_spec, _d, _b = gs._load_grid_config(str(grid_config))
+        combos, varied = gs._expand_grid(t_spec, r_spec)
+        if len(combos) != 1:
+            raise SystemExit(f"--grid-config must expand to exactly one combination (got {len(combos)})")
+        rel = adapter.experiment_dir(base_name, combos[0]["training_params"], track or cfg_track)
+    else:
+        with open(os.path.join(REPO_ROOT, adapter.config_dir, "training_params.yaml")) as f:
+            master = yaml.safe_load(f)
+        rel = adapter.experiment_dir(experiment, master, track)
+    return (REPO_ROOT / rel).resolve()
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("experiment")
+    p.add_argument("experiment", nargs="?", default=None, help="main.py experiment name (or use --grid-config)")
+    p.add_argument("--grid-config", type=Path, default=None, help="single-combo grid-search YAML to supervise")
     p.add_argument("--game", default="tmnf")
-    p.add_argument("--max-restarts", type=int, default=0, help="give up after N restarts (0 = unlimited)")
-    p.add_argument("--restart-delay", type=float, default=30.0, help="seconds to wait before restarting after a crash")
+    p.add_argument("--track", default=None, help="track/map override, passed through to the entry point")
+    p.add_argument("--max-restarts", type=int, default=0, help="give up after N total restarts (0 = unlimited)")
+    p.add_argument(
+        "--restart-delay",
+        type=float,
+        default=30.0,
+        help="base seconds before a restart (doubles on repeated fast failures)",
+    )
+    p.add_argument("--max-restart-delay", type=float, default=900.0)
+    p.add_argument(
+        "--max-fast-failures",
+        type=int,
+        default=5,
+        help="give up after N consecutive short-lived attempts (0 = unlimited)",
+    )
+    p.add_argument(
+        "--fast-failure-s", type=float, default=600.0, help="an attempt shorter than this counts as a fast failure"
+    )
     p.add_argument(
         "--alert-webhook",
         default=os.environ.get("GAMER_AI_ALERT_WEBHOOK"),
-        help="URL to POST completion/failure alerts to (default: $GAMER_AI_ALERT_WEBHOOK)",
+        help="URL to POST alerts to (default: $GAMER_AI_ALERT_WEBHOOK)",
     )
     p.add_argument("--alert-format", choices=("json", "plain"), default="json")
     p.add_argument(
@@ -197,47 +282,76 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--deallocate-azure-vm",
         action="store_true",
-        help="deallocate this Azure VM after the final alert (on completion or giving up) to stop billing",
+        help="deallocate this Azure VM after the final alert (completion or give-up)",
     )
     p.add_argument("--ignore-marker", action="store_true", help=f"run even if a {MARKER_NAME} marker exists")
     return p
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if (args.experiment is None) == (args.grid_config is None):
+        parser.error("give exactly one of <experiment> or --grid-config")
     logging.basicConfig(level=logging.INFO, format="[supervisor %(asctime)s] %(message)s")
-    exp_dir = _experiment_dir(args.experiment, args.game)
-    marker = (exp_dir / MARKER_NAME) if exp_dir else None
-    if marker and marker.exists() and not args.ignore_marker:
+
+    exp_dir = resolve_experiment_dir(
+        game=args.game, experiment=args.experiment, grid_config=args.grid_config, track=args.track
+    )
+    logger.info("experiment directory: %s", exp_dir)
+    marker = exp_dir / MARKER_NAME
+    if marker.exists() and not args.ignore_marker:
         logger.info("%s exists - run already complete; nothing to do.", marker)
         return 0
 
-    cmd = [sys.executable, "main.py", args.experiment, "--game", args.game, "--no-interrupt"]
+    if args.grid_config is not None:
+        cmd = [sys.executable, "grid_search.py", str(args.grid_config), "--game", args.game, "--no-interrupt"]
+        label = args.grid_config.stem
+    else:
+        cmd = [sys.executable, "main.py", args.experiment, "--game", args.game, "--no-interrupt"]
+        label = args.experiment
+    if args.track:
+        cmd += ["--track", args.track]
+
     try:
-        completed, code, restarts = supervise(cmd, max_restarts=args.max_restarts, restart_delay_s=args.restart_delay)
+        completed, code, restarts = supervise(
+            cmd,
+            max_restarts=args.max_restarts,
+            restart_delay_s=args.restart_delay,
+            max_restart_delay_s=args.max_restart_delay,
+            max_fast_failures=args.max_fast_failures,
+            fast_failure_s=args.fast_failure_s,
+        )
     except KeyboardInterrupt:
         logger.info("interrupted; stopping without alert or deallocate")
         return 130
 
-    # The experiment dir may only exist after the first main.py run.
-    exp_dir = exp_dir or _experiment_dir(args.experiment, args.game)
-    log_path = args.alert_log or ((exp_dir / "supervisor_alerts.log") if exp_dir else Path("supervisor_alerts.log"))
+    log_path = args.alert_log or (exp_dir / "supervisor_alerts.log")
+
+    def alert(msg: str) -> None:
+        send_alert(msg, webhook_url=args.alert_webhook, alert_format=args.alert_format, log_path=log_path)
+
     host = os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or "host"
     if completed:
-        msg = f"[gamer-ai] run '{args.experiment}' ({args.game}) COMPLETED on {host} after {restarts} restart(s)."
-        if exp_dir:
-            try:
-                (exp_dir / MARKER_NAME).write_text(msg + "\n", encoding="utf-8")
-            except OSError as exc:
-                logger.warning("could not write marker: %s", exc)
+        msg = f"[gamer-ai] run '{label}' ({args.game}) COMPLETED on {host} after {restarts} restart(s)."
+        try:
+            exp_dir.mkdir(parents=True, exist_ok=True)
+            marker.write_text(msg + "\n", encoding="utf-8")
+        except OSError as exc:
+            logger.warning("could not write marker: %s", exc)
     else:
         msg = (
-            f"[gamer-ai] run '{args.experiment}' ({args.game}) FAILED on {host}: "
-            f"gave up after {restarts} restart(s), last exit code {code}."
+            f"[gamer-ai] run '{label}' ({args.game}) FAILED on {host}: gave up after "
+            f"{restarts} restart(s), last exit code {code}."
         )
-    send_alert(msg, webhook_url=args.alert_webhook, alert_format=args.alert_format, log_path=log_path)
+    alert(msg)
     if args.deallocate_azure_vm:
-        deallocate_azure_vm()
+        ok, err = deallocate_azure_vm()
+        if not ok:
+            alert(
+                f"[gamer-ai] WARNING: VM deallocate FAILED on {host} - the VM is STILL RUNNING and "
+                f"billing; stop it manually. Error: {err}"
+            )
     return 0 if completed else (code or 1)
 
 

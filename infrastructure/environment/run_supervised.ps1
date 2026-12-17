@@ -24,9 +24,16 @@
     and point worker_command at this script (see that section for the exact
     Terraform variable values).
 
+.PARAMETER GridConfig
+    Single-combo grid-search YAML to supervise (default: the SAC long-horizon
+    config). The supervisor runs `grid_search.py <GridConfig> --no-interrupt`,
+    so the experiment lands in experiments/tmnf/sac/<track>/<base_name>/ and
+    every restart resumes its SB3 checkpoint.
+
 .PARAMETER Experiment
-    Experiment name, matching the directory under
-    experiments/tmnf/<policy>/<track>/<Experiment>/.
+    Alternative to -GridConfig: supervise `main.py <Experiment>` instead. Note
+    main.py derives the experiment directory from the MASTER training_params
+    policy_type (genetic), not from a SAC config.
 
 .PARAMETER RepoDir
     Path to the cloned repo on the VM (setup_and_run.ps1's default clone
@@ -50,17 +57,18 @@
     (e.g. TMInterface never reconnecting) doesn't spin-loop.
 
 .EXAMPLE
-    powershell -File run_supervised.ps1 -Experiment gs_sac_long_horizon
+    powershell -File run_supervised.ps1 -DeallocateOnComplete
 
 .EXAMPLE
     # As a Terraform worker_command (single quotes shown for clarity; use the
     # exact quoting your shell/terraform.tfvars requires):
-    worker_command = "powershell -File C:\tmnf-ai\infrastructure\environment\run_supervised.ps1 -Experiment gs_sac_long_horizon"
+    worker_command = "powershell -File C:\tmnf-ai\infrastructure\environment\run_supervised.ps1 -DeallocateOnComplete"
 #>
 
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$Experiment,
+    [string]$GridConfig = "games/tmnf/config/gs_sac_long_horizon.yaml",
+
+    [string]$Experiment = "",
 
     [string]$RepoDir = "C:\tmnf-ai",
 
@@ -77,8 +85,9 @@ $ErrorActionPreference = "Stop"
 
 Push-Location $RepoDir
 try {
-    $argList = @(
-        "run", "python", "scripts/run_supervised.py", $Experiment,
+    $argList = @("run", "python", "scripts/run_supervised.py")
+    if ($Experiment) { $argList += $Experiment } else { $argList += @("--grid-config", $GridConfig) }
+    $argList += @(
         "--game", "tmnf",
         "--max-restarts", $MaxRestarts,
         "--restart-delay", $RestartDelaySeconds

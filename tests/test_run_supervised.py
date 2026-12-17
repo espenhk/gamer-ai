@@ -7,6 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 _SPEC = importlib.util.spec_from_file_location(
     "run_supervised", Path(__file__).resolve().parent.parent / "scripts" / "run_supervised.py"
 )
@@ -29,7 +31,7 @@ def test_supervise_restarts_until_clean_exit():
     sleeps = []
     ok, code, restarts = rs.supervise(["x"], run=run, sleep=sleeps.append, restart_delay_s=7)
     assert (ok, code, restarts) == (True, 0, 2)
-    assert len(calls) == 3 and sleeps == [7, 7]
+    assert len(calls) == 3 and sleeps == [7, 14]
 
 
 def test_supervise_gives_up_after_max_restarts():
@@ -81,7 +83,7 @@ def test_deallocate_calls_arm_with_imds_identity():
             return {"access_token": "tok"}
         return {}
 
-    assert rs.deallocate_azure_vm(http=http) is True
+    assert rs.deallocate_azure_vm(http=http) == (True, None)
     method, url, headers = calls[-1]
     assert method == "POST"
     assert url.startswith(
@@ -95,21 +97,77 @@ def test_deallocate_outside_azure_returns_false():
     def http(*a, **k):
         raise OSError("no IMDS")
 
-    assert rs.deallocate_azure_vm(http=http) is False
+    ok, err = rs.deallocate_azure_vm(http=http)
+    assert ok is False and "no IMDS" in err
+
+
+def test_supervise_gives_up_on_consecutive_fast_failures():
+    run, calls = _runner([1] * 10)
+    t = iter(range(0, 1000, 1))  # each attempt "runs" 1 s: always fast
+    sleeps = []
+    ok, code, restarts = rs.supervise(
+        ["x"],
+        max_fast_failures=3,
+        fast_failure_s=60,
+        restart_delay_s=10,
+        run=run,
+        sleep=sleeps.append,
+        clock=lambda: next(t),
+    )
+    assert (ok, code) == (False, 1)
+    assert len(calls) == 3
+    assert sleeps == [10, 20]  # exponential backoff
+
+
+def test_supervise_long_runs_reset_fast_failure_counter():
+    run, calls = _runner([1, 1, 1, 1, 1, 0])
+    # attempts last 1000 s each (clock jumps) -> never "fast"
+    ticks = iter(range(0, 100000, 500))
+    ok, code, restarts = rs.supervise(
+        ["x"],
+        max_fast_failures=2,
+        fast_failure_s=60,
+        run=run,
+        sleep=lambda s: None,
+        clock=lambda: next(ticks),
+    )
+    assert ok is True and len(calls) == 6
+
+
+def test_send_alert_sets_user_agent_and_does_not_log_url(monkeypatch, caplog):
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake(req, timeout):
+        seen["ua"] = req.get_header("User-agent")
+        return Resp()
+
+    monkeypatch.setattr(rs.urllib.request, "urlopen", fake)
+    rs.send_alert("m", webhook_url="https://x/secret")
+    assert seen["ua"].startswith("gamer-ai")
+    rs.send_alert("m", webhook_url="no-scheme-SECRETTOKEN")  # real ValueError
+    assert "SECRETTOKEN" not in caplog.text
+
+
+def _stub_dir(monkeypatch, d):
+    monkeypatch.setattr(rs, "resolve_experiment_dir", lambda **k: d)
 
 
 def test_main_completion_alerts_marks_and_deallocates(tmp_path, monkeypatch):
-    exp = tmp_path / "exp"
-    exp.mkdir()
-    (exp / "training_params.yaml").write_text("x: 1\n")
-    monkeypatch.setattr(rs, "_experiment_dir", lambda e, g: exp)
+    _stub_dir(monkeypatch, tmp_path / "exp")
     monkeypatch.setattr(rs, "supervise", lambda *a, **k: (True, 0, 2))
     alerts, dealloc = [], []
     monkeypatch.setattr(rs, "send_alert", lambda m, **k: alerts.append(m))
-    monkeypatch.setattr(rs, "deallocate_azure_vm", lambda: dealloc.append(1))
+    monkeypatch.setattr(rs, "deallocate_azure_vm", lambda: dealloc.append(1) or (True, None))
     assert rs.main(["e", "--deallocate-azure-vm"]) == 0
-    assert "COMPLETED" in alerts[0] and dealloc == [1]
-    assert (exp / rs.MARKER_NAME).exists()
+    assert len(alerts) == 1 and "COMPLETED" in alerts[0] and dealloc == [1]
+    assert (tmp_path / "exp" / rs.MARKER_NAME).exists()
 
     # Second start: marker present -> no work, no alert, no deallocate.
     alerts.clear()
@@ -118,11 +176,77 @@ def test_main_completion_alerts_marks_and_deallocates(tmp_path, monkeypatch):
     assert alerts == [] and dealloc == []
 
 
-def test_main_failure_alerts_and_returns_exit_code(tmp_path, monkeypatch):
-    monkeypatch.setattr(rs, "_experiment_dir", lambda e, g: None)
-    monkeypatch.setattr(rs, "supervise", lambda *a, **k: (False, 7, 3))
+def test_main_failed_deallocate_sends_second_alert(tmp_path, monkeypatch):
+    _stub_dir(monkeypatch, tmp_path / "exp")
+    monkeypatch.setattr(rs, "supervise", lambda *a, **k: (True, 0, 0))
     alerts = []
     monkeypatch.setattr(rs, "send_alert", lambda m, **k: alerts.append(m))
-    monkeypatch.setattr(rs, "deallocate_azure_vm", lambda: None)
-    assert rs.main(["e"]) == 7
-    assert "FAILED" in alerts[0]
+    monkeypatch.setattr(rs, "deallocate_azure_vm", lambda: (False, "HTTPError: 403"))
+    rs.main(["e", "--deallocate-azure-vm"])
+    assert len(alerts) == 2
+    assert "FAILED" in alerts[1] and "STILL RUNNING" in alerts[1] and "403" in alerts[1]
+
+
+def test_main_failure_alerts_and_returns_exit_code(tmp_path, monkeypatch):
+    _stub_dir(monkeypatch, tmp_path / "exp")
+    monkeypatch.setattr(rs, "supervise", lambda *a, **k: (False, 7, 3))
+    alerts, dealloc = [], []
+    monkeypatch.setattr(rs, "send_alert", lambda m, **k: alerts.append(m))
+    monkeypatch.setattr(rs, "deallocate_azure_vm", lambda: dealloc.append(1) or (True, None))
+    assert rs.main(["e", "--deallocate-azure-vm"]) == 7
+    assert "FAILED" in alerts[0] and dealloc == [1]
+    assert not (tmp_path / "exp" / rs.MARKER_NAME).exists()
+
+
+def test_main_requires_exactly_one_target():
+    with pytest.raises(SystemExit):
+        rs.main([])
+    with pytest.raises(SystemExit):
+        rs.main(["e", "--grid-config", "x.yaml"])
+
+
+def test_grid_mode_runs_grid_search_with_track(tmp_path, monkeypatch):
+    _stub_dir(monkeypatch, tmp_path / "exp")
+    seen = {}
+
+    def fake_supervise(cmd, **k):
+        seen["cmd"] = cmd
+        return True, 0, 0
+
+    monkeypatch.setattr(rs, "supervise", fake_supervise)
+    monkeypatch.setattr(rs, "send_alert", lambda *a, **k: None)
+    rs.main(["--grid-config", "g.yaml", "--track", "t1"])
+    assert seen["cmd"][1:3] == ["grid_search.py", "g.yaml"] and seen["cmd"][-2:] == ["--track", "t1"]
+
+
+# --- experiment-directory resolution: the real adapter, no mocks ---------------
+
+
+def test_resolved_dirs_match_what_each_entry_point_computes():
+    """The SAC grid run lands under .../sac/..., main.py under the master's policy."""
+    cfg = Path(__file__).resolve().parent.parent / "games/tmnf/config/gs_sac_long_horizon.yaml"
+    grid_dir = rs.resolve_experiment_dir(game="tmnf", grid_config=cfg)
+    main_dir = rs.resolve_experiment_dir(game="tmnf", experiment="gs_sac_long_horizon")
+    assert grid_dir.parts[-4:] == ("tmnf", "sac", "a03_centerline", "gs_sac_long_horizon")
+    assert grid_dir != main_dir  # why the docs must use --grid-config
+    assert "sac" not in main_dir.parts  # master policy_type is not sac
+    other = rs.resolve_experiment_dir(game="tmnf", grid_config=cfg, track="other_track")
+    assert other.parts[-2] == "other_track"
+
+
+def test_same_named_dirs_do_not_collide_marker_follows_resolved_dir(tmp_path, monkeypatch):
+    """Two same-named dirs exist; only the resolved one's marker matters."""
+    sac, gen = tmp_path / "sac" / "e", tmp_path / "genetic" / "e"
+    for d in (sac, gen):
+        d.mkdir(parents=True)
+        (d / "training_params.yaml").write_text("x: 1\n")
+    (gen / rs.MARKER_NAME).write_text("old\n")  # stale marker in the other dir
+    _stub_dir(monkeypatch, sac)
+    ran = []
+    monkeypatch.setattr(rs, "supervise", lambda *a, **k: ran.append(1) or (True, 0, 0))
+    monkeypatch.setattr(rs, "send_alert", lambda *a, **k: None)
+    rs.main(["e"])
+    assert ran and (sac / rs.MARKER_NAME).exists()
+    ran.clear()
+    rs.main(["e"])  # "reboot": resolved dir has marker now -> no run
+    assert ran == []

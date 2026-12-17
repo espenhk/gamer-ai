@@ -20,20 +20,22 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ### Added
 
 - `scripts/run_supervised.py` (#489): cross-platform crash-restart supervisor
-  for long single runs — runs locally with no VM, optional webhook/log alert
-  on completion or give-up, `RUN_COMPLETE` marker, and optional
-  `--deallocate-azure-vm` self-stop to end cloud billing. Env var
+  for long single runs (`--grid-config <single-combo yaml>` or a `main.py`
+  experiment name) — runs locally with no VM, optional webhook/log alert on
+  completion, give-up and deallocate failure, crash-loop guard (gives up after
+  consecutive fast failures, exponential backoff), `RUN_COMPLETE` marker, and
+  optional `--deallocate-azure-vm` self-stop to end cloud billing. Env var
   `GAMER_AI_ALERT_WEBHOOK` sets the default webhook.
-- Terraform: `enable_self_deallocate` variable (default `true`) and
-  `azurerm_role_assignment.worker_self_deallocate` (VM-scoped Virtual Machine
-  Contributor) so a worker VM can deallocate itself. Nothing is provisioned
+- Terraform: opt-in `enable_self_deallocate` variable (default `false`) with a
+  VM-scoped custom role (read + deallocate only) and role assignment so a
+  worker VM can deallocate itself. Nothing is provisioned
   by this change.
 
 ### Changed
 
 - `infrastructure/environment/run_supervised.ps1` is now a thin wrapper over
-  `scripts/run_supervised.py` and gains `-AlertWebhookUrl` and
-  `-DeallocateOnComplete`.
+  `scripts/run_supervised.py` (supervises the SAC grid config by default) and
+  gains `-AlertWebhookUrl` and `-DeallocateOnComplete`.
 
 
 ---

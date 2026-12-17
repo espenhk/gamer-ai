@@ -19,6 +19,7 @@ Covers:
 from __future__ import annotations
 
 import os
+import pathlib
 import tempfile
 import unittest
 from unittest import mock
@@ -1210,33 +1211,25 @@ class TestPlotGsRewardComponentBreakdown(unittest.TestCase):
 
 
 class TestSaveGridSummaryTaskMetricPassthrough(unittest.TestCase):
-    """SC2 save_grid_summary passes task_metric_fn and task_metric_fmt to framework."""
+    """SC2 save_grid_summary hands its GameAnalytics declaration to the framework."""
 
-    def test_passes_task_metric_fn_to_framework(self):
+    def test_passes_sc2_analytics_to_framework(self):
         with tempfile.TemporaryDirectory() as d:
             data = _make_experiment([_make_sim(sim=1, reward=1.0)], name="exp")
             with mock.patch.object(sc2_analytics, "_framework_save_grid_summary") as m:
                 save_grid_summary([("exp", data)], [], d, "gs")
-            kwargs = m.call_args.kwargs
-            self.assertIn("task_metric_fn", kwargs)
-            self.assertTrue(callable(kwargs["task_metric_fn"]))
+            self.assertIs(m.call_args.kwargs["analytics"], sc2_analytics.SC2_ANALYTICS)
 
-    def test_passes_task_metric_fmt_to_framework(self):
+    def test_declaration_formats_as_percentage(self):
+        self.assertEqual(sc2_analytics.SC2_ANALYTICS.headline_fmt(0.75), "75.0%")
+        self.assertTrue(callable(sc2_analytics.SC2_ANALYTICS.headline_fn))
+
+    def test_rendered_summary_uses_win_rate(self):
         with tempfile.TemporaryDirectory() as d:
             data = _make_experiment([_make_sim(sim=1, reward=1.0)], name="exp")
-            with mock.patch.object(sc2_analytics, "_framework_save_grid_summary") as m:
-                save_grid_summary([("exp", data)], [], d, "gs")
-            kwargs = m.call_args.kwargs
-            self.assertIn("task_metric_fmt", kwargs)
-            self.assertTrue(callable(kwargs["task_metric_fmt"]))
-
-    def test_task_metric_fmt_formats_as_percentage(self):
-        with tempfile.TemporaryDirectory() as d:
-            data = _make_experiment([_make_sim(sim=1, reward=1.0)], name="exp")
-            with mock.patch.object(sc2_analytics, "_framework_save_grid_summary") as m:
-                save_grid_summary([("exp", data)], [], d, "gs")
-            fmt = m.call_args.kwargs["task_metric_fmt"]
-            self.assertEqual(fmt(0.75), "75.0%")
+            save_grid_summary([("exp", data)], [], d, "gs")
+            text = (pathlib.Path(d) / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("Win/Success Rate", text)
 
 
 if __name__ == "__main__":

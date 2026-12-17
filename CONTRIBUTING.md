@@ -95,8 +95,6 @@ optional binaries (TMInterface, SC2, Box2D):
 
 ```bash
 PYTHONPATH=. poetry run python -m pytest tests/ \
-    --ignore=tests/test_env_termination.py \
-    --ignore=tests/test_grid_search.py \
     --ignore=tests/integration/
 ```
 
@@ -114,7 +112,7 @@ Practically:
 
 | Command | What it runs |
 |---|---|
-| `PYTHONPATH=. poetry run python -m pytest tests/ --ignore=tests/test_env_termination.py --ignore=tests/test_grid_search.py --ignore=tests/integration/` | Cross-platform unit-test suite — same set of files the `Tests / test` CI job runs. The two ignored top-level files import `tminterface` (Windows-only); `tests/integration/` needs optional binaries. |
+| `PYTHONPATH=. poetry run python -m pytest tests/ --ignore=tests/integration/` | Cross-platform unit-test suite — same set of files the `Tests / test` CI job runs. `tests/integration/` needs optional binaries and runs in `integration-tests.yml`; `test_env_termination.py` stubs `tminterface`, so it runs everywhere. |
 | `poetry run python -m pytest tests/` | Full suite. Only green if you've installed the `tmnf` group on Windows **and** the integration extras (`gymnasium[box2d]`, SC2 binary). Skip this unless you're on a fully-provisioned dev box. |
 | `poetry run python -m pytest tests/integration/ -m integration` | Integration tests on their own (need `gymnasium[box2d]` for CarRacing, the SC2 binary for SC2). |
 | `poetry run python -m pytest tests/test_<area>.py -v` | Focus a single area. |
@@ -346,12 +344,10 @@ PR review *will* push back if any of these are out of date.
    command CI runs so you get the same result:
    ```bash
    PYTHONPATH=. poetry run python -m pytest tests/ \
-       --ignore=tests/test_env_termination.py \
-       --ignore=tests/test_grid_search.py \
        --ignore=tests/integration/
    ```
-   If you're on a fully-provisioned Windows dev box with `tminterface`
-   installed, drop the `--ignore` flags to run the full suite.
+   If you have the optional game binaries / Box2D installed, drop the
+   `--ignore` flag to also run `tests/integration/`.
 4. **Open the PR against `main`**. Use the
    [PR template](.github/PULL_REQUEST_TEMPLATE.md), keep the section(s)
    that apply to your change, and delete the rest.

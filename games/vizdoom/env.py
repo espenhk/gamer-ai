@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
+import tempfile
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -50,7 +52,9 @@ def _import_vizdoom():
     try:
         import vizdoom as vzd  # noqa: PLC0415
     except ImportError as exc:  # pragma: no cover — only when vizdoom missing
-        raise ImportError("ViZDoom support requires the vizdoom package.  Install with:\n    pip install vizdoom\n") from exc
+        raise ImportError(
+            "ViZDoom support requires the vizdoom package.  Install with:\n    pip install vizdoom\n"
+        ) from exc
     return vzd
 
 
@@ -121,7 +125,9 @@ class VizDoomEnv(BaseGameEnv):
         if frame_skip < 1 or frame_stack < 1:
             raise ValueError("frame_skip and frame_stack must be >= 1")
         if not (1 <= frame_width <= SOURCE_WIDTH and 1 <= frame_height <= SOURCE_HEIGHT):
-            raise ValueError(f"frame size must be within {SOURCE_WIDTH}x{SOURCE_HEIGHT}, got {frame_width}x{frame_height}")
+            raise ValueError(
+                f"frame size must be within {SOURCE_WIDTH}x{SOURCE_HEIGHT}, got {frame_width}x{frame_height}"
+            )
 
         self._scenario = scenario
         self._reward_config = reward_config or VizDoomRewardConfig()
@@ -138,6 +144,10 @@ class VizDoomEnv(BaseGameEnv):
         game.set_screen_format(vzd.ScreenFormat.GRAY8)
         game.set_screen_resolution(vzd.ScreenResolution.RES_160X120)
         game.set_console_enabled(False)
+        # Keep the engine's _vizdoom.ini out of the working directory (it would
+        # otherwise be written into whatever cwd the run was launched from).
+        self._ini_dir = tempfile.mkdtemp(prefix="vizdoom_")
+        game.set_doom_config_path(os.path.join(self._ini_dir, "_vizdoom.ini"))
         game.init()
         self._game = game
 
@@ -156,7 +166,9 @@ class VizDoomEnv(BaseGameEnv):
         self.observation_space = spaces.Dict(
             {
                 "flat": spaces.Box(-np.inf, np.inf, shape=(self.obs_spec.dim,), dtype=np.float32),
-                "spatial": spaces.Box(0.0, 1.0, shape=(self._frame_stack, self._frame_h, self._frame_w), dtype=np.float32),
+                "spatial": spaces.Box(
+                    0.0, 1.0, shape=(self._frame_stack, self._frame_h, self._frame_w), dtype=np.float32
+                ),
             }
         )
         self.action_space = spaces.Box(
@@ -247,13 +259,18 @@ class VizDoomEnv(BaseGameEnv):
             self._game.close()
         except Exception:  # pragma: no cover — best effort
             logger.debug("DoomGame.close() raised", exc_info=True)
+        shutil.rmtree(getattr(self, "_ini_dir", ""), ignore_errors=True)
 
     # ------------------------------------------------------------------
     # BaseGameEnv hooks
     # ------------------------------------------------------------------
 
     def _get_game_info(self) -> dict:
-        return {"game_variables": {n: float(self._game.get_game_variable(v)) for n, v in zip(self._var_names, self._variables)}}
+        return {
+            "game_variables": {
+                n: float(self._game.get_game_variable(v)) for n, v in zip(self._var_names, self._variables)
+            }
+        }
 
     def _build_obs(self, step: Any) -> dict:
         flat = np.empty(self.obs_spec.dim, dtype=np.float32)
@@ -305,7 +322,9 @@ def make_env(
 ) -> VizDoomEnv:
     """Factory that wires up a VizDoomEnv from an experiment directory."""
     reward_cfg_path = Path(experiment_dir) / "reward_config.yaml"
-    reward_config = VizDoomRewardConfig.from_yaml(str(reward_cfg_path)) if reward_cfg_path.exists() else VizDoomRewardConfig()
+    reward_config = (
+        VizDoomRewardConfig.from_yaml(str(reward_cfg_path)) if reward_cfg_path.exists() else VizDoomRewardConfig()
+    )
     return VizDoomEnv(
         scenario=scenario,
         reward_config=reward_config,

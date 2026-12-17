@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from framework.cnn_policy import register_pixel_obs_game
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
 from games.vizdoom.actions import build_discrete_actions
 from games.vizdoom.analytics import save_experiment_results
 from games.vizdoom.env import DEFAULT_SCENARIO, make_env, scenario_info
 from games.vizdoom.obs_spec import build_obs_spec
+
+register_pixel_obs_game("vizdoom")
 
 #: Policies that consume the ``{"flat", "spatial"}`` dict observation.  Every
 #: other framework policy expects a flat vector and would crash on step one.

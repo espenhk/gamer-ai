@@ -79,8 +79,34 @@ class TestCNNDiscreteEvolutionPolicy(unittest.TestCase):
         self.assertIn("cnn", POLICY_REGISTRY)
 
     def test_compatibility(self):
+        from framework.game_adapter import GAME_ADAPTERS  # noqa: PLC0415
+
+        GAME_ADAPTERS["vizdoom"]()  # importing the adapter registers it as a pixel game
         self.assertTrue(CNNDiscreteEvolutionPolicy.compatible_with("vizdoom")[0])
         self.assertFalse(CNNDiscreteEvolutionPolicy.compatible_with("sc2")[0])
+
+    def test_flat_obs_games_rejected_with_hint_naming_supported_games(self):
+        from framework.game_adapter import GAME_ADAPTERS  # noqa: PLC0415
+        from framework.training import _make_policy  # noqa: PLC0415
+
+        GAME_ADAPTERS["vizdoom"]()
+        for game in ("tmnf", "atari", "car_racing"):
+            for cls in (CNNDiscreteEvolutionPolicy, POLICY_REGISTRY["cnn"]):
+                ok, hint = cls.compatible_with(game)
+                self.assertFalse(ok, game)
+                self.assertIn("vizdoom", hint)
+        with self.assertRaises(ValueError) as ctx:
+            _make_policy(
+                "cnn_discrete",
+                obs_spec=_SPEC,
+                head_names=["action"],
+                discrete_actions=_ACTIONS,
+                weights_file="/tmp/none.yaml",
+                policy_params={"_n_channels": 2},
+                re_initialize=True,
+                game_name="atari",
+            )
+        self.assertIn("vizdoom", str(ctx.exception))
 
     def test_valid_params_exclude_n_outputs(self):
         self.assertNotIn("n_outputs", CNNDiscreteEvolutionPolicy.VALID_POLICY_PARAMS)

@@ -46,6 +46,39 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
+# Pixel / dict-observation game registry
+# ---------------------------------------------------------------------------
+
+# Games whose env emits ``{"flat", "spatial"}`` dict observations.  The generic
+# CNN policies (``cnn``, ``cnn_discrete``) crash on flat-vector games at the
+# first ``policy(obs)`` call, so they are allowed only for games that opt in.
+_PIXEL_OBS_GAMES: set[str] = set()
+
+
+def register_pixel_obs_game(game_name: str) -> None:
+    """Declare that *game_name* emits ``{"flat", "spatial"}`` dict observations.
+
+    Call once at the game adapter's module level (it runs when the adapter is
+    imported, before any policy compatibility check), like
+    :func:`framework.policies.register_continuous_action_incompatible`.
+    """
+    _PIXEL_OBS_GAMES.add(game_name)
+
+
+def check_pixel_obs_compatible(game_name: str) -> tuple[bool, str | None]:
+    """``(True, None)`` if *game_name* registered as a pixel-observation game."""
+    if game_name in _PIXEL_OBS_GAMES:
+        return True, None
+    if game_name == "sc2":
+        return False, "Use policy_type: sc2_cnn for StarCraft II."
+    supported = ", ".join(sorted(_PIXEL_OBS_GAMES)) or "none registered"
+    return False, (
+        f"This policy needs dict observations {{'flat', 'spatial'}}, which game {game_name!r} does not "
+        f"provide.  Pixel-observation games: {supported}."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Shared conv math helpers (also imported by games/sc2/cnn_policy.py)
 # ---------------------------------------------------------------------------
 
@@ -642,10 +675,7 @@ class CNNEvolutionPolicy(_CNNESBase):
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
-        # SC2 uses its own sc2_cnn; otherwise any game that exposes dict obs.
-        if game_name == "sc2":
-            return False, "Use policy_type: sc2_cnn for StarCraft II."
-        return True, None
+        return check_pixel_obs_compatible(game_name)
 
     def __init__(
         self,
@@ -760,9 +790,7 @@ class CNNDiscreteEvolutionPolicy(CNNEvolutionPolicy):
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
-        if game_name == "sc2":
-            return False, "Use policy_type: sc2_cnn for StarCraft II."
-        return True, None
+        return check_pixel_obs_compatible(game_name)
 
     def __init__(
         self,

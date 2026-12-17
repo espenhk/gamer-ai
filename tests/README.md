@@ -349,7 +349,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 
 ### test_cnn_discrete_policy.py — `DiscreteCNNModel` + `CNNDiscreteEvolutionPolicy` (framework)
 - `DiscreteCNNModel`: returns a copy of a `discrete_actions` row; one logit per action; `with_flat` keeps the subclass and action table and round-trips outputs; argmax follows the head bias; non-dict obs raises `TypeError`; degenerate action table rejected
-- `CNNDiscreteEvolutionPolicy`: registered (`LOOP_TYPE="cmaes"`) and `"cnn"` is registered at framework load (regression: previously only after `games.sc2` was imported); rejects `sc2`; `n_outputs` not a valid param; one ES generation yields a discrete champion; `to_cfg` policy type; save + trainer-state + `make()` resume round-trip; `make()` without channels raises
+- `CNNDiscreteEvolutionPolicy`: registered (`LOOP_TYPE="cmaes"`) and `"cnn"` is registered at framework load (regression: previously only after `games.sc2` was imported); rejects `sc2` and flat-obs games (`tmnf`/`atari`/`car_racing`; hint names `vizdoom`, also via `_make_policy`); accepts `vizdoom` once its adapter is imported; `n_outputs` not a valid param; one ES generation yields a discrete champion; `to_cfg` policy type; save + trainer-state + `make()` resume round-trip; `make()` without channels raises
 
 (SC2 policy/param validation moved to test_policy_registry.py with the
 `compatible_with` hook in Phase D — `build_extras` was deleted.)
@@ -500,7 +500,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `_conv2d_valid_relu` / `_adaptive_avg_pool` — output shape and ReLU/uniform-input invariants
 - `CNNBackbone` — `extract()` output shape; `param_dim` matches `to_flat()` length; varies with `n_channels`; `with_flat()` roundtrip and same forward output
 - `CNNModel` — `flat_dim` formula matches `to_flat()` length; varies with `n_outputs`; `forward()` shape; `__call__` returns tanh-squashed values in `(-1, 1)`; `with_flat()` roundtrip and same call output; non-dict obs raises `TypeError`; episode hooks run without error
-- `CNNEvolutionPolicy` — ES loop: `population_size` property; `sample_population()` count and type; individuals callable; `update_distribution()` returns bool; champion set and callable after update; sigma adapts; wrong-count / before-sample errors; champion-before-update raises; trainer-state roundtrip; save/load champion roundtrip; `compatible_with` accepts non-SC2 and rejects `sc2`; `"cnn"` registered in `POLICY_REGISTRY` (the Discrete variant is covered in `test_cnn_discrete_policy.py`)
+- `CNNEvolutionPolicy` — ES loop: `population_size` property; `sample_population()` count and type; individuals callable; `update_distribution()` returns bool; champion set and callable after update; sigma adapts; wrong-count / before-sample errors; champion-before-update raises; trainer-state roundtrip; save/load champion roundtrip; `compatible_with` accepts only games registered via `register_pixel_obs_game` (a test game is registered/unregistered) and rejects flat-obs games such as `car_racing` and `sc2`; `"cnn"` registered in `POLICY_REGISTRY` (the Discrete variant is covered in `test_cnn_discrete_policy.py`)
 
 ### test_dqn_upgrades.py — Double-DQN / Huber / gradient clipping
 - `DQNPolicy` defaults are upgraded (`double_dqn`/`huber_loss` on, `max_grad_norm=10.0`)

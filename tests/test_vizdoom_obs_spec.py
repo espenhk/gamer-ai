@@ -62,7 +62,9 @@ class TestActionTable(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_button_table(MAX_COMBINATION_BUTTONS + 1, "combinations")
         # single mode still fine
-        self.assertEqual(build_button_table(MAX_COMBINATION_BUTTONS + 1, "single").shape[0], MAX_COMBINATION_BUTTONS + 2)
+        self.assertEqual(
+            build_button_table(MAX_COMBINATION_BUTTONS + 1, "single").shape[0], MAX_COMBINATION_BUTTONS + 2
+        )
 
     def test_invalid_inputs(self):
         with self.assertRaises(ValueError):

@@ -69,6 +69,9 @@ class FakeDoomGame:
     def set_console_enabled(self, v):
         pass
 
+    def set_doom_config_path(self, p):
+        self.doom_config_path = p
+
     def set_seed(self, s):
         self.seed = s
 
@@ -336,6 +339,16 @@ class TestSetupAndFactory(_EnvTestBase):
         self.assertFalse(g.window_visible)
         self.assertEqual(g.screen_format, "GRAY8")
         self.assertEqual(g.resolution, "RES_160X120")
+
+    def test_engine_ini_redirected_out_of_cwd_and_cleaned_up(self):
+        import os  # noqa: PLC0415
+
+        env = self._env()
+        ini = env._game.doom_config_path
+        self.assertNotEqual(os.path.dirname(ini), os.getcwd())
+        self.assertTrue(os.path.isdir(os.path.dirname(ini)))
+        env.close()
+        self.assertFalse(os.path.exists(os.path.dirname(ini)))
 
     def test_seed_forwarded_on_reset(self):
         env = self._env()

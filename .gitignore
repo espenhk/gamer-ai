@@ -235,6 +235,6 @@ graphify-out/graph.svg
 graphify-out/graph.graphml
 graphify-out/cypher.txt
 
-# ViZDoom writes this config into the working directory at engine start
-_vizdoom.ini
+# ViZDoom creates an (empty) _vizdoom/ dir in the working directory at engine start
+# (its _vizdoom.ini is redirected to a temp dir by VizDoomEnv)
 _vizdoom/

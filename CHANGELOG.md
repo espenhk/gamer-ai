@@ -26,8 +26,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
   could be wrong for any reward shape that scales with length. Hill-climbing /
   neural-net loops now re-score the incumbent for one episode whenever the
   length changes (one extra episode per ramp step, plus one at sim 1 when a
-  cold-start baseline exists); Q-learning, genetic, CMA-ES and LSTM loops
-  reset their best-reward / champion baseline instead (no extra episodes).
+  cold-start baseline exists); genetic, CMA-ES and LSTM / CNN loops re-score
+  the champion (`eval_episodes` episodes, one evaluator call on the parallel
+  path) at each ramp step, so a worse offspring cannot replace it; Q-learning
+  loops reset their best-reward baseline (no extra episodes). Probe /
+  cold-start phases still compare mixed lengths (known follow-up).
   No change when the env has no adjustable episode limit.
 
 

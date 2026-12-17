@@ -639,13 +639,63 @@ class _BaselineLength:
         return changed
 
 
-def _reset_champion_baseline(policy) -> None:
-    """Forget a population policy's champion reward (population methods only).
+def _rescore_champion(
+    env,
+    policy,
+    eval_episodes: int,
+    *,
+    evaluator: Any,
+    episode_time_limit_s: float,
+    warmup_action: np.ndarray | None,
+    warmup_steps: int,
+    live_monitor: Any,
+) -> float:
+    """Re-score a population policy's champion at the new episode length.
 
-    Every individual in a generation is scored at the same length, so after a
-    length change the first generation's best is a like-for-like new champion.
+    Population methods never re-sample their champion, so after a length change
+    the old ``champion_reward`` is stale and the champion has to be scored
+    again (``eval_episodes`` episodes, averaged like any individual) to give new
+    offspring a like-for-like bar.  Without a champion object (nothing to
+    score) the stale baseline is dropped instead.  Updates and returns the
+    policy's champion reward.
     """
-    policy._champion_reward = float("-inf")
+    champion = getattr(policy, "_champion", None)
+    if champion is None:
+        policy._champion_reward = float("-inf")
+        return policy._champion_reward
+    old_reward = policy._champion_reward
+    if evaluator is not None:
+        # One evaluator call so worker episode lengths match the new length.
+        reward = _evaluate_with_evaluator(
+            evaluator,
+            [champion],
+            eval_episodes,
+            warmup_action=warmup_action,
+            warmup_steps=warmup_steps,
+            episode_time_limit_s=episode_time_limit_s,
+        ).rewards[0]
+    else:
+        rewards: list[float] = []
+        for _ in range(eval_episodes):
+            obs, reset_info = env.reset()
+            ep = _run_episode(
+                env,
+                champion,
+                obs,
+                warmup_action=warmup_action,
+                warmup_steps=warmup_steps,
+                reset_info=reset_info,
+                live_monitor=live_monitor,
+            )
+            rewards.append(ep.reward)
+        reward = sum(rewards) / len(rewards)
+    policy._champion_reward = float(reward)
+    logger.info(
+        "  [ramp] episode length changed -- champion re-evaluated: %+.1f (was %+.1f at the old length)",
+        reward,
+        old_reward,
+    )
+    return policy._champion_reward
 
 
 def _reevaluate_incumbent(
@@ -1368,9 +1418,16 @@ def _greedy_loop_cmaes(
             if scaled_t is not None:
                 env.set_episode_time_limit(scaled_t)
                 if baseline_len.stale(scaled_t) and math.isfinite(policy.champion_reward):
-                    logger.info("  [ramp] episode length changed -- champion baseline reset.")
-                    _reset_champion_baseline(policy)
-                    best_reward = float("-inf")
+                    best_reward = _rescore_champion(
+                        env,
+                        policy,
+                        eval_episodes,
+                        evaluator=evaluator,
+                        episode_time_limit_s=scaled_t,
+                        warmup_action=warmup_action,
+                        warmup_steps=warmup_steps,
+                        live_monitor=live_monitor,
+                    )
             offspring = policy.sample_population()
             ep_last: EpisodeResult | None = None
             last_info: dict = {}
@@ -1704,9 +1761,16 @@ def _greedy_loop_genetic(
             if scaled_t is not None:
                 env.set_episode_time_limit(scaled_t)
                 if baseline_len.stale(scaled_t) and math.isfinite(policy.champion_reward):
-                    logger.info("  [ramp] episode length changed -- champion baseline reset.")
-                    _reset_champion_baseline(policy)
-                    best_reward = float("-inf")
+                    best_reward = _rescore_champion(
+                        env,
+                        policy,
+                        eval_episodes,
+                        evaluator=evaluator,
+                        episode_time_limit_s=scaled_t,
+                        warmup_action=warmup_action,
+                        warmup_steps=warmup_steps,
+                        live_monitor=live_monitor,
+                    )
             ep_last: EpisodeResult | None = None
             last_info: dict = {}
             last_trace: RunTrace | None = None

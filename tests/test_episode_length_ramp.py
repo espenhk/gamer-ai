@@ -158,6 +158,46 @@ class TestHillClimbRamp(unittest.TestCase):
         self.assertTrue(all(s.improved for s in loop.greedy_sims))
 
 
+class TestMirroredEsRamp(unittest.TestCase):
+    """The WeightedLinearPolicy branch of `_greedy_loop` (mirrored-perturbation ES)."""
+
+    def _run(self, env, n_sims=8, best_reward=float("-inf")):
+        from helpers import make_wlp
+
+        wf = _tmp_weights()
+        try:
+            return _greedy_loop(
+                env=env,
+                policy=make_wlp(),
+                n_sims=n_sims,
+                mutation_scale=0.1,
+                weights_file=wf,
+                best_reward=best_reward,
+                adaptive_mutation=False,
+            )
+        finally:
+            os.unlink(wf)
+
+    def test_incumbent_rescored_at_each_length_change(self):
+        env = _LengthEnv(reward_fn=lambda limit, action: -limit)
+        loop = self._run(env)
+        # 2 episodes per sim + one incumbent re-score at each of the 3 later ramp steps.
+        self.assertEqual(env.resets, 8 * 2 + 3)
+        self.assertEqual(loop.best_reward, -FULL_S)  # bar measured at full length, not -25
+        self.assertEqual(len(loop.greedy_sims), 8)
+
+    def test_cold_start_baseline_rescored_at_sim_one(self):
+        env = _LengthEnv(reward_fn=lambda limit, action: -limit)
+        self._run(env, best_reward=-1000.0)
+        self.assertEqual(env.resets, 8 * 2 + 4)
+
+    def test_no_ramp_unchanged(self):
+        env = _LengthEnv(limit=None, reward_fn=lambda limit, action: -5.0)
+        loop = self._run(env, best_reward=-1000.0)
+        self.assertEqual(env.resets, 8 * 2)
+        self.assertEqual([s.sim for s in loop.greedy_sims if s.improved], [1])
+
+
 class TestQLearningRamp(unittest.TestCase):
     def test_baseline_reset_at_each_length_change(self):
         env = _LengthEnv(reward_fn=lambda limit, action: -limit)
@@ -181,7 +221,7 @@ class TestQLearningRamp(unittest.TestCase):
 
 
 class TestPopulationRamp(unittest.TestCase):
-    def test_genetic_champion_rebaselined(self):
+    def test_genetic_champion_rescored(self):
         from games.tmnf.policies import GeneticPolicy
 
         gp = GeneticPolicy(population_size=3, elite_k=1, mutation_scale=0.1)
@@ -192,10 +232,11 @@ class TestPopulationRamp(unittest.TestCase):
             loop = _greedy_loop_genetic(env=env, policy=gp, n_generations=8, weights_file=wf, adaptive_mutation=False)
         finally:
             os.unlink(wf)
-        self.assertEqual([s.sim for s in loop.greedy_sims if s.improved], [1, 3, 5, 7])
-        self.assertEqual(gp.champion_reward, -FULL_S)
+        # Equal-scoring offspring never beat the re-scored champion: only gen 1 improves.
+        self.assertEqual([s.sim for s in loop.greedy_sims if s.improved], [1])
+        self.assertEqual(gp.champion_reward, -FULL_S)  # bar was re-scored at full length
         self.assertEqual(loop.best_reward, -FULL_S)
-        self.assertEqual(env.resets, 8 * 3)  # zero extra episodes
+        self.assertEqual(env.resets, 8 * 3 + 3)  # one champion re-score per ramp step
 
     def test_genetic_no_ramp_unchanged(self):
         from games.tmnf.policies import GeneticPolicy
@@ -210,7 +251,7 @@ class TestPopulationRamp(unittest.TestCase):
             os.unlink(wf)
         self.assertEqual([s.sim for s in loop.greedy_sims if s.improved], [1])
 
-    def test_cmaes_champion_rebaselined(self):
+    def test_cmaes_champion_rescored(self):
         from test_cmaes_policy import _make_tmnf_policy
 
         policy = _make_tmnf_policy(population_size=4, initial_sigma=0.3)
@@ -221,8 +262,66 @@ class TestPopulationRamp(unittest.TestCase):
             loop = _greedy_loop_cmaes(env=env, policy=policy, n_generations=8, weights_file=wf)
         finally:
             os.unlink(wf)
-        self.assertEqual([s.sim for s in loop.greedy_sims if s.improved], [1, 3, 5, 7])
+        self.assertEqual([s.sim for s in loop.greedy_sims if s.improved], [1])
         self.assertEqual(policy.champion_reward, -FULL_S)
+        self.assertEqual(env.resets, 8 * 4 + 3)
+        self.assertEqual(len(loop.greedy_sims), 8)  # re-score episodes are not sims
+
+    def test_cmaes_champion_and_weights_survive_worse_generation(self):
+        """A ramp step must not replace the champion with a worse offspring."""
+        from test_cmaes_policy import _make_tmnf_policy
+
+        policy = _make_tmnf_policy(population_size=4, initial_sigma=0.3)
+        policy.initialize_random()
+        # eps 1-4 (gen 1): one good episode -> champion -1.  eps 5-8 (gen 2): worse.
+        # ep 9 = champion re-score at the 50 % length: -2.  Everything after: -50.
+        seq = [-1.0, -10.0, -10.0, -10.0] + [-10.0] * 4 + [-2.0]
+        counter = {"n": 0}
+
+        def reward_fn(limit, action):
+            r = seq[counter["n"]] if counter["n"] < len(seq) else -50.0
+            counter["n"] += 1
+            return r
+
+        env = _LengthEnv(reward_fn=reward_fn)
+        wf = _tmp_weights()
+        snap = {}
+        orig = policy.update_distribution
+        calls = {"n": 0}
+
+        def wrapped(rewards):
+            calls["n"] += 1
+            if calls["n"] == 2:  # before gen 2's result is saved: gen 1's file + champion
+                snap["champ"] = policy._champion
+                with open(wf) as f:
+                    snap["file"] = f.read()
+            return orig(rewards)
+
+        policy.update_distribution = wrapped
+        try:
+            _greedy_loop_cmaes(env=env, policy=policy, n_generations=8, weights_file=wf)
+            with open(wf) as f:
+                final_file = f.read()
+        finally:
+            os.unlink(wf)
+        self.assertIs(policy._champion, snap["champ"])
+        self.assertEqual(final_file, snap["file"])
+        self.assertLessEqual(policy.champion_reward, -2.0)
+
+    def test_fresh_run_champion_needs_no_rescore(self):
+        """No champion yet (-inf): the first length change costs no extra episode."""
+        from games.tmnf.policies import GeneticPolicy
+
+        gp = GeneticPolicy(population_size=3, elite_k=1, mutation_scale=0.1)
+        gp.initialize_random()
+        env = _LengthEnv(reward_fn=lambda limit, action: -limit)
+        wf = _tmp_weights()
+        try:
+            # n_generations=1: single stage at full length, loop sets 100 == initial -> no change.
+            _greedy_loop_genetic(env=env, policy=gp, n_generations=1, weights_file=wf, adaptive_mutation=False)
+        finally:
+            os.unlink(wf)
+        self.assertEqual(env.resets, 3)
 
 
 if __name__ == "__main__":

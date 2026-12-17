@@ -23,6 +23,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `beamng_gym` is now swapped in as a plain namespace instead of patching
   `make` on a `MagicMock` (whose `delattr` on teardown poisoned later tests).
   Unblocks the `test-framework` CI job.
+- CI: the `framework` path filter in `.github/workflows/tests.yml` now also
+  covers `games/{beamng,car_racing,minerl,_template}/**` and their test files
+  (`test_beamng_*`, `test_car_racing_*`, `test_minerl_*`, `test_iracing_*`,
+  `test_template_skeleton`), which only run inside `test-framework` and
+  previously triggered no test job when changed.
 
 
 ---

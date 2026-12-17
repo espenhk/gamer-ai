@@ -93,6 +93,11 @@ _ABBREV = {
     "log_stats_every_n_sims": "lsens",
     "initial_extreme_random_fraction": "ierf",
     "initial_extreme_random_runs": "ierr",
+    # gym_classic training params
+    "use_env_episode_length": "ueel",
+    "max_episode_steps": "mes",
+    "discrete_levels": "dlv",
+    "render_mode": "rmode",
     # neural_net policy params
     "hidden_sizes": "hs",
     "hidden_size": "hsize",
@@ -135,6 +140,7 @@ _ABBREV = {
     "speed_weight": "sw",
     "step_penalty": "sp",
     "finish_bonus": "fb",
+    "crash_penalty": "cpen",
     "finish_time_weight": "ftw",
     "par_time_s": "par",
     "accel_bonus": "ab",

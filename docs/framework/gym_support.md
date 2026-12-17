@@ -19,9 +19,10 @@ protocol: nothing in the training loop depends on it.
 
 Every env built on `GymnasiumEnv` exposes `action_space = Box(-1, 1, (n_heads,))`:
 
-* `Discrete(n)` → one head; the value is snapped to the nearest of `n`
-  evenly spaced points on `[-1, 1]` and the index is sent to the env
-  (`Discrete(start=s)` offsets are honoured).
+* `Discrete(n)` → one head; `[-1, 1]` is split into `n` equal-width bins and
+  the index of the bin containing the value is sent to the env
+  (`Discrete(start=s)` offsets are honoured). Bin edges belong to the upper
+  bin; NaN is treated as 0.0; out-of-range values clip to the end bins.
 * `Box` → one head per dimension; each value is rescaled from `[-1, 1]` onto
   that dimension's `[low, high]` (bounds must be finite).
 

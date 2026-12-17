@@ -23,8 +23,10 @@ and the framework policies output values in ``[-1, 1]`` on their first head
 (``hill_climbing`` / ``genetic`` / ``cmaes`` clip to it, ``neural_net`` uses
 ``tanh``).  :class:`GymActionCodec` decodes that value:
 
-* ``Discrete(n)`` — a single head; the value is snapped to the nearest of ``n``
-  evenly spaced points on ``[-1, 1]`` and that index is sent to the env.
+* ``Discrete(n)`` — a single head; ``[-1, 1]`` is split into ``n`` equal-width
+  bins and the index of the bin containing the value is sent to the env.  The
+  ``discrete_actions`` table holds the bin centres, so every row decodes to its
+  own index and no action is favoured by a wider bin.
 * ``Box`` — one head per action dimension; each value is rescaled from
   ``[-1, 1]`` onto that dimension's ``[low, high]``.
 
@@ -214,9 +216,8 @@ class GymActionCodec:
 
     def _build_table(self) -> np.ndarray:
         if self._kind == "discrete":
-            if self._n == 1:
-                return np.zeros((1, 1), dtype=np.float32)
-            return np.linspace(-1.0, 1.0, self._n, dtype=np.float32).reshape(-1, 1)
+            # Centres of n equal-width bins on [-1, 1]; n == 1 gives [0.0].
+            return (-1.0 + (2.0 * np.arange(self._n) + 1.0) / self._n).astype(np.float32).reshape(-1, 1)
 
         if self._n_heads == 1:
             levels = self._n_levels if self._n_levels is not None else DEFAULT_BOX_LEVELS
@@ -267,9 +268,7 @@ class GymActionCodec:
     def _decode_discrete(self, value: float) -> int:
         if not np.isfinite(value):
             value = 0.0
-        if self._n == 1:
-            return self._start
-        idx = int(np.rint((np.clip(value, -1.0, 1.0) + 1.0) * 0.5 * (self._n - 1)))
+        idx = int((np.clip(value, -1.0, 1.0) + 1.0) * 0.5 * self._n)  # equal-width bins
         return self._start + min(max(idx, 0), self._n - 1)
 
 

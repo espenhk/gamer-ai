@@ -82,33 +82,48 @@ class TestObsSpecFromBoxSpace:
 
 
 class TestCodecDiscrete:
-    def test_table_is_evenly_spaced_column(self):
+    def test_table_holds_equal_width_bin_centres(self):
         codec = GymActionCodec(spaces.Discrete(3))
         assert codec.is_discrete and codec.n_heads == 1 and codec.n_actions == 3
         assert codec.head_names == ["action"]
-        np.testing.assert_allclose(codec.discrete_actions, [[-1.0], [0.0], [1.0]])
+        np.testing.assert_allclose(codec.discrete_actions, [[-2 / 3], [0.0], [2 / 3]])
         assert codec.discrete_actions.dtype == np.float32
 
-    @pytest.mark.parametrize("n", [2, 3, 4, 6, 18])
+    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 18])
     def test_every_table_row_round_trips_to_its_own_index(self, n):
         codec = GymActionCodec(spaces.Discrete(n))
         for i, row in enumerate(codec.discrete_actions):
             assert codec.decode(row) == i
 
-    def test_continuous_head_values_snap_to_nearest_action(self):
+    def test_continuous_head_values_fall_in_equal_width_bins(self):
         codec = GymActionCodec(spaces.Discrete(3))
         assert codec.decode([-1.0]) == 0
-        assert codec.decode([-0.4]) == 1
+        assert codec.decode([-0.4]) == 0  # [-1, -1/3) -> 0
+        assert codec.decode([-0.2]) == 1
         assert codec.decode([0.0]) == 1
-        assert codec.decode([0.6]) == 2
+        assert codec.decode([0.2]) == 1
+        assert codec.decode([0.4]) == 2
         assert codec.decode([1.0]) == 2
+
+    @pytest.mark.parametrize("n", [2, 3, 4, 5])
+    def test_every_action_owns_the_same_share_of_the_range(self, n):
+        codec = GymActionCodec(spaces.Discrete(n))
+        # midpoints of 1000 equal slices of [-1, 1]
+        values = -1.0 + (np.arange(1000) + 0.5) * 0.002
+        counts = np.bincount([codec.decode([v]) for v in values], minlength=n)
+        assert counts.max() - counts.min() <= 1
+
+    def test_bin_edges_are_deterministic_no_half_to_even(self):
+        codec = GymActionCodec(spaces.Discrete(2))
+        assert codec.decode([0.0]) == 1  # the edge belongs to the upper bin
+        assert codec.decode([-1e-9]) == 0
 
     def test_zero_and_one_are_continuous_values_not_indices(self):
         # Regression guard for the "integer-valued means index" heuristic:
         # a clipped head output of exactly 1.0 must select the *last* action.
         codec = GymActionCodec(spaces.Discrete(4))
         assert codec.decode([1.0]) == 3
-        assert codec.decode([0.0]) in (1, 2)
+        assert codec.decode([0.0]) == 2  # edge of the middle pair belongs to the upper bin
 
     def test_out_of_range_nan_and_empty_inputs_never_raise(self):
         codec = GymActionCodec(spaces.Discrete(2))
@@ -135,7 +150,7 @@ class TestCodecDiscrete:
     def test_discrete_actions_returns_a_copy(self):
         codec = GymActionCodec(spaces.Discrete(2))
         codec.discrete_actions[0, 0] = 42.0
-        assert codec.discrete_actions[0, 0] == -1.0
+        assert codec.discrete_actions[0, 0] == pytest.approx(-0.5)
 
 
 class TestCodecBox:
@@ -146,6 +161,12 @@ class TestCodecBox:
         np.testing.assert_allclose(codec.decode([0.0]), [0.0])
         np.testing.assert_allclose(codec.decode([1.0]), [2.0])
         np.testing.assert_allclose(codec.decode([5.0]), [2.0])  # clipped
+
+    def test_one_dim_table_rows_decode_to_exact_torque_levels(self):
+        # Pendulum: the Box path keeps endpoint-inclusive rows, unaffected by the Discrete binning.
+        codec = GymActionCodec(spaces.Box(-2.0, 2.0, shape=(1,)))
+        torques = [float(codec.decode(row)[0]) for row in codec.discrete_actions]
+        np.testing.assert_allclose(torques, [-2.0, -1.0, 0.0, 1.0, 2.0])
 
     def test_one_dim_table_levels(self):
         assert GymActionCodec(spaces.Box(-2.0, 2.0, shape=(1,))).discrete_actions.shape == (5, 1)

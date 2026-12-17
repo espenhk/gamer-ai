@@ -102,6 +102,46 @@ def test_make_env_fn_builds_a_working_env(adapter, tmp_path):
         env.close()
 
 
+def _episode_length(env):
+    env.reset(seed=0)
+    steps, truncated = 0, False
+    while not truncated:
+        _, _, _, truncated, _ = env.step(np.zeros(1, dtype=np.float32))
+        steps += 1
+    return steps
+
+
+@pytest.mark.parametrize("env_id,native", [("Pendulum-v1", 200), ("MountainCar-v0", 200)])
+def test_env_native_episode_length_by_default_in_the_master_config(adapter, tmp_path, env_id, native):
+    import yaml
+
+    master = yaml.safe_load(open("games/gym_classic/config/training_params.yaml"))
+    assert master["use_env_episode_length"] is True
+    env = _spec(adapter, {**master, "map_name": env_id}, tmp_path=tmp_path).make_env_fn()
+    try:
+        assert _episode_length(env) == native  # not the 500 steps of the master's in_game_episode_s: 10.0
+    finally:
+        env.close()
+
+
+def test_explicit_episode_seconds_override_when_flag_is_off(adapter, tmp_path):
+    tp = {"map_name": "Pendulum-v1", "in_game_episode_s": 1.0, "use_env_episode_length": False}
+    env = _spec(adapter, tp, tmp_path=tmp_path).make_env_fn()
+    try:
+        assert _episode_length(env) == 50
+    finally:
+        env.close()
+
+
+def test_max_episode_steps_beats_env_native_length(adapter, tmp_path):
+    tp = {"map_name": "Pendulum-v1", "use_env_episode_length": True, "max_episode_steps": 7}
+    env = _spec(adapter, tp, tmp_path=tmp_path).make_env_fn()
+    try:
+        assert _episode_length(env) == 7
+    finally:
+        env.close()
+
+
 def test_max_episode_steps_param_reaches_the_env(adapter, tmp_path):
     spec = _spec(adapter, {"map_name": "Pendulum-v1", "max_episode_steps": 3}, tmp_path=tmp_path)
     env = spec.make_env_fn()

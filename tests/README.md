@@ -251,7 +251,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - report generation: copies summary bundles, rewrites copied summary links back to original run assets, ranks discovered grid-search families, pushes missing-reward families to the bottom, ignores prior output trees on rerun, remaps moved reward-config/weights paths, and surfaces average/best reward + generation-to-best + population-size / hidden-layer / best-run param choices
 
 ### test_redo_analytics.py — `redo_analytics.py` re-generation script
-- game detection: honors explicit `training_params.game` (incl. `assetto_corsa` alias), SC2 inferred from `map_name` / `agent_race`, TMNF default, empty params → TMNF
+- game detection order: explicit `training_params.game` (incl. `assetto_corsa` alias) → the `experiments/<game>/` component of the experiment dir, then of the recorded `weights_file` path → SC2-only key sniffing (`agent_race` / `step_mul` / `screen_size`; `map_name` alone no longer means SC2 because gym_classic/atari/minerl use it) → TMNF default. Legacy layouts covered: `experiments/sc2_<map>/<name>`, `experiments/<track>/<name>` (TMNF), SC2 params with no path hint; game key beats path; track names don't masquerade as games
+- an experiment under `experiments/gym_classic/...` whose saved params lack `game` gets the gym_classic report (not SC2); the `--game` CLI choices accept every `GAME_ADAPTERS` key
 - analytics loader: tmnf returns callables; unknown game falls back gracefully; `assetto` alias resolves to `games.assetto_corsa.analytics`
 - single experiment: regenerates results.md / greedy_rewards.png; no summary without `--summary-name`; summary produced when `--summary-name` given; missing dir skipped without crash; `--no-individual` without summary raises ValueError
 - multiple experiments: summary.md written; contains experiment names; individual results regenerated; `--no-individual` skips results.md but writes summary; summary dir inferred from common parent; default summary name is 'combined'; missing experiment skipped; SC2 auto-detected and run without crash; summary varied-params include reward-config differences; duplicate experiment names no longer collide in varied-key detection; malformed/unreadable reward configs are tolerated
@@ -1177,7 +1178,7 @@ it is built on.
 (dimensions, names, scales, supported-id resolution, and — against the real
 installed Gymnasium — that every table entry still matches the env's actual
 observation/action space and `reward_threshold`); `GymActionCodec`
-(Discrete snapping, Box rescaling, the `discrete_actions` table, round-trips of
+(Discrete equal-width binning, Box rescaling, the `discrete_actions` table, round-trips of
 every table row, NaN/out-of-range safety, multi-dim table cap); the reward
 config/calculator (knobs, component breakdown, YAML key validation, master
 YAML in sync with the dataclass); `GymnasiumEnv` and `make_env` against a
@@ -1194,7 +1195,7 @@ need torch, which the CI jobs do not install).
 
 ### test_gym_support.py — shared Gymnasium helpers (`GymActionCodec`, `GymnasiumEnv`, …)
 - `obs_spec_from_box_space`: default names/scales from bounds; unbounded and zero-range dims get scale 1.0; explicit names/scales/descriptions win; custom prefix; length mismatches, non-positive scales and non-flat spaces raise
-- `GymActionCodec` Discrete: evenly spaced column table, every row round-trips to its index, continuous values snap to the nearest action, `0.0`/`1.0` are continuous values (not indices), out-of-range/NaN/empty inputs never raise, `Discrete(1)`, `start` offset, normalised space, table returned as a copy
+- `GymActionCodec` Discrete: equal-width bin-centre table, every row round-trips to its index, continuous values fall in equal-width bins (each action owns the same share of the range, edges go to the upper bin), `0.0`/`1.0` are continuous values (not indices), out-of-range/NaN/empty inputs never raise, `Discrete(1)`, `start` offset, normalised space, table returned as a copy
 - `GymActionCodec` Box: rescale onto bounds with clipping, asymmetric bounds + float32 output, zero-padding of short actions, head-name override/validation, full N-D table vs. axis-aligned fallback and its configurable cap, infinite bounds / bad `n_levels` / unsupported spaces rejected
 - `GymRewardConfig`/`GymRewardCalculator`: native passthrough, all four knobs, components sum to total, `step_penalty` scales with `n_ticks`, `from_yaml` rejects unknown keys and accepts empty files
 - `GymnasiumEnv` with a fake inner env: `gym.make` arguments, spaces, float32 obs, action decoding, `info` fields, terminal `episode_action_counts`, counters cleared on reset, Box action pass-through, custom terminal classifier, obs-dim mismatch raises (no padding), `close()`, episode-time-limit ramp off by default / opt-in / setter updates the TimeLimit wrapper
@@ -1219,6 +1220,7 @@ need torch, which the CI jobs do not install).
 - `GameSpec` per env: obs dim, `discrete_actions` shape/dtype, head names, track, `game_name`; `discrete_levels` sizes the Pendulum table; default env is CartPole
 - unsupported env raises at spec-build; LunarLander without Box2D raises `ImportError` at spec-build
 - `make_env_fn` builds a working env; `max_episode_steps` reaches the env
+- episode length: the master config (`use_env_episode_length: true`) gives every env its native Gymnasium step limit instead of `in_game_episode_s`; `false` honours `in_game_episode_s` (×50 steps/s); `max_episode_steps` beats both
 - building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts`, which is gated off
 
 ### test_gym_classic_analytics.py — analytics plots and report

@@ -26,7 +26,9 @@ policy must supply dict observations of the form::
 
 The generic :class:`CNNEvolutionPolicy` (``policy_type: cnn``) outputs
 ``np.tanh(head)`` — values in ``(-1, 1)^n_outputs`` — and is intended for
-Box-action games.  SC2-specific action encoding lives in
+Box-action games; :class:`CNNDiscreteEvolutionPolicy` (``policy_type:
+cnn_discrete``) swaps the head for an argmax over the game's
+``discrete_actions`` rows, for ``Discrete(N)`` games (e.g. ViZDoom).  SC2-specific action encoding lives in
 ``games/sc2/cnn_policy.SC2CNNEvolutionPolicy``.
 """
 
@@ -293,8 +295,9 @@ class CNNModel:
         flat = np.asarray(flat, dtype=np.float32)
         if flat.shape[0] != self.flat_dim:
             raise ValueError(f"CNNModel.with_flat: expected {self.flat_dim} params, got {flat.shape[0]}")
-        obj = object.__new__(CNNModel)
+        obj = object.__new__(type(self))
         obj._n_outputs = self._n_outputs
+        obj._copy_extras(self)
 
         n_bb = self._backbone.param_dim
         obj._backbone = self._backbone.with_flat(flat[:n_bb])
@@ -306,13 +309,19 @@ class CNNModel:
         obj.b_out = flat[off : off + self._n_outputs].copy()
         return obj
 
-    def __call__(self, obs: dict) -> np.ndarray:
+    def _copy_extras(self, other: "CNNModel") -> None:
+        """Copy non-weight attributes from *other* in ``with_flat`` (subclass hook)."""
+
+    def _logits(self, obs: dict) -> np.ndarray:
         if not isinstance(obs, dict):
             raise TypeError(
-                "CNNModel expects a dict observation with keys 'flat' and 'spatial'.  Got: " + type(obs).__name__
+                f"{type(self).__name__} expects a dict observation with keys 'flat' and 'spatial'.  "
+                f"Got: {type(obs).__name__}"
             )
-        logits = self.forward(obs["spatial"], obs["flat"])
-        return np.tanh(logits).astype(np.float32)
+        return self.forward(obs["spatial"], obs["flat"])
+
+    def __call__(self, obs: dict) -> np.ndarray:
+        return np.tanh(self._logits(obs)).astype(np.float32)
 
     def on_episode_start(self, **kwargs) -> None:
         pass
@@ -330,6 +339,35 @@ class CNNModel:
         **kwargs,
     ) -> None:
         pass
+
+
+class DiscreteCNNModel(CNNModel):
+    """:class:`CNNModel` whose output head selects a row of ``discrete_actions``.
+
+    ``__call__`` returns ``discrete_actions[argmax(logits)]`` (a copy), i.e. the
+    same action-row encoding the tabular / DQN policies emit, so Discrete(N)
+    games can use pixel observations without a continuous-to-index mapping.
+    """
+
+    def __init__(
+        self,
+        n_channels: int,
+        obs_spec: ObsSpec,
+        discrete_actions: np.ndarray,
+        seed: int | None = None,
+        **backbone_kwargs,
+    ) -> None:
+        actions = np.asarray(discrete_actions, dtype=np.float32)
+        if actions.ndim != 2 or actions.shape[0] < 2:
+            raise ValueError(f"discrete_actions must be a (N>=2, D) array, got shape {actions.shape}")
+        super().__init__(n_channels, obs_spec, actions.shape[0], seed=seed, **backbone_kwargs)
+        self._actions = actions
+
+    def _copy_extras(self, other: "CNNModel") -> None:
+        self._actions = other._actions  # type: ignore[attr-defined]
+
+    def __call__(self, obs: dict) -> np.ndarray:
+        return self._actions[int(np.argmax(self._logits(obs)))].copy()
 
 
 # ---------------------------------------------------------------------------
@@ -691,6 +729,103 @@ class CNNEvolutionPolicy(_CNNESBase):
             n_channels=n_channels,
             obs_spec=obs_spec,
             n_outputs=n_outputs,
+            population_size=policy_params.get("population_size", 20),
+            initial_sigma=policy_params.get("initial_sigma", 0.05),
+            eval_episodes=policy_params.get("eval_episodes", 1),
+            **backbone_kwargs,
+        )
+        policy._load_if_exists(weights_file, re_initialize)
+        return policy
+
+
+# ---------------------------------------------------------------------------
+# CNNDiscreteEvolutionPolicy — Discrete(N) variant, registered as "cnn_discrete"
+# ---------------------------------------------------------------------------
+
+
+@register_policy
+class CNNDiscreteEvolutionPolicy(CNNEvolutionPolicy):
+    """CNN policy evolved by isotropic ES with an argmax head over ``discrete_actions``.
+
+    Same architecture, observation contract (``{"flat", "spatial"}`` dict),
+    ``policy_params`` and persistence as :class:`CNNEvolutionPolicy`, except
+    the output head has one logit per row of the game's ``discrete_actions``
+    and the action emitted is the argmax row.  ``n_outputs`` is derived, not
+    configurable.
+    """
+
+    POLICY_TYPE = "cnn_discrete"
+    LOOP_TYPE = "cmaes"
+    VALID_POLICY_PARAMS = CNNEvolutionPolicy.VALID_POLICY_PARAMS - {"n_outputs"}
+
+    @classmethod
+    def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
+        if game_name == "sc2":
+            return False, "Use policy_type: sc2_cnn for StarCraft II."
+        return True, None
+
+    def __init__(
+        self,
+        n_channels: int,
+        obs_spec: ObsSpec,
+        discrete_actions: np.ndarray,
+        population_size: int = 20,
+        initial_sigma: float = 0.05,
+        eval_episodes: int = 1,
+        seed: int | None = None,
+        **backbone_kwargs,
+    ) -> None:
+        template = DiscreteCNNModel(
+            n_channels=n_channels,
+            obs_spec=obs_spec,
+            discrete_actions=discrete_actions,
+            seed=seed,
+            **backbone_kwargs,
+        )
+        self._obs_spec = obs_spec
+        self._n_outputs = template._n_outputs
+        self._backbone_kwargs = backbone_kwargs
+        self._init_es(
+            template=template,
+            population_size=population_size,
+            initial_sigma=initial_sigma,
+            eval_episodes=eval_episodes,
+            rng=np.random.default_rng(seed),
+        )
+        logger.info(
+            "[CNNDiscreteEvolutionPolicy] n_channels=%d  obs_dim=%d  n_actions=%d  flat_dim=%d  pop=%d  sigma=%.4f",
+            n_channels,
+            obs_spec.dim,
+            self._n_outputs,
+            self._flat_dim,
+            self._lam,
+            self._sigma,
+        )
+
+    def to_cfg(self) -> dict:
+        cfg = super().to_cfg()
+        cfg["policy_type"] = "cnn_discrete"
+        return cfg
+
+    @classmethod
+    def _construct_or_resume(
+        cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
+    ):
+        n_channels = int(policy_params.get("n_channels") or policy_params.get("_n_channels", 0))
+        if n_channels == 0:
+            raise ValueError(
+                "cnn_discrete policy requires at least one spatial channel.  "
+                "Set n_channels in policy_params (or let the game adapter inject _n_channels)."
+            )
+        backbone_kwargs = {
+            k: policy_params[k]
+            for k in ("conv1_out", "conv2_out", "pool_h", "pool_w", "kernel", "fc_dim")
+            if k in policy_params
+        }
+        policy = cls(
+            n_channels=n_channels,
+            obs_spec=obs_spec,
+            discrete_actions=discrete_actions,
             population_size=policy_params.get("population_size", 20),
             initial_sigma=policy_params.get("initial_sigma", 0.05),
             eval_episodes=policy_params.get("eval_episodes", 1),

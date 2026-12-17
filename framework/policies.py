@@ -965,4 +965,9 @@ class GeneticPolicy(BasePolicy):
 # ---------------------------------------------------------------------------
 # Register the pure-numpy AlphaZero-style MCTS policy (alphazero_mcts).
 from framework import alphazero as _alphazero  # noqa: E402,F401
+
+# Register the game-agnostic numpy CNN policies (cnn, cnn_discrete).  Without
+# this, ``policy_type: cnn`` only resolved after games/sc2 happened to import
+# framework.cnn_policy; non-SC2 pixel games need it registered at framework load.
+from framework import cnn_policy as _cnn_policy  # noqa: E402,F401
 from framework import sb3_policies as _sb3_policies  # noqa: E402,F401

@@ -13,10 +13,13 @@ lines are expanded against the files on disk.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
+import io
 import posixpath
 import re
 import shlex
+import tokenize
 from pathlib import Path
 
 import pytest
@@ -63,28 +66,84 @@ class UnsupportedSelection(AssertionError):
 
 _BARE_NAME = re.compile(r"[A-Za-z_]\w*\Z")
 
-# Test files that are collected by a job but skipped at module level in every
-# job that collects them (no job installs the optional dependency).  The guard
-# is static and cannot see module-level skips, so each such file must be listed
-# here as a deliberate decision.  Adding a file here means "CI never actually
-# runs it"; prefer wiring the dependency into a job instead.
+# Module-level skips (``pytest.importorskip(...)``, ``pytest.skip(...,
+# allow_module_level=True)``, ``raise unittest.SkipTest``) hide a file from this
+# static guard: a job may "collect" it yet it never runs.  Every such file must
+# be registered below, in exactly ONE of the two dicts.  Entries for files that
+# do not exist in the checkout are ignored (so they can be added ahead of, or
+# stay behind after, a branch that adds/removes the file).
+#
+# 1. The optional dependency is installed by a job: map file -> "<workflow
+#    file>:<job id>".  The guard checks that job really runs the file.
+DEP_INSTALLED_BY = {
+    # Example (register a new Box2D / mujoco test here, one line):
+    # "tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing",
+}
+# 2. No job installs the dependency, so CI never actually runs the file:
+#    map file -> reason.  Prefer wiring the dependency into a job instead.
 ALWAYS_SKIPPED = {
     # pytest.importorskip("stable_baselines3") / ("sb3_contrib"); no workflow
     # installs the SB3/torch stack.
     "tests/test_sb3_policies.py": "no SB3 / sb3-contrib in CI",
 }
-_MODULE_SKIP = re.compile(r"^(?:pytest\.importorskip\(|pytest\.skip\(.*allow_module_level)", re.M)
 
 
 def _norm(path: str) -> str:
     return posixpath.normpath(path.replace("\\", "/"))
 
 
-def _has_marker(rel: str, name: str) -> bool:
-    return re.search(rf"pytest\.mark\.{re.escape(name)}\b", (REPO / rel).read_text(encoding="utf-8")) is not None
+def _is_skip_call(node: ast.AST) -> bool:
+    if isinstance(node, ast.Call):
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+        if name == "importorskip":
+            return True
+        if name == "skip" and any(k.arg == "allow_module_level" for k in node.keywords):
+            return True
+    if isinstance(node, ast.Raise) and node.exc is not None:
+        exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+        return (exc.attr if isinstance(exc, ast.Attribute) else getattr(exc, "id", "")) == "SkipTest"
+    return False
 
 
-def _expand(args: list[str]) -> set[str]:
+def _module_level_skip(path: Path) -> bool:
+    """True if the module skips itself at import time (not inside a function/class)."""
+
+    def walk(stmts) -> bool:
+        for st in stmts:
+            if isinstance(st, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                continue
+            if any(_is_skip_call(n) for n in _shallow_nodes(st)):
+                return True
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                child = getattr(st, field, None)
+                if child and walk([c for c in child if isinstance(c, ast.stmt) or hasattr(c, "body")]):
+                    return True
+        return False
+
+    return walk(ast.parse(path.read_text(encoding="utf-8")).body)
+
+
+def _shallow_nodes(st: ast.AST):
+    """Nodes of one statement, not descending into nested statements' bodies or defs."""
+    todo = [st]
+    while todo:
+        n = todo.pop()
+        yield n
+        for child in ast.iter_child_nodes(n):
+            if isinstance(child, ast.stmt | ast.ExceptHandler):
+                continue
+            todo.append(child)
+
+
+def _has_marker(path: Path, name: str) -> bool:
+    """True if the file mentions ``pytest.mark.<name>`` outside comments."""
+    src = path.read_text(encoding="utf-8")
+    code = "".join(t.string for t in tokenize.generate_tokens(io.StringIO(src).readline) if t.type != tokenize.COMMENT)
+    return re.search(rf"pytest\.mark\.{re.escape(name)}\b", code) is not None
+
+
+def _expand(args: list[str], root: Path = REPO) -> set[str]:
     """Files a pytest invocation collects, given its argv tail.
 
     Conservative: ``--deselect`` drops the whole file, ``-m <bare name>`` keeps
@@ -96,6 +155,7 @@ def _expand(args: list[str]) -> set[str]:
     ignore_globs: list[str] = []
     deselects: list[str] = []
     marker: str | None = None
+    collect_only = False
     it = iter(args)
     for tok in it:
         if tok.startswith("--ignore-glob="):
@@ -110,9 +170,11 @@ def _expand(args: list[str]) -> set[str]:
             deselects.append(tok.split("=", 1)[1])
         elif tok == "--deselect":
             deselects.append(next(it, ""))
-        elif tok in ("-m", "-k") or tok.startswith(("-m=", "-k=")):
+        elif tok in ("--co", "--collect-only"):
+            collect_only = True
+        elif tok in ("-m", "-k") or tok.startswith(("-m", "-k")) and not tok.startswith("--"):
             opt = tok[:2]
-            expr = tok[3:] if "=" in tok[:3] else next(it, "")
+            expr = next(it, "") if tok == opt else tok[2:].removeprefix("=")
             if opt == "-m" and _BARE_NAME.match(expr) and marker is None:
                 marker = expr
             else:
@@ -128,14 +190,14 @@ def _expand(args: list[str]) -> set[str]:
     for pos in positional:
         path = _norm(pos.split("::", 1)[0])
         if _GLOB_CHARS & set(path):
-            matches = [p for p in REPO.glob(path)]
+            matches = [p for p in root.glob(path)]
         else:
-            matches = [REPO / path]
+            matches = [root / path]
         for m in matches:
             if m.is_dir():
-                collected |= {p.relative_to(REPO).as_posix() for p in m.rglob("test_*.py")}
+                collected |= {p.relative_to(root).as_posix() for p in m.rglob("test_*.py")}
             elif m.is_file():
-                collected.add(m.relative_to(REPO).as_posix())
+                collected.add(m.relative_to(root).as_posix())
 
     ignores = [_norm(i) for i in ignores]
     deselect_files = {_norm(d.split("::", 1)[0]) for d in deselects}
@@ -148,9 +210,11 @@ def _expand(args: list[str]) -> set[str]:
             return True
         return any(fnmatch.fnmatch(f, g) for g in ignore_globs)
 
+    if collect_only:
+        return set()  # --collect-only runs nothing
     result = {f for f in collected if not _ignored(f)}
     if marker is not None:
-        result = {f for f in result if _has_marker(f, marker)}
+        result = {f for f in result if _has_marker(root / f, marker)}
     return result
 
 
@@ -256,17 +320,57 @@ def test_expand_honours_ignores(args, expected):
         assert not any(f.startswith("tests/test_sc2_") for f in files)
 
 
-def test_always_skipped_allowlist_is_exact():
-    """Module-level skips hide a file from the static guard: each must be listed deliberately."""
+def _registered() -> dict[str, str]:
+    both = set(DEP_INSTALLED_BY) & set(ALWAYS_SKIPPED)
+    assert not both, f"registered in both DEP_INSTALLED_BY and ALWAYS_SKIPPED: {sorted(both)}"
+    return {f: v for f, v in {**ALWAYS_SKIPPED, **DEP_INSTALLED_BY}.items() if (REPO / f).is_file()}
+
+
+def test_module_level_skips_are_registered_exactly():
+    """Each module-level-skipping file must be registered deliberately (see the dicts above)."""
     found = {
         p.relative_to(REPO).as_posix()
         for p in (REPO / "tests").rglob("test_*.py")
-        if p != Path(__file__) and _MODULE_SKIP.search(p.read_text(encoding="utf-8"))
+        if p != Path(__file__) and _module_level_skip(p)
     }
-    assert found == set(ALWAYS_SKIPPED), (
-        f"module-level skips {sorted(found)} != ALWAYS_SKIPPED {sorted(ALWAYS_SKIPPED)}; "
-        "add/remove the entry deliberately (and document it in tests/README.md)"
+    registered = set(_registered())
+    assert found == registered, (
+        f"unregistered module-level skips: {sorted(found - registered)}; "
+        f"registered but no longer skipping: {sorted(registered - found)}. "
+        "Register in DEP_INSTALLED_BY (a job installs the dependency) or ALWAYS_SKIPPED; see tests/README.md"
     )
+
+
+def test_dep_installed_by_job_really_runs_the_file():
+    for f, ref in DEP_INSTALLED_BY.items():
+        if not (REPO / f).is_file():
+            continue
+        wf, _, job = ref.partition(":")
+        jobs = _jobs(WORKFLOWS / wf)
+        assert job in jobs, f"{f}: no job {ref!r}"
+        assert f in _job_files(jobs[job]), f"{f}: job {ref!r} does not run it"
+
+
+def test_registration_ignores_missing_files(monkeypatch):
+    monkeypatch.setitem(DEP_INSTALLED_BY, "tests/test_does_not_exist_yet.py", "integration-tests.yml:nope")
+    assert "tests/test_does_not_exist_yet.py" not in _registered()
+    test_dep_installed_by_job_really_runs_the_file()  # must not raise for the missing file
+
+
+def test_module_skip_detection(tmp_path):
+    cases = {
+        "a": "import pytest\npytest.importorskip('x')\n",
+        "b": "import pytest\nx = pytest.importorskip('x')\n",
+        "c": "import pytest\ntry:\n    import y\nexcept ImportError:\n    pytest.skip('n', allow_module_level=True)\n",
+        "d": "import unittest\nif True:\n    raise unittest.SkipTest('n')\n",
+    }
+    for name, src in cases.items():
+        (tmp_path / f"{name}.py").write_text(src)
+        assert _module_level_skip(tmp_path / f"{name}.py"), name
+    (tmp_path / "e.py").write_text(
+        "import pytest\ndef test_a():\n    pytest.importorskip('x')\nclass T:\n    def t(self):\n        pytest.skip('s')\n"
+    )
+    assert not _module_level_skip(tmp_path / "e.py")
 
 
 @pytest.mark.parametrize(
@@ -291,11 +395,20 @@ def test_unsupported_selection_fails_loudly(args):
         _expand(args)
 
 
-def test_bare_marker_keeps_only_marked_files():
-    got = _expand(["tests/integration/", "-m", "integration", "-v"])
-    assert got == {
-        "tests/integration/test_car_racing.py",
-        "tests/integration/test_convergence_smoke.py",
-        "tests/integration/test_sc2.py",
-    }
+def test_bare_marker_keeps_only_marked_files(tmp_path):
+    d = tmp_path / "tests" / "integration"
+    d.mkdir(parents=True)
+    (d / "test_marked.py").write_text("import pytest\npytestmark = pytest.mark.integration\n")
+    (d / "test_unmarked.py").write_text("def test_a():\n    pass\n")
+    (d / "test_commented.py").write_text("# pytest.mark.integration is only mentioned here\n")
+    for opt in (["-m", "integration"], ["-mintegration"]):
+        assert _expand(["tests/integration/", *opt, "-v"], root=tmp_path) == {"tests/integration/test_marked.py"}
     assert _expand(["./tests/test_grid_search.py"]) == {"tests/test_grid_search.py"}
+
+
+def test_attached_short_options_and_collect_only():
+    for bad in (["tests/", "-knothing"], ["tests/", "-mnot slow"]):
+        with pytest.raises(UnsupportedSelection):
+            _expand(bad)
+    assert _expand(["tests/", "--collect-only"]) == set()
+    assert _expand(["tests/", "--co"]) == set()

@@ -7,6 +7,7 @@ BeamNG binary or the beamng-gym package.
 from __future__ import annotations
 
 import sys
+import types
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -55,7 +56,9 @@ class _StubBeamNGGym:
 def env(monkeypatch):
     import games.beamng.env as beamng_env_module
 
-    monkeypatch.setattr(beamng_env_module.beamng_gym, "make", lambda: _StubBeamNGGym())
+    # Replace the module attribute with a plain namespace: patching ``make`` on a
+    # MagicMock breaks teardown under pytest >= 9.2 (it ``delattr``s the child).
+    monkeypatch.setattr(beamng_env_module, "beamng_gym", types.SimpleNamespace(make=lambda: _StubBeamNGGym()))
     return BeamNGEnv()
 
 
@@ -106,7 +109,7 @@ class TestEpisodeObsAverages:
                 obs[6:10] = [1.0, 0.0, 0.0, 0.0]  # one wheel → airborne
                 return obs
 
-        monkeypatch.setattr(beamng_env_module.beamng_gym, "make", lambda: _AirborneStub())
+        monkeypatch.setattr(beamng_env_module, "beamng_gym", types.SimpleNamespace(make=lambda: _AirborneStub()))
         env = BeamNGEnv()
         info = _run_episode(env)
         assert info["episode_obs_averages"]["airborne"] == pytest.approx(1.0)

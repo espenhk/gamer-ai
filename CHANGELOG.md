@@ -25,6 +25,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- `main.py --game minerl` was rejected by argparse (`minerl` was missing from the
+  `--game` choices) even though the adapter is registered.
 - `MineRLEnv` now falls back to the legacy `gym` registry (and normalises its
   `reset()` / 4-tuple `step()`), because `minerl` 0.4.x registers its
   environments there rather than in Gymnasium.

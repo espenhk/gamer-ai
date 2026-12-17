@@ -25,10 +25,20 @@ Minecraft RL integration via [MineRL](https://minerl.readthedocs.io/) — a Gymn
    export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
    ```
 
-2. **MineRL Python package:**
+2. **MineRL Python package.** Plain `pip install minerl` fails: minerl 0.4.4 is sdist-only, pins `gym<0.20`, and its Gradle build depends on a `MixinGradle` commit that no repository serves any more. Use the recipe below. The source of truth is the "Install dependencies" step of the `minerl-smoke` job in [`.github/workflows/integration-tests.yml`](../../.github/workflows/integration-tests.yml); if the two differ, follow the workflow. It is verified only on `ubuntu-latest` in CI; nobody has run it on Windows or macOS.
    ```bash
-   pip install minerl
+   pip install "pip<24.1" "setuptools<66" "wheel<0.40"
+   pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
+   echo "8cdaefade9eac20177044cb87c009fe5b539ef7dd74c59f4103a8b161ae19580  /tmp/minerl-src/minerl-0.4.4.tar.gz" | sha256sum -c -
+   mkdir /tmp/minerl-x && tar xzf /tmp/minerl-src/minerl-0.4.4.tar.gz -C /tmp/minerl-x
+   G=/tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
+   sed -i "s#com.github.SpongePowered:MixinGradle:dcfaf61#org.spongepowered:mixingradle:0.6-SNAPSHOT#" "$G"
+   sed -i "0,/maven { url 'https:\/\/jitpack.io' }/s##maven { url 'https://jitpack.io' }\n        maven { url 'https://repo.spongepowered.org/maven' }#" "$G"
+   pip install /tmp/minerl-x/minerl-0.4.4
    ```
+   **Supply-chain note:** the patch makes the build fetch `org.spongepowered:mixingradle:0.6-SNAPSHOT` from `repo.spongepowered.org`, a third-party repository. A `-SNAPSHOT` coordinate is mutable and cannot be pinned by hash through Gradle, so that plugin is unpinned (the sdist itself is hash-checked). The build also downloads Minecraft artifacts from other third-party hosts.
+
+3. **Linux, headless use:** `sudo apt-get install xvfb x11-xserver-utils` (see below).
 
 No Minecraft account is required. MineRL ships a bundled Minecraft client under Microsoft's research license.
 

@@ -94,7 +94,7 @@ Configured in `games/car_racing/config/reward_config.yaml`.
 | `native_reward_scale` | 1.0 | Multiplier applied to the raw per-step reward from Gymnasium's `CarRacing-v2`. The native signal is positive for track tiles driven over and turns negative if the episode ends without completing the track. |
 | `step_penalty` | −0.1 | Flat per-step time cost added on top of the scaled native reward. Encourages faster completion. |
 | `finish_bonus` | 100.0 | One-time reward when all track tiles have been visited. |
-| `crash_threshold_m` | 25.0 | Analytics threshold in metres (world units) on `abs(lateral_offset_m)` from the centreline. The env counts steps beyond it and reports the per-episode off-track step fraction and whether the car ever left the road in the results report. It does **not** terminate episodes or alter the reward. The road half-width is about 6.7, so the default only flags a car well off the road. |
+| `crash_threshold_m` | 25.0 | Analytics threshold (world units) on the Euclidean distance from the car to the nearest centreline point (not the `lateral_offset_m` observation feature). The env counts steps beyond it and reports the per-episode off-track step fraction and whether the car ever left the road in the results report. It does **not** terminate episodes or alter the reward. The road half-width is about 6.7, so the default only flags a car well off the road. |
 
 ---
 

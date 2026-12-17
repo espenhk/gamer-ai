@@ -206,6 +206,7 @@ class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
         md = _termination_rates_md(data)
         self.assertIn("Episodes that went off track | 50.0% (1/2 sims)", md)
         self.assertIn("Mean off-track step fraction | 25.0%", md)
+        self.assertIn("crash_threshold_m = 25.0", md)
 
     def test_no_off_track_table_without_extras(self):
         self.assertNotIn("went off track", _termination_rates_md(_make_data([1.0])))
@@ -215,12 +216,12 @@ class TestEnvOffTrackCounters(unittest.TestCase):
     """Real CarRacingEnv (needs gymnasium[box2d]); skipped when unavailable."""
 
     @staticmethod
-    def _make_env(threshold):
+    def _make_env(threshold, max_steps=50):
         try:
             from games.car_racing.env import CarRacingEnv
             from games.car_racing.reward import CarRacingRewardConfig
 
-            return CarRacingEnv(CarRacingRewardConfig(crash_threshold_m=threshold), max_episode_steps=50)
+            return CarRacingEnv(CarRacingRewardConfig(crash_threshold_m=threshold), max_episode_steps=max_steps)
         except Exception as exc:  # box2d / gymnasium missing
             raise unittest.SkipTest(f"CarRacing env unavailable: {exc}")
 
@@ -245,6 +246,26 @@ class TestEnvOffTrackCounters(unittest.TestCase):
             self.assertEqual(env._off_track_steps, 2)
         finally:
             env.close()
+
+    def test_driving_off_road_is_detected(self):
+        """Full gas, no steering leaves the road; guards against a dead signal."""
+        import numpy as np
+
+        results = {}
+        for thr in (25.0, 1e9):
+            env = self._make_env(thr, 400)
+            try:
+                env.reset(seed=1)
+                info = {}
+                for _ in range(150):
+                    _, _, term, trunc, info = env.step(np.array([0.0, 1.0, 0.0], dtype=np.float32))
+                    if term or trunc:
+                        break
+                results[thr] = info["episode_off_track_step_fraction"]
+            finally:
+                env.close()
+        self.assertGreater(results[25.0], 0.0)
+        self.assertEqual(results[1e9], 0.0)
 
     def test_offset_below_threshold_not_counted(self):
         env = self._make_env(1e9)

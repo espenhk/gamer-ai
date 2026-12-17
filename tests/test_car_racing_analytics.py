@@ -192,3 +192,13 @@ class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
         self.assertIn("Off-track (crash)", report)
         self.assertNotIn("Finish Time", report)
         self.assertNotIn("Best track progress", report)
+
+    def test_grid_summary_wrapper_drops_finish_columns(self):
+        from games.car_racing.analytics import save_grid_summary
+
+        runs = [("a", _make_data([1.0, 2.0])), ("b", _make_data([3.0, 4.0]))]
+        with tempfile.TemporaryDirectory() as tmp:
+            save_grid_summary(runs, ["x"], tmp, "gs")
+            text = "".join(p.read_text(encoding="utf-8") for p in Path(tmp).glob("*.md"))
+        self.assertTrue(text)
+        self.assertNotIn("Best Finish Time", text)

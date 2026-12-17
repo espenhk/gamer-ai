@@ -38,6 +38,7 @@ from framework.analytics import (
     plot_reward_moving_average,
     plot_reward_trajectory,
 )
+from framework.analytics import save_grid_summary as _framework_save_grid_summary
 from games.torcs.analytics import (
     plot_cold_start_action_dist,
     plot_cold_start_best_run,
@@ -175,7 +176,8 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         plot_cold_start_best_run(data, results_dir, CAR_RACING_ANALYTICS)
         sections.append(_cold_start_table_md(data))
         sections.append("\n![Cold-start best rewards](cold_start_best_rewards.png)\n\n")
-        sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "cold_start_action_dist.png")):
+            sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "cold_start_best_run.png")):
             sections.append("![Cold-start best run](cold_start_best_run.png)\n\n")
 
@@ -190,7 +192,8 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         sections.append(_task_metrics_table_md(data, CAR_RACING_ANALYTICS))
         sections.append(_termination_rates_md(data))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
-        sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_action_dist.png")):
+            sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "greedy_best_run.png")):
             sections.append("![Greedy best run](greedy_best_run.png)\n\n")
         sections.append("![Termination reasons](termination_reasons.png)\n\n")
@@ -224,3 +227,13 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     n = len(os.listdir(results_dir))
     logger.info("Saved %d file(s) to %s/ (report: results.md)", n, results_dir)
+
+
+def save_grid_summary(
+    runs: list[tuple[str, ExperimentData]],
+    varied_keys: list[str],
+    summary_dir: str,
+    base_name: str,
+) -> None:
+    """Grid summary ranked by episode return, honouring ``CAR_RACING_ANALYTICS`` flags."""
+    _framework_save_grid_summary(runs, varied_keys, summary_dir, base_name, analytics=CAR_RACING_ANALYTICS)

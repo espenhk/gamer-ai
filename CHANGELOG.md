@@ -17,6 +17,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- `.claude/agents/issue-coder.md` and `.claude/agents/pr-reviewer.md`: Claude Code subagent definitions for the issue-to-PR workflow (one coder per issue that audits the issue against `main`, implements the gaps, opens a draft PR and addresses review threads; one reviewer per PR that posts an explicit APPROVED / CHANGES REQUESTED verdict with inline threads). `.gitignore` now tracks `.claude/agents/` while still ignoring the rest of `.claude/`.
+
 
 ---
 

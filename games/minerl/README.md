@@ -178,3 +178,4 @@ All framework policies that work with a `Discrete(9)` action space and a 3-dim c
 - **Java 8 required.** MineRL's bundled Minecraft server does not run under Java 9+.
 - **Slow startup.** The first `env.reset()` in an episode takes several seconds as the Java server launches; subsequent steps are much faster.
 - **No Gymnasium render support.** `render_mode="human"` / `render_mode="rgb_array"` are not forwarded to the inner MineRL env in Phase 1.
+- **Legacy `gym` dependency.** `minerl` 0.4.x is sdist-only, pins `gym<0.20`, and builds its Malmo/Minecraft client with Gradle on install. On modern pip you may need `pip install "pip<24.1" "setuptools<66" "wheel<0.40"` first. Its environments register in legacy `gym`, not Gymnasium; `MineRLEnv` falls back to it automatically. The `minerl-smoke` CI job (`.github/workflows/integration-tests.yml`) exercises this path but is `continue-on-error` until the install is proven reliable on a runner.

@@ -7,6 +7,7 @@ name: Integration Tests
 # Only the integration-test suites relevant to the changed files are run:
 # - changes to games/car_racing/ (or shared framework code) → car-racing job
 # - changes to games/sc2/ (or shared framework code) → sc2 job
+# - changes to games/minerl/ (or shared framework code) → minerl-smoke job
 # - workflow_dispatch always runs all suites
 #
 # To enforce this as a merge gate, add "Integration Tests / car-racing" and
@@ -32,6 +33,7 @@ jobs:
     outputs:
       run-car-racing: ${{ steps.set-outputs.outputs.run-car-racing }}
       run-sc2: ${{ steps.set-outputs.outputs.run-sc2 }}
+      run-minerl: ${{ steps.set-outputs.outputs.run-minerl }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,6 +64,11 @@ jobs:
               - 'analytics.py'
               - 'config/**'
               - 'pyproject.toml'
+            minerl:
+              - 'games/minerl/**'
+              - 'framework/**'
+              - 'main.py'
+              - '.github/workflows/integration-tests.yml'
 
       - name: Resolve which suites to run
         id: set-outputs
@@ -69,9 +76,11 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "run-car-racing=true" >> "$GITHUB_OUTPUT"
             echo "run-sc2=true" >> "$GITHUB_OUTPUT"
+            echo "run-minerl=true" >> "$GITHUB_OUTPUT"
           else
             echo "run-car-racing=${{ steps.filter.outputs.car-racing }}" >> "$GITHUB_OUTPUT"
             echo "run-sc2=${{ steps.filter.outputs.sc2 }}" >> "$GITHUB_OUTPUT"
+            echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
           fi
 
   # -----------------------------------------------------------------
@@ -155,3 +164,51 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/integration/test_sc2.py -m integration -v
+
+  # -----------------------------------------------------------------
+  # MineRL — Minecraft via a JVM (Malmo) subprocess; Linux + Java 8 only
+  # -----------------------------------------------------------------
+  minerl-smoke:
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.run-minerl == 'true'
+    # NOTE: the `minerl` install (sdist-only 0.4.x: legacy `gym<0.20` pin plus a
+    # Gradle/Malmo build that downloads Minecraft artifacts) has not been
+    # verified green on a runner.  Keep this non-blocking until a run proves it
+    # reliable, then delete the next line so failures become hard failures.
+    continue-on-error: true
+    timeout-minutes: 45
+
+    env:
+      MINERL_HEADLESS: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          # minerl 0.4.x pins gym<0.20, whose sdist needs an older pip/setuptools.
+          pip install "pip<24.1" "setuptools<66" "wheel<0.40"
+          pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          pip install minerl
+
+      - name: Shorten the smoke episode
+        run: |
+          sed -i 's/^in_game_episode_s:.*/in_game_episode_s: 5.0/; s/^n_sims:.*/n_sims: 1/; s/^  population_size:.*/  population_size: 2/; s/^  elite_k:.*/  elite_k: 1/' \
+            games/minerl/config/training_params.yaml
+
+      - name: Run MineRL smoke episode
+        env:
+          PYTHONPATH: .
+        run: python main.py smoke --game minerl --no-interrupt

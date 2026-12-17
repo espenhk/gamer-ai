@@ -1149,7 +1149,7 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 - config defaults; `from_yaml` loads fields and ignores unknown keys; `compute` scales native reward, applies step penalty, adds finish bonus on termination only; missing `native_reward` defaults to 0.0; `reset()` clears `_total_native_reward` accumulator
 
 ### test_minerl_env.py — MineRL env wrapper (mocked minerl)
-- reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent
+- reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent; legacy-`gym` fallback (adapter normalises reset/step, `_make_inner_env` falls back when the id is not in Gymnasium)
 
 ## Rocket League
 

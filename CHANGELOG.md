@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- CI: `minerl-smoke` job in `integration-tests.yml` (Java 8 via `actions/setup-java`,
+  `MINERL_HEADLESS=1`, Linux only, gated on `games/minerl/**` changes). Marked
+  `continue-on-error` until the `minerl` install is proven reliable on a runner.
+
+### Fixed
+
+- `MineRLEnv` now falls back to the legacy `gym` registry (and normalises its
+  `reset()` / 4-tuple `step()`), because `minerl` 0.4.x registers its
+  environments there rather than in Gymnasium.
+
 
 ---
 

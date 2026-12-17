@@ -198,7 +198,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install Xvfb
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb x11-xserver-utils
 
       - name: Install dependencies
         run: |
@@ -223,5 +223,4 @@ jobs:
       - name: Run MineRL smoke episode
         env:
           PYTHONPATH: .
-        # minerl 0.4.x does not honour MINERL_HEADLESS; it needs an X server.
-        run: xvfb-run -a python main.py smoke --game minerl --no-interrupt
+        run: python main.py smoke --game minerl --no-interrupt

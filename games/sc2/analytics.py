@@ -1161,8 +1161,5 @@ def save_grid_summary(
         base_name,
         extra_plots_fn=_sc2_extra,
         analytics=SC2_ANALYTICS,
-        task_metric_fn=SC2_ANALYTICS.headline_fn,
-        task_metric_label=SC2_ANALYTICS.headline_label,
-        task_metric_fmt=SC2_ANALYTICS.headline_fmt,
     )
     _append_sc2_grid_summary_section(summary_dir)

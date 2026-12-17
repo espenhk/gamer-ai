@@ -36,7 +36,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `_task_metrics_table_md` and `save_grid_summary(analytics=...)`. Games that
   declare nothing render exactly the previous racing report (Progress /
   Finish Time / Mean abs lat). SC2 (win rate), Atari (episode return) and
-  MineRL now show a `Steps` column instead of the always-empty racing ones.
+  MineRL now show a `Steps` column (Atari also gets a `save_grid_summary` ranked by episode return) instead of the always-empty racing ones.
 - **Breaking (Python API, #444):** the eight game-specific fields on
   `GreedySimResult` (`action_counts`, `obs_averages`, `xy_hist`,
   `skipped_frames`, `supply_capped_fraction`, `build_order`,

@@ -728,6 +728,9 @@ def _cold_start_table_md(data: ExperimentData) -> str:
     return "".join(lines)
 
 
+DEFAULT_TASK_METRIC_LABEL = "Best Task Metric"
+
+
 @dataclass(frozen=True)
 class GreedyColumn:
     """One extra column of the single-run greedy-phase table.
@@ -811,9 +814,9 @@ class GameAnalytics:
     flags only gate plots reached through shared helpers.
     """
 
-    greedy_columns: tuple = RACING_GREEDY_COLUMNS
+    greedy_columns: tuple[str | GreedyColumn, ...] = RACING_GREEDY_COLUMNS
     headline_fn: Callable[["ExperimentData"], float] | None = None
-    headline_label: str = "Best Task Metric"
+    headline_label: str = DEFAULT_TASK_METRIC_LABEL
     headline_fmt: Callable[[float], str] | None = None
     supports_throttle: bool = True
     supports_path: bool = True
@@ -1170,7 +1173,7 @@ def save_grid_summary(
     base_name: str,
     extra_plots_fn=None,
     task_metric_fn=None,
-    task_metric_label: str = "Best Task Metric",
+    task_metric_label: str = DEFAULT_TASK_METRIC_LABEL,
     task_metric_fmt=None,
     analytics: GameAnalytics | None = None,
 ) -> None:
@@ -1185,14 +1188,17 @@ def save_grid_summary(
     task_metric_fmt: optional callable(float) -> str for formatting the metric
         value.  When None, defaults to "{:.4f}".format.
         Pass e.g. "{:.1%}".format for rate/percentage metrics.
-    analytics: optional ``GameAnalytics``; its headline metric supplies any of
-        the three ``task_metric_*`` arguments left unset.
+    analytics: optional ``GameAnalytics``.  When ``task_metric_fn`` is not
+        given, its headline metric supplies the fn, and the label / format
+        unless those are passed explicitly.  An explicit ``task_metric_fn``
+        wins outright: nothing is borrowed from *analytics*.
+    The grid summary's Finish Rate / Best Finish Time columns remain
+    racing-only (per-game gating is issue #445).
     """
-    if analytics is not None and analytics.headline_fn is not None:
-        if task_metric_fn is None:
-            task_metric_fn = analytics.headline_fn
-            if task_metric_label == "Best Task Metric":
-                task_metric_label = analytics.headline_label
+    if analytics is not None and analytics.headline_fn is not None and task_metric_fn is None:
+        task_metric_fn = analytics.headline_fn
+        if task_metric_label == DEFAULT_TASK_METRIC_LABEL:
+            task_metric_label = analytics.headline_label
         if task_metric_fmt is None:
             task_metric_fmt = analytics.headline_fmt
     os.makedirs(summary_dir, exist_ok=True)

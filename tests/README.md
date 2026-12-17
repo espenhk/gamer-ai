@@ -212,6 +212,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - default / `RACING_ANALYTICS` greedy table is byte-identical to the pre-#443 output (with and without sims); racing task-metrics table unchanged when no headline is declared
 - custom columns: `("steps",)` drops Progress / Finish Time / Mean abs lat; `GreedyColumn` objects render; header and rows keep the same column count
 - headline metric replaces the racing task-metrics rows (custom and default formatting); `save_grid_summary(analytics=...)` takes label/format from it
+- grid-summary precedence: an explicit `task_metric_fn` borrows nothing from the declaration; Atari single-run report shows the episode-return headline and Atari `save_grid_summary` ranks by it (not `Best Task Metric`)
 - Atari, SC2 and MineRL `results.md` generated from synthetic `ExperimentData` contain no racing columns (SC2 reports its win rate)
 
 ### test_analytics_capability_flags.py — `GameAnalytics` capability flags (issue #445)

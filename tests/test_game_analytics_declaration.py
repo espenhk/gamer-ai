@@ -125,6 +125,40 @@ class TestGridSummaryUsesDeclaration(unittest.TestCase):
         self.assertIn("50.0%", text)
 
 
+class TestGridSummaryPrecedence(unittest.TestCase):
+    def test_explicit_fn_borrows_nothing_from_declaration(self):
+        from framework.analytics import save_grid_summary
+
+        spec = GameAnalytics(headline_fn=lambda d: 0.5, headline_label="Win rate", headline_fmt="{:.1%}".format)
+        with tempfile.TemporaryDirectory() as tmp:
+            save_grid_summary([("a", _data([_sim(1)]))], [], tmp, "gs", task_metric_fn=lambda d: 0.25, analytics=spec)
+            text = (pathlib.Path(tmp) / "summary.md").read_text(encoding="utf-8")
+        self.assertNotIn("Win rate", text)
+        self.assertNotIn("25.0%", text)
+        self.assertIn("0.2500", text)
+
+
+class TestAtariHeadline(unittest.TestCase):
+    def test_single_run_report_has_episode_return_headline(self):
+        from games.atari.analytics import save_experiment_results
+
+        with tempfile.TemporaryDirectory() as tmp:
+            save_experiment_results(_data([_sim(1, 3.0), _sim(2, 5.0)]), tmp)
+            text = (pathlib.Path(tmp) / "results.md").read_text(encoding="utf-8")
+        self.assertIn("| Best episode return | +5.0 |", text)
+
+    def test_grid_summary_ranks_by_episode_return(self):
+        from games.atari.analytics import save_grid_summary
+
+        runs = [("lo", _data([_sim(1, 1.0)])), ("hi", _data([_sim(1, 9.0)]))]
+        with tempfile.TemporaryDirectory() as tmp:
+            save_grid_summary(runs, [], tmp, "gs")
+            text = (pathlib.Path(tmp) / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("Best episode return", text)
+        self.assertNotIn("Best Task Metric", text)
+        self.assertLess(text.index("hi"), text.index("lo"))
+
+
 class TestGamesReportNoRacingColumns(unittest.TestCase):
     def _report(self, module_path, sims):
         spec = importlib.util.spec_from_file_location("game_analytics_under_test", module_path)

@@ -79,6 +79,14 @@ mention it in your report.
 - End commit messages and the PR body with the attribution lines from your
   brief, exactly as given. Never rewrite pushed history to change them.
 
+- Other agents run beside you and share the scratchpad. Keep every temporary
+  file (PR body, comment text, logs) inside your own checkout or a directory
+  you create for yourself, never at a fixed shared path, and after editing a
+  PR body read it back to confirm it is still this PR's.
+- A pre-commit or test run only counts if it ran to completion after your last
+  edit. Do not report a pass from a run you piped through `tail`, backgrounded
+  or killed; rerun and check `git status` is clean before you push.
+
 ## 5. Address review
 
 You are resumed with a message when a review lands or CI fails. Then:

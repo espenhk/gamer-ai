@@ -90,6 +90,10 @@ gh api repos/espenhk/gamer-ai/pulls/<pr>/reviews --input review.json
   none do. Optional suggestions are allowed with an approval only if prefixed
   `Non-blocking:`; keep them to the few worth a reader's time.
 
+Other agents run beside you and share the scratchpad: write your review payload
+to a file inside your own checkout or a directory you create for yourself, not
+to a fixed shared path such as `review.json`.
+
 ## Re-review
 
 When called again after fixes:

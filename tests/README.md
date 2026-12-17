@@ -208,6 +208,12 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `_reward_moving_average_md` / `plot_reward_moving_average` (issue #482 follow-up): empty-sims → empty string / no-op; rolling mean over a window smaller than history; window larger than history falls back to all sims; solved-threshold met/not-met wording; no threshold line when unset; renders `reward_moving_average.png`; zero/negative `window` clamps to 1 instead of raising `ZeroDivisionError` (both the markdown summary and the plot)
 - `_clamp_window` / `_rolling_mean` (issue #482 follow-up, review fix): clamps zero/negative window to 1, clamps an over-large window to the series length, passes through in-range values, `n=0` → `0`; `_rolling_mean` matches the naive windowed-mean computation and handles empty input / zero / negative window without raising
 
+### test_game_analytics_declaration.py — per-game `GameAnalytics` declaration (issue #443)
+- default / `RACING_ANALYTICS` greedy table is byte-identical to the pre-#443 output (with and without sims); racing task-metrics table unchanged when no headline is declared
+- custom columns: `("steps",)` drops Progress / Finish Time / Mean abs lat; `GreedyColumn` objects render; header and rows keep the same column count
+- headline metric replaces the racing task-metrics rows (custom and default formatting); `save_grid_summary(analytics=...)` takes label/format from it
+- Atari, SC2 and MineRL `results.md` generated from synthetic `ExperimentData` contain no racing columns (SC2 reports its win rate)
+
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)
 - `compute_canonical_score`: full clean lap ≈1500; half-lap crash at 2m offset; `finished` flag adds a flat +500; lateral-offset penalty is quadratic; all-zero inputs → 0
 - `RunTrace` new fields (`track_progress`, `finished`, `mean_lateral_offset_m`, `canonical_score`) default to `None`; stored when set

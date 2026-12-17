@@ -43,11 +43,13 @@ import yaml
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     GreedySimResult,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
@@ -614,6 +616,14 @@ def _sc2_task_metric(data: ExperimentData) -> float:
     return sum(1 for s in sims if s.termination_reason in _GS_SUCCESS_REASONS) / len(sims)
 
 
+SC2_ANALYTICS = GameAnalytics(
+    greedy_columns=("steps",),
+    headline_fn=_sc2_task_metric,
+    headline_label="Win/Success Rate",
+    headline_fmt="{:.1%}".format,
+)
+
+
 def plot_gs_action_entropy(
     runs: list[tuple[str, ExperimentData]],
     summary_dir: str,
@@ -1074,7 +1084,8 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, SC2_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, SC2_ANALYTICS))
         sections.append(_img("greedy_rewards.png", "Greedy rewards"))
 
         # 2b — Reward-component breakdown (line chart + diverging bar chart).
@@ -1153,8 +1164,9 @@ def save_grid_summary(
         summary_dir,
         base_name,
         extra_plots_fn=_sc2_extra,
-        task_metric_fn=_sc2_task_metric,
-        task_metric_label="Win/Success Rate",
-        task_metric_fmt="{:.1%}".format,
+        analytics=SC2_ANALYTICS,
+        task_metric_fn=SC2_ANALYTICS.headline_fn,
+        task_metric_label=SC2_ANALYTICS.headline_label,
+        task_metric_fmt=SC2_ANALYTICS.headline_fmt,
     )
     _append_sc2_grid_summary_section(summary_dir)

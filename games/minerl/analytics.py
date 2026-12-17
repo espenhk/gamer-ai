@@ -11,6 +11,7 @@ import os
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
@@ -23,6 +24,8 @@ from framework.analytics import (
 )
 
 logger = logging.getLogger(__name__)
+
+MINERL_ANALYTICS = GameAnalytics(greedy_columns=("steps",))
 
 
 def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
@@ -47,7 +50,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, MINERL_ANALYTICS))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
 
     plot_reward_trajectory(data, results_dir)

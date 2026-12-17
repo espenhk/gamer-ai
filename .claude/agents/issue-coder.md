@@ -71,12 +71,13 @@ mention it in your report.
 - Fill in `.github/PULL_REQUEST_TEMPLATE.md`: keep the sections that apply,
   delete the rest, put `Closes #<n>` (or `Refs #<n>`) at the top, tick the
   checklist honestly, record the validation commands you actually ran. In the
-  AI-usage section say Claude Code was used; do not name a model anywhere in
-  commits, PR text or code.
+  AI-usage section say Claude Code was used. Do not name a model in PR text,
+  code, comments or the body of a commit message. The one exception is the
+  attribution trailer below, which you copy verbatim even if it names one.
 - For a stacked PR, state the parent PR in the body ("Stacked on #<parent>;
   merge that first").
 - End commit messages and the PR body with the attribution lines from your
-  brief.
+  brief, exactly as given. Never rewrite pushed history to change them.
 
 ## 5. Address review
 

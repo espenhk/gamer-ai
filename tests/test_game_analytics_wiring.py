@@ -38,49 +38,105 @@ def _dead_links(results_dir: str) -> list[str]:
     return [f for f in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text) if not Path(results_dir, f).exists()]
 
 
-class TestFlags(unittest.TestCase):
-    def test_declarations(self):
-        from games.assetto_corsa.analytics import ASSETTO_CORSA_ANALYTICS as ac
-        from games.atari.analytics import ATARI_ANALYTICS as atari
-        from games.beamng.analytics import BEAMNG_ANALYTICS as bng
-        from games.iracing.analytics import IRACING_ANALYTICS as ir
-        from games.rocket_league.analytics import ROCKET_LEAGUE_ANALYTICS as rl
+_GAMES = {
+    # module, finish/accel columns expected in grid summary
+    "beamng": (True, True),
+    "iracing": (True, True),
+    "assetto_corsa": (True, True),
+    "atari": (False, False),
+    "rocket_league": (False, False),
+}
 
-        self.assertEqual((ac.supports_throttle, ac.supports_path, ac.supports_finish_time), (True, True, True))
-        self.assertEqual((bng.supports_throttle, bng.supports_path, bng.supports_finish_time), (True, False, True))
-        self.assertEqual((ir.supports_throttle, ir.supports_path, ir.supports_finish_time), (True, False, True))
-        self.assertEqual((rl.supports_throttle, rl.supports_path, rl.supports_finish_time), (False, False, False))
-        self.assertEqual((atari.supports_throttle, atari.supports_path, atari.supports_finish_time), (False,) * 3)
 
-    def test_grid_wrappers_exist(self):
+def _sample_runs():
+    sims = [
+        _sim(1, 5.0, finish_time_s=50.0, termination_reason="finish"),
+        _sim(2, 6.0, finish_time_s=48.0, termination_reason="goal_scored"),
+        _sim(3, 4.0, termination_reason="crash"),
+    ]
+    return [("a", _data(sims)), ("b", _data(sims[:2]))]
+
+
+class TestReportsPerGame(unittest.TestCase):
+    """results.md and summary.md: no dead links, columns follow the flags."""
+
+    def _check(self, game: str):
         import importlib
 
-        for game in ("beamng", "iracing", "assetto_corsa", "atari", "rocket_league"):
-            mod = importlib.import_module(f"games.{game}.analytics")
-            self.assertTrue(callable(getattr(mod, "save_grid_summary", None)), game)
+        mod = importlib.import_module(f"games.{game}.analytics")
+        show_finish, show_accel = _GAMES[game]
+        runs = _sample_runs()
+        with tempfile.TemporaryDirectory() as root:
+            # Lay experiments out the way grid_search.py does:
+            # <root>/<base>/<suffix>/ with a recorded weights_file.
+            for name, data in runs:
+                exp_dir = Path(root, "gs", name)
+                mod.save_experiment_results(data, str(exp_dir / "results"))
+                self.assertEqual(_dead_links(str(exp_dir / "results")), [], game)
+                data.weights_file = str(exp_dir / "policy_weights.yaml")
+                data.reward_config_file = str(exp_dir / "reward_config.yaml")
+            summary = Path(root, "gs__summary")
+            mod.save_grid_summary(runs, [], str(summary), "gs")
+            text = (summary / "summary.md").read_text(encoding="utf-8")
+            for link in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text):
+                self.assertTrue((summary / link).exists(), f"{game}: dead summary link {link}")
+        self.assertEqual("Best Finish Time" in text, show_finish, game)
+        self.assertEqual("Accel %" in text, show_accel, game)
+
+    def test_beamng(self):
+        self._check("beamng")
+
+    def test_iracing(self):
+        self._check("iracing")
+
+    def test_assetto_corsa(self):
+        self._check("assetto_corsa")
+
+    def test_atari(self):
+        self._check("atari")
+
+    def test_rocket_league(self):
+        self._check("rocket_league")
 
 
 class TestIracing(unittest.TestCase):
-    def test_lap_time_improvement_headline(self):
-        from games.iracing.analytics import _lap_time_improvement
+    def test_headline_ranks_by_pace_not_improvement(self):
+        from games.iracing.analytics import _best_lap_pace, _fmt_best_lap, _lap_time_improvement
 
-        sims = [_sim(1, finish_time_s=100.0), _sim(2), _sim(3, finish_time_s=92.5)]
-        self.assertAlmostEqual(_lap_time_improvement(_data(sims)), 7.5)
-        self.assertEqual(_lap_time_improvement(_data([_sim(1)])), 0.0)
+        fast = _data([_sim(1, finish_time_s=90.0), _sim(2, finish_time_s=89.0)])  # improvement 1 s
+        slow = _data([_sim(1, finish_time_s=130.0), _sim(2, finish_time_s=100.0)])  # improvement 30 s
+        self.assertGreater(_lap_time_improvement(slow), _lap_time_improvement(fast))
+        self.assertGreater(_best_lap_pace(fast), _best_lap_pace(slow))
+        self.assertEqual(_fmt_best_lap(_best_lap_pace(fast)), "89.000 s")
 
-    def test_report_and_grid(self):
-        from games.iracing.analytics import save_experiment_results, save_grid_summary
+    def test_no_lap_ranks_last_and_shows_dash(self):
+        from games.iracing.analytics import _best_lap_pace, _fmt_best_lap, _lap_time_improvement
 
-        data = _data([_sim(1, finish_time_s=100.0), _sim(2, finish_time_s=95.0)])
+        none = _data([_sim(1), _sim(2)])
+        one_lap = _data([_sim(1, finish_time_s=200.0)])
+        self.assertEqual(_best_lap_pace(none), 0.0)
+        self.assertEqual(_fmt_best_lap(0.0), "—")
+        self.assertEqual(_lap_time_improvement(none), 0.0)
+        self.assertGreater(_best_lap_pace(one_lap), _best_lap_pace(none))
+
+    def test_grid_summary_ranks_faster_run_first(self):
+        from games.iracing.analytics import save_grid_summary
+
+        fast = _data([_sim(1, finish_time_s=90.0), _sim(2, finish_time_s=89.0)])
+        slow = _data([_sim(1, finish_time_s=130.0), _sim(2, finish_time_s=100.0)])
+        none = _data([_sim(1)])
         with tempfile.TemporaryDirectory() as tmp:
-            save_experiment_results(data, tmp)
-            text = Path(tmp, "results.md").read_text(encoding="utf-8")
-            self.assertIn("Lap-time improvement (s)", text)
-            self.assertEqual(_dead_links(tmp), [])
-        with tempfile.TemporaryDirectory() as tmp:
-            save_grid_summary([("a", data), ("b", data)], ["x"], tmp, "gs")
-            text = "".join(p.read_text(encoding="utf-8") for p in Path(tmp).glob("*.md"))
-            self.assertIn("Lap-time improvement (s)", text)
+            save_grid_summary([("slow", slow), ("none", none), ("fast", fast)], [], tmp, "gs")
+            text = Path(tmp, "summary.md").read_text(encoding="utf-8")
+        rows = [
+            ln
+            for ln in text.splitlines()
+            if ln.startswith("| ") and ln.split("|")[2].strip() in {"fast", "slow", "none"}
+        ]
+        order = [ln.split("|")[2].strip() for ln in rows[:3]]
+        self.assertEqual(order, ["fast", "slow", "none"])
+        self.assertIn("89.000 s", text)
+        self.assertIn("| — |", text)
 
 
 class TestRacingGames(unittest.TestCase):
@@ -121,7 +177,37 @@ class TestRocketLeague(unittest.TestCase):
         from games.rocket_league.analytics import _win_rate
 
         self.assertAlmostEqual(_win_rate(_data(self._sims())), 0.5)
-        self.assertEqual(_win_rate(_data([])), 0.0)
+
+    def test_unrecorded_results_are_not_draws(self):
+        from games.rocket_league.analytics import (
+            _fmt_win_rate,
+            _rl_summary_md,
+            _win_rate,
+            save_experiment_results,
+        )
+
+        unrecorded = _data([_sim(i + 1, 1.0, termination_reason=None) for i in range(3)])
+        self.assertLess(_win_rate(unrecorded), 0.0)
+        self.assertEqual(_fmt_win_rate(_win_rate(unrecorded)), "—")
+        md = _rl_summary_md(unrecorded)
+        self.assertIn("Result not recorded | 3 of 3", md)
+        self.assertNotIn("Draws", md)
+        with tempfile.TemporaryDirectory() as tmp:
+            save_experiment_results(unrecorded, tmp)
+            text = Path(tmp, "results.md").read_text(encoding="utf-8")
+            self.assertNotIn("0.0%", text)
+            self.assertFalse(Path(tmp, "rl_match_results.png").exists())
+            self.assertEqual(_dead_links(tmp), [])
+
+    def test_mixed_recorded_and_unrecorded(self):
+        from games.rocket_league.analytics import _rl_summary_md, _win_rate
+
+        sims = self._sims() + [_sim(9, 1.0, termination_reason=None)]
+        data = _data(sims)
+        self.assertAlmostEqual(_win_rate(data), 0.5)  # denominator = recorded only
+        md = _rl_summary_md(data)
+        self.assertIn("Draws (no goal) | 1", md)
+        self.assertIn("Result not recorded | 1 of 5", md)
 
     def test_heatmap(self):
         from games.rocket_league.analytics import plot_position_heatmap
@@ -160,10 +246,55 @@ class TestAtariNativeReturn(unittest.TestCase):
         from games.atari.analytics import _atari_task_metric
 
         sims = [
-            _sim(1, 1.0, game_extras={"obs_averages": {"native_return": 120.0}}),
-            _sim(2, 3.0, game_extras={"obs_averages": {"native_return": 80.0}}),
+            _sim(1, 1.0, game_extras={"native_return": 120.0}),
+            _sim(2, 3.0, game_extras={"native_return": 80.0}),
         ]
         self.assertEqual(_atari_task_metric(_data(sims)), 120.0)
+
+    def test_headline_survives_slim_for_summary(self):
+        from games.atari.analytics import _atari_task_metric
+
+        sims = [
+            _sim(1, 1.0, game_extras={"native_return": 120.0, "obs_averages": {"x": 1.0}}),
+            _sim(2, 3.0, game_extras={"native_return": 80.0}),
+        ]
+        slim = _data(sims).slim_for_summary()
+        self.assertEqual(_atari_task_metric(slim), 120.0)
+
+    def test_extras_plumbing_from_info(self):
+        from framework.training import _game_extras_from_info
+
+        self.assertEqual(_game_extras_from_info({"episode_native_return": 5.0}, False), {"native_return": 5.0})
+
+    def test_sb3_recorder_carries_extras_and_termination_reason(self):
+        try:
+            import stable_baselines3  # noqa: F401
+        except ImportError:
+            self.skipTest("stable_baselines3 not installed")
+        from unittest.mock import MagicMock
+
+        from framework.sb3_support import _make_sim_recorder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sims: list = []
+            rec = _make_sim_recorder(
+                sims, weights_file=str(Path(tmp, "w.yaml")), patience=0, checkpoint_freq=0, off_policy=False
+            )
+            rec.model = MagicMock()
+            rec.model.save.side_effect = lambda path: Path(path).write_bytes(b"")
+            rec.locals = {
+                "infos": [
+                    {
+                        "episode": {"r": 2.0, "l": 5},
+                        "episode_native_return": 42.0,
+                        "termination_reason": "finish",
+                    }
+                ]
+            }
+            rec._on_step()
+        self.assertEqual(len(sims), 1)
+        self.assertEqual(sims[0].extra("native_return"), 42.0)
+        self.assertEqual(sims[0].termination_reason, "finish")
 
     def test_falls_back_to_reward_for_old_data(self):
         from games.atari.analytics import _atari_task_metric

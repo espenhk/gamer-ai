@@ -148,3 +148,5 @@ distribute any Rocket League assets.
 ## Analytics
 
 `ROCKET_LEAGUE_ANALYTICS` makes **win rate** the headline (an episode ends on the first goal, so `termination_reason` is the result) and turns the racing throttle/path/finish-time panels off. The report adds a goals scored / conceded / draw table and the plots `rl_match_results.png`, `rl_ball_touches.png`, `rl_boost_usage.png`, `rl_ball_pursuit.png` and `rl_position_heatmap.png`. The heatmap reads a fixed 10x8 per-episode car-position occupancy grid (`episode_xy_hist`, 80 ints, reset every episode, emitted only on the terminal step).
+
+Not verified against real game data: the heatmap (and the boost / distance averages) assume `obs_row[car_pos_x/y]` is raw UU in the 142-dim `OBS_NAMES` layout. `rlgym.make(...)` is called without an `obs_builder`; if the default builder is in use, positions may be normalised or laid out differently and the grid would fill only a few cells. Check one real episode's heatmap before trusting it.

@@ -179,7 +179,7 @@ class AtariEnv(BaseGameEnv):
         self._episode_native_return += float(native_reward)
         if terminated or truncated:
             # Un-clipped, un-scaled game score, independent of reward shaping.
-            info["episode_obs_averages"] = {"native_return": self._episode_native_return}
+            info["episode_native_return"] = self._episode_native_return
             info["episode_action_counts"] = dict(self._episode_action_counts)
             info["episode_action_name_map"] = {i: f"action_{i}" for i in range(self._n_legal_actions)}
         info.setdefault("termination_reason", None)

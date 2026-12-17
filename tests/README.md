@@ -680,11 +680,10 @@ files are written without crashing).
 - issue #461 (declaration): `CAR_RACING_ANALYTICS` declares `supports_throttle=True`, `supports_path=False`, `supports_finish_time=False` with a best-episode-return headline; the report carries a "Task Metrics" headline row and an "Off-track / Finish Rates" table (crash/finish/timeout rates from `termination_reason`) and no racing progress/finish-time rows; `save_grid_summary` wrapper forwards the declaration (no Finish Time columns)
 
 ### test_game_analytics_wiring.py — GameAnalytics wiring for beamng / iracing / assetto_corsa / atari / rocket_league (issue #449)
-- each game's `*_ANALYTICS` declaration has the expected capability flags; every game exposes a `save_grid_summary` wrapper
-- iracing: lap-time-improvement headline (first finished lap minus best), report and grid summary carry it, no dead image links
-- beamng / assetto_corsa: report has a Task Metrics table, no dead image links, grid wrapper runs
-- rocket_league: win-rate headline, goals scored/conceded table, position heatmap from `xy_hist` (skipped without it), grid summary ranks by win rate without Finish Time columns
-- atari: headline uses `obs_averages["native_return"]` and falls back to the shaped reward for old data
+- per game (report level): `results.md` has no dead image links; the grid `summary.md` (laid out the way `grid_search.py` does: `<root>/<base>/<suffix>/` + `<base>__summary/`) has no dead links and shows Finish/Accel columns only where the game's flags are on
+- iracing: headline is best lap time (carried as 1/lap, shown as a lap time, `—` when no lap finished); a faster run outranks a slower one with a bigger first-to-best improvement; never-finished ranks last; improvement is a secondary row
+- rocket_league: win-rate headline over *recorded* results only; sims without `termination_reason` (e.g. SB3 runs) are listed as "Result not recorded", never as draws, and the headline shows `—`; position heatmap from `xy_hist`
+- atari: headline uses the scalar `game_extras["native_return"]`, survives `slim_for_summary()`, falls back to the shaped reward; `_game_extras_from_info` plumbing; the SB3 recorder stores `game_extras` and `termination_reason`
 - Synthetic `ExperimentData` only; none of these games is run for real here
 
 ### test_run_episode_speed_steer_trace.py — RunTrace telemetry: steer in throttle_state, speed_trace (issue #461)
@@ -1215,10 +1214,10 @@ real episode rollouts and goal-detection signals from the game process.
 - `episode_obs_averages` (issue #466): terminal-step info carries per-episode means (boost, dist_to_ball, vel_towards_ball) plus the `ball_touches` step count; absent on non-terminal steps; accumulators reset between episodes
 
 ### test_rocket_league_analytics.py — Rocket League match analytics plots and report (issue #466)
-- `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); unknown reasons count as draws; skipped without greedy sims
+- `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); sims with no/unknown reason are left out of the breakdown (not draws); skipped when no sim has a recorded result
 - `plot_ball_touches` / `plot_boost_usage`: per-episode touch counts / mean boost from `obs_averages`; skipped without obs_averages
 - `plot_ball_pursuit`: two-panel mean dist_to_ball + vel_towards_ball per episode; skipped without obs_averages or when the pursuit keys are absent
-- issue #449: `plot_position_heatmap` writes `rl_position_heatmap.png` from `game_extras["xy_hist"]`; env tests cover the bounded 10x8 per-episode grid (`test_rocket_league_env.py`)
+- issue #449: `plot_position_heatmap` writes `rl_position_heatmap.png` from `game_extras["xy_hist"]`; env tests (`test_rocket_league_env.py`) cover the bounded 10x8 per-episode grid: centre, an off-centre cell, and out-of-range positions that must hit the clamp
 - `save_experiment_results`: report contains the "Rocket League Plots" section with all four plots when data present; match-results plot still fires without obs_averages (termination_reason is always recorded); section omitted entirely without greedy sims
 
 ## CLI / misc

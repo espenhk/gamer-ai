@@ -62,12 +62,33 @@ _RESULT_LABELS = {
 }
 
 
+def _recorded(data: ExperimentData) -> list:
+    """Greedy sims whose ``termination_reason`` maps to a match result.
+
+    SB3 runs and old data record no reason; those sims are *unrecorded*, not
+    draws.
+    """
+    return [s for s in data.greedy_sims if s.termination_reason in _RESULT_LABELS]
+
+
+#: ``_win_rate`` value meaning "no sim has a recorded result" (shown as "—").
+_NO_RESULT = -1.0
+
+
 def _win_rate(data: ExperimentData) -> float:
-    """Headline task metric: fraction of greedy episodes ending in a goal scored."""
-    sims = data.greedy_sims
+    """Headline task metric: fraction of *recorded* episodes ending in a goal scored.
+
+    ``-1.0`` (``_NO_RESULT``) when no sim has a recorded result, so such runs
+    rank last in grid summaries instead of posing as a 0% win rate.
+    """
+    sims = _recorded(data)
     if not sims:
-        return 0.0
+        return _NO_RESULT
     return sum(1 for s in sims if s.termination_reason == "goal_scored") / len(sims)
+
+
+def _fmt_win_rate(value: float) -> str:
+    return "—" if value < 0 else f"{value:.1%}"
 
 
 # Rocket League has no brake action (throttle is a single [-1, 1] axis), no
@@ -78,7 +99,7 @@ ROCKET_LEAGUE_ANALYTICS = GameAnalytics(
     greedy_columns=("steps",),
     headline_fn=_win_rate,
     headline_label="Win rate",
-    headline_fmt="{:.1%}".format,
+    headline_fmt=_fmt_win_rate,
     supports_throttle=False,
     supports_path=False,
     supports_finish_time=False,
@@ -91,18 +112,27 @@ def _rl_summary_md(data: ExperimentData) -> str:
     if not sims:
         return ""
     n = len(sims)
-    scored = sum(1 for s in sims if s.termination_reason == "goal_scored")
-    conceded = sum(1 for s in sims if s.termination_reason == "goal_conceded")
-    draws = n - scored - conceded
-    return (
-        "## Rocket League Metrics\n\n"
-        "| Metric | Value |\n"
-        "|--------|-------|\n"
-        f"| Goals scored | {scored} ({scored / n:.1%} of episodes) |\n"
-        f"| Goals conceded | {conceded} ({conceded / n:.1%} of episodes) |\n"
-        f"| Draws (no goal) | {draws} ({draws / n:.1%} of episodes) |\n"
-        f"| Goal difference | {scored - conceded:+d} |\n\n"
-    )
+    recorded = _recorded(data)
+    scored = sum(1 for s in recorded if s.termination_reason == "goal_scored")
+    conceded = sum(1 for s in recorded if s.termination_reason == "goal_conceded")
+    draws = len(recorded) - scored - conceded
+    unrecorded = n - len(recorded)
+    lines = [
+        "## Rocket League Metrics\n\n",
+        "| Metric | Value |\n",
+        "|--------|-------|\n",
+    ]
+    if recorded:
+        m = len(recorded)
+        lines += [
+            f"| Goals scored | {scored} ({scored / m:.1%} of recorded episodes) |\n",
+            f"| Goals conceded | {conceded} ({conceded / m:.1%} of recorded episodes) |\n",
+            f"| Draws (no goal) | {draws} ({draws / m:.1%} of recorded episodes) |\n",
+            f"| Goal difference | {scored - conceded:+d} |\n",
+        ]
+    if unrecorded:
+        lines.append(f"| Result not recorded | {unrecorded} of {n} episodes |\n")
+    return "".join(lines) + "\n"
 
 
 def _save(fig: "Figure", path: str) -> None:
@@ -120,14 +150,14 @@ def _obs_avg_sims(data: ExperimentData) -> list:
 
 
 def plot_match_results(data: ExperimentData, results_dir: str) -> bool:
-    """Win / loss / draw breakdown across the greedy phase."""
-    sims = data.greedy_sims
+    """Win / loss / draw breakdown across greedy episodes with a recorded result."""
+    sims = _recorded(data)
     if not sims:
         return False
 
     counts = {"win": 0, "loss": 0, "draw": 0}
     for s in sims:
-        label, _color = _RESULT_LABELS.get(s.termination_reason or "", _RESULT_LABELS["timeout"])
+        label, _color = _RESULT_LABELS[s.termination_reason]
         counts[label] += 1
     total = len(sims)
 

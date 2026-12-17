@@ -168,4 +168,4 @@ stable-retro (NES / SNES / Genesis / N64 ROMs) is **not** wired up by this integ
 
 ## Analytics
 
-`ATARI_ANALYTICS` ranks by best episode return. Returns are the **un-clipped native game score**: the env reports it as `episode_obs_averages["native_return"]` on the terminal step (a single float, reset each episode), stored in `game_extras["obs_averages"]`; older saved data falls back to the shaped reward. Plots: `atari_episode_returns.png` (with best-so-far), `atari_episode_lengths.png`, `atari_action_histogram.png`.
+`ATARI_ANALYTICS` ranks by best episode return. Returns are the **un-clipped native game score**: the env reports it as `info["episode_native_return"]` on the terminal step (a single float, reset each episode), stored as the scalar `game_extras["native_return"]` (kept by `slim()`, so grid summaries rank by it too). Both the framework loops and the SB3 loop (`ppo`, `sac`, ...) record it. Data saved before this existed, or a run that did not record it, falls back to the shaped reward. Plots: `atari_episode_returns.png` (with best-so-far), `atari_episode_lengths.png`, `atari_action_histogram.png`.

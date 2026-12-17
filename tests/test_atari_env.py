@@ -120,10 +120,10 @@ class TestAtariEnvBasics(unittest.TestCase):
             env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
             env.reset(seed=0)
             _, _, _, _, mid = env.step(np.array([1.0], dtype=np.float32))
-            self.assertNotIn("episode_obs_averages", mid)
+            self.assertNotIn("episode_native_return", mid)
             env.step(np.array([1.0], dtype=np.float32))
             _, _, _, _, info = env.step(np.array([1.0], dtype=np.float32))
-            self.assertEqual(info["episode_obs_averages"], {"native_return": 3.0})
+            self.assertEqual(info["episode_native_return"], 3.0)
             env.reset(seed=0)
             self.assertEqual(env._episode_native_return, 0.0)
 

@@ -49,11 +49,10 @@ logger = logging.getLogger(__name__)
 
 
 def _lap_time_improvement(data: ExperimentData) -> float:
-    """Headline task metric: seconds shaved off the first finished lap.
+    """Seconds shaved off the first finished lap (``first - best``); ``0.0`` without a lap.
 
-    ``first finished lap time - best lap time`` over the greedy phase (higher
-    is better, so grid summaries rank correctly); ``0.0`` when fewer than one
-    lap finished or the first lap was already the best.
+    Secondary metric shown in the iRacing summary table.  Not the headline: a
+    slow first lap would otherwise outrank a consistently fast run.
     """
     laps = [s.finish_time_s for s in data.greedy_sims if s.finish_time_s is not None]
     if not laps:
@@ -61,13 +60,31 @@ def _lap_time_improvement(data: ExperimentData) -> float:
     return float(laps[0] - min(laps))
 
 
+def _best_lap_pace(data: ExperimentData) -> float:
+    """Headline task metric: pace as ``1 / best lap time`` (1/s).
+
+    The shared summary ranks higher-is-better and draws non-negative bars, so
+    the best lap time is carried as its reciprocal: a faster lap is a larger
+    value, and a run that never finished a lap is ``0.0`` (ranked last).
+    ``_fmt_best_lap`` turns it back into a lap time for display.
+    """
+    laps = [s.finish_time_s for s in data.greedy_sims if s.finish_time_s is not None and s.finish_time_s > 0]
+    return 1.0 / min(laps) if laps else 0.0
+
+
+def _fmt_best_lap(pace: float) -> str:
+    """Display a ``_best_lap_pace`` value as a lap time; ``—`` when no lap finished."""
+    return f"{1.0 / pace:.3f} s" if pace > 0 else "—"
+
+
 # iRacing has accel/brake and finishes laps (``finished`` / ``elapsed_s``), but
 # its env info carries no world position, so path panels are off.  The headline
-# is lap-time improvement; the greedy table keeps the racing columns.
+# is best lap time (carried as its reciprocal so the shared higher-is-better
+# ranking works); the greedy table keeps the racing columns.
 IRACING_ANALYTICS = GameAnalytics(
-    headline_fn=_lap_time_improvement,
-    headline_label="Lap-time improvement (s)",
-    headline_fmt="{:+.3f}".format,
+    headline_fn=_best_lap_pace,
+    headline_label="Best lap time",
+    headline_fmt=_fmt_best_lap,
     supports_throttle=True,
     supports_path=False,
     supports_finish_time=True,
@@ -368,6 +385,7 @@ def _iracing_summary_md(data: ExperimentData) -> str:
         mean_lap = float(np.mean([s.finish_time_s for s in finished]))
         lines += [
             f"| Best lap time | {best_lap:.3f} s |\n",
+            f"| Lap-time improvement (first - best) | {_lap_time_improvement(data):+.3f} s |\n",
             f"| Mean lap time (finished) | {mean_lap:.3f} s |\n",
         ]
 

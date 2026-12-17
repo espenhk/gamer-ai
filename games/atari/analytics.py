@@ -50,11 +50,10 @@ logger = logging.getLogger(__name__)
 def _native_return(sim) -> float:
     """Un-clipped native game score of a greedy episode.
 
-    Read from ``game_extras["obs_averages"]["native_return"]`` (recorded by the
-    env); falls back to the shaped reward for data saved before it existed.
+    Read from the scalar ``game_extras["native_return"]`` (recorded by the env
+    and kept by ``slim()``); falls back to the shaped reward when absent.
     """
-    avgs = sim.extra("obs_averages") or {}
-    value = avgs.get("native_return")
+    value = sim.extra("native_return")
     return float(value) if value is not None else float(sim.reward)
 
 

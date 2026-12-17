@@ -414,6 +414,7 @@ def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
         "supply_capped_fraction": info.get("episode_supply_capped_fraction"),
         "off_track_step_fraction": info.get("episode_off_track_step_fraction"),
         "ever_off_track": info.get("episode_ever_off_track"),
+        "native_return": info.get("episode_native_return"),
     }
     if improved:
         extras["build_order"] = info.get("episode_build_order")

@@ -1208,7 +1208,7 @@ stubbed client.
 Assetto Corsa shared-memory client.
 
 ### cli/test_game_flag.py — `--game` CLI flag in `main.py`
-- default tmnf; all valid choices accepted; invalid → SystemExit; help text mentions flag; `--track` accepted; main parser has all choices
+- default tmnf; all valid choices accepted; invalid → SystemExit; help text mentions flag; `--track` accepted; main parser has all choices; `main._build_arg_parser()`'s real `--game` choices equal `set(GAME_ADAPTERS)` (guards against drift, e.g. a missing `minerl`)
 - dispatch: all games (tmnf / beamng / car_racing / torcs / sc2 / assetto / rocket_league / iracing) → run_one; assetto registered in GAME_ADAPTERS; adapter experiment_dir contains game name
 
 ### assetto_corsa/test_smoke.py — Assetto Corsa smoke tests (against fake client)

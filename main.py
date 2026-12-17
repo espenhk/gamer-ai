@@ -55,18 +55,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--game",
         default="tmnf",
-        choices=[
-            "tmnf",
-            "beamng",
-            "assetto",
-            "car_racing",
-            "torcs",
-            "sc2",
-            "rocket_league",
-            "iracing",
-            "atari",
-            "minerl",
-        ],
+        choices=sorted(GAME_ADAPTERS),
         help=(
             "Select which simulator to use. "
             "Choices: tmnf (default), beamng, assetto, car_racing, torcs, sc2, "

@@ -36,6 +36,7 @@ class TestGameFlagChoices(unittest.TestCase):
                 "rocket_league",
                 "iracing",
                 "atari",
+                "minerl",
             ],
         )
         parser.add_argument("--track", default=None)
@@ -44,6 +45,14 @@ class TestGameFlagChoices(unittest.TestCase):
         parser.add_argument("--live-gui", action="store_true")
         parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
         return parser
+
+    def test_main_game_choices_match_registry(self):
+        """main.py's real --game choices must equal the adapter registry."""
+        import main
+        from framework.game_adapter import GAME_ADAPTERS
+
+        action = next(a for a in main._build_arg_parser()._actions if a.dest == "game")
+        self.assertEqual(set(action.choices), set(GAME_ADAPTERS))
 
     def test_default_game_is_tmnf(self):
         parser = self._build_parser()

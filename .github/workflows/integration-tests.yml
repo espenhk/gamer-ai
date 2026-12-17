@@ -172,19 +172,28 @@ jobs:
     needs: detect-changes
     runs-on: ubuntu-latest
     if: needs.detect-changes.outputs.run-minerl == 'true'
-    # NOTE: the install now works (sdist patched below) and Minecraft starts
-    # under xvfb, but the client then crashes during launch
-    # (ExceptionInInitializerError / ArrayIndexOutOfBoundsException: 0,
-    # "binary patch set is missing"), so the smoke episode does not complete
-    # yet.  Non-blocking until that is fixed; then delete the next line.
-    continue-on-error: true
+    # Verified green on a runner (run 50032750191): the sdist is patched,
+    # Minecraft starts under MINERL_HEADLESS's own xvfb wrapper, and a 5 s
+    # smoke episode completes.
+    #
+    # Supply-chain notes: the job runs third-party build code.  minerl 0.4.4's
+    # Gradle build pins a MixinGradle commit nobody serves any more, so CI
+    # points it at org.spongepowered:mixingradle:0.6-SNAPSHOT from
+    # repo.spongepowered.org.  A -SNAPSHOT coordinate is mutable and cannot be
+    # pinned by hash through Gradle, so that plugin is NOT pinned; the minerl
+    # sdist itself is pinned by version + sha256 below.  Exposure is limited by
+    # read-only permissions, no persisted checkout credentials and no secrets.
     timeout-minutes: 45
+    permissions:
+      contents: read
 
     env:
       MINERL_HEADLESS: "1"
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Java 8
         uses: actions/setup-java@v4
@@ -197,7 +206,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Xvfb
+      - name: Install Xvfb and xrandr
+        # MINERL_HEADLESS=1 makes launchClient.sh wrap the client in xvfb-run;
+        # LWJGL 2's Display init throws ArrayIndexOutOfBoundsException: 0 when
+        # `xrandr` is missing/reports no modes, hence x11-xserver-utils.
         run: sudo apt-get update && sudo apt-get install -y xvfb x11-xserver-utils
 
       - name: Install dependencies
@@ -206,8 +218,10 @@ jobs:
           pip install "pip<24.1" "setuptools<66" "wheel<0.40"
           pip install pytest numpy scipy pyyaml gymnasium matplotlib
           # The sdist's Gradle build pins com.github.SpongePowered:MixinGradle:dcfaf61,
-          # which no configured repository serves any more.  Patch it before building.
+          # which no configured repository serves any more.  Verify the sdist hash,
+          # then patch it before building.
           pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
+          echo "8cdaefade9eac20177044cb87c009fe5b539ef7dd74c59f4103a8b161ae19580  /tmp/minerl-src/minerl-0.4.4.tar.gz" | sha256sum -c -
           mkdir /tmp/minerl-x && tar xzf /tmp/minerl-src/minerl-0.4.4.tar.gz -C /tmp/minerl-x
           G=/tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
           sed -i "s#com.github.SpongePowered:MixinGradle:dcfaf61#org.spongepowered:mixingradle:0.6-SNAPSHOT#" "$G"

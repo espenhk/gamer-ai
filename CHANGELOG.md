@@ -20,16 +20,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ### Added
 
 - CI: `minerl-smoke` job in `integration-tests.yml` (Java 8 via `actions/setup-java`,
-  `MINERL_HEADLESS=1`, Linux only, gated on `games/minerl/**` changes). The sdist
-  is patched in CI to resolve MixinGradle from `repo.spongepowered.org` and the
-  smoke runs under `xvfb-run`. Currently the install succeeds and Minecraft
-  launches, but the client crashes at startup (`ExceptionInInitializerError`), so
-  the job is still failing and is `continue-on-error` (non-blocking).
+  `MINERL_HEADLESS=1`, Linux only, gated on `games/minerl/**` changes). Runs a 5 s
+  smoke episode green. The minerl 0.4.4 sdist is pinned by sha256 and patched to
+  resolve MixinGradle from `repo.spongepowered.org` (an unpinnable `-SNAPSHOT`;
+  the job has read-only permissions and no persisted credentials). Needs
+  `xvfb` and `x11-xserver-utils` (xrandr).
 
 ### Fixed
 
 - `main.py --game minerl` was rejected by argparse (`minerl` was missing from the
-  `--game` choices) even though the adapter is registered.
+  `--game` choices) even though the adapter is registered. `--game` choices are now
+  derived from `GAME_ADAPTERS` so they cannot drift.
 - `MineRLEnv` now falls back to the legacy `gym` registry (and normalises its
   `reset()` / 4-tuple `step()`), because `minerl` 0.4.x registers its
   environments there rather than in Gymnasium.

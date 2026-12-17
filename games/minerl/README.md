@@ -40,7 +40,7 @@ Set the `MINERL_HEADLESS` environment variable so MineRL skips the display requi
 export MINERL_HEADLESS=1
 ```
 
-MineRL also requires a virtual display or the `Xvfb` server when `MINERL_HEADLESS` is not set:
+On Linux install `xvfb` and `x11-xserver-utils` (for `xrandr`; without it the client crashes in LWJGL display init). `MINERL_HEADLESS=1` makes MineRL start Xvfb itself; if it is not set you need a virtual display:
 ```bash
 sudo apt-get install xvfb
 Xvfb :1 -screen 0 1024x768x24 &
@@ -178,5 +178,5 @@ All framework policies that work with a `Discrete(9)` action space and a 3-dim c
 - **Java 8 required.** MineRL's bundled Minecraft server does not run under Java 9+.
 - **Slow startup.** The first `env.reset()` in an episode takes several seconds as the Java server launches; subsequent steps are much faster.
 - **No Gymnasium render support.** `render_mode="human"` / `render_mode="rgb_array"` are not forwarded to the inner MineRL env in Phase 1.
-- **Legacy `gym` dependency.** `minerl` 0.4.x is sdist-only, pins `gym<0.20`, and builds its Malmo/Minecraft client with Gradle on install. On modern pip you may need `pip install "pip<24.1" "setuptools<66" "wheel<0.40"` first. Its environments register in legacy `gym`, not Gymnasium; `MineRLEnv` falls back to it automatically. The `minerl-smoke` CI job (`.github/workflows/integration-tests.yml`) builds minerl from a patched sdist (its pinned `MixinGradle` commit is no longer served; CI points it at `repo.spongepowered.org`) and runs under `xvfb-run` (`MINERL_HEADLESS` is not honoured by 0.4.x). As of this writing Minecraft launches but the client crashes at startup, so the job fails and is non-blocking.
+- **Legacy `gym` dependency.** `minerl` 0.4.x is sdist-only, pins `gym<0.20`, and builds its Malmo/Minecraft client with Gradle on install. On modern pip you may need `pip install "pip<24.1" "setuptools<66" "wheel<0.40"` first. Its environments register in legacy `gym`, not Gymnasium; `MineRLEnv` falls back to it automatically. The `minerl-smoke` CI job (`.github/workflows/integration-tests.yml`) builds minerl from its sdist (pinned by version and sha256) after patching the Gradle build: the pinned `MixinGradle` commit is no longer served, so CI points it at `org.spongepowered:mixingradle:0.6-SNAPSHOT` from `repo.spongepowered.org`. That is a mutable third-party `-SNAPSHOT` that Gradle cannot pin by hash, which is why the job runs with read-only permissions, no persisted checkout credentials and no secrets. With `MINERL_HEADLESS=1` MineRL wraps the client in `xvfb-run` itself, but the client needs `xrandr` (`x11-xserver-utils`) as well: without it LWJGL's display initialisation fails with `ExceptionInInitializerError` / `ArrayIndexOutOfBoundsException: 0`.
 - **Inner step ceiling.** minerl registers Navigate with `max_episode_steps=6000`; a legacy `TimeLimit` timeout is reported as `truncated` (no finish bonus), and `in_game_episode_s` above 300 s (6000 steps at 20 fps) is therefore cut short by the inner env.

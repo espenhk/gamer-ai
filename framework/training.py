@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import math
 import os
 import re
 import time
@@ -614,6 +615,67 @@ def _scaled_episode_time(sim: int, n_total: int, max_time_s: float) -> float:
     return max_time_s
 
 
+class _BaselineLength:
+    """Remembers the episode length the incumbent's best reward was measured at.
+
+    ``_scaled_episode_time`` ramps the episode length up during a run, and
+    rewards from different lengths are not comparable (a long episode can earn
+    far more -- or, for negative-shaped rewards, far less -- than a short one).
+    Loops call :meth:`stale` each time they set the length: it returns True when
+    the length differs from the one the stored best reward was measured at, in
+    which case the loop must re-baseline before comparing again.  The initial
+    length is the full length: cold-start rewards and champions loaded from a
+    previous run were measured there.
+    """
+
+    def __init__(self, length: float | None) -> None:
+        self._length = length
+
+    def stale(self, new_length: float | None) -> bool:
+        if new_length is None or self._length is None:
+            return False
+        changed = abs(new_length - self._length) > 1e-9
+        self._length = new_length
+        return changed
+
+
+def _reset_champion_baseline(policy) -> None:
+    """Forget a population policy's champion reward (population methods only).
+
+    Every individual in a generation is scored at the same length, so after a
+    length change the first generation's best is a like-for-like new champion.
+    """
+    policy._champion_reward = float("-inf")
+
+
+def _reevaluate_incumbent(
+    env,
+    policy,
+    old_reward: float,
+    *,
+    warmup_action: np.ndarray | None,
+    warmup_steps: int,
+    live_monitor: Any,
+) -> float:
+    """Re-score the incumbent for one episode at the env's current length."""
+    obs, reset_info = env.reset()
+    ep = _run_episode(
+        env,
+        policy,
+        obs,
+        warmup_action=warmup_action,
+        warmup_steps=warmup_steps,
+        reset_info=reset_info,
+        live_monitor=live_monitor,
+    )
+    logger.info(
+        "  [ramp] episode length changed -- incumbent re-evaluated: %+.1f (was %+.1f at the old length)",
+        ep.reward,
+        old_reward,
+    )
+    return ep.reward
+
+
 # ---------------------------------------------------------------------------
 # Probe phase
 # ---------------------------------------------------------------------------
@@ -907,6 +969,7 @@ def _greedy_loop(
         # Single-candidate hill-climbing for NeuralNetPolicy / SC2NeuralNetPolicy
         # and any future non-linear hill-climbing policy
         full_episode_time_s = env.get_episode_time_limit()
+        baseline_len = _BaselineLength(full_episode_time_s)
         no_improve_streak = 0
         early_stopped = False
         early_stop_sim = None
@@ -917,7 +980,17 @@ def _greedy_loop(
                 candidate = best_policy.mutated(scale=current_scale)
                 logger.info("--- Sim %d/%d ---", sim, n_sims)
                 if full_episode_time_s is not None:
-                    env.set_episode_time_limit(_scaled_episode_time(sim, n_sims, full_episode_time_s))
+                    sim_t = _scaled_episode_time(sim, n_sims, full_episode_time_s)
+                    env.set_episode_time_limit(sim_t)
+                    if baseline_len.stale(sim_t) and math.isfinite(best_reward):
+                        best_reward = _reevaluate_incumbent(
+                            env,
+                            best_policy,
+                            best_reward,
+                            warmup_action=warmup_action,
+                            warmup_steps=warmup_steps,
+                            live_monitor=live_monitor,
+                        )
                 obs, reset_info = env.reset()
                 ep: EpisodeResult = _run_episode(
                     env,
@@ -1022,6 +1095,7 @@ def _greedy_loop(
     theta = best_policy.to_flat()
     full_episode_time_s = env.get_episode_time_limit()
     has_episode_time_limit = full_episode_time_s is not None
+    baseline_len = _BaselineLength(full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1035,7 +1109,17 @@ def _greedy_loop(
             policy_minus = best_policy.with_flat(theta - eps)
 
             if has_episode_time_limit:
-                env.set_episode_time_limit(_scaled_episode_time(sim, n_sims, full_episode_time_s))
+                sim_t = _scaled_episode_time(sim, n_sims, full_episode_time_s)
+                env.set_episode_time_limit(sim_t)
+                if baseline_len.stale(sim_t) and math.isfinite(best_reward):
+                    best_reward = _reevaluate_incumbent(
+                        env,
+                        best_policy,
+                        best_reward,
+                        warmup_action=warmup_action,
+                        warmup_steps=warmup_steps,
+                        live_monitor=live_monitor,
+                    )
 
             obs, reset_info = env.reset()
             ep_plus: EpisodeResult = _run_episode(
@@ -1255,6 +1339,7 @@ def _greedy_loop_cmaes(
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
+    baseline_len = _BaselineLength(full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1282,6 +1367,10 @@ def _greedy_loop_cmaes(
             )
             if scaled_t is not None:
                 env.set_episode_time_limit(scaled_t)
+                if baseline_len.stale(scaled_t) and math.isfinite(policy.champion_reward):
+                    logger.info("  [ramp] episode length changed -- champion baseline reset.")
+                    _reset_champion_baseline(policy)
+                    best_reward = float("-inf")
             offspring = policy.sample_population()
             ep_last: EpisodeResult | None = None
             last_info: dict = {}
@@ -1437,6 +1526,7 @@ def _greedy_loop_q_learning(
     best_reward = float("-inf")
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
+    baseline_len = _BaselineLength(full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1446,13 +1536,13 @@ def _greedy_loop_q_learning(
         _stats_best[0] = None
         for episode in range(1, n_episodes + 1):
             if full_episode_time_s is not None:
-                env.set_episode_time_limit(
-                    _scaled_episode_time(
-                        episode,
-                        n_episodes,
-                        full_episode_time_s,
-                    )
-                )
+                episode_t = _scaled_episode_time(episode, n_episodes, full_episode_time_s)
+                env.set_episode_time_limit(episode_t)
+                if baseline_len.stale(episode_t) and math.isfinite(best_reward):
+                    # The learner updates online, so there is no frozen incumbent
+                    # to re-score: drop the stale baseline instead (zero extra episodes).
+                    logger.info("  [ramp] episode length changed -- best-reward baseline reset.")
+                    best_reward = float("-inf")
             obs, reset_info = env.reset()
             ep: EpisodeResult = _run_episode(
                 env,
@@ -1585,6 +1675,7 @@ def _greedy_loop_genetic(
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
+    baseline_len = _BaselineLength(full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1612,6 +1703,10 @@ def _greedy_loop_genetic(
             )
             if scaled_t is not None:
                 env.set_episode_time_limit(scaled_t)
+                if baseline_len.stale(scaled_t) and math.isfinite(policy.champion_reward):
+                    logger.info("  [ramp] episode length changed -- champion baseline reset.")
+                    _reset_champion_baseline(policy)
+                    best_reward = float("-inf")
             ep_last: EpisodeResult | None = None
             last_info: dict = {}
             last_trace: RunTrace | None = None

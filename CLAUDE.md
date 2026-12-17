@@ -458,8 +458,12 @@ make it `copy.deepcopy`-able) and drop it from
 ### Sizing a run
 
 - **Mutate-and-keep (`hill_climbing`, `neural_net`)**: greedy cost is `n_sims`
-  full episodes. A fresh run can additionally spend up to
-  `6 + cold_restarts × cold_sims` episodes in probe + cold-start.
+  full episodes, plus one incumbent re-evaluation episode each time the ramped
+  episode length changes (3 ramp steps, +1 at sim 1 when a cold-start baseline
+  exists; the ES variant on linear policies spends the same). Q-learning and
+  population loops reset their baseline instead and cost nothing extra. A
+  fresh run can additionally spend up to `6 + cold_restarts × cold_sims`
+  episodes in probe + cold-start.
 - **Tabular + episodic gradient (`epsilon_greedy`, `ucb_q`, `reinforce`)**:
   roughly `n_sims` full episodes. The tuning knobs change how much signal you
   extract from each episode, not the raw episode count.

@@ -265,6 +265,12 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded
 - Q loop: stops on patience / patience=0 runs all
 
+### test_episode_length_ramp.py — episode-length ramp vs best-reward comparison
+- `_BaselineLength`: stale only when the length changes; `None` never stale
+- fake env whose reward scales with the ramped length: hill-climb loop can improve at every ramp stage (regression for rewards from different lengths being compared), final best reward is measured at full length, exactly one extra incumbent episode per length change (plus one at sim 1 when a cold-start baseline exists)
+- Q-learning / genetic / CMA-ES loops reset the best-reward / champion baseline at each length change with zero extra episodes
+- no-ramp (env without adjustable limit): no re-evaluation, episode counts and `improved` flags unchanged
+
 ### test_env_termination.py — `_classify_termination()`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress

@@ -17,6 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+
+- Greedy training loops no longer compare rewards measured at different
+  episode lengths. The 25%/50%/75%/100% episode-length ramp used to leave an
+  early short-episode best reward (or champion) as the bar for later, longer
+  episodes, so the best-reward bookkeeping, saved weights and patience counters
+  could be wrong for any reward shape that scales with length. Hill-climbing /
+  neural-net loops now re-score the incumbent for one episode whenever the
+  length changes (one extra episode per ramp step, plus one at sim 1 when a
+  cold-start baseline exists); Q-learning, genetic, CMA-ES and LSTM loops
+  reset their best-reward / champion baseline instead (no extra episodes).
+  No change when the env has no adjustable episode limit.
+
 
 ---
 

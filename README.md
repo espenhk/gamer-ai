@@ -95,6 +95,7 @@ python main.py my_experiment --game assetto        # Assetto Corsa (requires ass
 python main.py my_experiment --game car_racing     # gymnasium CarRacing-v2 (requires gymnasium[box2d])
 python main.py my_experiment --game rocket_league  # Rocket League (requires rlgym + Bakkesmod)
 python main.py my_experiment --game iracing        # iRacing (requires pyirsdk)
+python main.py my_experiment --game vizdoom        # ViZDoom pixels + CNN policy (requires vizdoom; headless on Linux)
 
 # Show all available options
 python main.py --help

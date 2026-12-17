@@ -7,6 +7,7 @@ name: Integration Tests
 # Only the integration-test suites relevant to the changed files are run:
 # - changes to games/car_racing/ (or shared framework code) → car-racing job
 # - changes to games/sc2/ (or shared framework code) → sc2 job
+# - changes to games/vizdoom/ (or shared framework code) → vizdoom job
 # - workflow_dispatch always runs all suites
 #
 # To enforce this as a merge gate, add "Integration Tests / car-racing" and
@@ -32,6 +33,7 @@ jobs:
     outputs:
       run-car-racing: ${{ steps.set-outputs.outputs.run-car-racing }}
       run-sc2: ${{ steps.set-outputs.outputs.run-sc2 }}
+      run-vizdoom: ${{ steps.set-outputs.outputs.run-vizdoom }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,6 +54,13 @@ jobs:
               - 'analytics.py'
               - 'config/**'
               - 'pyproject.toml'
+            vizdoom:
+              - 'games/vizdoom/**'
+              - 'tests/integration/test_vizdoom.py'
+              - 'framework/**'
+              - 'main.py'
+              - 'grid_search.py'
+              - 'pyproject.toml'
             sc2:
               - 'games/sc2/**'
               - 'tests/integration/test_sc2.py'
@@ -69,9 +78,11 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "run-car-racing=true" >> "$GITHUB_OUTPUT"
             echo "run-sc2=true" >> "$GITHUB_OUTPUT"
+            echo "run-vizdoom=true" >> "$GITHUB_OUTPUT"
           else
             echo "run-car-racing=${{ steps.filter.outputs.car-racing }}" >> "$GITHUB_OUTPUT"
             echo "run-sc2=${{ steps.filter.outputs.sc2 }}" >> "$GITHUB_OUTPUT"
+            echo "run-vizdoom=${{ steps.filter.outputs.vizdoom }}" >> "$GITHUB_OUTPUT"
           fi
 
   # -----------------------------------------------------------------
@@ -155,3 +166,29 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/integration/test_sc2.py -m integration -v
+
+  # -----------------------------------------------------------------
+  # ViZDoom — headless, pip-installable engine (no external binary)
+  # -----------------------------------------------------------------
+  vizdoom:
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.run-vizdoom == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          pip install vizdoom
+
+      - name: Run ViZDoom integration tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/integration/test_vizdoom.py -m integration -v

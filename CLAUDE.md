@@ -62,7 +62,7 @@ set (`framework/`) drive per-game integrations (`games/<game>/`) through a
 common adapter interface (`framework/game_adapter.py`), training autonomous
 agents via hill-climbing / evolutionary / CMA-ES / Q-learning /
 policy-gradient methods. The project began as a Trackmania Nations Forever
-(TMNF) agent and now spans ten games.
+(TMNF) agent and now spans eleven games.
 
 **Runtime per game** (select with `--game`; default `tmnf`):
 - TMNF: Windows-only (`pywin32`, `mss` window grab, `tminterface` bind to live game process).
@@ -74,6 +74,7 @@ policy-gradient methods. The project began as a Trackmania Nations Forever
 - Rocket League: Rocket League (commercial, Windows) via the `rlgym` API + Bakkesmod (`--game rocket_league`).
 - iRacing: iRacing (commercial, Windows) telemetry via `pyirsdk`, with optional vJoy live action injection (`--game iracing`).
 - Atari: cross-platform, headless; Atari 2600 via `ale-py` (MIT-licensed ROMs bundled). 128-byte RAM observation, `Discrete(N)` action space. `poetry install --with atari` (`--game atari`).
+- ViZDoom: cross-platform, headless; Doom-based pixel observations (stacked downsampled grayscale frames) via `vizdoom` (MIT, `pip install vizdoom`), `Discrete(N)` button-combination actions, only the `cnn_discrete` policy (`--game vizdoom`).
 - MineRL: cross-platform; Minecraft via `minerl` (requires Java 8 + `pip install minerl`). Phase 1 uses 3-dim vector obs (compass + inventory); no pixel obs yet (`--game minerl`).
 
 Each game ships a `games/<game>/README.md` documenting its install,
@@ -134,6 +135,7 @@ gamer-ai/
 │   ├── rocket_league/      # Rocket League via rlgym + Bakkesmod
 │   ├── iracing/            # iRacing telemetry via pyirsdk (+ optional vJoy injection)
 │   ├── atari/              # Atari 2600 via ale-py (RAM observation, Discrete actions)
+│   ├── vizdoom/            # ViZDoom via vizdoom (pixel observation + CNN policy, Discrete actions)
 │   └── minerl/             # Minecraft via MineRL (Phase 1: vector obs, pip install minerl)
 ├── clients/                # Backward-compat shim → games/tmnf/clients
 ├── rl/                     # Backward-compat shim (legacy; BC now lives in framework/bc.py)
@@ -157,7 +159,7 @@ Master configs and grid-search templates live **per game** under
 # Single experiment (TMNF — default)
 python main.py <experiment_name> [--no-interrupt] [--re-initialize]
 
-# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | minerl)
+# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | vizdoom | minerl)
 python main.py <experiment_name> --game torcs
 python main.py <experiment_name> --game sc2
 python main.py <experiment_name> --game car_racing
@@ -378,6 +380,8 @@ Framework policies live in `framework/policies.py`, with additional game-specifi
 | `reinforce` | `REINFORCEPolicy` | Monte Carlo policy gradient (optional running-mean baseline). |
 | `lstm` | `LSTMEvolutionPolicy` | Recurrent (LSTM) policy, trained by evolutionary search over network weights. |
 | `alphazero_mcts` | `AlphaZeroMCTSPolicy` | **Real** model-based MCTS (pure numpy): PUCT tree search expanded by cloning + stepping the env, guided by a policy/value net trained from self-play. Needs a cloneable simulator — see below. |
+| `cnn` | `CNNEvolutionPolicy` | Pure-numpy CNN (2 conv layers + adaptive pool + FC trunk) with a `tanh` Box-action head, evolved by isotropic ES (`LOOP_TYPE = "cmaes"`). Needs dict observations `{"flat", "spatial"}`; `framework/cnn_policy.py`, shared with `sc2_cnn`. Rejected on SC2. |
+| `cnn_discrete` | `CNNDiscreteEvolutionPolicy` | Same CNN/ES as `cnn` but with an argmax head over the game's `discrete_actions` (emits the chosen row), for `Discrete(N)` pixel games such as ViZDoom. `policy_params`: `population_size`, `initial_sigma`, `eval_episodes`, `conv1_out`, `conv2_out`, `pool_h`, `pool_w`, `kernel`, `fc_dim`; the game adapter injects `_n_channels`. |
 
 **Gradient deep-RL policies (Stable-Baselines3-backed).** These wrap SB3 /
 SB3-Contrib algorithms behind `BasePolicy` and share `LOOP_TYPE = "sb3"` (SB3
@@ -453,6 +457,7 @@ make it `copy.deepcopy`-able) and drop it from
 | Discrete control with a mature on-policy SB3 baseline | `ppo` | Strong first choice when you want a standard library implementation instead of the pure-numpy policies. |
 | Tiny discrete state space after coarse binning | `epsilon_greedy` or `ucb_q` | Tabular methods are only practical when `n_bins` stays small enough that the table is still visitable. |
 | Cloneable deterministic simulator and you explicitly want planning | `alphazero_mcts` | Only appropriate when the env can be cloned cheaply; all currently supported games are gated off today. |
+| Pixel observations (ViZDoom, or any game exposing `{"flat", "spatial"}` dict obs) | `cnn_discrete` (Discrete actions) or `cnn` (Box actions) | The only policies that consume the spatial observation. ViZDoom's adapter rejects every other `policy_type`. |
 | Any SC2 run | `sc2_genetic`, `sc2_hierarchical`, `sc2_cmaes`, `sc2_reinforce`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, or `sc2_neural_net` | The generic continuous-action framework policies (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `neural_dqn`, `reinforce`, `lstm`) and all SB3 policies are structurally incompatible with SC2's `[fn_idx, x, y, queue]` action encoding. Only the SC2-native wrappers (plus tabular `epsilon_greedy` / `ucb_q`) should be considered there. |
 
 ### Sizing a run
@@ -1051,7 +1056,7 @@ Ready-made templates ship per game (e.g.
 `games/sc2/config/grid_search_template.yaml`,
 `games/torcs/config/gs_genetic.yaml`). Pick the target game with `--game`
 (choices: `tmnf`, `beamng`, `car_racing`, `torcs`, `sc2`, `rocket_league`,
-`iracing`, `atari`, `assetto`, `minerl`).
+`iracing`, `atari`, `vizdoom`, `assetto`, `minerl`).
 
 Set any param to list to sweep it:
 
@@ -1388,6 +1393,7 @@ Game- and tooling-specific deps live in Poetry groups:
 | `sc2` *(optional)* | `pysc2`, `protobuf` | StarCraft 2 — `poetry install --with sc2` |
 | `assetto_corsa` *(optional)* | `assetto-corsa-rl` | Assetto Corsa — `poetry install --with assetto_corsa` |
 | `atari` *(optional)* | `ale-py` (MIT-licensed Atari 2600 ROMs bundled) | Atari — `poetry install --with atari` |
+| `vizdoom` *(optional)* | `vizdoom` (MIT; headless on Linux) | ViZDoom — `poetry install --with vizdoom` |
 | `deep_rl` *(optional)* | `stable-baselines3`, `sb3-contrib` (pulls `torch`) | Gradient deep-RL policies (`ppo`, `a2c`, `sac`, `td3`, `qr_dqn`, `recurrent_ppo`) — `poetry install --with deep_rl`. Cross-platform. |
 | `car_racing` *(optional)* | `gymnasium[box2d]` (`box2d`, `swig`, `pygame`) | CarRacing — `poetry install --with car_racing`. Cross-platform; add `deep_rl` too for SAC/PPO/etc. (`--with car_racing,deep_rl`). |
 

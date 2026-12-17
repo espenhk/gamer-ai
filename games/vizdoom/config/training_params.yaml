@@ -1,0 +1,24 @@
+# ViZDoom training parameters. See games/vizdoom/README.md for full documentation.
+
+game: vizdoom
+map_name: basic               # bundled scenario name (basic, defend_the_center, ...) or path to a .cfg
+speed: 1.0
+in_game_episode_s: 10.0       # ~350 tics = ~87 env steps at frame_skip 4 (scenario timeout may end sooner)
+n_sims: 50
+patience: 0
+
+# observation / action
+frame_skip: 4                 # tics per env step
+frame_width: 64               # downsampled frame size (max 160x120)
+frame_height: 48
+frame_stack: 4                # CNN input channels (most-recent frames, bounded deque)
+action_mode: combinations     # "combinations" | "single"
+
+policy_type: cnn_discrete
+policy_params:
+  population_size: 10
+  initial_sigma: 0.05
+  eval_episodes: 1
+  conv1_out: 8
+  conv2_out: 16
+  fc_dim: 32

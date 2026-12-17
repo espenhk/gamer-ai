@@ -53,6 +53,7 @@ _NON_CLONEABLE_GAMES: frozenset[str] = frozenset(
         "assetto",
         "atari",
         "minerl",
+        "vizdoom",
     }
 )
 

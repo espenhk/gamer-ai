@@ -212,6 +212,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - default / `RACING_ANALYTICS` greedy table is byte-identical to the pre-#443 output (with and without sims); racing task-metrics table unchanged when no headline is declared
 - custom columns: `("steps",)` drops Progress / Finish Time / Mean abs lat; `GreedyColumn` objects render; header and rows keep the same column count
 - headline metric replaces the racing task-metrics rows (custom and default formatting); `save_grid_summary(analytics=...)` takes label/format from it
+- grid-summary precedence: an explicit `task_metric_fn` borrows nothing from the declaration; Atari single-run report shows the episode-return headline and Atari `save_grid_summary` ranks by it (not `Best Task Metric`)
 - Atari, SC2 and MineRL `results.md` generated from synthetic `ExperimentData` contain no racing columns (SC2 reports its win rate)
 
 ### test_analytics_capability_flags.py — `GameAnalytics` capability flags (issue #445)
@@ -219,6 +220,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `supports_finish_time`: racing task-metrics table unchanged by default; `False` with no headline yields no table; a `headline_fn` still wins; `plot_task_metrics` writes no file when `False`
 - TMNF helpers: best-run figure renders for default / path-only / throttle-only declarations and writes nothing when both are off; `plot_*_action_dist` skipped without `supports_throttle`; `plot_probe_paths` skipped without `supports_path`
 - TORCS helpers (reused by BeamNG / Assetto / CarRacing): best-run and action-distribution plots skipped without `supports_throttle`, rendered by default
+- `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
+- `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
 - Not tested: each game's own `save_experiment_results` wiring beyond the SC2/Atari/MineRL reports already covered by `test_game_analytics_declaration.py`
 
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)

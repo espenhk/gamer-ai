@@ -112,7 +112,8 @@ class TestTmnfHelpersGate(unittest.TestCase):
         # path only / throttle only still render; neither renders nothing
         self.assertIn("greedy_best_run.png", self._files(t.plot_greedy_best_run, d, GameAnalytics(supports_path=False)))
         self.assertIn(
-            "greedy_best_run.png", self._files(t.plot_greedy_best_run, d, GameAnalytics(supports_throttle=False))
+            "greedy_best_run.png",
+            self._files(t.plot_greedy_best_run, d, GameAnalytics(supports_throttle=False)),
         )
         both_off = GameAnalytics(supports_path=False, supports_throttle=False)
         self.assertEqual(self._files(t.plot_greedy_best_run, d, both_off), set())
@@ -149,6 +150,152 @@ class TestTorcsHelpersGate(unittest.TestCase):
             t.plot_greedy_best_run(d, tmp)
             t.plot_greedy_action_dist(d, tmp)
             self.assertEqual(set(os.listdir(tmp)), {"greedy_best_run.png", "greedy_action_dist.png"})
+
+
+# Verbatim grid summary produced by the pre-#445 ``save_grid_summary`` for the
+# fixture in ``_grid_runs`` (generated from the parent commit, not by this code).
+_GOLDEN_RACING_SUMMARY = """# Grid Search Summary: gs
+
+2 experiments.
+
+## Code Versions
+
+- `unknown` (2): a, b
+
+## Rankings by Task Metrics (config-independent)
+
+Ranked by Best Task Metric, then by best reward.
+
+![Task metrics comparison](comparison_task_metrics.png)
+
+| Rank | Experiment | Best Task Metric | Finish Rate | Best Finish Time | Best Reward |
+|------|-----------|---------------|-------------|-----------------|-------------|
+| 1 | a | 0.5000 | 50.0% | 12.0s | +3.0 |
+| 2 | b | 0.5000 | 0.0% | — | +1.0 |
+
+## Rankings by Reward
+
+![Reward comparison](comparison_rewards.png)
+
+![Reward trajectories](comparison_reward_trajectories.png)
+
+| Rank | Experiment | Best Reward | Best Canonical | Improvements | First Improv. Sim | Accel % | Greedy Time |
+|------|-----------|-------------|-----------------|--------------|-------------------|---------|-------------|
+| 1 | a | +3.0 | — | 1 | 1 | 50% | — |
+| 2 | b | +1.0 | — | 1 | 1 | 50% | — |
+
+---
+
+## 1. a
+
+**Best reward: +3.0** | **Best Task Metric: 0.5000** | **Finish rate: 50.0%**
+
+| Stat | Value |
+|---|---|
+| Code version | `unknown` |
+| Best Task Metric | 0.5000 |
+| Best canonical score | — |
+| Finish rate | 50.0% |
+| Best finish time | 12.0s |
+| Greedy improvements | 1 |
+| First improvement (sim) | 1 |
+| Accel % of best run | 50.0% |
+
+![Best run path + throttle](../a/results/greedy_best_run.png)
+
+![Weight evolution](../a/results/greedy_weight_evolution.png)
+
+![Reward trajectory](../a/results/reward_trajectory.png)
+
+![Task metrics](../a/results/task_metrics.png)
+
+---
+
+## 2. b
+
+**Best reward: +1.0** | **Best Task Metric: 0.5000** | **Finish rate: 0.0%**
+
+| Stat | Value |
+|---|---|
+| Code version | `unknown` |
+| Best Task Metric | 0.5000 |
+| Best canonical score | — |
+| Finish rate | 0.0% |
+| Best finish time | — |
+| Greedy improvements | 1 |
+| First improvement (sim) | 1 |
+| Accel % of best run | 50.0% |
+
+![Best run path + throttle](../b/results/greedy_best_run.png)
+
+![Weight evolution](../b/results/greedy_weight_evolution.png)
+
+![Reward trajectory](../b/results/reward_trajectory.png)
+
+![Task metrics](../b/results/task_metrics.png)
+"""
+
+
+def _grid_runs():
+    return [
+        ("a", _data([_sim(1, 2.0, finish=12.0), _sim(2, 3.0)])),
+        ("b", _data([_sim(1, 1.0)])),
+    ]
+
+
+def _grid_md(analytics=None, save=None):
+    from framework.analytics import save_grid_summary
+
+    with tempfile.TemporaryDirectory() as tmp:
+        if save is None:
+            save_grid_summary(_grid_runs(), [], tmp, "gs", analytics=analytics)
+        else:
+            save(_grid_runs(), [], tmp, "gs")
+        with open(os.path.join(tmp, "summary.md"), encoding="utf-8") as f:
+            return f.read()
+
+
+class TestGridSummaryGate(unittest.TestCase):
+    def test_default_and_none_match_golden(self):
+        self.assertEqual(_grid_md(None), _GOLDEN_RACING_SUMMARY)
+        self.assertEqual(_grid_md(RACING_ANALYTICS), _GOLDEN_RACING_SUMMARY)
+
+    def _assert_no_racing(self, md):
+        for needle in (
+            "Finish Rate",
+            "Best Finish Time",
+            "Finish rate",
+            "Best finish time",
+            "Accel %",
+            "/results/task_metrics.png",
+            "/results/greedy_best_run.png",
+        ):
+            self.assertNotIn(needle, md)
+
+    def test_sc2_flags_drop_racing_columns(self):
+        from games.sc2.analytics import SC2_ANALYTICS
+
+        md = _grid_md(SC2_ANALYTICS)
+        self._assert_no_racing(md)
+        self.assertIn("Best Reward", md)
+
+    def test_minerl_wrapper_has_no_racing_columns(self):
+        from games.minerl.analytics import save_grid_summary
+
+        self._assert_no_racing(_grid_md(save=save_grid_summary))
+
+    def test_atari_wrapper_has_no_racing_columns(self):
+        from games.atari.analytics import save_grid_summary
+
+        self._assert_no_racing(_grid_md(save=save_grid_summary))
+
+    def test_flags_gate_independently(self):
+        md = _grid_md(GameAnalytics(supports_throttle=False))
+        self.assertNotIn("Accel %", md)
+        self.assertIn("Finish Rate", md)
+        md = _grid_md(GameAnalytics(supports_finish_time=False))
+        self.assertIn("Accel %", md)
+        self.assertNotIn("Finish Rate", md)
 
 
 if __name__ == "__main__":

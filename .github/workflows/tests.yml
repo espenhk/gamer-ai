@@ -64,20 +64,11 @@ jobs:
               - 'param_explorer.py'
               - 'distributed/**'
               - 'rl/**'
+              - 'scripts/**'
+              - 'games/**'
               - 'pyproject.toml'
-              - 'tests/conftest.py'
-              - 'tests/helpers.py'
-              - 'tests/_parallel_eval_helpers.py'
-              - 'tests/cli/**'
-              - 'games/beamng/**'
-              - 'games/car_racing/**'
-              - 'games/minerl/**'
-              - 'games/_template/**'
-              - 'tests/test_beamng_*.py'
-              - 'tests/test_car_racing_*.py'
-              - 'tests/test_minerl_*.py'
-              - 'tests/test_iracing_*.py'
-              - 'tests/test_template_skeleton.py'
+              - 'tests/**'
+              - '.github/workflows/tests.yml'
             tmnf:
               - 'games/tmnf/**'
               - 'clients/**'
@@ -149,8 +140,14 @@ jobs:
 
   # -----------------------------------------------------------------
   # Framework / core — everything that is not game-specific.
-  # Runs when framework source, shared entry points, or framework-level
-  # test infrastructure changes.
+  # Runs when framework source, shared entry points, scripts/, any
+  # games/ code (the generic tests exercise every game's adapter, obs
+  # spec and policies) or any test file changes.
+  #
+  # This job is the catch-all: it runs tests/ minus an explicit ignore
+  # list, so a NEW test file is picked up automatically.  Every ignore
+  # below must be re-run by another job (see tests/test_ci_coverage.py,
+  # which fails if a tests/**/test_*.py file is run by no job).
   # -----------------------------------------------------------------
   test-framework:
     needs: detect-changes
@@ -173,12 +170,11 @@ jobs:
       - name: Run framework tests
         env:
           PYTHONPATH: .
-        # Exclude game-specific test files and the suites that require
-        # platform-only deps (tminterface, gymnasium[box2d]).
+        # Exclude files that a game-specific job runs and the suites that
+        # need a game binary / gymnasium[box2d] (tests/integration/ is run
+        # by integration-tests.yml).
         run: |
           python -m pytest tests/ \
-            --ignore=tests/test_env_termination.py \
-            --ignore=tests/test_grid_search.py \
             --ignore=tests/integration/ \
             --ignore=tests/assetto_corsa/ \
             --ignore-glob='tests/test_sc2_*.py' \
@@ -213,8 +209,6 @@ jobs:
         run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
 
       - name: Run TMNF tests
-        # test_env_termination requires tminterface (Windows-only) so it is
-        # excluded here; test_grid_search also requires it.
         env:
           PYTHONPATH: .
         run: |

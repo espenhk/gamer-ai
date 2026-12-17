@@ -20,8 +20,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ### Added
 
 - CI: `minerl-smoke` job in `integration-tests.yml` (Java 8 via `actions/setup-java`,
-  `MINERL_HEADLESS=1`, Linux only, gated on `games/minerl/**` changes). Marked
-  `continue-on-error` until the `minerl` install is proven reliable on a runner.
+  `MINERL_HEADLESS=1`, Linux only, gated on `games/minerl/**` changes). The sdist
+  is patched in CI to resolve MixinGradle from `repo.spongepowered.org` and the
+  smoke runs under `xvfb-run`. Currently the install succeeds and Minecraft
+  launches, but the client crashes at startup (`ExceptionInInitializerError`), so
+  the job is still failing and is `continue-on-error` (non-blocking).
 
 ### Fixed
 

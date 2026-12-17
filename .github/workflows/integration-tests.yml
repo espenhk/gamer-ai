@@ -172,10 +172,11 @@ jobs:
     needs: detect-changes
     runs-on: ubuntu-latest
     if: needs.detect-changes.outputs.run-minerl == 'true'
-    # NOTE: the `minerl` install (sdist-only 0.4.x: legacy `gym<0.20` pin plus a
-    # Gradle/Malmo build that downloads Minecraft artifacts) has not been
-    # verified green on a runner.  Keep this non-blocking until a run proves it
-    # reliable, then delete the next line so failures become hard failures.
+    # NOTE: the install now works (sdist patched below) and Minecraft starts
+    # under xvfb, but the client then crashes during launch
+    # (ExceptionInInitializerError / ArrayIndexOutOfBoundsException: 0,
+    # "binary patch set is missing"), so the smoke episode does not complete
+    # yet.  Non-blocking until that is fixed; then delete the next line.
     continue-on-error: true
     timeout-minutes: 45
 

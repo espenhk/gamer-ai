@@ -190,7 +190,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
 - `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
 - ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
-- `ALWAYS_SKIPPED` allowlist must match the files that skip at module level exactly
+- module-level-skip files (AST-detected) must be registered exactly in `DEP_INSTALLED_BY` (job verified to run the file) or `ALWAYS_SKIPPED`; missing files ignored
+- `--collect-only`, attached `-mname`/`-kname`, and commented-out marker mentions handled
 
 #### Registering a new test file
 `test-framework` runs `pytest tests/` minus an ignore list, so a new generic
@@ -203,16 +204,29 @@ there) do you add it to that job's `pytest` command **and** its path filter in
 no job. `infrastructure/` (Terraform) has no tests and no CI job.
 
 The guard is static: it reads the `pytest` command lines, so it cannot see
-module-level skips. A file that is collected but skipped at module level in
-every job (`pytest.importorskip(...)` of a dependency no workflow installs)
-counts as "covered" yet never runs. Such files must be listed, with a reason,
-in `ALWAYS_SKIPPED` in `test_ci_coverage.py` (a second test fails if a
-module-level skip is added or removed without updating it). Currently:
-`tests/test_sb3_policies.py` is collected by `test-framework` but always
-skipped (no SB3 / sb3-contrib in CI). No other file skips at module level.
-The guard also treats `--deselect` as dropping the file, counts `-m <name>`
-only for files carrying that marker, and rejects any other `-m` / `-k`
-expression as unsupported.
+module-level skips (`pytest.importorskip(...)`, `pytest.skip(...,
+allow_module_level=True)`, `raise unittest.SkipTest`, found via the AST). Every
+file that skips itself at import time must be registered in **one** of two dicts
+at the top of `test_ci_coverage.py` (`test_module_level_skips_are_registered_exactly`
+fails otherwise):
+
+- `DEP_INSTALLED_BY` - a job installs the optional dependency (Box2D, mujoco,
+  ...): add one line `"tests/test_x.py": "<workflow file>:<job id>"`, e.g.
+  `"tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing"`.
+  The guard checks that job really runs the file.
+- `ALWAYS_SKIPPED` - no job installs it, so CI never runs the file (currently
+  `tests/test_sb3_policies.py`: no SB3 / sb3-contrib in CI). Prefer wiring the
+  dependency into a job.
+
+Entries for files that do not exist in the checkout are ignored, so a
+registration can land before or after the branch that adds the file.
+
+The guard treats `--deselect` as dropping the file, `--collect-only`/`--co` as
+covering nothing, counts `-m <name>` (also `-mname`) only for files carrying
+`pytest.mark.<name>` outside comments, and rejects any other `-m` / `-k`
+expression as unsupported. Out of scope for a static guard, not handled:
+`PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
+`--ignore-glob='./...'`.
 
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1

@@ -74,11 +74,21 @@ CAR_RACING_ANALYTICS = GameAnalytics(
 )
 
 
+def _crash_threshold(data: ExperimentData) -> float:
+    """``crash_threshold_m`` of this run (reward config file, else the default)."""
+    from games.car_racing.reward import CarRacingRewardConfig
+
+    try:
+        return CarRacingRewardConfig.from_yaml(data.reward_config_file).crash_threshold_m
+    except (OSError, TypeError, ValueError, AttributeError):
+        return CarRacingRewardConfig().crash_threshold_m
+
+
 def _termination_rates_md(data: ExperimentData) -> str:
     """Off-track statistics plus the true termination breakdown (greedy phase).
 
     *Off-track* is derived from ``crash_threshold_m``: the env counts steps where
-    ``abs(lateral_offset_m) > crash_threshold_m`` (metres from the centreline) and
+    the Euclidean distance to the nearest centreline point exceeds it (world units) and
     reports a per-episode step fraction (``game_extras``).  It is analytics only;
     it never terminates an episode.  The termination breakdown is the env's real
     outcome: "crash" there means gymnasium ended the episode because the car left
@@ -98,7 +108,7 @@ def _termination_rates_md(data: ExperimentData) -> str:
     if fracs:
         went_off = sum(1 for s in sims if s.extra("ever_off_track"))
         lines += [
-            "| Off-track metric (`crash_threshold_m`) | Value |\n",
+            f"| Off-track metric (`crash_threshold_m = {_crash_threshold(data)}`) | Value |\n",
             "|--------|-------|\n",
             f"| Episodes that went off track | {went_off / len(fracs):.1%} ({went_off}/{len(fracs)} sims) |\n",
             f"| Mean off-track step fraction | {sum(fracs) / len(fracs):.1%} |\n\n",

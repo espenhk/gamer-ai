@@ -205,7 +205,10 @@ jobs:
           # which no configured repository serves any more.  Patch it before building.
           pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
           mkdir /tmp/minerl-x && tar xzf /tmp/minerl-src/minerl-0.4.4.tar.gz -C /tmp/minerl-x
-          sed -i 's/MixinGradle:dcfaf61/MixinGradle:d75e32e/' /tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
+          G=/tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
+          sed -i "s#com.github.SpongePowered:MixinGradle:dcfaf61#org.spongepowered:mixingradle:0.6-SNAPSHOT#" "$G"
+          sed -i "0,/maven { url 'https:\/\/jitpack.io' }/s##maven { url 'https://jitpack.io' }\n        maven { url 'https://repo.spongepowered.org/maven' }#" "$G"
+          grep -n -i -B1 -A1 "spongepowered" "$G" | head -20
           pip install /tmp/minerl-x/minerl-0.4.4
 
       - name: Shorten the smoke episode

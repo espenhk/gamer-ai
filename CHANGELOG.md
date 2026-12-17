@@ -17,6 +17,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+
+- **CarRacing: `lateral_offset_m` and the `lookahead_*_lat` features now measure across-track distance (behaviour-changing).** Since #508 they were projected onto the along-track axis, so `lateral_offset_m` was ~0 anywhere on the road regardless of sideways position and the lookahead `lat` values were forward distances. They are now projected onto the across-track axis `(cos b, sin b)` (positive = right, as documented). The observation layout is unchanged, but its meaning is not: **CarRacing weights, checkpoints and experiments trained since #508 learned from the wrong feature and should be retrained** (no compatibility switch). `yaw_error` and the other features were already correct.
 
 ---
 

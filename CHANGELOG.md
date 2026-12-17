@@ -19,6 +19,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- CI: `tests/test_grid_search.py` and `tests/test_env_termination.py` were run
+  by no job (the framework job ignored them as "needs tminterface"). Both now
+  run in `test-framework`; `test_env_termination.py` stubs `tminterface`,
+  `cv2`, `win32` and `mss` when absent. The `framework` path filter now also
+  triggers on `scripts/**`, `games/**`, `tests/**` and the workflow file, so
+  script tests (e.g. the supervisor tests in #511) run and any test edit
+  triggers a job. `infrastructure/**` (Terraform) stays uncovered.
+- New guard `tests/test_ci_coverage.py` fails when a `tests/**/test_*.py` file
+  is run by no CI job; see "Registering a new test file" in `tests/README.md`.
+
 - `tests/test_beamng_env.py` no longer breaks under pytest 9.2: the stubbed
   `beamng_gym` is now swapped in as a plain namespace instead of patching
   `make` on a `MagicMock` (whose `delattr` on teardown poisoned later tests).

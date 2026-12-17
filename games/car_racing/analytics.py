@@ -23,12 +23,14 @@ import matplotlib.pyplot as plt
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     GreedySimResult,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _reward_moving_average_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
@@ -50,6 +52,50 @@ logger = logging.getLogger(__name__)
 # 100 consecutive episodes (see games/car_racing/config/gs_sac.yaml, issue #482).
 SOLVED_REWARD_THRESHOLD = 900.0
 SOLVED_WINDOW_EPISODES = 100
+
+
+def _best_episode_return(data: ExperimentData) -> float:
+    """Headline task metric: best native-reward episode return in the greedy phase."""
+    return max((s.reward for s in data.greedy_sims), default=0.0)
+
+
+# CarRacing has gas/brake (throttle plots apply) and an episode-return headline,
+# but its env reports no ``track_progress`` / ``finish_time`` / world position
+# (``pos_x``/``pos_z``), so path and finish-time panels are declared off.
+CAR_RACING_ANALYTICS = GameAnalytics(
+    greedy_columns=("steps",),
+    headline_fn=_best_episode_return,
+    headline_label="Best episode return",
+    headline_fmt="{:+.1f}".format,
+    supports_throttle=True,
+    supports_path=False,
+    supports_finish_time=False,
+)
+
+
+def _termination_rates_md(data: ExperimentData) -> str:
+    """Off-track (crash) / lap-finish / timeout rates over the greedy phase.
+
+    CarRacing's ``crash_threshold_m`` is not applied (no lateral-offset signal);
+    off-track is the env's own out-of-playfield termination, recorded as
+    ``termination_reason == "crash"``.
+    """
+    sims = data.greedy_sims
+    if not sims:
+        return ""
+    n = len(sims)
+    counts = {"crash": 0, "finish": 0, "timeout": 0}
+    for s in sims:
+        if s.termination_reason in counts:
+            counts[s.termination_reason] += 1
+    return (
+        "## Off-track / Finish Rates\n\n"
+        "| Outcome | Rate |\n"
+        "|---------|------|\n"
+        f"| Off-track (crash) | {counts['crash'] / n:.1%} ({counts['crash']}/{n} sims) |\n"
+        f"| Lap finished | {counts['finish'] / n:.1%} ({counts['finish']}/{n} sims) |\n"
+        f"| Timeout | {counts['timeout'] / n:.1%} ({counts['timeout']}/{n} sims) |\n\n"
+    )
 
 
 def _save(fig, path: str) -> None:
@@ -125,8 +171,8 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.cold_start_restarts:
         plot_cold_start_rewards(data, results_dir)
-        plot_cold_start_action_dist(data, results_dir)
-        plot_cold_start_best_run(data, results_dir)
+        plot_cold_start_action_dist(data, results_dir, CAR_RACING_ANALYTICS)
+        plot_cold_start_best_run(data, results_dir, CAR_RACING_ANALYTICS)
         sections.append(_cold_start_table_md(data))
         sections.append("\n![Cold-start best rewards](cold_start_best_rewards.png)\n\n")
         sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
@@ -135,12 +181,14 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
-        plot_greedy_action_dist(data, results_dir)
-        plot_greedy_best_run(data, results_dir)
+        plot_greedy_action_dist(data, results_dir, CAR_RACING_ANALYTICS)
+        plot_greedy_best_run(data, results_dir, CAR_RACING_ANALYTICS)
         plot_termination_reasons(data, results_dir)
         plot_action_histograms(data, results_dir)
         plot_speed_trace(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, CAR_RACING_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, CAR_RACING_ANALYTICS))
+        sections.append(_termination_rates_md(data))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
         sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "greedy_best_run.png")):

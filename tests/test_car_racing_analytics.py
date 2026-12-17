@@ -14,8 +14,10 @@ from pathlib import Path
 
 from framework.analytics import ExperimentData, GreedySimResult, RunTrace
 from games.car_racing.analytics import (
+    CAR_RACING_ANALYTICS,
     SOLVED_REWARD_THRESHOLD,
     SOLVED_WINDOW_EPISODES,
+    _termination_rates_md,
     plot_action_histograms,
     plot_speed_trace,
     save_experiment_results,
@@ -164,3 +166,29 @@ class TestPlotSpeedTrace(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
+    def test_flags(self):
+        self.assertTrue(CAR_RACING_ANALYTICS.supports_throttle)
+        self.assertFalse(CAR_RACING_ANALYTICS.supports_path)
+        self.assertFalse(CAR_RACING_ANALYTICS.supports_finish_time)
+
+    def test_headline_is_best_episode_return(self):
+        data = _make_data([10.0, 250.0, 40.0])
+        self.assertEqual(CAR_RACING_ANALYTICS.headline_fn(data), 250.0)
+
+    def test_termination_rates(self):
+        md = _termination_rates_md(_make_data([1.0, 2.0, 3.0, 4.0]))
+        self.assertIn("Off-track (crash) | 50.0% (2/4 sims)", md)
+        self.assertIn("Lap finished | 50.0% (2/4 sims)", md)
+        self.assertEqual(_termination_rates_md(_make_data([])), "")
+
+    def test_report_has_headline_and_rates_not_racing_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            save_experiment_results(_make_data([100.0, 200.0]), tmp)
+            report = Path(tmp, "results.md").read_text(encoding="utf-8")
+        self.assertIn("Best episode return", report)
+        self.assertIn("Off-track (crash)", report)
+        self.assertNotIn("Finish Time", report)
+        self.assertNotIn("Best track progress", report)

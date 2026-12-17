@@ -98,6 +98,10 @@ Configured in `games/car_racing/config/reward_config.yaml`.
 
 ---
 
+## Analytics
+
+`results/results.md` reports the best episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the reward curve with best-so-far and the 100-episode moving average against the "solved" threshold (900), and off-track / lap-finished / timeout rates from `termination_reason`. The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and finish-time panels off (the env reports no world position or finish time).
+
 ## Example commands
 
 ### Single experiment

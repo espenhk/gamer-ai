@@ -19,6 +19,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- **CarRacing analytics declaration (#461):** `games/car_racing/analytics.py` defines `CAR_RACING_ANALYTICS` (episode-return headline, `supports_path`/`supports_finish_time` off) passed to the shared table/plot helpers, and the report gains an off-track / finish / timeout rate table. Action histograms, best-run speed trace, reward curve with best-so-far and moving average already existed.
 - **Per-game analytics capability flags (#445):** `GameAnalytics` gained
   `supports_throttle`, `supports_path` and `supports_finish_time` (all default
   `True`, so games that declare nothing are unchanged). Shared helpers skip

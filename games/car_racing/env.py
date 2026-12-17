@@ -85,6 +85,8 @@ class CarRacingEnv(BaseGameEnv):
         self._reward_config = reward_config or CarRacingRewardConfig()
         self._reward_calc = CarRacingRewardCalculator(self._reward_config)
         self._max_episode_steps = max_episode_steps
+        self._off_track_steps = 0
+        self._last_lateral_offset = 0.0
 
         # Resolve the lookahead schedule once so obs_dim and the observation
         # space agree (mirrors games/tmnf/env.py, issue #493).
@@ -127,6 +129,7 @@ class CarRacingEnv(BaseGameEnv):
 
         _raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
+        self._off_track_steps = 0
         self._prev_info = info
         self._last_action = np.zeros(3, dtype=np.float32)
         self._reward_calc.reset()
@@ -176,6 +179,14 @@ class CarRacingEnv(BaseGameEnv):
         )
 
         obs = self._build_obs()
+
+        # Analytics-only off-track bookkeeping: two scalars per episode, no
+        # per-step storage, reset in reset().  Does not change episode dynamics.
+        if abs(self._last_lateral_offset) > self._reward_config.crash_threshold_m:
+            self._off_track_steps += 1
+        info["lateral_offset_m"] = self._last_lateral_offset
+        info["episode_off_track_step_fraction"] = self._off_track_steps / self._step_count
+        info["episode_ever_off_track"] = self._off_track_steps > 0
         return obs, reward, terminated, truncated, info
 
     def close(self) -> None:
@@ -195,6 +206,7 @@ class CarRacingEnv(BaseGameEnv):
         car_pos = np.array([car_x, car_y], dtype=np.float64)
         car_angle = float(car.hull.angle)
         lateral_offset, yaw_error, track_progress, lookahead = self._track_features(car_pos, car_angle)
+        self._last_lateral_offset = lateral_offset
 
         obs = [speed, angular_vel, *wheel_ang, steer, gas, brake, lateral_offset, yaw_error, track_progress]
         for lat, yaw in lookahead:

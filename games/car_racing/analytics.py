@@ -75,11 +75,14 @@ CAR_RACING_ANALYTICS = GameAnalytics(
 
 
 def _termination_rates_md(data: ExperimentData) -> str:
-    """Off-track (crash) / lap-finish / timeout rates over the greedy phase.
+    """Off-track statistics plus the true termination breakdown (greedy phase).
 
-    CarRacing's ``crash_threshold_m`` is not applied (no lateral-offset signal);
-    off-track is the env's own out-of-playfield termination, recorded as
-    ``termination_reason == "crash"``.
+    *Off-track* is derived from ``crash_threshold_m``: the env counts steps where
+    ``abs(lateral_offset_m) > crash_threshold_m`` (metres from the centreline) and
+    reports a per-episode step fraction (``game_extras``).  It is analytics only;
+    it never terminates an episode.  The termination breakdown is the env's real
+    outcome: "crash" there means gymnasium ended the episode because the car left
+    the playfield, which is far wider than the road.
     """
     sims = data.greedy_sims
     if not sims:
@@ -89,14 +92,25 @@ def _termination_rates_md(data: ExperimentData) -> str:
     for s in sims:
         if s.termination_reason in counts:
             counts[s.termination_reason] += 1
-    return (
-        "## Off-track / Finish Rates\n\n"
-        "| Outcome | Rate |\n"
-        "|---------|------|\n"
-        f"| Off-track (crash) | {counts['crash'] / n:.1%} ({counts['crash']}/{n} sims) |\n"
-        f"| Lap finished | {counts['finish'] / n:.1%} ({counts['finish']}/{n} sims) |\n"
-        f"| Timeout | {counts['timeout'] / n:.1%} ({counts['timeout']}/{n} sims) |\n\n"
-    )
+    lines = ["## Off-track / Termination\n\n"]
+    fracs = [s.extra("off_track_step_fraction") for s in sims]
+    fracs = [f for f in fracs if f is not None]
+    if fracs:
+        went_off = sum(1 for s in sims if s.extra("ever_off_track"))
+        lines += [
+            "| Off-track metric (`crash_threshold_m`) | Value |\n",
+            "|--------|-------|\n",
+            f"| Episodes that went off track | {went_off / len(fracs):.1%} ({went_off}/{len(fracs)} sims) |\n",
+            f"| Mean off-track step fraction | {sum(fracs) / len(fracs):.1%} |\n\n",
+        ]
+    lines += [
+        "| Termination | Rate |\n",
+        "|---------|------|\n",
+        f"| Left playfield (env out-of-bounds) | {counts['crash'] / n:.1%} ({counts['crash']}/{n} sims) |\n",
+        f"| Lap finished | {counts['finish'] / n:.1%} ({counts['finish']}/{n} sims) |\n",
+        f"| Timeout | {counts['timeout'] / n:.1%} ({counts['timeout']}/{n} sims) |\n\n",
+    ]
+    return "".join(lines)
 
 
 def _save(fig, path: str) -> None:

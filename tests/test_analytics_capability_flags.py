@@ -243,10 +243,19 @@ def _grid_runs():
     ]
 
 
-def _grid_md(analytics=None, save=None):
+def _grid_md(analytics=None, save=None, weight_evolution=True):
     from framework.analytics import save_grid_summary
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as root:
+        # Experiments sit beside the summary dir (``../<name>/results``); the
+        # summary links ``greedy_weight_evolution.png`` only when it exists.
+        for name, _ in _grid_runs():
+            results = os.path.join(root, name, "results")
+            os.makedirs(results)
+            if weight_evolution:
+                open(os.path.join(results, "greedy_weight_evolution.png"), "wb").close()
+        tmp = os.path.join(root, "summary")
+        os.makedirs(tmp)
         if save is None:
             save_grid_summary(_grid_runs(), [], tmp, "gs", analytics=analytics)
         else:
@@ -259,6 +268,12 @@ class TestGridSummaryGate(unittest.TestCase):
     def test_default_and_none_match_golden(self):
         self.assertEqual(_grid_md(None), _GOLDEN_RACING_SUMMARY)
         self.assertEqual(_grid_md(RACING_ANALYTICS), _GOLDEN_RACING_SUMMARY)
+
+    def test_weight_evolution_link_only_when_file_exists(self):
+        md = _grid_md(None, weight_evolution=False)
+        self.assertNotIn("greedy_weight_evolution.png", md)
+        self.assertIn("reward_trajectory.png", md)
+        self.assertIn("greedy_weight_evolution.png", _grid_md(None))
 
     def _assert_no_racing(self, md):
         for needle in (

@@ -216,6 +216,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - Atari, SC2 and MineRL `results.md` generated from synthetic `ExperimentData` contain no racing columns (SC2 reports its win rate)
 
 ### test_analytics_capability_flags.py — `GameAnalytics` capability flags (issue #445)
+- grid summary (issue #461): the golden fixture now lays out `../<name>/results/greedy_weight_evolution.png`; the weight-evolution link is emitted only when that file exists (absent when results dirs lack it)
 - defaults: a bare `GameAnalytics()` / `RACING_ANALYTICS` supports throttle, path and finish time; Atari, MineRL and SC2 declare all three `False`
 - `supports_finish_time`: racing task-metrics table unchanged by default; `False` with no headline yields no table; a `headline_fn` still wins; `plot_task_metrics` writes no file when `False`
 - TMNF helpers: best-run figure renders for default / path-only / throttle-only declarations and writes nothing when both are off; `plot_*_action_dist` skipped without `supports_throttle`; `plot_probe_paths` skipped without `supports_path`
@@ -675,6 +676,7 @@ files are written without crashing).
 - `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims
 - issue #461: report includes `greedy_action_dist.png` / `greedy_best_run.png` / `termination_reasons.png` (reused from `games/torcs/analytics.py`, which only touch generic `ExperimentData`/`RunTrace` fields) plus the two new CarRacing plots `action_histograms.png` (gas/brake/steer value histograms of the best run) and `speed_trace.png` (best-run speed over time); these and `greedy_best_run.png` are gated on the best sim having a populated `trace`/`speed_trace` and omitted from the report (no crash, no file, no broken link) when that data is absent
 
+- issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's playfield termination "Left playfield (env out-of-bounds)"; a real-env test checks that steps beyond `crash_threshold_m` are counted and that counters reset between episodes (skipped without box2d)
 - issue #461 (declaration): `CAR_RACING_ANALYTICS` declares `supports_throttle=True`, `supports_path=False`, `supports_finish_time=False` with a best-episode-return headline; the report carries a "Task Metrics" headline row and an "Off-track / Finish Rates" table (crash/finish/timeout rates from `termination_reason`) and no racing progress/finish-time rows; `save_grid_summary` wrapper forwards the declaration (no Finish Time columns)
 
 ### test_game_analytics_wiring.py — GameAnalytics wiring for beamng / iracing / assetto_corsa / atari / rocket_league (issue #449)

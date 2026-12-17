@@ -94,13 +94,13 @@ Configured in `games/car_racing/config/reward_config.yaml`.
 | `native_reward_scale` | 1.0 | Multiplier applied to the raw per-step reward from Gymnasium's `CarRacing-v2`. The native signal is positive for track tiles driven over and turns negative if the episode ends without completing the track. |
 | `step_penalty` | −0.1 | Flat per-step time cost added on top of the scaled native reward. Encourages faster completion. |
 | `finish_bonus` | 100.0 | One-time reward when all track tiles have been visited. |
-| `crash_threshold_m` | 25.0 | Reserved for a future centerline-based crash penalty; not currently applied. CarRacing-v3 has no exposed lateral-offset signal, so off-track termination is instead detected via the env's own out-of-bounds check (see `termination_reason="crash"` in the analytics report). |
+| `crash_threshold_m` | 25.0 | Analytics threshold in metres (world units) on `abs(lateral_offset_m)` from the centreline. The env counts steps beyond it and reports the per-episode off-track step fraction and whether the car ever left the road in the results report. It does **not** terminate episodes or alter the reward. The road half-width is about 6.7, so the default only flags a car well off the road. |
 
 ---
 
 ## Analytics
 
-`results/results.md` reports the best episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the reward curve with best-so-far and the 100-episode moving average against the "solved" threshold (900), and off-track / lap-finished / timeout rates from `termination_reason`. The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and finish-time panels off (the env reports no world position or finish time).
+`results/results.md` reports the best episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the reward curve with best-so-far and the 100-episode moving average against the "solved" threshold (900), and an off-track table (share of episodes that went off track and mean off-track step fraction, from `crash_threshold_m`) plus the termination breakdown (left playfield / lap finished / timeout). The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and finish-time panels off (the env reports no world position or finish time).
 
 ## Example commands
 

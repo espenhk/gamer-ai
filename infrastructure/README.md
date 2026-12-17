@@ -191,8 +191,9 @@ exits cleanly. To verify which directory it will use without training:
   deallocates *itself* after the final alert, on clean completion **and** when
   the supervisor gives up. It uses the VM's managed identity against the ARM
   `deallocate` endpoint. **This is opt-in in Terraform:** set
-  `enable_self_deallocate = true`, which creates a custom role (VM read +
-  deallocate only) assigned to the VM's identity. Role definitions/assignments
+  `enable_self_deallocate = true`, which creates one resource-group-scoped custom
+  role (VM read + deallocate only) and assigns it to each VM's identity at that
+  VM's scope. Role definitions/assignments
   need Owner or User Access Administrator; the repo's own service principal
   (`infrastructure/auth`, Contributor only — the User Access Administrator
   assignment there is commented out) cannot create them, so either apply with a
@@ -209,6 +210,16 @@ exits cleanly. To verify which directory it will use without training:
   `supervisor_alerts.log` in the experiment directory. The URL is never logged.
   Treat it as a secret. No heartbeat: silence longer than expected means check
   the VM.
+- **Stall alert (opt-in).** `--stall-timeout-s 5400` (≈ a few checkpoint
+  intervals) sends an alert if no `*_sb3_checkpoint.zip`/weights file in the
+  experiment directory changes for that long — i.e. a hung process or one that
+  crashes before reaching a checkpoint. It only alerts; it never kills the run
+  or deallocates the VM. Pass it via the Python supervisor.
+- **"FAILED" does not always mean lost.** If end-of-run analytics fails after
+  training finished, restarts fail fast and the give-up alert says FAILED even
+  though training completed. Before assuming the run was lost, check the
+  experiment directory for the final `*_sb3_checkpoint.zip` / `*_sb3_model.zip`
+  and `results/`.
 - **Re-boot safety.** On completion a `RUN_COMPLETE` marker is written in the
   experiment directory (computed up front with the same adapter call
   `grid_search.py`/`main.py` use, so it is stable across reboots). The boot-time

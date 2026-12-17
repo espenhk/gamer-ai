@@ -362,14 +362,17 @@ resource "azurerm_virtual_machine_extension" "setup" {
 # Opt-in (enable_self_deallocate, default false): creating role definitions and
 # assignments needs Owner / User Access Administrator, which the Contributor-only
 # service principal from infrastructure/auth lacks. The custom role grants only
-# read + deallocate, scoped to the single VM, so a compromised worker can only
-# stop itself (no run-command / extension writes).
+# read + deallocate and is ASSIGNED only at each VM, so a compromised worker can
+# only stop itself (no run-command / extension writes).
 
+# One definition for the whole resource group (Microsoft recommends management
+# group / subscription / resource-group assignable scopes). It grants nothing by
+# itself: access is set by WHERE it is assigned, which is one VM each below.
 resource "azurerm_role_definition" "worker_self_deallocate" {
-  count       = var.enable_self_deallocate ? var.worker_vm_count : 0
-  name        = "${var.project_name}-vm-self-deallocate-${count.index}"
-  scope       = azurerm_windows_virtual_machine.worker[count.index].id
-  description = "Read and deallocate a single worker VM (used by scripts/run_supervised.py)."
+  count       = var.enable_self_deallocate ? 1 : 0
+  name        = "${var.project_name}-vm-self-deallocate"
+  scope       = azurerm_resource_group.main.id
+  description = "Read and deallocate a VM (used by scripts/run_supervised.py); assign per VM."
 
   permissions {
     actions = [
@@ -379,12 +382,12 @@ resource "azurerm_role_definition" "worker_self_deallocate" {
     not_actions = []
   }
 
-  assignable_scopes = [azurerm_windows_virtual_machine.worker[count.index].id]
+  assignable_scopes = [azurerm_resource_group.main.id]
 }
 
 resource "azurerm_role_assignment" "worker_self_deallocate" {
   count              = var.enable_self_deallocate ? var.worker_vm_count : 0
   scope              = azurerm_windows_virtual_machine.worker[count.index].id
-  role_definition_id = azurerm_role_definition.worker_self_deallocate[count.index].role_definition_resource_id
+  role_definition_id = azurerm_role_definition.worker_self_deallocate[0].role_definition_resource_id
   principal_id       = azurerm_windows_virtual_machine.worker[count.index].identity[0].principal_id
 }

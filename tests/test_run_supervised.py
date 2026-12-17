@@ -250,3 +250,35 @@ def test_same_named_dirs_do_not_collide_marker_follows_resolved_dir(tmp_path, mo
     ran.clear()
     rs.main(["e"])  # "reboot": resolved dir has marker now -> no run
     assert ran == []
+
+
+def test_stall_watcher_alerts_once_and_rearms(tmp_path):
+    import os
+
+    ck = tmp_path / "sac_sb3_checkpoint.zip"
+    ck.write_text("x")
+    os.utime(ck, (1000, 1000))
+    now = [1000.0]
+    alerts = []
+    w = rs.StallWatcher(tmp_path, 600, alerts.append, now=lambda: now[0])
+    w._started = 0.0
+    assert w.check() is False  # fresh checkpoint
+    now[0] = 1700.0
+    assert w.check() is True and "STALL" in alerts[0]
+    assert w.check() is False  # same stall: no repeat
+    os.utime(ck, (1800, 1800))  # progress resumes
+    now[0] = 1900.0
+    assert w.check() is False
+    now[0] = 2500.0
+    assert w.check() is True and len(alerts) == 2
+
+
+def test_stall_watcher_without_any_file_counts_from_start(tmp_path):
+    now = [0.0]
+    alerts = []
+    w = rs.StallWatcher(tmp_path, 100, alerts.append, now=lambda: now[0])
+    w._started = 0.0
+    now[0] = 50.0
+    assert w.check() is False
+    now[0] = 150.0
+    assert w.check() is True

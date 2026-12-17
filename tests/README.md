@@ -1208,6 +1208,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_main_requires_exactly_one_target`, `test_grid_mode_runs_grid_search_with_track` — CLI target selection and `--track` passthrough.
 - `test_resolved_dirs_match_what_each_entry_point_computes` — real TMNF adapter: grid mode -> `experiments/tmnf/sac/...`, main.py mode -> master policy dir.
 - `test_same_named_dirs_do_not_collide_marker_follows_resolved_dir` — two same-named dirs; marker follows the resolved one.
+- `test_stall_watcher_alerts_once_and_rearms`, `test_stall_watcher_without_any_file_counts_from_start` — opt-in checkpoint-staleness alert (alert only).
 - `test_main_failure_alerts_and_returns_exit_code` — give-up alert + exit code.
 
 Not tested: the real subprocess/`main.py` loop, real Azure/webhook endpoints, the PowerShell wrapper and the Terraform (no `terraform` available to validate).

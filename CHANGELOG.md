@@ -23,11 +23,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
   for long single runs (`--grid-config <single-combo yaml>` or a `main.py`
   experiment name) — runs locally with no VM, optional webhook/log alert on
   completion, give-up and deallocate failure, crash-loop guard (gives up after
-  consecutive fast failures, exponential backoff), `RUN_COMPLETE` marker, and
+  consecutive fast failures, exponential backoff), `RUN_COMPLETE` marker, opt-in
+  `--stall-timeout-s` stale-checkpoint alert, and
   optional `--deallocate-azure-vm` self-stop to end cloud billing. Env var
   `GAMER_AI_ALERT_WEBHOOK` sets the default webhook.
-- Terraform: opt-in `enable_self_deallocate` variable (default `false`) with a
-  VM-scoped custom role (read + deallocate only) and role assignment so a
+- Terraform: opt-in `enable_self_deallocate` variable (default `false`) with one
+  resource-group custom role (read + deallocate only) assigned per VM so a
   worker VM can deallocate itself. Nothing is provisioned
   by this change.
 

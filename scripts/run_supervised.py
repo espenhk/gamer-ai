@@ -46,6 +46,10 @@ Optional extras for unattended runs:
   (capped at ``--max-restart-delay``).  A run that crashes occasionally after
   real progress keeps going indefinitely.
 
+* **Stall alert** (opt-in ``--stall-timeout-s``): alert-only heartbeat -- warns
+  if no checkpoint/weights file in the experiment dir changes for that long
+  (hung process, or crashing before a checkpoint).  Never kills or deallocates.
+
 On clean completion a ``RUN_COMPLETE`` marker is written; if it exists at
 startup the supervisor exits 0 without alerting or deallocating (so rebooting
 a finished VM to collect results is safe).  Delete it or pass
@@ -207,6 +211,78 @@ def supervise(
 
 
 # --------------------------------------------------------------------------
+# stall watcher (opt-in, alert only)
+# --------------------------------------------------------------------------
+
+_PROGRESS_GLOBS = ("*_sb3_checkpoint.zip", "*_sb3_model.zip", "policy_weights.yaml", "trainer_state.npz")
+
+
+def newest_progress_mtime(exp_dir: Path) -> float | None:
+    """Newest mtime among checkpoint/weights files in *exp_dir* (None if none exist)."""
+    times = []
+    for pattern in _PROGRESS_GLOBS:
+        for f in exp_dir.glob(pattern):
+            try:
+                times.append(f.stat().st_mtime)
+            except OSError:
+                pass
+    return max(times) if times else None
+
+
+class StallWatcher:
+    """Alert (never kill/deallocate) when no checkpoint/weights file changes for a while.
+
+    Catches a hung training process, or one that keeps crashing before it
+    reaches a checkpoint.  One alert per stall; re-arms when progress resumes.
+    Meaningful for SB3 runs (``checkpoint_freq`` steps); policies that only
+    save on improvement may look stalled legitimately, hence opt-in.
+    """
+
+    def __init__(
+        self, exp_dir: Path, timeout_s: float, alert: Callable[[str], None], now: Callable[[], float] = time.time
+    ):
+        self.exp_dir, self.timeout_s, self.alert, self._now = exp_dir, timeout_s, alert, now
+        self._started = now()
+        self._alerted_for: float | None = None
+        self._stop = None
+
+    def check(self) -> bool:
+        """Run one check; returns True if an alert was sent."""
+        newest = newest_progress_mtime(self.exp_dir)
+        ref = max(newest, self._started) if newest is not None else self._started
+        if self._now() - ref < self.timeout_s:
+            self._alerted_for = None
+            return False
+        if self._alerted_for == ref:
+            return False
+        self._alerted_for = ref
+        self.alert(
+            f"[gamer-ai] STALL: no checkpoint/weights update in {self.exp_dir} for "
+            f"{(self._now() - ref) / 60:.0f} min (timeout {self.timeout_s / 60:.0f} min). "
+            "The run may be hung or crash-looping; check the machine."
+        )
+        return True
+
+    def start(self, poll_s: float = 60.0) -> None:
+        import threading  # noqa: PLC0415
+
+        self._stop = threading.Event()
+
+        def loop() -> None:
+            while not self._stop.wait(poll_s):
+                try:
+                    self.check()
+                except Exception:  # noqa: BLE001 - watcher must never crash the run
+                    logger.exception("stall check failed")
+
+        threading.Thread(target=loop, daemon=True, name="stall-watcher").start()
+
+    def stop(self) -> None:
+        if self._stop is not None:
+            self._stop.set()
+
+
+# --------------------------------------------------------------------------
 # experiment directory (same computation as main.py / grid_search.py)
 # --------------------------------------------------------------------------
 
@@ -284,6 +360,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="deallocate this Azure VM after the final alert (completion or give-up)",
     )
+    p.add_argument(
+        "--stall-timeout-s",
+        type=float,
+        default=0.0,
+        help="alert (only) if no checkpoint/weights file in the experiment dir changes for this many seconds (0 = off)",
+    )
     p.add_argument("--ignore-marker", action="store_true", help=f"run even if a {MARKER_NAME} marker exists")
     return p
 
@@ -313,6 +395,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.track:
         cmd += ["--track", args.track]
 
+    log_path = args.alert_log or (exp_dir / "supervisor_alerts.log")
+
+    def alert(msg: str) -> None:
+        send_alert(msg, webhook_url=args.alert_webhook, alert_format=args.alert_format, log_path=log_path)
+
+    watcher = None
+    if args.stall_timeout_s > 0:
+        watcher = StallWatcher(exp_dir, args.stall_timeout_s, alert)
+        watcher.start(poll_s=min(60.0, args.stall_timeout_s / 4))
     try:
         completed, code, restarts = supervise(
             cmd,
@@ -325,11 +416,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         logger.info("interrupted; stopping without alert or deallocate")
         return 130
-
-    log_path = args.alert_log or (exp_dir / "supervisor_alerts.log")
-
-    def alert(msg: str) -> None:
-        send_alert(msg, webhook_url=args.alert_webhook, alert_format=args.alert_format, log_path=log_path)
+    finally:
+        if watcher is not None:
+            watcher.stop()
 
     host = os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or "host"
     if completed:

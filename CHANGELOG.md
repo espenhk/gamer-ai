@@ -20,7 +20,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ### Added
 
 - CI: `minerl-smoke` job in `integration-tests.yml` (Java 8 via `actions/setup-java`,
-  `MINERL_HEADLESS=1`, Linux only, path-filtered on `games/minerl/**`, `framework/**`, `main.py` and the workflow file, so the ~5 minute job runs on most framework PRs). Runs a 5 s
+  `MINERL_HEADLESS=1`, Linux only, path-filtered on `games/minerl/**`, `framework/**`, `main.py` and the workflow file, so the ~5 minute job runs on most framework PRs; it also runs on pushes to `main` with the same filter, the other jobs do not). Runs a 5 s
   smoke episode green. The minerl 0.4.4 sdist is pinned by sha256 and patched to
   resolve MixinGradle from `repo.spongepowered.org` (an unpinnable `-SNAPSHOT`;
   the job has read-only permissions and no persisted credentials). Needs

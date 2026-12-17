@@ -8,6 +8,7 @@ name: Integration Tests
 # - changes to games/car_racing/ (or shared framework code) → car-racing job
 # - changes to games/sc2/ (or shared framework code) → sc2 job
 # - changes to games/minerl/ (or shared framework code) → minerl-smoke job
+# - pushes to main run only minerl-smoke (same path filter)
 # - workflow_dispatch always runs all suites
 #
 # To enforce this as a merge gate, add "Integration Tests / car-racing" and
@@ -16,6 +17,11 @@ name: Integration Tests
 on:
   pull_request:
     types: [opened, ready_for_review, synchronize]
+    branches:
+      - main
+  # Only minerl-smoke runs on pushes to main (to catch breakage after merge);
+  # car-racing and sc2 keep their PR / manual-only behaviour.
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -28,7 +34,7 @@ jobs:
   detect-changes:
     runs-on: ubuntu-latest
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'pull_request' ||
       github.event.pull_request.draft == false
     outputs:
       run-car-racing: ${{ steps.set-outputs.outputs.run-car-racing }}
@@ -77,6 +83,11 @@ jobs:
             echo "run-car-racing=true" >> "$GITHUB_OUTPUT"
             echo "run-sc2=true" >> "$GITHUB_OUTPUT"
             echo "run-minerl=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "push" ]]; then
+            # Pushes to main only run minerl-smoke (path-filtered like PRs).
+            echo "run-car-racing=false" >> "$GITHUB_OUTPUT"
+            echo "run-sc2=false" >> "$GITHUB_OUTPUT"
+            echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
           else
             echo "run-car-racing=${{ steps.filter.outputs.car-racing }}" >> "$GITHUB_OUTPUT"
             echo "run-sc2=${{ steps.filter.outputs.sc2 }}" >> "$GITHUB_OUTPUT"

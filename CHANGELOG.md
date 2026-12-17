@@ -41,6 +41,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - New guard `tests/test_ci_coverage.py` fails when a `tests/**/test_*.py` file
   is run by no CI job; see "Registering a new test file" in `tests/README.md`.
 
+### Changed
+
+- **Breaking (Python API, #444):** the eight game-specific fields on
+  `GreedySimResult` (`action_counts`, `obs_averages`, `xy_hist`,
+  `skipped_frames`, `supply_capped_fraction`, `build_order`,
+  `army_count_series`, `resource_series`) moved into a single
+  `GreedySimResult.game_extras` dict (read with `result.extra("<key>")`).
+  `slim()` still drops the bulky entries. Saved `experiment_data.json` files
+  that carry the old top-level fields still load — they are folded into
+  `game_extras` on read; newly written files use the nested shape.
+
 ---
 
 ## [0.9.15] - 2026-07-29

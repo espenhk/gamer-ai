@@ -10,7 +10,7 @@ from ``games/torcs/analytics.py`` — they only touch generic ``ExperimentData``
 / ``GreedySimResult`` fields.
 
 The BeamNG-specific panels (airborne fraction / wheel contact, mean speed,
-centerline distribution) read ``GreedySimResult.obs_averages``, which the
+centerline distribution) read ``GreedySimResult.game_extras["obs_averages"]``, which the
 BeamNG env populates via ``episode_obs_averages`` in terminal-step info; they
 are silently skipped for old experiment data recorded before that field
 existed.
@@ -64,7 +64,7 @@ def _save(fig: "Figure", path: str) -> None:
 
 
 def _obs_avg_sims(data: ExperimentData) -> list:
-    return [s for s in data.greedy_sims if s.obs_averages]
+    return [s for s in data.greedy_sims if s.extra("obs_averages")]
 
 
 # ---------------------------------------------------------------------------
@@ -78,11 +78,11 @@ def plot_airborne(data: ExperimentData, results_dir: str) -> bool:
     if not sims:
         return False
     xs = [s.sim for s in sims]
-    airborne = [s.obs_averages.get("airborne") for s in sims]
+    airborne = [s.extra("obs_averages").get("airborne") for s in sims]
     has_airborne = any(v is not None for v in airborne)
     contact_series = []
     for key in _WHEEL_CONTACT_KEYS:
-        ys = [s.obs_averages.get(key) for s in sims]
+        ys = [s.extra("obs_averages").get(key) for s in sims]
         contact_series.append(ys if any(v is not None for v in ys) else None)
     has_contacts = any(s is not None for s in contact_series)
     if not (has_airborne or has_contacts):
@@ -136,7 +136,7 @@ def plot_mean_speed(data: ExperimentData, results_dir: str) -> bool:
     sims = _obs_avg_sims(data)
     if not sims:
         return False
-    speed = [s.obs_averages.get("speed_ms") for s in sims]
+    speed = [s.extra("obs_averages").get("speed_ms") for s in sims]
     if not any(v is not None for v in speed):
         return False
     xs = [s.sim for s in sims]
@@ -169,9 +169,9 @@ def plot_centerline_distribution(data: ExperimentData, results_dir: str) -> bool
     if not values:
         # Fall back to the obs-average key when the generic field is absent.
         values = [
-            s.obs_averages["abs_lateral_offset_m"]
+            s.extra("obs_averages")["abs_lateral_offset_m"]
             for s in _obs_avg_sims(data)
-            if "abs_lateral_offset_m" in s.obs_averages
+            if "abs_lateral_offset_m" in s.extra("obs_averages")
         ]
     if not values:
         return False

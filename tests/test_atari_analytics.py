@@ -23,7 +23,7 @@ class TestAtariAnalytics(unittest.TestCase):
                     improved=True,
                     throttle_counts=[0, 0, 0],
                     total_steps=12,
-                    action_counts={0: 2, 1: 10},
+                    game_extras={"action_counts": {0: 2, 1: 10}},
                 ),
                 GreedySimResult(
                     sim=2,
@@ -31,7 +31,7 @@ class TestAtariAnalytics(unittest.TestCase):
                     improved=True,
                     throttle_counts=[0, 0, 0],
                     total_steps=20,
-                    action_counts={1: 5, 2: 15},
+                    game_extras={"action_counts": {1: 5, 2: 15}},
                 ),
             ],
             probe_floor=None,

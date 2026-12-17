@@ -441,6 +441,20 @@ class TestRocketLeagueEpisodeObsAverages(unittest.TestCase):
         self.assertEqual(self.env._ep_obs_sums, {})
         self.assertEqual(self.env._ep_ball_touches, 0)
 
+    def test_terminal_info_carries_bounded_position_heatmap(self):
+        self.env.reset()
+        action = np.zeros(8, dtype=np.float32)
+        self.env.step(action)
+        _mock_rlgym_env.step.return_value = (self._raw_obs, 0.0, True, {"goal_scored": True})
+        _, _, _, _, info = self.env.step(action)
+        hist = np.array(info["episode_xy_hist"])
+        self.assertEqual(hist.shape, (10, 8))
+        # Car at the field centre (x=0, y=0): row 5, col 4; two steps recorded.
+        self.assertEqual(hist[5, 4], 2)
+        self.assertEqual(int(hist.sum()), 2)
+        self.env.reset()
+        self.assertEqual(int(self.env._ep_xy_hist.sum()), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

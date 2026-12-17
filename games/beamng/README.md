@@ -151,3 +151,7 @@ All policies in the framework work with BeamNG. Set `policy_type` in `games/beam
 | `lstm` | LSTM + isotropic Gaussian ES | Useful when temporal memory matters |
 
 Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`. See the root `README.md` or `games/tmnf/README.md` for full param reference.
+
+## Analytics
+
+`games/beamng/analytics.py` declares `BEAMNG_ANALYTICS` (throttle and finish-time panels on, path panels off: the env reports no `pos_x`/`pos_z`) and passes it to every shared table/plot helper and to `save_grid_summary`. Beyond the shared racing plots it writes `beamng_airborne.png`, `beamng_mean_speed.png`, `beamng_centerline_dist.png` and `beamng_lap_times.png` (finish time vs `par_time_s`). Panels that need `obs_averages` are skipped for older experiment data.

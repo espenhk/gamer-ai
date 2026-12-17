@@ -13,8 +13,11 @@ ends the moment a goal is scored or conceded, so ``termination_reason``
 The touch/boost/pursuit panels read ``GreedySimResult.game_extras["obs_averages"]``, which
 the env populates via ``episode_obs_averages`` in terminal-step info; they
 are silently skipped for old experiment data recorded before that field
-existed. Per-step traces and position heatmaps need per-step telemetry the
-framework does not record yet (see issues #443/#444) and are deferred.
+existed. The car-position heatmap reads ``game_extras["xy_hist"]`` (a fixed
+10x8 per-episode occupancy grid from ``episode_xy_hist``); per-step traces are
+not recorded, so ``vel_towards_ball`` / ``dist_to_ball`` are per-episode means.
+``ROCKET_LEAGUE_ANALYTICS`` declares the win-rate headline and turns the
+racing throttle / path / finish-time panels off.
 """
 
 from __future__ import annotations
@@ -28,20 +31,24 @@ import matplotlib
 if "matplotlib.pyplot" not in sys.modules:
     matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.figure import Figure
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
     plot_probe_rewards,
     plot_reward_trajectory,
 )
+from framework.analytics import save_grid_summary as _framework_save_grid_summary
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +60,49 @@ _RESULT_LABELS = {
     "timeout": ("draw", "#95a5a6"),
     "done": ("draw", "#95a5a6"),
 }
+
+
+def _win_rate(data: ExperimentData) -> float:
+    """Headline task metric: fraction of greedy episodes ending in a goal scored."""
+    sims = data.greedy_sims
+    if not sims:
+        return 0.0
+    return sum(1 for s in sims if s.termination_reason == "goal_scored") / len(sims)
+
+
+# Rocket League has no brake action (throttle is a single [-1, 1] axis), no
+# lap/finish concept, and its RunTrace carries no world position, so the
+# throttle, path and finish-time panels are declared off.  The headline is win
+# rate; episodes end on the first goal so scored/conceded/draw is the result.
+ROCKET_LEAGUE_ANALYTICS = GameAnalytics(
+    greedy_columns=("steps",),
+    headline_fn=_win_rate,
+    headline_label="Win rate",
+    headline_fmt="{:.1%}".format,
+    supports_throttle=False,
+    supports_path=False,
+    supports_finish_time=False,
+)
+
+
+def _rl_summary_md(data: ExperimentData) -> str:
+    """Goals scored / conceded and result breakdown over the greedy phase."""
+    sims = data.greedy_sims
+    if not sims:
+        return ""
+    n = len(sims)
+    scored = sum(1 for s in sims if s.termination_reason == "goal_scored")
+    conceded = sum(1 for s in sims if s.termination_reason == "goal_conceded")
+    draws = n - scored - conceded
+    return (
+        "## Rocket League Metrics\n\n"
+        "| Metric | Value |\n"
+        "|--------|-------|\n"
+        f"| Goals scored | {scored} ({scored / n:.1%} of episodes) |\n"
+        f"| Goals conceded | {conceded} ({conceded / n:.1%} of episodes) |\n"
+        f"| Draws (no goal) | {draws} ({draws / n:.1%} of episodes) |\n"
+        f"| Goal difference | {scored - conceded:+d} |\n\n"
+    )
 
 
 def _save(fig: "Figure", path: str) -> None:
@@ -220,6 +270,47 @@ def plot_ball_pursuit(data: ExperimentData, results_dir: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Car position heatmap
+# ---------------------------------------------------------------------------
+
+
+def plot_position_heatmap(data: ExperimentData, results_dir: str) -> bool:
+    """Aggregate car (x, y) occupancy heatmap over the greedy phase.
+
+    Reads the fixed-size per-episode grid the env reports as
+    ``game_extras["xy_hist"]`` (rows = field Y, cols = field X).
+    """
+    grids = [np.array(s.extra("xy_hist"), dtype=float) for s in data.greedy_sims if s.extra("xy_hist") is not None]
+    if not grids:
+        return False
+    shape = grids[0].shape
+    if len(shape) != 2:
+        return False
+    agg = np.zeros(shape, dtype=float)
+    for g in grids:
+        if g.shape == shape:
+            agg += g
+    if agg.sum() == 0:
+        return False
+
+    fig, ax = plt.subplots(figsize=(5, 6))
+    img = ax.imshow(
+        np.log1p(agg),
+        cmap="YlOrRd",
+        origin="lower",
+        extent=[-4096, 4096, -5120, 5120],
+        aspect="equal",
+    )
+    fig.colorbar(img, ax=ax, label="log1p(steps)")
+    ax.set_title(f"{data.experiment_name} — RL: Car Position Heatmap")
+    ax.set_xlabel("Field X (UU)")
+    ax.set_ylabel("Field Y (UU)")
+    fig.tight_layout()
+    _save(fig, os.path.join(results_dir, "rl_position_heatmap.png"))
+    return True
+
+
 def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
     """Generate all plots and write a results.md report to *results_dir*."""
     os.makedirs(results_dir, exist_ok=True)
@@ -242,7 +333,9 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, ROCKET_LEAGUE_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, ROCKET_LEAGUE_ANALYTICS))
+        sections.append(_rl_summary_md(data))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
 
     rl_plots = [
@@ -250,6 +343,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         (plot_ball_touches, "rl_ball_touches.png", "Ball touches"),
         (plot_boost_usage, "rl_boost_usage.png", "Boost usage"),
         (plot_ball_pursuit, "rl_ball_pursuit.png", "Ball pursuit"),
+        (plot_position_heatmap, "rl_position_heatmap.png", "Car position heatmap"),
     ]
     rl_sections = []
     for plot_fn, fname, label in rl_plots:
@@ -269,3 +363,13 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     n = len(os.listdir(results_dir))
     logger.info("Saved %d file(s) to %s/ (report: results.md)", n, results_dir)
+
+
+def save_grid_summary(
+    runs: list[tuple[str, ExperimentData]],
+    varied_keys: list[str],
+    summary_dir: str,
+    base_name: str,
+) -> None:
+    """Grid summary ranked by win rate, honouring ``ROCKET_LEAGUE_ANALYTICS`` flags."""
+    _framework_save_grid_summary(runs, varied_keys, summary_dir, base_name, analytics=ROCKET_LEAGUE_ANALYTICS)

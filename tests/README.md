@@ -677,6 +677,14 @@ files are written without crashing).
 
 - issue #461 (declaration): `CAR_RACING_ANALYTICS` declares `supports_throttle=True`, `supports_path=False`, `supports_finish_time=False` with a best-episode-return headline; the report carries a "Task Metrics" headline row and an "Off-track / Finish Rates" table (crash/finish/timeout rates from `termination_reason`) and no racing progress/finish-time rows; `save_grid_summary` wrapper forwards the declaration (no Finish Time columns)
 
+### test_game_analytics_wiring.py — GameAnalytics wiring for beamng / iracing / assetto_corsa / atari / rocket_league (issue #449)
+- each game's `*_ANALYTICS` declaration has the expected capability flags; every game exposes a `save_grid_summary` wrapper
+- iracing: lap-time-improvement headline (first finished lap minus best), report and grid summary carry it, no dead image links
+- beamng / assetto_corsa: report has a Task Metrics table, no dead image links, grid wrapper runs
+- rocket_league: win-rate headline, goals scored/conceded table, position heatmap from `xy_hist` (skipped without it), grid summary ranks by win rate without Finish Time columns
+- atari: headline uses `obs_averages["native_return"]` and falls back to the shaped reward for old data
+- Synthetic `ExperimentData` only; none of these games is run for real here
+
 ### test_run_episode_speed_steer_trace.py — RunTrace telemetry: steer in throttle_state, speed_trace (issue #461)
 - `throttle_state` entries are now `(accel, brake, steer)` 3-tuples (previously `(accel, brake)`) — steer is read from `action_stats[0]`, same source already used for the turning-rate counter
 - `speed_trace` is sampled from `info["speed_ms"]` at the same cadence as `pos_x`/`pos_z` (every `_TRACE_SAMPLE_EVERY` steps); stays empty for games that never report `speed_ms` (mirrors the `track_progress` gating pattern)
@@ -1208,6 +1216,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); unknown reasons count as draws; skipped without greedy sims
 - `plot_ball_touches` / `plot_boost_usage`: per-episode touch counts / mean boost from `obs_averages`; skipped without obs_averages
 - `plot_ball_pursuit`: two-panel mean dist_to_ball + vel_towards_ball per episode; skipped without obs_averages or when the pursuit keys are absent
+- issue #449: `plot_position_heatmap` writes `rl_position_heatmap.png` from `game_extras["xy_hist"]`; env tests cover the bounded 10x8 per-episode grid (`test_rocket_league_env.py`)
 - `save_experiment_results`: report contains the "Rocket League Plots" section with all four plots when data present; match-results plot still fires without obs_averages (termination_reason is always recorded); section omitted entirely without greedy sims
 
 ## CLI / misc

@@ -32,10 +32,12 @@ from matplotlib.figure import Figure
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
@@ -58,6 +60,15 @@ logger = logging.getLogger(__name__)
 
 _CORNER_COLORS = ["#3498db", "#e67e22", "#27ae60", "#9b59b6"]
 _CORNER_LABELS = ["FL", "FR", "RL", "RR"]
+# Assetto Corsa reports ``track_progress``, ``finished``/``elapsed_s`` and
+# ``pos_x``/``pos_z`` (env ``_get_game_info``) and has throttle/brake actions,
+# so every racing panel applies; declared explicitly rather than by default.
+ASSETTO_CORSA_ANALYTICS = GameAnalytics(
+    supports_throttle=True,
+    supports_path=True,
+    supports_finish_time=True,
+)
+
 _WHEEL_SLIP_KEYS = ["wheel_0_slip", "wheel_1_slip", "wheel_2_slip", "wheel_3_slip"]
 
 
@@ -256,24 +267,28 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.cold_start_restarts:
         plot_cold_start_rewards(data, results_dir)
-        plot_cold_start_action_dist(data, results_dir)
-        plot_cold_start_best_run(data, results_dir)
+        plot_cold_start_action_dist(data, results_dir, ASSETTO_CORSA_ANALYTICS)
+        plot_cold_start_best_run(data, results_dir, ASSETTO_CORSA_ANALYTICS)
         sections.append(_cold_start_table_md(data))
         sections.append("\n![Cold-start best rewards](cold_start_best_rewards.png)\n\n")
-        sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "cold_start_action_dist.png")):
+            sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "cold_start_best_run.png")):
             sections.append("![Cold-start best run](cold_start_best_run.png)\n\n")
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
         plot_greedy_progress(data, results_dir)
-        plot_greedy_action_dist(data, results_dir)
-        plot_greedy_best_run(data, results_dir)
+        plot_greedy_action_dist(data, results_dir, ASSETTO_CORSA_ANALYTICS)
+        plot_greedy_best_run(data, results_dir, ASSETTO_CORSA_ANALYTICS)
         plot_termination_reasons(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, ASSETTO_CORSA_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, ASSETTO_CORSA_ANALYTICS))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
-        sections.append("![Greedy progress](greedy_progress.png)\n\n")
-        sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_progress.png")):
+            sections.append("![Greedy progress](greedy_progress.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_action_dist.png")):
+            sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "greedy_best_run.png")):
             sections.append("![Greedy best run](greedy_best_run.png)\n\n")
         sections.append("![Termination reasons](termination_reasons.png)\n\n")
@@ -305,5 +320,6 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
 
 def save_grid_summary(*args, **kwargs) -> None:
-    """AC grid-summary wrapper: framework defaults, no extra plots."""
+    """AC grid-summary wrapper: forwards ``ASSETTO_CORSA_ANALYTICS`` to the framework."""
+    kwargs.setdefault("analytics", ASSETTO_CORSA_ANALYTICS)
     _framework_save_grid_summary(*args, **kwargs)

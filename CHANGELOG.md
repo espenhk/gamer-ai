@@ -19,6 +19,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- **Analytics declarations for beamng, iracing, assetto_corsa, atari, rocket_league (#449):** each game defines a module-level `*_ANALYTICS` (`GameAnalytics`) passed to every shared table/plot helper, has a `save_grid_summary` wrapper forwarding it, and guards `results.md` image links on file existence. iRacing ranks by lap-time improvement, Rocket League by win rate (throttle/path/finish-time off) with a goals table and a new `rl_position_heatmap.png`; BeamNG/iRacing turn path panels off (no world position), Assetto Corsa keeps all. Atari episode returns now use the un-clipped native score (`episode_obs_averages["native_return"]`, falling back to shaped reward for old data). Rocket League env reports a fixed 10x8 `episode_xy_hist` grid on terminal steps (reset each episode).
 - **CarRacing analytics declaration (#461):** `games/car_racing/analytics.py` defines `CAR_RACING_ANALYTICS` (episode-return headline, `supports_path`/`supports_finish_time` off) passed to the shared table/plot helpers, and the report gains an off-track / finish / timeout rate table. Action histograms, best-run speed trace, reward curve with best-so-far and moving average already existed.
 - **Per-game analytics capability flags (#445):** `GameAnalytics` gained
   `supports_throttle`, `supports_path` and `supports_finish_time` (all default

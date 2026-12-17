@@ -31,18 +31,47 @@ from matplotlib.figure import Figure
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
     plot_probe_rewards,
     plot_reward_trajectory,
 )
+from framework.analytics import save_grid_summary as _framework_save_grid_summary
 
 logger = logging.getLogger(__name__)
+
+
+def _lap_time_improvement(data: ExperimentData) -> float:
+    """Headline task metric: seconds shaved off the first finished lap.
+
+    ``first finished lap time - best lap time`` over the greedy phase (higher
+    is better, so grid summaries rank correctly); ``0.0`` when fewer than one
+    lap finished or the first lap was already the best.
+    """
+    laps = [s.finish_time_s for s in data.greedy_sims if s.finish_time_s is not None]
+    if not laps:
+        return 0.0
+    return float(laps[0] - min(laps))
+
+
+# iRacing has accel/brake and finishes laps (``finished`` / ``elapsed_s``), but
+# its env info carries no world position, so path panels are off.  The headline
+# is lap-time improvement; the greedy table keeps the racing columns.
+IRACING_ANALYTICS = GameAnalytics(
+    headline_fn=_lap_time_improvement,
+    headline_label="Lap-time improvement (s)",
+    headline_fmt="{:+.3f}".format,
+    supports_throttle=True,
+    supports_path=False,
+    supports_finish_time=True,
+)
 
 _THROTTLE_COLORS = ["#c0392b", "#95a5a6", "#27ae60"]
 _REASON_COLORS = {
@@ -379,11 +408,12 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, IRACING_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, IRACING_ANALYTICS))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
 
     wrote_lap_time = plot_lap_time_improvement(data, results_dir)
-    wrote_action_dist = plot_greedy_action_dist(data, results_dir)
+    wrote_action_dist = IRACING_ANALYTICS.supports_throttle and plot_greedy_action_dist(data, results_dir)
     wrote_termination = plot_termination_reasons(data, results_dir)
     obs_avg_files = plot_obs_avg_panels(data, results_dir)
 
@@ -408,3 +438,13 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     n = len(os.listdir(results_dir))
     logger.info("Saved %d file(s) to %s/ (report: results.md)", n, results_dir)
+
+
+def save_grid_summary(
+    runs: list[tuple[str, ExperimentData]],
+    varied_keys: list[str],
+    summary_dir: str,
+    base_name: str,
+) -> None:
+    """Grid summary ranked by lap-time improvement, honouring ``IRACING_ANALYTICS`` flags."""
+    _framework_save_grid_summary(runs, varied_keys, summary_dir, base_name, analytics=IRACING_ANALYTICS)

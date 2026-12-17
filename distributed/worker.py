@@ -14,7 +14,7 @@ Options:
     --coordinator URL    Coordinator base URL (required)
     --token SECRET       Shared secret; falls back to TMNF_GRID_TOKEN env var
     --game GAME          Only accept work items for this game (tmnf, sc2, torcs,
-                         beamng, car_racing).  Omit to accept any game.
+                         beamng, car_racing, ... any registered game).  Omit to accept any game.
     --worker-id ID       Identifier shown in coordinator logs (default: hostname)
     --heartbeat-interval Seconds between heartbeat POSTs during a run (default: 15)
     --no-interrupt       Pass --no-interrupt to each train_rl call
@@ -278,6 +278,8 @@ def run_worker(
 
 
 def main() -> None:
+    from framework.game_adapter import GAME_ADAPTERS
+
     parser = argparse.ArgumentParser(description="Distributed grid-search worker — polls coordinator for work")
     parser.add_argument(
         "--coordinator", required=True, metavar="URL", help="Coordinator base URL, e.g. http://192.168.1.10:5555"
@@ -289,7 +291,7 @@ def main() -> None:
         "--game",
         default=None,
         metavar="GAME",
-        choices=["tmnf", "torcs", "sc2", "beamng", "car_racing"],
+        choices=sorted(GAME_ADAPTERS),
         help="Only accept work items for this game (default: accept all games)",
     )
     parser.add_argument(

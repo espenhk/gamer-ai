@@ -81,8 +81,9 @@ edit the experiment-local copies to tune.
 | Key | Default | Description |
 |---|---|---|
 | `map_name` | `CartPole-v1` | Environment id (see the table at the top). |
-| `in_game_episode_s` | `10.0` | Episode length. The env is stepped at a **nominal 50 steps per second**, so the step cap is `in_game_episode_s × 50`. The recommended value per env (table above) reproduces Gymnasium's own step limit. |
-| `max_episode_steps` | *(unset)* | Optional exact step cap; overrides `in_game_episode_s`. |
+| `use_env_episode_length` | `true` | Run every env at its **native Gymnasium step limit** (CartPole 500, MountainCar 200, Acrobot 500, Pendulum 200, LunarLander 1000), so returns are comparable with published numbers. Set `false` to take the length from `in_game_episode_s`. Absent counts as `false`. |
+| `in_game_episode_s` | `10.0` | Required by the framework. Only sets the episode length when `use_env_episode_length` is `false`: the env is then stepped at a **nominal 50 steps per second**, so the step cap is `in_game_episode_s × 50`. The recommended values in the table above reproduce the native limits. |
+| `max_episode_steps` | *(unset)* | Optional exact step cap; overrides both settings above. |
 | `discrete_levels` | `5` | Number of evenly spaced torque values in the `discrete_actions` table of `Pendulum-v1` (used by `epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce`, `lstm`). Ignored by `Discrete` envs. |
 | `render_mode` | *(unset)* | Passed to `gymnasium.make` (`human` / `rgb_array`). `human` needs pygame. |
 | `speed` | `1.0` | Unused — there is no game-speed multiplier. |
@@ -120,9 +121,9 @@ The framework's policies assume particular action encodings, so every env here e
 `action_space = Box(−1, 1, (n_heads,))` and translates in `GymActionCodec`
 (`framework/gym_support.py`):
 
-* **`Discrete(n)` envs** — one head, `["action"]`. The value (clipped to `[−1, 1]`) is snapped to the
-  nearest of `n` evenly spaced points and that index is sent to the env. `discrete_actions` is
-  the column of those `n` points, so table-based policies (`epsilon_greedy`, `ucb_q`,
+* **`Discrete(n)` envs** — one head, `["action"]`. The value (clipped to `[−1, 1]`) falls into one of `n`
+  equal-width bins and that bin's index is sent to the env. `discrete_actions` is
+  the column of the `n` bin centres, so table-based policies (`epsilon_greedy`, `ucb_q`,
   `neural_dqn`, `reinforce`, `lstm`) pick an index directly and the codec maps it back unchanged.
 * **`Pendulum-v1` (`Box`)** — one head, `["action_0"]`. The value is rescaled from `[−1, 1]` onto the
   torque range `[−2, 2]`. `discrete_actions` has `discrete_levels` (default 5) evenly spaced torques.
@@ -208,7 +209,7 @@ Policy-specific hyperparameters go under `policy_params:`; see the root `CLAUDE.
 python main.py my_cartpole --game gym_classic --no-interrupt
 
 # A different env / policy: edit the master (or the experiment-local copy) first, e.g.
-#   map_name: Pendulum-v1, in_game_episode_s: 4.0, policy_type: cmaes, n_sims: 60
+#   map_name: Pendulum-v1, policy_type: cmaes, n_sims: 60   (episodes run at Pendulum's native 200 steps)
 python main.py pend --game gym_classic --track Pendulum-v1 --no-interrupt
 
 # Grid search (templates are CartPole-v1)

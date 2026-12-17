@@ -111,7 +111,6 @@ jobs:
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
               - 'tests/test_gym_classic_*.py'
-              - 'tests/test_gym_support.py'
             torcs:
               - 'games/torcs/**'
               - 'framework/**'
@@ -303,7 +302,8 @@ jobs:
       - name: Run gym_classic tests
         env:
           PYTHONPATH: .
-        run: python -m pytest tests/test_gym_classic_*.py tests/test_gym_support.py
+        # tests/test_gym_support.py is owned by test-framework (framework/gym_support.py is under framework/**).
+        run: python -m pytest tests/test_gym_classic_*.py
 
   # -----------------------------------------------------------------
   # TORCS

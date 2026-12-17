@@ -3,7 +3,8 @@
 game: gym_classic             # game module to use
 map_name: CartPole-v1         # CartPole-v1 | MountainCar-v0 | Acrobot-v1 | Pendulum-v1 | LunarLander-v3
 speed: 1.0
-in_game_episode_s: 10.0       # nominal 50 steps/s: 10 s = 500 steps (CartPole's own limit); see README for per-env values
+use_env_episode_length: true  # true: each env runs at its native Gymnasium step limit (CartPole 500, MountainCar 200, ...)
+in_game_episode_s: 10.0       # required by the framework; sets the cap (50 steps/s) only when use_env_episode_length is false
 n_sims: 20
 mutation_scale: 0.05
 mutation_share: 1.0

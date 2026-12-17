@@ -33,6 +33,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `gym-classic` job) and the new optional Poetry group `gym_classic`
   (`gymnasium[classic-control]`, render-only). `alphazero_mcts` is gated off
   (no `clone()` on the wrapper).
+- Fixed `redo_analytics.py`: `--game` choices now come from the adapter
+  registry (so `gym_classic`, `atari`, `minerl`, `iracing`, `rocket_league`
+  are accepted), and game auto-detection now uses the `experiments/<game>/`
+  path component (or the recorded weights path) before key sniffing; a
+  `map_name` key alone no longer routes an experiment to the SC2 report.
+  `distributed/worker.py --game` choices likewise follow the registry.
 - `framework/gym_support.py` — shared plumbing for Gymnasium-backed games
   (`obs_spec_from_box_space`, `GymActionCodec`, `GymRewardConfig` /
   `GymRewardCalculator`, `GymnasiumEnv`), documented in

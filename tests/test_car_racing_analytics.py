@@ -164,10 +164,6 @@ class TestPlotSpeedTrace(unittest.TestCase):
             self.assertFalse(Path(tmp, "speed_trace.png").exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
     def test_flags(self):
         self.assertTrue(CAR_RACING_ANALYTICS.supports_throttle)
@@ -180,7 +176,7 @@ class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
 
     def test_termination_rates(self):
         md = _termination_rates_md(_make_data([1.0, 2.0, 3.0, 4.0]))
-        self.assertIn("Off-track (crash) | 50.0% (2/4 sims)", md)
+        self.assertIn("Left playfield (env out-of-bounds) | 50.0% (2/4 sims)", md)
         self.assertIn("Lap finished | 50.0% (2/4 sims)", md)
         self.assertEqual(_termination_rates_md(_make_data([])), "")
 
@@ -189,7 +185,7 @@ class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
             save_experiment_results(_make_data([100.0, 200.0]), tmp)
             report = Path(tmp, "results.md").read_text(encoding="utf-8")
         self.assertIn("Best episode return", report)
-        self.assertIn("Off-track (crash)", report)
+        self.assertIn("Left playfield (env out-of-bounds)", report)
         self.assertNotIn("Finish Time", report)
         self.assertNotIn("Best track progress", report)
 
@@ -202,3 +198,64 @@ class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
             text = "".join(p.read_text(encoding="utf-8") for p in Path(tmp).glob("*.md"))
         self.assertTrue(text)
         self.assertNotIn("Best Finish Time", text)
+
+    def test_off_track_stats_from_extras(self):
+        data = _make_data([1.0, 2.0])
+        data.greedy_sims[0].game_extras = {"off_track_step_fraction": 0.5, "ever_off_track": True}
+        data.greedy_sims[1].game_extras = {"off_track_step_fraction": 0.0, "ever_off_track": False}
+        md = _termination_rates_md(data)
+        self.assertIn("Episodes that went off track | 50.0% (1/2 sims)", md)
+        self.assertIn("Mean off-track step fraction | 25.0%", md)
+
+    def test_no_off_track_table_without_extras(self):
+        self.assertNotIn("went off track", _termination_rates_md(_make_data([1.0])))
+
+
+class TestEnvOffTrackCounters(unittest.TestCase):
+    """Real CarRacingEnv (needs gymnasium[box2d]); skipped when unavailable."""
+
+    @staticmethod
+    def _make_env(threshold):
+        try:
+            from games.car_racing.env import CarRacingEnv
+            from games.car_racing.reward import CarRacingRewardConfig
+
+            return CarRacingEnv(CarRacingRewardConfig(crash_threshold_m=threshold), max_episode_steps=50)
+        except Exception as exc:  # box2d / gymnasium missing
+            raise unittest.SkipTest(f"CarRacing env unavailable: {exc}")
+
+    def _run(self, env, n):
+        import numpy as np
+
+        info = {}
+        for _ in range(n):
+            _, _, _, _, info = env.step(np.array([0.0, 0.0, 0.0], dtype=np.float32))
+        return info
+
+    def test_offset_above_threshold_counts_and_reset_clears(self):
+        env = self._make_env(-1.0)  # abs(offset) > -1 is always true
+        try:
+            env.reset(seed=0)
+            info = self._run(env, 5)
+            self.assertAlmostEqual(info["episode_off_track_step_fraction"], 1.0)
+            self.assertTrue(info["episode_ever_off_track"])
+            env.reset(seed=0)
+            info = self._run(env, 2)
+            self.assertAlmostEqual(info["episode_off_track_step_fraction"], 1.0)  # not 7/2
+            self.assertEqual(env._off_track_steps, 2)
+        finally:
+            env.close()
+
+    def test_offset_below_threshold_not_counted(self):
+        env = self._make_env(1e9)
+        try:
+            env.reset(seed=0)
+            info = self._run(env, 5)
+            self.assertEqual(info["episode_off_track_step_fraction"], 0.0)
+            self.assertFalse(info["episode_ever_off_track"])
+        finally:
+            env.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

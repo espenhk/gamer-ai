@@ -25,7 +25,12 @@ from framework.analytics import (
 
 logger = logging.getLogger(__name__)
 
-MINERL_ANALYTICS = GameAnalytics(greedy_columns=("steps",))
+MINERL_ANALYTICS = GameAnalytics(
+    greedy_columns=("steps",),
+    supports_throttle=False,
+    supports_path=False,
+    supports_finish_time=False,
+)
 
 
 def save_experiment_results(data: ExperimentData, results_dir: str) -> None:

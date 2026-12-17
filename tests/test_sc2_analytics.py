@@ -26,8 +26,7 @@ from unittest import mock
 import games.sc2.analytics as sc2_analytics
 from framework.analytics import ExperimentData, GreedySimResult
 from games.sc2.analytics import (
-    SUPPORTS_PATH,
-    SUPPORTS_THROTTLE,
+    SC2_ANALYTICS,
     plot_action_frequency,
     plot_army_count,
     plot_build_order,
@@ -115,10 +114,17 @@ def _xy_hist(val: int = 1) -> list:
 
 class TestSC2AnalyticsFlags(unittest.TestCase):
     def test_supports_throttle_is_false(self):
-        self.assertFalse(SUPPORTS_THROTTLE)
+        self.assertFalse(SC2_ANALYTICS.supports_throttle)
 
     def test_supports_path_is_false(self):
-        self.assertFalse(SUPPORTS_PATH)
+        self.assertFalse(SC2_ANALYTICS.supports_path)
+
+    def test_supports_finish_time_is_false(self):
+        self.assertFalse(SC2_ANALYTICS.supports_finish_time)
+
+    def test_legacy_module_constants_removed(self):
+        self.assertFalse(hasattr(sc2_analytics, "SUPPORTS_THROTTLE"))
+        self.assertFalse(hasattr(sc2_analytics, "SUPPORTS_PATH"))
 
 
 # ---------------------------------------------------------------------------

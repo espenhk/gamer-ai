@@ -11,10 +11,9 @@ module skips those racing-specific plots entirely and instead produces:
 - Episode outcome breakdown (2e — win/loss/finish/timeout stacked bars)
 - Skipped-frame trend (2f — per-sim bars, with improved-run markers)
 
-Flags consumed by any caller that needs to know which plot families this
-game supports:
-    SUPPORTS_THROTTLE = False   — no accel/brake distribution plots
-    SUPPORTS_PATH     = False   — no pos_x / pos_z bird's-eye path traces
+The plot families this game does not support are declared on ``SC2_ANALYTICS``
+(``supports_throttle`` / ``supports_path`` / ``supports_finish_time`` all
+``False``; see ``framework.analytics.GameAnalytics``).
 
 Entry point called by main.py / grid_search.py:
     save_experiment_results(data: ExperimentData, results_dir: str) -> None
@@ -65,12 +64,6 @@ from games.sc2.actions import FUNCTION_IDS
 from games.sc2.reward import SC2RewardConfig
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Feature flags (Part 1)
-# ---------------------------------------------------------------------------
-SUPPORTS_THROTTLE: bool = False  # no accel/brake distribution plots for SC2
-SUPPORTS_PATH: bool = False  # no pos_x / pos_z path-trace plots for SC2
 
 _REWARD_COMPONENT_TO_CFG_KEY: dict[str, str] = {
     "score": "score_weight",
@@ -621,6 +614,9 @@ SC2_ANALYTICS = GameAnalytics(
     headline_fn=_sc2_task_metric,
     headline_label="Win/Success Rate",
     headline_fmt="{:.1%}".format,
+    supports_throttle=False,  # no accel/brake action pair
+    supports_path=False,  # no pos_x / pos_z world positions
+    supports_finish_time=False,  # no course to finish
 )
 
 

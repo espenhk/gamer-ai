@@ -504,13 +504,16 @@ def plot_reward_trajectory(data: ExperimentData, results_dir: str) -> None:
     _save(fig, os.path.join(results_dir, "reward_trajectory.png"))
 
 
-def plot_task_metrics(data: ExperimentData, results_dir: str) -> None:
+def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: "GameAnalytics | None" = None) -> None:
     """Plot config-independent task metrics for the greedy phase.
 
     Shows finish-time evolution and finish rate in a two-panel figure.
-    Runs with no finish data produce only the finish-rate panel.
+    Runs with no finish data produce only the finish-rate panel.  Skipped when
+    *analytics* declares ``supports_finish_time=False``.
     """
     if not _HAS_MPL:
+        return
+    if analytics is not None and not analytics.supports_finish_time:
         return
     sims = data.greedy_sims
     if not sims:
@@ -785,15 +788,36 @@ class GameAnalytics:
             progress/finish-time rows, and grid summaries rank by it.
         headline_label: Display name of the headline metric.
         headline_fmt: Optional ``callable(float) -> str`` used to format it.
+        supports_throttle: The game has an accel/brake action pair, so
+            throttle-trace panels and accel/brake distribution plots are
+            meaningful.  Gates ``plot_*_best_run`` / ``plot_*_action_dist``
+            in ``games/tmnf`` and ``games/torcs`` (the helpers the other
+            racing games reuse).
+        supports_path: The game's ``RunTrace`` carries 2D world positions
+            (``pos_x`` / ``pos_z``), so bird's-eye path panels and probe-path
+            plots are meaningful.  Gates the path panel / ``plot_probe_paths``
+            in ``games/tmnf``.
+        supports_finish_time: Episodes can end by finishing a course/lap, so
+            finish-time and finish-rate metrics are meaningful.  Gates
+            ``plot_task_metrics`` and the racing rows of
+            ``_task_metrics_table_md`` (a ``headline_fn`` replaces those rows
+            regardless of this flag).
 
-    Per-game capability flags (e.g. which plots/tables a game supports) belong
-    here as additional fields with racing-compatible defaults.
+    The capability flags default to ``True`` (the racing assumption), so a game
+    that declares nothing renders exactly what it did before.  A game that
+    lacks a capability declares ``GameAnalytics(supports_throttle=False, ...)``
+    once in its ``analytics.py``; shared helpers then skip the matching
+    plots/tables.  Games still own their ``save_experiment_results``; the
+    flags only gate plots reached through shared helpers.
     """
 
     greedy_columns: tuple = RACING_GREEDY_COLUMNS
     headline_fn: Callable[["ExperimentData"], float] | None = None
     headline_label: str = "Best Task Metric"
     headline_fmt: Callable[[float], str] | None = None
+    supports_throttle: bool = True
+    supports_path: bool = True
+    supports_finish_time: bool = True
 
 
 RACING_ANALYTICS = GameAnalytics()
@@ -860,13 +884,16 @@ def _task_metrics_table_md(data: ExperimentData, analytics: GameAnalytics | None
     """Markdown table of config-independent task metrics for the greedy phase.
 
     With a ``GameAnalytics`` that declares a ``headline_fn`` the table reports
-    that metric instead of the racing progress / finish-time rows.
+    that metric instead of the racing progress / finish-time rows; one with
+    ``supports_finish_time=False`` and no headline yields no table.
     """
     sims = data.greedy_sims
     if not sims:
         return ""
     if analytics is not None and analytics.headline_fn is not None:
         return _headline_metric_md(data, analytics)
+    if analytics is not None and not analytics.supports_finish_time:
+        return ""
     finished_sims = [s for s in sims if s.finish_time_s is not None]
     finish_rate = len(finished_sims) / len(sims)
     best_progress = max(s.final_track_progress for s in sims)

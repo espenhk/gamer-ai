@@ -214,6 +214,13 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - headline metric replaces the racing task-metrics rows (custom and default formatting); `save_grid_summary(analytics=...)` takes label/format from it
 - Atari, SC2 and MineRL `results.md` generated from synthetic `ExperimentData` contain no racing columns (SC2 reports its win rate)
 
+### test_analytics_capability_flags.py — `GameAnalytics` capability flags (issue #445)
+- defaults: a bare `GameAnalytics()` / `RACING_ANALYTICS` supports throttle, path and finish time; Atari, MineRL and SC2 declare all three `False`
+- `supports_finish_time`: racing task-metrics table unchanged by default; `False` with no headline yields no table; a `headline_fn` still wins; `plot_task_metrics` writes no file when `False`
+- TMNF helpers: best-run figure renders for default / path-only / throttle-only declarations and writes nothing when both are off; `plot_*_action_dist` skipped without `supports_throttle`; `plot_probe_paths` skipped without `supports_path`
+- TORCS helpers (reused by BeamNG / Assetto / CarRacing): best-run and action-distribution plots skipped without `supports_throttle`, rendered by default
+- Not tested: each game's own `save_experiment_results` wiring beyond the SC2/Atari/MineRL reports already covered by `test_game_analytics_declaration.py`
+
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)
 - `compute_canonical_score`: full clean lap ≈1500; half-lap crash at 2m offset; `finished` flag adds a flat +500; lateral-offset penalty is quadratic; all-zero inputs → 0
 - `RunTrace` new fields (`track_progress`, `finished`, `mean_lateral_offset_m`, `canonical_score`) default to `None`; stored when set
@@ -711,7 +718,7 @@ policy loading, episode loop, lifecycle hooks and outcome handling; a
 Simple64-specific integration suite that runs every supported policy through one
 training-loop iteration against a mocked env, plus trainer-state save/load
 round-trips for cmaes and neural_dqn; and the SC2-specific analytics module
-(`SUPPORTS_THROTTLE`/`SUPPORTS_PATH` flags, action-frequency breakdown, obs
+(`SC2_ANALYTICS` capability flags, action-frequency breakdown, obs
 feature averages, spatial heatmap, outcome breakdown, and the full
 `save_experiment_results` integration including that no racing plots appear);
 and `SelfPlayManager` — all three opponent modes (`exact`, `mutated`, `top_n`),
@@ -946,7 +953,7 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - `TestTrainRLSelfPlayModes`: verifies that all three modes (`exact`, `mutated`, `top_n`) wire a `SelfPlayManager` through `train_rl` and that the genetic greedy loop receives the correct `self_play_manager` kwarg
 
 ### test_sc2_analytics.py — SC2-specific analytics plots and flags
-- `SUPPORTS_THROTTLE=False` / `SUPPORTS_PATH=False` flags
+- `SC2_ANALYTICS.supports_throttle/supports_path/supports_finish_time` are `False`; the old module-level `SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants are gone (issue #445)
 - `GreedySimResult.game_extras` keys `action_counts` / `obs_averages` / `xy_hist` / `skipped_frames` — absent → None via `extra()`; stored correctly
 - `GreedySimResult.game_extras` end-screen keys `supply_capped_fraction` / `build_order` / `army_count_series` / `resource_series` — absent → None; stored correctly
 - `plot_action_frequency`: renders to file / skips when no data / skips when no sims / single fn_idx / no_op (fn_idx 0) excluded from all panels (issue #382) / all-no_op input → no file written (early return)

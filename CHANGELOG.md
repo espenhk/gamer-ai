@@ -19,6 +19,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- **Per-game analytics capability flags (#445):** `GameAnalytics` gained
+  `supports_throttle`, `supports_path` and `supports_finish_time` (all default
+  `True`, so games that declare nothing are unchanged). Shared helpers skip
+  what a game cannot support: `plot_task_metrics(data, dir, analytics)` and
+  the racing rows of `_task_metrics_table_md` (finish time), the TMNF
+  `plot_probe_paths` / best-run path panel (path), and the TMNF/TORCS
+  throttle trace and accel/brake distribution plots (throttle); the helpers
+  take an optional `analytics` argument. SC2, Atari and MineRL declare all
+  three `False`. **Breaking (Python API):** the unused
+  `games.sc2.analytics.SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants were
+  removed in favour of `SC2_ANALYTICS.supports_*`.
 - **Single-run report no longer hardcodes racing columns (#443):** new
   `framework.analytics.GameAnalytics` declaration (greedy-table columns +
   headline task metric/label/formatter) passed to `_greedy_table_md`,

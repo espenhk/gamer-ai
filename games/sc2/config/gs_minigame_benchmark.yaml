@@ -27,15 +27,17 @@
 #   pop 40, eval 1 ->  4,000     pop 40, eval 2 ->  8,000
 #   per (elite_k, mutation_scale) pair: 100 x (20+40+40+80) = 18,000
 #   x 4 pairs = 72,000 per map; x 2 maps = 144,000 episodes for the whole sweep.
-# Every individual run clears the 3,000-8,000 episodes the published results
-# needed except the 2,000-episode pop-20/eval-1 cells (kept as the cheap end).
+# The 3,000-8,000 episode figure is only cited for the simplest minigame; the
+# 2,000-episode pop-20/eval-1 cells are the cheap end of the sweep.
 # To run a single map, delete the other from the map_name list. For wall-clock,
 # add `n_workers: N` (intra-run parallel SC2 binaries; see CLAUDE.md).
 #
-# NOTE: the framework shortens episodes to 25/50/75% of in_game_episode_s during
-# the first three quarters of the generations (framework/training.py
-# _scaled_episode_time), so only generations 76-100 are full-length episodes.
-# Read the benchmark score from those generations / the final champion.
+# NOTE: in_game_episode_s is a WALL-CLOCK cap in SC2 (SC2Env.step truncates on
+# time.monotonic), not game time; the minigame ends on the map's own 120
+# game-second timer. framework/training.py _scaled_episode_time scales that cap
+# to 25/50/75% over the first three quarters of the generations, so it is set
+# to 600 s here to keep even the 25% cap (150 s) from binding before the map
+# timer on any realistic machine. Every generation then plays full episodes.
 
 base_name: "gs_sc2_minigame_bench"
 game: sc2
@@ -55,7 +57,7 @@ training_params:
   mutation_share: 0.3
   agent_race: terran
   step_mul: 8                   # DeepMind SC2LE / Reaver use step_mul 8
-  in_game_episode_s: 120.0      # minigame native episode length
+  in_game_episode_s: 600.0      # wall-clock safety cap, not game time (see NOTE above)
   screen_size: 64
   minimap_size: 64
   enable_belief: false

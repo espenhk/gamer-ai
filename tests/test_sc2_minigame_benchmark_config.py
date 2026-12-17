@@ -6,8 +6,6 @@ No SC2 binary is needed: the grid is only expanded, never run.
 import dataclasses
 import os
 
-import yaml
-
 import grid_search
 from games.sc2.reward import SC2RewardConfig
 
@@ -57,14 +55,29 @@ def test_every_run_has_thousands_of_episodes():
     assert sum(budgets) == 144_000
 
 
-def test_merged_reward_is_raw_score_only():
+class _Adapter:
+    """Minimal stand-in so the real grid_search._setup_experiment_dir can run."""
+
+    config_dir = _CONFIG_DIR
+
+    def __init__(self, root):
+        self._root = root
+
+    def experiment_dir(self, name, t, track_override):
+        return os.path.join(self._root, name)
+
+    def decorate_reward_cfg(self, reward_cfg, t, track_override):
+        pass
+
+
+def test_merged_reward_is_raw_score_only(tmp_path):
     _, combos = _expanded()
-    with open(os.path.join(_CONFIG_DIR, "reward_config.yaml")) as f:
-        master = yaml.safe_load(f)
-    for c in combos:
-        merged = dict(master)
-        merged.update(c["reward_params"])
-        cfg = SC2RewardConfig(**merged)
+    adapter = _Adapter(str(tmp_path))
+    for i, c in enumerate(combos):
+        _, _, reward_file = grid_search._setup_experiment_dir(
+            adapter, f"bench__{i}", c["training_params"], c["reward_params"], None
+        )
+        cfg = SC2RewardConfig.from_yaml(reward_file)
         nonzero = {
             f.name: getattr(cfg, f.name)
             for f in dataclasses.fields(cfg)
@@ -73,3 +86,9 @@ def test_merged_reward_is_raw_score_only():
             and not f.name.endswith(_NON_WEIGHT_SUFFIXES)
         }
         assert nonzero == {"score_weight": 1.0}
+
+
+def test_episode_cap_is_a_loose_wall_clock_cap():
+    _, _, _, training, _, _, _ = _load()
+    # SC2Env truncates on wall-clock; 25% of the cap must stay >= 120 s.
+    assert training["in_game_episode_s"] * 0.25 >= 120.0

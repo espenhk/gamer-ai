@@ -466,9 +466,19 @@ python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --n
 
 **Sweep.** `population_size` `[20, 40]` × `elite_k` `[4, 8]` × `mutation_scale` `[0.05, 0.15]` × `eval_episodes` `[1, 2]` = 16 combos per map (`elite_k < population_size` holds for every combo). Episodes per run = `n_sims (100) × population_size × eval_episodes` = 2,000–8,000; 72,000 per map, 144,000 for both. Sweep axes are written as top-level `training_params` lists (nested `policy_params` lists are not expanded by `grid_search.py`).
 
-**Reading the result.** The config zeroes every reward term except `score_weight: 1.0`, so the `reward` reported in `experiments/sc2_<map>/<base>__<combo>/results/` and in `experiments/sc2_<map>/gs_sc2_minigame_bench__summary/summary.md` is the raw PySC2 episode score. For `sc2_genetic` the per-generation reward is the best individual's mean over `eval_episodes`; the champion reward is the best seen. Episodes are shortened to 25/50/75% of `in_game_episode_s` during the first three quarters of the generations, so only the last quarter (generations 76–100) and the final champion are comparable to published scores. `mutation_scale` is the initial value; `adaptive_mutation` (1/5 rule) stays on.
+**Cost / cheap first pass.** 144,000 episodes is a multi-day-scale wall-clock run on one machine (each episode is a full 120 game-second minigame; `step_mul: 8` makes it ~336 env steps, but SC2 still has to simulate it). Do a cheap first pass before committing: edit the config to `map_name: MoveToBeacon`, `population_size: 20`, `eval_episodes: 1` (and optionally one value each for `elite_k` / `mutation_scale`), i.e. 2,000 episodes per combo, and check the score trend. Use `n_workers: N` for parallel evaluation.
 
-**Reference scores** (issue #486; published PySC2 minigame results, trained with 3,000–8,000+ episodes and a more sample-efficient algorithm than evolutionary search):
+**Reading the result.** The config zeroes every reward term except `score_weight: 1.0`, so the `reward` reported in `experiments/sc2/sc2_genetic/<map>/gs_sc2_minigame_bench/<combo>/results/` and in `experiments/sc2/sc2_genetic/<map>/gs_sc2_minigame_bench__summary/summary.md` is the raw PySC2 episode score (`<combo>` looks like `pop20__ek4__ms0.05__evep1`). For `sc2_genetic` the per-generation reward is the best individual's mean over `eval_episodes`; the champion reward is the best seen. Both are maxima over thousands of noisy episodes, so they are biased upward and **must not be compared directly with published scores, which are mean episode scores.** `in_game_episode_s` is a wall-clock cap in SC2, set to 600 s in this config so the 25/50/75% episode-time schedule in the training loop never cuts a minigame short; every generation plays full episodes. `mutation_scale` is the initial value; `adaptive_mutation` (1/5 rule) stays on.
+
+**Re-scoring the champion.** For the best combo(s), re-score the saved champion as a mean over fresh episodes (no weight updates; the printed `Score: mean=… σ=…` is the raw PySC2 score):
+
+```bash
+python main.py gs_sc2_minigame_bench/<combo> --game sc2 --eval --num-episodes 100 --track <map>
+```
+
+e.g. `gs_sc2_minigame_bench/pop20__ek4__ms0.05__evep1 --track MoveToBeacon`. This resolves to `experiments/sc2/sc2_genetic/MoveToBeacon/gs_sc2_minigame_bench/pop20__ek4__ms0.05__evep1/` (checked against `SC2Adapter.experiment_dir` and `grid_search._setup_experiment_dir`; `--track` supplies the map, the policy directory comes from the master `policy_type`).
+
+**Reference scores** (issue #486; published PySC2 minigame results, the 3,000–8,000-episode figure is cited only for the simplest minigame, trained with a more sample-efficient algorithm than evolutionary search):
 
 | Map | Reaver / A2C reference |
 |---|---|
@@ -479,7 +489,7 @@ DeepMind SC2LE / ReDRL figures are also published; see the issue for the source 
 
 **Results — NOT YET RUN.** No numbers below exist; fill in after running the command above.
 
-| Map | Best combo | Best champion score | Reference | Notes |
+| Map | Best combo | Champion mean score (`--eval`, 100 episodes) | Reference | Notes |
 |---|---|---|---|---|
 | `MoveToBeacon` | — | — | ~26.3 | not yet run |
 | `CollectMineralShards` | — | — | ~102.8 | not yet run |

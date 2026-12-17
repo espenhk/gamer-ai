@@ -454,6 +454,40 @@ parallel (CPU/RAM permitting).
 
 ---
 
+## Minigame benchmark (issue #486)
+
+Sanity check that the evolutionary search converges at all on the easiest SC2 tasks, before more ladder reward-shaping work. `games/sc2/config/gs_minigame_benchmark.yaml` sweeps `sc2_genetic` (`obs_spec_preset: minigame`, `step_mul: 8` as in DeepMind SC2LE / Reaver) over `MoveToBeacon` and `CollectMineralShards`.
+
+**Launch** (needs the SC2 binary; delete one entry from `map_name` to run a single map; add `n_workers: N` to the config for parallel evaluation):
+
+```bash
+python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --no-interrupt
+```
+
+**Sweep.** `population_size` `[20, 40]` × `elite_k` `[4, 8]` × `mutation_scale` `[0.05, 0.15]` × `eval_episodes` `[1, 2]` = 16 combos per map (`elite_k < population_size` holds for every combo). Episodes per run = `n_sims (100) × population_size × eval_episodes` = 2,000–8,000; 72,000 per map, 144,000 for both. Sweep axes are written as top-level `training_params` lists (nested `policy_params` lists are not expanded by `grid_search.py`).
+
+**Reading the result.** The config zeroes every reward term except `score_weight: 1.0`, so the `reward` reported in `experiments/sc2_<map>/<base>__<combo>/results/` and in `experiments/sc2_<map>/gs_sc2_minigame_bench__summary/summary.md` is the raw PySC2 episode score. For `sc2_genetic` the per-generation reward is the best individual's mean over `eval_episodes`; the champion reward is the best seen. Episodes are shortened to 25/50/75% of `in_game_episode_s` during the first three quarters of the generations, so only the last quarter (generations 76–100) and the final champion are comparable to published scores. `mutation_scale` is the initial value; `adaptive_mutation` (1/5 rule) stays on.
+
+**Reference scores** (issue #486; published PySC2 minigame results, trained with 3,000–8,000+ episodes and a more sample-efficient algorithm than evolutionary search):
+
+| Map | Reaver / A2C reference |
+|---|---|
+| `MoveToBeacon` | ~26.3 |
+| `CollectMineralShards` | ~102.8 |
+
+DeepMind SC2LE / ReDRL figures are also published; see the issue for the source figures.
+
+**Results — NOT YET RUN.** No numbers below exist; fill in after running the command above.
+
+| Map | Best combo | Best champion score | Reference | Notes |
+|---|---|---|---|---|
+| `MoveToBeacon` | — | — | ~26.3 | not yet run |
+| `CollectMineralShards` | — | — | ~102.8 | not yet run |
+
+If `sc2_genetic` cannot approach the reference range at this budget on `MoveToBeacon`, the SC2 evolutionary search itself needs fixing before further ladder reward work. A working config/threshold found here is a candidate baseline for #484.
+
+---
+
 ## Supported policies
 
 SC2-compatible policies are listed below. The framework's generic `hill_climbing`, `neural_net`, and base `genetic` policies are **not** compatible with SC2: their output encoding clips `fn_idx` to `[−1, 1]` and thresholds `x`/`y` to binary, which is unsuitable for the SC2 action space — use SC2-specific equivalents such as `sc2_neural_net`, `sc2_genetic`, or `sc2_cmaes`.

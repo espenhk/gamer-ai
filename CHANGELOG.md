@@ -17,6 +17,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+- `games/sc2/config/gs_minigame_benchmark.yaml` (issue #486): ready-to-run `sc2_genetic` grid search over `MoveToBeacon` and `CollectMineralShards` (16 combos per map, 144,000 episodes total) with a raw-PySC2-score reward (`score_weight: 1.0`, all shaping zeroed) for comparison against the published DeepMind / Reaver minigame scores. Documented in `games/sc2/README.md` ("Minigame benchmark"); `tests/test_sc2_minigame_benchmark_config.py` checks the expansion. Not yet run — needs the SC2 binary; the results table in the README is left unfilled.
+
 
 ---
 

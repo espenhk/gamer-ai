@@ -10,7 +10,7 @@ improvement, and secondary plots cover throttle/brake distribution and
 termination reasons.
 
 Obs-average panels (tyre temps/loads, fuel, RPM, brake bias) use
-``GreedySimResult.obs_averages`` when the env populates
+``GreedySimResult.game_extras["obs_averages"]`` when the env populates
 ``episode_obs_averages`` in terminal-step info; they are silently skipped
 when that dict is absent.
 """
@@ -232,13 +232,13 @@ def _plot_obs_avg_series(
     title_suffix: str,
     filename: str,
 ) -> bool:
-    sims = [s for s in data.greedy_sims if s.obs_averages]
+    sims = [s for s in data.greedy_sims if s.extra("obs_averages")]
     if not sims:
         return False
     xs = [s.sim for s in sims]
     series: list[list[float]] = []
     for feat in feature_names:
-        ys = [s.obs_averages.get(feat) for s in sims]  # type: ignore[union-attr]
+        ys = [s.extra("obs_averages").get(feat) for s in sims]  # type: ignore[union-attr]
         if any(v is not None for v in ys):
             series.append([float(v) if v is not None else float("nan") for v in ys])
         else:

@@ -41,7 +41,9 @@ def _make_data(n_sims: int = 4, with_obs_averages: bool = True) -> ExperimentDat
             throttle_counts=[0, 0, 0],
             total_steps=300,
             termination_reason=_REASONS[i % len(_REASONS)],
-            obs_averages=_obs_averages(boost=0.3 + 0.1 * i, touches=float(i)) if with_obs_averages else None,
+            game_extras=(
+                {"obs_averages": _obs_averages(boost=0.3 + 0.1 * i, touches=float(i))} if with_obs_averages else None
+            ),
         )
         for i in range(n_sims)
     ]
@@ -119,7 +121,7 @@ class TestPlotBallPursuit(unittest.TestCase):
     def test_skips_when_pursuit_keys_absent(self):
         data = _make_data()
         for s in data.greedy_sims:
-            s.obs_averages = {"boost_amount": 0.5}
+            s.game_extras = {"obs_averages": {"boost_amount": 0.5}}
         with tempfile.TemporaryDirectory() as tmp:
             self.assertFalse(plot_ball_pursuit(data, tmp))
 

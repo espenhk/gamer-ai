@@ -114,7 +114,7 @@ def plot_action_histogram(data: ExperimentData, results_dir: str) -> bool:
     """Plot aggregate action choices over the greedy phase."""
     if not _HAS_MPL:
         return False
-    sim_counts = [_normalized_action_counts(s.action_counts) for s in data.greedy_sims]
+    sim_counts = [_normalized_action_counts(s.extra("action_counts")) for s in data.greedy_sims]
     sim_counts = [counts for counts in sim_counts if counts]
     if not sim_counts:
         return False
@@ -153,7 +153,7 @@ def _atari_summary_md(data: ExperimentData) -> str:
 
     aggregate_counts: dict[int, int] = {}
     for sim in sims:
-        for action_id, count in _normalized_action_counts(sim.action_counts).items():
+        for action_id, count in _normalized_action_counts(sim.extra("action_counts")).items():
             aggregate_counts[action_id] = aggregate_counts.get(action_id, 0) + count
     total = sum(aggregate_counts.values())
     if total > 0:

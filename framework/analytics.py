@@ -113,6 +113,22 @@ class ColdStartRestartResult:
     beat_probe_floor: bool
 
 
+# Keys games store in ``GreedySimResult.game_extras``; also the legacy top-level
+# field names that ``from_dict`` folds into it when loading old files.
+GAME_EXTRAS_KEYS = (
+    "action_counts",
+    "obs_averages",
+    "xy_hist",
+    "skipped_frames",
+    "supply_capped_fraction",
+    "build_order",
+    "army_count_series",
+    "resource_series",
+)
+# Large nested values dropped by ``slim()``; scalar extras survive.
+_GAME_EXTRAS_BULK_KEYS = frozenset({"army_count_series", "resource_series", "build_order", "obs_averages", "xy_hist"})
+
+
 @dataclass
 class GreedySimResult:
     sim: int
@@ -131,28 +147,31 @@ class GreedySimResult:
     mean_abs_lateral_offset: float | None = None  # mean |lateral_offset| for episode
     # --- Option C: per-component reward totals ---
     reward_components: dict | None = None  # {component_name: total_contribution}
-    # --- SC2 / discrete-action game analytics ---
-    action_counts: dict | None = None  # {fn_idx: step_count} for the episode
-    obs_averages: dict | None = None  # {feature_name: mean_value} for the episode
-    xy_hist: list | None = None  # 2-D list[list[int]] — 8×8 action-target histogram
-    # --- SC2 end-screen analytics (issue: build-order plots) ---
-    skipped_frames: int | None = None  # SC2 realtime missed frames for this episode/sim
-    supply_capped_fraction: float | None = None  # fraction of steps where food_used >= food_cap
-    build_order: list | None = None  # [[game_time_s, unit_name], ...] — unit-build events
-    army_count_series: list | None = None  # [[game_time_s, army_count], ...] — sampled per step
-    resource_series: list | None = None  # [[game_time_s, minerals+vespene], ...] — sampled per step
+    # --- Per-game telemetry (issue #444) ---
+    # Namespaced bag for game-specific per-episode data so the shared contract
+    # stays game-agnostic.  Known keys: see GAME_EXTRAS_KEYS.  None when the
+    # game supplies nothing.
+    game_extras: dict | None = None
     # --- Canonical score (config-independent; see compute_canonical_score) ---
     canonical_score: float | None = None
 
     def __post_init__(self):
-        if self.action_counts is not None:
+        # JSON turns int dict keys into strings; restore them for action_counts.
+        ac = (self.game_extras or {}).get("action_counts")
+        if ac is not None:
             normalized_action_counts = {}
-            for key, value in self.action_counts.items():
+            for key, value in ac.items():
                 try:
                     normalized_action_counts[int(key)] = value
                 except (TypeError, ValueError):
                     normalized_action_counts[key] = value
-            self.action_counts = normalized_action_counts
+            self.game_extras = {**self.game_extras, "action_counts": normalized_action_counts}
+
+    def extra(self, key: str, default=None):
+        """Return ``game_extras[key]``, or *default* when absent or unset."""
+        if not self.game_extras:
+            return default
+        return self.game_extras.get(key, default)
 
     def slim(self) -> "GreedySimResult":
         """Return a copy with large nested fields stripped (for summary use)."""
@@ -162,11 +181,11 @@ class GreedySimResult:
             self,
             trace=None,
             weights=None,
-            army_count_series=None,
-            resource_series=None,
-            build_order=None,
-            obs_averages=None,
-            xy_hist=None,
+            game_extras=(
+                {k: v for k, v in self.game_extras.items() if k not in _GAME_EXTRAS_BULK_KEYS}
+                if self.game_extras is not None
+                else None
+            ),
         )
 
     @classmethod
@@ -176,6 +195,13 @@ class GreedySimResult:
         trace = data.get("trace")
         if isinstance(trace, dict):
             data["trace"] = RunTrace(**trace)
+
+        # New shape is a nested ``game_extras`` dict; files written before
+        # issue #444 carry the eight SC2 fields at the top level.
+        extras = dict(data.get("game_extras") or {})
+        for key in GAME_EXTRAS_KEYS:
+            if key not in extras and data.get(key) is not None:
+                extras[key] = data[key]
 
         return cls(
             sim=data["sim"],
@@ -192,14 +218,7 @@ class GreedySimResult:
             finish_time_s=data.get("finish_time_s"),
             mean_abs_lateral_offset=data.get("mean_abs_lateral_offset"),
             reward_components=data.get("reward_components"),
-            action_counts=data.get("action_counts"),
-            obs_averages=data.get("obs_averages"),
-            xy_hist=data.get("xy_hist"),
-            skipped_frames=data.get("skipped_frames"),
-            supply_capped_fraction=data.get("supply_capped_fraction"),
-            build_order=data.get("build_order"),
-            army_count_series=data.get("army_count_series"),
-            resource_series=data.get("resource_series"),
+            game_extras=extras or None,
             canonical_score=data.get("canonical_score"),
         )
 

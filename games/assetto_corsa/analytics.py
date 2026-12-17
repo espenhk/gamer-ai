@@ -11,7 +11,7 @@ distribution, termination reasons) are reused from ``games/torcs/analytics.py``
 — they only touch generic ``ExperimentData`` / ``GreedySimResult`` fields.
 
 The AC-specific panels (wheel slip, RPM/gear, centerline distribution) read
-``GreedySimResult.obs_averages``, which the AC env populates via
+``GreedySimResult.game_extras["obs_averages"]``, which the AC env populates via
 ``episode_obs_averages`` in terminal-step info; they are silently skipped for
 old experiment data recorded before that field existed.
 """
@@ -67,7 +67,7 @@ def _save(fig: "Figure", path: str) -> None:
 
 
 def _obs_avg_sims(data: ExperimentData) -> list:
-    return [s for s in data.greedy_sims if s.obs_averages]
+    return [s for s in data.greedy_sims if s.extra("obs_averages")]
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ def plot_wheel_slip(data: ExperimentData, results_dir: str) -> bool:
 
     fig, ax = plt.subplots(figsize=(max(8, len(xs) * 0.15), 4))
     for i, key in enumerate(_WHEEL_SLIP_KEYS):
-        ys = [s.obs_averages.get(key) for s in sims]
+        ys = [s.extra("obs_averages").get(key) for s in sims]
         if not any(v is not None for v in ys):
             continue
         any_series = True
@@ -122,8 +122,8 @@ def plot_rpm_gear(data: ExperimentData, results_dir: str) -> bool:
     if not sims:
         return False
     xs = [s.sim for s in sims]
-    rpm = [s.obs_averages.get("engine_rpm") for s in sims]
-    gear = [s.obs_averages.get("gear") for s in sims]
+    rpm = [s.extra("obs_averages").get("engine_rpm") for s in sims]
+    gear = [s.extra("obs_averages").get("gear") for s in sims]
     has_rpm = any(v is not None for v in rpm)
     has_gear = any(v is not None for v in gear)
     if not (has_rpm or has_gear):
@@ -171,9 +171,9 @@ def plot_centerline_distribution(data: ExperimentData, results_dir: str) -> bool
     if not values:
         # Fall back to the obs-average key when the generic field is absent.
         values = [
-            s.obs_averages["abs_lateral_offset_m"]
+            s.extra("obs_averages")["abs_lateral_offset_m"]
             for s in _obs_avg_sims(data)
-            if "abs_lateral_offset_m" in s.obs_averages
+            if "abs_lateral_offset_m" in s.extra("obs_averages")
         ]
     if not values:
         return False

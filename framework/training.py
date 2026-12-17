@@ -399,6 +399,28 @@ def _episode_skipped_frames(info: dict) -> int | None:
         return None
 
 
+def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
+    """Collect per-game telemetry from an episode ``info`` dict (issue #444).
+
+    Returns the ``GreedySimResult.game_extras`` payload, or ``None`` when the
+    game reports none of it.  The large series / build-order lists are kept
+    only for improving sims so memory stays bounded across a long run.
+    """
+    extras = {
+        "action_counts": info.get("episode_action_counts"),
+        "obs_averages": info.get("episode_obs_averages"),
+        "xy_hist": info.get("episode_xy_hist"),
+        "skipped_frames": _episode_skipped_frames(info),
+        "supply_capped_fraction": info.get("episode_supply_capped_fraction"),
+    }
+    if improved:
+        extras["build_order"] = info.get("episode_build_order")
+        extras["army_count_series"] = info.get("episode_army_series")
+        extras["resource_series"] = info.get("episode_resource_series")
+    extras = {k: v for k, v in extras.items() if v is not None}
+    return extras or None
+
+
 def _log_action_breakdown(info: dict, cmp_for_fn: Callable[[int, float], str]) -> None:
     """Log the per-action frequency breakdown, grouped by category and aligned.
 
@@ -982,14 +1004,7 @@ def _greedy_loop(
                         finish_time_s=(ep.info.get("elapsed_s") if ep.info.get("finished") else None),
                         mean_abs_lateral_offset=ep.info.get("mean_abs_lateral_offset"),
                         reward_components=ep.info.get("episode_reward_components"),
-                        action_counts=ep.info.get("episode_action_counts"),
-                        obs_averages=ep.info.get("episode_obs_averages"),
-                        xy_hist=ep.info.get("episode_xy_hist"),
-                        skipped_frames=_episode_skipped_frames(ep.info),
-                        supply_capped_fraction=ep.info.get("episode_supply_capped_fraction"),
-                        build_order=ep.info.get("episode_build_order") if improved else None,
-                        army_count_series=ep.info.get("episode_army_series") if improved else None,
-                        resource_series=ep.info.get("episode_resource_series") if improved else None,
+                        game_extras=_game_extras_from_info(ep.info, improved),
                     )
                 )
                 no_improve_streak = 0 if improved else no_improve_streak + 1
@@ -1138,14 +1153,7 @@ def _greedy_loop(
                     finish_time_s=(best_ep.info.get("elapsed_s") if best_ep.info.get("finished") else None),
                     mean_abs_lateral_offset=best_ep.info.get("mean_abs_lateral_offset"),
                     reward_components=best_ep.info.get("episode_reward_components"),
-                    action_counts=best_ep.info.get("episode_action_counts"),
-                    obs_averages=best_ep.info.get("episode_obs_averages"),
-                    xy_hist=best_ep.info.get("episode_xy_hist"),
-                    skipped_frames=_episode_skipped_frames(best_ep.info),
-                    supply_capped_fraction=best_ep.info.get("episode_supply_capped_fraction"),
-                    build_order=best_ep.info.get("episode_build_order") if improved else None,
-                    army_count_series=best_ep.info.get("episode_army_series") if improved else None,
-                    resource_series=best_ep.info.get("episode_resource_series") if improved else None,
+                    game_extras=_game_extras_from_info(best_ep.info, improved),
                 )
             )
             no_improve_streak = 0 if improved else no_improve_streak + 1
@@ -1387,14 +1395,7 @@ def _greedy_loop_cmaes(
                     finish_time_s=(last_info.get("elapsed_s") if last_info.get("finished") else None),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
-                    action_counts=last_info.get("episode_action_counts"),
-                    obs_averages=last_info.get("episode_obs_averages"),
-                    xy_hist=last_info.get("episode_xy_hist"),
-                    skipped_frames=_episode_skipped_frames(last_info),
-                    supply_capped_fraction=last_info.get("episode_supply_capped_fraction"),
-                    build_order=last_info.get("episode_build_order") if improved else None,
-                    army_count_series=last_info.get("episode_army_series") if improved else None,
-                    resource_series=last_info.get("episode_resource_series") if improved else None,
+                    game_extras=_game_extras_from_info(last_info, improved),
                 )
             )
             no_improve_streak = 0 if improved else no_improve_streak + 1
@@ -1513,14 +1514,7 @@ def _greedy_loop_q_learning(
                     finish_time_s=(ep.info.get("elapsed_s") if ep.info.get("finished") else None),
                     mean_abs_lateral_offset=ep.info.get("mean_abs_lateral_offset"),
                     reward_components=ep.info.get("episode_reward_components"),
-                    action_counts=ep.info.get("episode_action_counts"),
-                    obs_averages=ep.info.get("episode_obs_averages"),
-                    xy_hist=ep.info.get("episode_xy_hist"),
-                    skipped_frames=_episode_skipped_frames(ep.info),
-                    supply_capped_fraction=ep.info.get("episode_supply_capped_fraction"),
-                    build_order=ep.info.get("episode_build_order") if improved else None,
-                    army_count_series=ep.info.get("episode_army_series") if improved else None,
-                    resource_series=ep.info.get("episode_resource_series") if improved else None,
+                    game_extras=_game_extras_from_info(ep.info, improved),
                 )
             )
             no_improve_streak = 0 if improved else no_improve_streak + 1
@@ -1728,14 +1722,7 @@ def _greedy_loop_genetic(
                     finish_time_s=(last_info.get("elapsed_s") if last_info.get("finished") else None),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
-                    action_counts=last_info.get("episode_action_counts"),
-                    obs_averages=last_info.get("episode_obs_averages"),
-                    xy_hist=last_info.get("episode_xy_hist"),
-                    skipped_frames=_episode_skipped_frames(last_info),
-                    supply_capped_fraction=last_info.get("episode_supply_capped_fraction"),
-                    build_order=last_info.get("episode_build_order") if improved else None,
-                    army_count_series=last_info.get("episode_army_series") if improved else None,
-                    resource_series=last_info.get("episode_resource_series") if improved else None,
+                    game_extras=_game_extras_from_info(last_info, improved),
                 )
             )
             no_improve_streak = 0 if improved else no_improve_streak + 1

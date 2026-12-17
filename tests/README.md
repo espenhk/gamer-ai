@@ -250,7 +250,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 
 ### test_distributed.py — coordinator/worker protocol + HTTP server
 - ComboSpec round-trip + JSON serialisable; ResultPayload round-trip + valid JSON
-- payload preserves greedy_sims / throttle counts / trace / none-trace / metadata / task-metric fields / SC2 analytics fields
+- payload preserves greedy_sims / throttle counts / trace / none-trace / metadata / task-metric fields / `game_extras` (SC2 analytics fields; int `action_counts` keys restored)
+- legacy `experiment_data.json` with top-level SC2 fields (pre-#444) loads into `game_extras`
 - numpy arrays serialised
 - HTTP: serves all combos / lightweight status endpoint (counts + workers) / result accepted + done event
 - mobile monitor: `/monitor` login page is public, does not prefill custom monitor usernames, `/monitor/api/status` requires session login, authenticated status includes per-run queued/in-progress/done state + selected-run details
@@ -940,8 +941,8 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 
 ### test_sc2_analytics.py — SC2-specific analytics plots and flags
 - `SUPPORTS_THROTTLE=False` / `SUPPORTS_PATH=False` flags
-- `GreedySimResult` new fields: `action_counts` / `obs_averages` / `xy_hist` / `skipped_frames` — default None; stored correctly
-- `GreedySimResult` end-screen fields: `supply_capped_fraction` / `build_order` / `army_count_series` / `resource_series` — default None; stored correctly
+- `GreedySimResult.game_extras` keys `action_counts` / `obs_averages` / `xy_hist` / `skipped_frames` — absent → None via `extra()`; stored correctly
+- `GreedySimResult.game_extras` end-screen keys `supply_capped_fraction` / `build_order` / `army_count_series` / `resource_series` — absent → None; stored correctly
 - `plot_action_frequency`: renders to file / skips when no data / skips when no sims / single fn_idx / no_op (fn_idx 0) excluded from all panels (issue #382) / all-no_op input → no file written (early return)
 - `plot_obs_averages`: renders to file / skips when no data / skips when all-zero / unknown feature key safe
 - `plot_spatial_heatmap`: renders to file / skips when no data / skips all-zero hist / partial None sims ignored

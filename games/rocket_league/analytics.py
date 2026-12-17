@@ -10,7 +10,7 @@ ends the moment a goal is scored or conceded, so ``termination_reason``
 *is* the result), ball-touch counts, boost usage, and ball pursuit
 (distance / velocity-towards-ball means).
 
-The touch/boost/pursuit panels read ``GreedySimResult.obs_averages``, which
+The touch/boost/pursuit panels read ``GreedySimResult.game_extras["obs_averages"]``, which
 the env populates via ``episode_obs_averages`` in terminal-step info; they
 are silently skipped for old experiment data recorded before that field
 existed. Per-step traces and position heatmaps need per-step telemetry the
@@ -61,7 +61,7 @@ def _save(fig: "Figure", path: str) -> None:
 
 
 def _obs_avg_sims(data: ExperimentData) -> list:
-    return [s for s in data.greedy_sims if s.obs_averages]
+    return [s for s in data.greedy_sims if s.extra("obs_averages")]
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ def plot_match_results(data: ExperimentData, results_dir: str) -> bool:
 def plot_ball_touches(data: ExperimentData, results_dir: str) -> bool:
     """Ball-touch step count per episode over the greedy phase."""
     sims = _obs_avg_sims(data)
-    touches = [s.obs_averages.get("ball_touches") for s in sims]
+    touches = [s.extra("obs_averages").get("ball_touches") for s in sims]
     if not any(v is not None for v in touches):
         return False
     xs = [s.sim for s in sims]
@@ -142,7 +142,7 @@ def plot_ball_touches(data: ExperimentData, results_dir: str) -> bool:
 def plot_boost_usage(data: ExperimentData, results_dir: str) -> bool:
     """Mean boost fuel per episode over the greedy phase."""
     sims = _obs_avg_sims(data)
-    boost = [s.obs_averages.get("boost_amount") for s in sims]
+    boost = [s.extra("obs_averages").get("boost_amount") for s in sims]
     if not any(v is not None for v in boost):
         return False
     xs = [s.sim for s in sims]
@@ -176,8 +176,8 @@ def plot_ball_pursuit(data: ExperimentData, results_dir: str) -> bool:
     if not sims:
         return False
     xs = [s.sim for s in sims]
-    dist = [s.obs_averages.get("dist_to_ball") for s in sims]
-    vel = [s.obs_averages.get("vel_towards_ball") for s in sims]
+    dist = [s.extra("obs_averages").get("dist_to_ball") for s in sims]
+    vel = [s.extra("obs_averages").get("vel_towards_ball") for s in sims]
     has_dist = any(v is not None for v in dist)
     has_vel = any(v is not None for v in vel)
     if not (has_dist or has_vel):

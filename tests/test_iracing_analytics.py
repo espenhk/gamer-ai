@@ -42,7 +42,7 @@ def _make_data(
                 total_steps=45,
                 finish_time_s=ft,
                 termination_reason="finish" if ft is not None else "crash",
-                obs_averages=avgs,
+                game_extras={"obs_averages": avgs} if avgs is not None else None,
             )
         )
     return ExperimentData(

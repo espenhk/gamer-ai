@@ -67,7 +67,10 @@ class _LegacyGymAdapter:
 
     def step(self, action: Any) -> tuple[Any, float, bool, bool, dict]:
         obs, reward, done, info = self._env.step(action)
-        return obs, reward, bool(done), False, info
+        # gym's TimeLimit wrapper (minerl registers Navigate with
+        # max_episode_steps=6000) reports a timeout as done=True plus this flag.
+        truncated = bool(info.get("TimeLimit.truncated", False))
+        return obs, reward, bool(done) and not truncated, truncated, info
 
     def close(self) -> None:
         self._env.close()
@@ -79,7 +82,8 @@ def _make_inner_env(map_name: str, max_episode_steps: int) -> Any:
         return gym.make(map_name, max_episode_steps=max_episode_steps)
     except gym.error.Error as exc:
         # Not registered with Gymnasium (e.g. minerl 0.4.x registers in legacy
-        # gym).  Fall back; MineRLEnv enforces max_episode_steps itself.
+        # gym).  Fall back; MineRLEnv enforces its own max_episode_steps, but the inner
+        # env keeps minerl's registered limit (e.g. 6000 steps for Navigate).
         try:
             import gym as legacy_gym  # noqa: PLC0415
         except ImportError:

@@ -165,3 +165,31 @@ class TestLegacyGymFallback:
             e = MineRLEnv(max_episode_steps=10)
         legacy_mod.make.assert_called_once_with("MineRLNavigateDense-v0")
         assert e.action_space.n == N_ACTIONS
+
+    def test_adapter_maps_timelimit_to_truncated(self):
+        from games.minerl.env import _LegacyGymAdapter
+
+        legacy = MagicMock()
+        legacy.action_space = SimpleNamespace()
+        legacy.step.return_value = (_OBS_DICT, 0.0, True, {"TimeLimit.truncated": True})
+        _, _, terminated, truncated, _ = _LegacyGymAdapter(legacy).step({})
+        assert (terminated, truncated) == (False, True)
+
+    def test_timelimit_timeout_pays_no_finish_bonus(self):
+        legacy = MagicMock()
+        legacy.action_space = SimpleNamespace()
+        legacy.reset.return_value = _OBS_DICT
+        legacy.step.return_value = (_OBS_DICT, 0.0, True, {"TimeLimit.truncated": True})
+        legacy_mod = MagicMock()
+        legacy_mod.make.return_value = legacy
+        import gymnasium
+
+        with (
+            patch("games.minerl.env.gym.make", side_effect=gymnasium.error.NameNotFound("x")),
+            patch.dict(sys.modules, {"gym": legacy_mod}),
+        ):
+            e = MineRLEnv(max_episode_steps=10000)
+        e.reset()
+        _, _, terminated, truncated, info = e.step(np.array([0.0]))
+        assert (terminated, truncated) == (False, True)
+        assert info["termination_reason"] == "timeout"

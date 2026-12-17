@@ -201,7 +201,12 @@ jobs:
           # minerl 0.4.x pins gym<0.20, whose sdist needs an older pip/setuptools.
           pip install "pip<24.1" "setuptools<66" "wheel<0.40"
           pip install pytest numpy scipy pyyaml gymnasium matplotlib
-          pip install minerl
+          # The sdist's Gradle build pins com.github.SpongePowered:MixinGradle:dcfaf61,
+          # which no configured repository serves any more.  Patch it before building.
+          pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
+          mkdir /tmp/minerl-x && tar xzf /tmp/minerl-src/minerl-0.4.4.tar.gz -C /tmp/minerl-x
+          sed -i 's/MixinGradle:dcfaf61/MixinGradle:d75e32e/' /tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
+          pip install /tmp/minerl-x/minerl-0.4.4
 
       - name: Shorten the smoke episode
         run: |

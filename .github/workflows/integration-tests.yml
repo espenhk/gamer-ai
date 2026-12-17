@@ -196,6 +196,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install Xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
       - name: Install dependencies
         run: |
           # minerl 0.4.x pins gym<0.20, whose sdist needs an older pip/setuptools.
@@ -219,4 +222,5 @@ jobs:
       - name: Run MineRL smoke episode
         env:
           PYTHONPATH: .
-        run: python main.py smoke --game minerl --no-interrupt
+        # minerl 0.4.x does not honour MINERL_HEADLESS; it needs an X server.
+        run: xvfb-run -a python main.py smoke --game minerl --no-interrupt

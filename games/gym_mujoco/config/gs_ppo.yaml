@@ -15,6 +15,7 @@ training_params:
   map_name: Hopper-v5
   speed: 1.0
   n_sims: 20
+  use_env_episode_length: true
   in_game_episode_s: 20.0
   policy_type: ppo
 

@@ -123,7 +123,7 @@ Practically:
 | `poetry run python -m pytest tests/test_<area>.py -v` | Focus a single area. |
 | `python main.py smoke --game car_racing --no-interrupt` | End-to-end smoke run that doesn't need any external binary. Great for spot-checking framework changes. |
 | `python main.py smoke --game gym_classic --no-interrupt` | Same idea, lighter: CartPole needs only core `gymnasium` and finishes in seconds. |
-| `python main.py smoke --game gym_mujoco --no-interrupt` | MuJoCo Hopper with SAC (needs `gymnasium[mujoco]` and `deep_rl`); a few minutes on CPU at the master's 5 000-step budget. |
+| `python main.py smoke --game gym_mujoco --no-interrupt` | MuJoCo Hopper with SAC (needs `gymnasium[mujoco]` and `deep_rl`); about a minute on CPU at the master's 5 000-step budget. |
 
 ### Test-suite contract
 

@@ -76,12 +76,13 @@ the experiment-local copies to tune.
 | Key | Default | Description |
 |---|---|---|
 | `map_name` | `Hopper-v5` | Environment id (see the table at the top). |
-| `in_game_episode_s` | `20.0` | Episode length. The env is stepped at a **nominal 50 steps per second**, so the step cap is `in_game_episode_s × 50`; `20.0` reproduces Gymnasium's own 1000-step limit for every supported env. (The real simulation step is 8–50 ms depending on the env; the nominal rate only converts seconds to steps.) |
+| `use_env_episode_length` | `true` | Run every env at its **native Gymnasium step limit** (1000 steps), so returns are comparable with published numbers. `false` takes the length from `in_game_episode_s`. Absent counts as `false`. |
+| `in_game_episode_s` | `20.0` | Required by the framework; only sets the episode length when `use_env_episode_length` is `false`. The env is stepped at a **nominal 50 steps per second**, so the step cap is `in_game_episode_s × 50`; `20.0` reproduces Gymnasium's own 1000-step limit for every supported env. (The real simulation step is 8–50 ms depending on the env; the nominal rate only converts seconds to steps.) |
 | `max_episode_steps` | *(unset)* | Optional exact step cap; overrides `in_game_episode_s`. |
 | `discrete_levels` | `3` | Number of evenly spaced values per action dim in the `discrete_actions` table. Only used by table-based policies, which are gated off for this game; kept for API parity with `gym_classic`. |
 | `render_mode` | *(unset)* | Passed to `gymnasium.make` (`human` / `rgb_array`). |
 | `speed` | `1.0` | Unused — there is no game-speed multiplier. |
-| `policy_params.total_timesteps` | `5000` | SB3 env-step budget (the master is sized for a smoke run, a few minutes on CPU; a real Hopper run wants ≥ 100 000 — see `gs_sac.yaml`). Without it the budget is `n_sims × steps_per_sim` (`steps_per_sim` default 1000). |
+| `policy_params.total_timesteps` | `5000` | SB3 env-step budget (the master is sized for a smoke run, about a minute on CPU; a real Hopper run wants ≥ 100 000 — see `gs_sac.yaml`). Without it the budget is `n_sims × steps_per_sim` (`steps_per_sim` default 1000). |
 | `n_sims`, `policy_type`, `policy_params`, … | | Standard framework keys; see the root `CLAUDE.md`. |
 
 The training loop's 25 % → 100 % **episode-length ramp is off** for this game
@@ -154,8 +155,7 @@ How a terminal step is classified (`info["termination_reason"]`, shown in the an
 | HalfCheetah | never terminates | `timeout` |
 
 Beware the standing-still local optimum: the healthy bonus (+1 per step on Hopper, Walker2d and
-Ant; +5 on Humanoid) pays a policy that merely stays upright for the full episode ~1000 (Hopper) of
-return. The solved thresholds are only reachable by actually moving forward, and are only
+Ant; +5 on Humanoid) pays a policy that merely stays upright for the full episode about 1000 return on Hopper. The solved thresholds are only reachable by actually moving forward, and are only
 meaningful with the default reward config.
 
 ---
@@ -213,29 +213,48 @@ single seed, one CPU thread. Cells show *best episode return / episodes complete
 | `a2c` | 362 / 62 | −308 / 4 | 363 / 24 | 10 / 36 | 432 / 136 |
 | `recurrent_ppo` | 178 / 146 | −225 / 4 | 43 / 167 | −10 / 11 | 295 / 156 |
 
-* Every cell completed, wrote weights, produced `crash` / `timeout` outcomes as expected (HalfCheetah:
-  only `timeout`; the others: mostly `crash` this early in training), and produced finite,
-  per-head-distinct actions in the rollout (every head's std over the rollout is > 0, except
-  `td3` on Humanoid).
+* Every cell completed, wrote weights and produced `crash` / `timeout` outcomes as expected
+  (HalfCheetah: only `timeout`; the others: mostly `crash` this early in training). In the
+  rollouts, `td3` on Hopper and `a2c` on Walker2d had one head constant (pinned at a bound), and
+  `td3` on Humanoid had all heads pinned (below).
 * **`td3` on Humanoid at 3 000 steps is degenerate**: every output is pinned at ±1 with zero
   spread (a known early-training collapse of a tanh actor). Treat that cell as "runs, but this
   budget does not produce a usable policy"; it is not recommended without a longer budget or
   different hyperparameters.
 * The 1015 for `td3`/Hopper is a single episode that **stood still for 1000 steps** (the healthy
   bonus), not locomotion.
-* At these budgets the on-policy policies output near-zero actions (std ≈ 0.002–0.03); they have
-  barely left their initial policy. Learning is demonstrated separately below.
+* At these budgets the on-policy policies output near-zero actions (std about 0.002-0.03); they
+  have barely left their initial policy, so these cells only show that the wiring works. Learning
+  is checked separately below.
 
 ### Evidence of learning
 
-LONG_RUN_PLACEHOLDER
+Longer manual runs (single seed, one or two CPU threads) to check that the policies actually move
+the robot and that actions are not pinned or constant. Cells: best episode return over the run,
+the return of a deterministic rollout of the final model, and the spread of its actions.
+
+| Run | Wall time | Best episode return | Final-model rollout | Actions in the rollout |
+|---|---|---|---|---|
+| `sac`, Hopper, 15 000 steps | 275 s | 272 (213 episodes, a random policy gets ~20) | 266 over 116 steps | every head varies (std 0.42-0.44), 0.6 % at the bound |
+| `td3`, Hopper, 15 000 steps | 234 s | 219 (380 episodes) | 183 over 93 steps | std mean 0.42, 42 % at the bound, one head pinned at a bound |
+| `ppo`, HalfCheetah, 100 000 steps | 91 s | 320 (start about -350) | 280 over 300 steps | every head varies (std 0.16-0.50), 18 % at the bound |
+| `a2c`, HalfCheetah, 100 000 steps (`n_steps: 32`) | 85 s | 153 (start about -350) | -36 over 300 steps | every head varies (std 0.54-0.80), 48 % at the bound |
+| `recurrent_ppo`, Hopper, 30 000 steps | 552 s | 300 (428 episodes) | 200 over 91 steps | every head varies (std 0.15-0.19), 0 % at the bound |
+| `a2c`, Hopper, 50 000 steps | 62 s | 358 (1231 episodes) | 168 over 86 steps | one head pinned at a bound, 67 % at the bound |
+
+All of them are far from the solved thresholds: the point is only that returns rise above the
+untrained level and the policies drive several heads. `a2c` on Hopper is the weakest result (one of
+three heads is pinned at a bound in the rollout and the mean return barely moves); it is listed as
+supported because it clearly learns on HalfCheetah and drives all heads there, but expect `sac`,
+`ppo` or `td3` to be the better choices. The smoke run itself (master config, SAC on Hopper, 5 000
+steps, ~1 minute on 2 CPU threads) reaches a best episode return of about 230-240.
 
 ---
 
 ## Example commands
 
 ```bash
-# Smoke run (Hopper + SAC, 5 000 steps: ~2 minutes on 2 CPU threads)
+# Smoke run (Hopper + SAC, 5 000 steps: ~1 minute on 2 CPU threads)
 python main.py smoke --game gym_mujoco --no-interrupt
 
 # A different env / policy: edit the master (or the experiment-local copy) first, e.g.

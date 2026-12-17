@@ -3,7 +3,8 @@
 game: gym_mujoco              # game module to use
 map_name: Hopper-v5           # Hopper-v5 | HalfCheetah-v5 | Walker2d-v5 | Ant-v5 | Humanoid-v5
 speed: 1.0
-in_game_episode_s: 20.0       # nominal 50 steps/s: 20 s = 1000 steps (every env's own limit)
+use_env_episode_length: true  # true: every env runs at its native Gymnasium step limit (1000 steps)
+in_game_episode_s: 20.0       # required by the framework; sets the cap (50 steps/s) only when use_env_episode_length is false
 n_sims: 20                    # SB3 policies: budget is total_timesteps (below), else n_sims * steps_per_sim
 patience: 0
 

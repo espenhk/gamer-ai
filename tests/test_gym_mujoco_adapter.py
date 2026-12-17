@@ -97,6 +97,26 @@ def test_missing_mujoco_fails_at_spec_build_with_hint(adapter):
             _spec(adapter, {"map_name": "Hopper-v5"})
 
 
+def test_use_env_episode_length_ignores_in_game_episode_s(adapter, tmp_path):
+    pytest.importorskip("mujoco")
+    from unittest.mock import patch as _patch
+
+    import framework.gym_support as gs
+
+    for flag, expected in ((True, 1000), (False, 100), (None, 100)):
+        tp = {"map_name": "Hopper-v5", "in_game_episode_s": 2.0}
+        if flag is not None:
+            tp["use_env_episode_length"] = flag
+        env_spec = _spec(adapter, tp, tmp_path=tmp_path)
+        with _patch.object(gs.gym, "make", wraps=gs.gym.make) as make:
+            env_spec.make_env_fn().close()
+        assert make.call_args.kwargs["max_episode_steps"] == expected
+    tp = {"map_name": "Hopper-v5", "use_env_episode_length": True, "max_episode_steps": 7}
+    with _patch.object(gs.gym, "make", wraps=gs.gym.make) as make:
+        _spec(adapter, tp, tmp_path=tmp_path).make_env_fn().close()
+    assert make.call_args.kwargs["max_episode_steps"] == 7
+
+
 def test_make_env_fn_builds_a_working_env(adapter, tmp_path):
     pytest.importorskip("mujoco")
     spec = _spec(adapter, {"map_name": "Hopper-v5", "max_episode_steps": 5}, tmp_path=tmp_path)

@@ -77,13 +77,19 @@ class GymMujocoAdapter:
             n_levels=training_params.get("discrete_levels"),
         )
         max_episode_steps = training_params.get("max_episode_steps")
+        # The master config sets use_env_episode_length: true so every env runs at Gymnasium's own
+        # 1000-step limit (comparable with published returns).  in_game_episode_s stays in the master
+        # only because the framework requires it; it sets the step cap when the flag is false or absent.
+        episode_s = training_params.get("in_game_episode_s")
+        if training_params.get("use_env_episode_length", False):
+            episode_s = None
         render_mode = training_params.get("render_mode")
 
         def _make_env():
             return make_env(
                 experiment_dir=experiment_dir,
                 map_name=map_name,
-                max_episode_time_s=training_params.get("in_game_episode_s"),
+                max_episode_time_s=episode_s,
                 max_episode_steps=int(max_episode_steps) if max_episode_steps else None,
                 discrete_levels=training_params.get("discrete_levels"),
                 render_mode=render_mode,

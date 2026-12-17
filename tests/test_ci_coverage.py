@@ -76,8 +76,11 @@ _BARE_NAME = re.compile(r"[A-Za-z_]\w*\Z")
 # 1. The optional dependency is installed by a job: map file -> "<workflow
 #    file>:<job id>".  The guard checks that job really runs the file.
 DEP_INSTALLED_BY = {
-    # Example (register a new Box2D / mujoco test here, one line):
-    # "tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing",
+    # Pre-registered for open PRs #522 / #521 so merge order cannot turn main
+    # red.  Ignored while the file is absent; verified (job really runs the
+    # file) once the file lands.  Register new Box2D / mujoco tests the same way.
+    "tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing",
+    "tests/integration/test_gym_mujoco.py": "integration-tests.yml:gym-mujoco",
 }
 # 2. No job installs the dependency, so CI never actually runs the file:
 #    map file -> reason.  Prefer wiring the dependency into a job instead.
@@ -352,7 +355,8 @@ def test_dep_installed_by_job_really_runs_the_file():
 
 
 def test_registration_ignores_missing_files(monkeypatch):
-    monkeypatch.setitem(DEP_INSTALLED_BY, "tests/test_does_not_exist_yet.py", "integration-tests.yml:nope")
+    # File AND workflow AND job all absent: must be ignored without error.
+    monkeypatch.setitem(DEP_INSTALLED_BY, "tests/test_does_not_exist_yet.py", "no-such-workflow.yml:nope")
     assert "tests/test_does_not_exist_yet.py" not in _registered()
     test_dep_installed_by_job_really_runs_the_file()  # must not raise for the missing file
 

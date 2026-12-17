@@ -225,7 +225,7 @@ The guard treats `--deselect` as dropping the file, `--collect-only`/`--co` as
 covering nothing, counts `-m <name>` (also `-mname`) only for files carrying
 `pytest.mark.<name>` outside comments, and rejects any other `-m` / `-k`
 expression as unsupported. Out of scope for a static guard, not handled:
-`PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
+a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
 `--ignore-glob='./...'`.
 
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests

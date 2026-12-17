@@ -36,6 +36,7 @@ class TestGameFlagChoices(unittest.TestCase):
                 "rocket_league",
                 "iracing",
                 "atari",
+                "gym_classic",
             ],
         )
         parser.add_argument("--track", default=None)
@@ -62,6 +63,7 @@ class TestGameFlagChoices(unittest.TestCase):
             "rocket_league",
             "iracing",
             "atari",
+            "gym_classic",
         ):
             with self.subTest(game=game):
                 args = parser.parse_args(["my_exp", "--game", game])
@@ -116,6 +118,7 @@ class TestMainGameFlagChoices(unittest.TestCase):
                 "rocket_league",
                 "iracing",
                 "atari",
+                "gym_classic",
             ):
                 sys.argv = ["main.py", "test_exp", "--game", game]
                 with patch.object(main, "_run_one", MagicMock()):
@@ -185,6 +188,10 @@ class TestGameRouting(unittest.TestCase):
         mock_run_one = self._run_main_with_game("atari")
         mock_run_one.assert_called_once()
 
+    def test_game_gym_classic_calls_run_one(self):
+        mock_run_one = self._run_main_with_game("gym_classic")
+        mock_run_one.assert_called_once()
+
 
 class TestImportErrorConversion(unittest.TestCase):
     """Missing optional deps are handled gracefully via the adapter."""
@@ -213,6 +220,7 @@ class TestExperimentDirectoryNaming(unittest.TestCase):
             "rocket_league": ("myrun", {}, "rocket_league"),
             "iracing": ("myrun", {}, "iracing"),
             "atari": ("myrun", {"map_name": "Pong-v5"}, "atari"),
+            "gym_classic": ("myrun", {"map_name": "CartPole-v1"}, "gym_classic"),
         }
 
         for game_name, (exp_name, tp, expected_substr) in test_cases.items():

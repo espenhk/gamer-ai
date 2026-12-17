@@ -3,7 +3,8 @@
 Thanks for thinking about contributing! `gamer-ai` started as a Trackmania
 Nations Forever experiment and has grown into a small multi-game RL
 framework — TMNF, TORCS, StarCraft 2, BeamNG, Assetto Corsa, Gymnasium's
-CarRacing, Rocket League, iRacing, Atari, and MineRL (ten games) all share
+CarRacing, Rocket League, iRacing, Atari, MineRL, and Gymnasium's classic-control
+suite (eleven games) all share
 the same training loop today, and the explicit goal is to keep adding games.
 
 This document covers:
@@ -63,8 +64,9 @@ You don't have to write code to help:
   - **TMNF** training is Windows-only (TMInterface attaches to the live
     game process). You can still work on the framework or other games
     from Linux / macOS.
-  - **TORCS / SC2 / CarRacing** all work on Linux. SC2 has a headless
-    Linux binary; CarRacing needs no external binary at all.
+  - **TORCS / SC2 / CarRacing / gym_classic** all work on Linux. SC2 has a
+    headless Linux binary; CarRacing and gym_classic need no external binary
+    at all (gym_classic's classic-control envs need only core `gymnasium`).
   - **BeamNG / Assetto Corsa** are Windows-only games but their Python
     wrappers can be imported (and unit-tested) anywhere.
 
@@ -119,6 +121,7 @@ Practically:
 | `poetry run python -m pytest tests/integration/ -m integration` | Integration tests on their own (need `gymnasium[box2d]` for CarRacing, the SC2 binary for SC2). |
 | `poetry run python -m pytest tests/test_<area>.py -v` | Focus a single area. |
 | `python main.py smoke --game car_racing --no-interrupt` | End-to-end smoke run that doesn't need any external binary. Great for spot-checking framework changes. |
+| `python main.py smoke --game gym_classic --no-interrupt` | Same idea, lighter: CartPole needs only core `gymnasium` and finishes in seconds. |
 
 ### Test-suite contract
 
@@ -143,7 +146,8 @@ gamer-ai/
 │   ├── assetto_corsa/      # Assetto Corsa
 │   ├── car_racing/         # Gymnasium CarRacing-v2 (no binary)
 │   ├── rocket_league/      # Rocket League (RLGym + Bakkesmod)
-│   └── iracing/            # iRacing (pyirsdk telemetry)
+│   ├── iracing/            # iRacing (pyirsdk telemetry)
+│   └── gym_classic/        # Gymnasium classic control + LunarLander (no binary)
 ├── distributed/            # HTTP coordinator + worker for multi-machine grid search
 ├── infrastructure/         # Terraform stack for Azure worker VMs
 ├── config/                 # Master training_params.yaml / reward_config.yaml templates

@@ -62,7 +62,7 @@ set (`framework/`) drive per-game integrations (`games/<game>/`) through a
 common adapter interface (`framework/game_adapter.py`), training autonomous
 agents via hill-climbing / evolutionary / CMA-ES / Q-learning /
 policy-gradient methods. The project began as a Trackmania Nations Forever
-(TMNF) agent and now spans ten games.
+(TMNF) agent and now spans eleven games.
 
 **Runtime per game** (select with `--game`; default `tmnf`):
 - TMNF: Windows-only (`pywin32`, `mss` window grab, `tminterface` bind to live game process).
@@ -74,6 +74,7 @@ policy-gradient methods. The project began as a Trackmania Nations Forever
 - Rocket League: Rocket League (commercial, Windows) via the `rlgym` API + Bakkesmod (`--game rocket_league`).
 - iRacing: iRacing (commercial, Windows) telemetry via `pyirsdk`, with optional vJoy live action injection (`--game iracing`).
 - Atari: cross-platform, headless; Atari 2600 via `ale-py` (MIT-licensed ROMs bundled). 128-byte RAM observation, `Discrete(N)` action space. `poetry install --with atari` (`--game atari`).
+- Gymnasium classic control (`gym_classic`): cross-platform, headless, pure-Python; CartPole / MountainCar / Acrobot / Pendulum (core `gymnasium` only) and LunarLander (needs `gymnasium[box2d]`), selected via `map_name`. Fast no-binary smoke test: `python main.py smoke --game gym_classic --no-interrupt` (`--game gym_classic`).
 - MineRL: cross-platform; Minecraft via `minerl` (requires Java 8 + `pip install minerl`). Phase 1 uses 3-dim vector obs (compass + inventory); no pixel obs yet (`--game minerl`).
 
 Each game ships a `games/<game>/README.md` documenting its install,
@@ -123,7 +124,7 @@ gamer-ai/
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml
 ├── framework/              # Game-agnostic training loop, obs spec, analytics, base policies,
-│                           #   game_adapter registry, parallel_eval, version
+│                           #   game_adapter registry, parallel_eval, version, gym_support (shared Gymnasium-family helpers)
 ├── games/                  # Per-game integrations; each holds its own config/ master files
 │   ├── tmnf/               # TMNF-specific env, reward, lidar, steering, policies, clients, tools
 │   ├── torcs/              # TORCS racing simulator integration
@@ -134,6 +135,7 @@ gamer-ai/
 │   ├── rocket_league/      # Rocket League via rlgym + Bakkesmod
 │   ├── iracing/            # iRacing telemetry via pyirsdk (+ optional vJoy injection)
 │   ├── atari/              # Atari 2600 via ale-py (RAM observation, Discrete actions)
+│   ├── gym_classic/        # Gymnasium classic control + LunarLander (pure-Python, no game binary)
 │   └── minerl/             # Minecraft via MineRL (Phase 1: vector obs, pip install minerl)
 ├── clients/                # Backward-compat shim → games/tmnf/clients
 ├── rl/                     # Backward-compat shim (legacy; BC now lives in framework/bc.py)
@@ -157,7 +159,7 @@ Master configs and grid-search templates live **per game** under
 # Single experiment (TMNF — default)
 python main.py <experiment_name> [--no-interrupt] [--re-initialize]
 
-# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | minerl)
+# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | gym_classic | minerl)
 python main.py <experiment_name> --game torcs
 python main.py <experiment_name> --game sc2
 python main.py <experiment_name> --game car_racing
@@ -431,7 +433,7 @@ delete `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` (or the whole
 experiment directory) rather than relying on `--re-initialize`.
 
 `alphazero_mcts` is gated off every current game (`compatible_with` returns
-`False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing)
+`False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing/Atari/gym_classic/MineRL)
 because their envs bind to live processes/sockets and cannot be cloned for tree
 expansion.  To enable it on a game, give that game's env a `clone()` method (or
 make it `copy.deepcopy`-able) and drop it from
@@ -1051,7 +1053,7 @@ Ready-made templates ship per game (e.g.
 `games/sc2/config/grid_search_template.yaml`,
 `games/torcs/config/gs_genetic.yaml`). Pick the target game with `--game`
 (choices: `tmnf`, `beamng`, `car_racing`, `torcs`, `sc2`, `rocket_league`,
-`iracing`, `atari`, `assetto`, `minerl`).
+`iracing`, `atari`, `gym_classic`, `assetto`, `minerl`).
 
 Set any param to list to sweep it:
 
@@ -1389,6 +1391,7 @@ Game- and tooling-specific deps live in Poetry groups:
 | `assetto_corsa` *(optional)* | `assetto-corsa-rl` | Assetto Corsa — `poetry install --with assetto_corsa` |
 | `atari` *(optional)* | `ale-py` (MIT-licensed Atari 2600 ROMs bundled) | Atari — `poetry install --with atari` |
 | `deep_rl` *(optional)* | `stable-baselines3`, `sb3-contrib` (pulls `torch`) | Gradient deep-RL policies (`ppo`, `a2c`, `sac`, `td3`, `qr_dqn`, `recurrent_ppo`) — `poetry install --with deep_rl`. Cross-platform. |
+| `gym_classic` *(optional)* | `gymnasium[classic-control]` (`pygame`) | Gymnasium classic control — training needs only core `gymnasium`; this group just adds pygame for `render_mode`. LunarLander also needs the box2d extra: `poetry install --with gym_classic,car_racing`. |
 | `car_racing` *(optional)* | `gymnasium[box2d]` (`box2d`, `swig`, `pygame`) | CarRacing — `poetry install --with car_racing`. Cross-platform; add `deep_rl` too for SAC/PPO/etc. (`--with car_racing,deep_rl`). |
 
 BeamNG needs `beamng-gym` (`pip install beamng-gym`), pulled in outside the

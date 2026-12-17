@@ -94,6 +94,13 @@
   - [test\_minerl\_adapter.py — MineRL game adapter](#test_minerl_adapterpy--minerl-game-adapter)
   - [test\_minerl\_reward.py — MineRL reward config and calculator](#test_minerl_rewardpy--minerl-reward-config-and-calculator)
   - [test\_minerl\_env.py — MineRL env wrapper (mocked minerl)](#test_minerl_envpy--minerl-env-wrapper-mocked-minerl)
+- [Gymnasium classic control](#gymnasium-classic-control)
+  - [test\_gym\_support.py — shared Gymnasium helpers (`GymActionCodec`, `GymnasiumEnv`, …)](#test_gym_supportpy--shared-gymnasium-helpers-gymactioncodec-gymnasiumenv-)
+  - [test\_gym\_classic\_obs\_spec.py — per-env observation specs + env-spec table](#test_gym_classic_obs_specpy--per-env-observation-specs--env-spec-table)
+  - [test\_gym\_classic\_reward.py — reward config + calculator](#test_gym_classic_rewardpy--reward-config--calculator)
+  - [test\_gym\_classic\_env.py — env factory (mocked `gymnasium.make` + real classic-control envs)](#test_gym_classic_envpy--env-factory-mocked-gymnasiummake--real-classic-control-envs)
+  - [test\_gym\_classic\_adapter.py — game adapter](#test_gym_classic_adapterpy--game-adapter)
+  - [test\_gym\_classic\_analytics.py — analytics plots and report](#test_gym_classic_analyticspy--analytics-plots-and-report)
 - [Rocket League](#rocket-league)
   - [test\_rocket\_league\_obs\_spec.py — Rocket League observation spec (142-dim)](#test_rocket_league_obs_specpy--rocket-league-observation-spec-142-dim)
   - [test\_rocket\_league\_reward.py — Rocket League reward calc](#test_rocket_league_rewardpy--rocket-league-reward-calc)
@@ -103,6 +110,7 @@
   - [assetto\_corsa/test\_smoke.py — Assetto Corsa smoke tests (against fake client)](#assetto_corsatest_smokepy--assetto-corsa-smoke-tests-against-fake-client)
 - [Integration tests (`tests/integration/`)](#integration-tests-testsintegration)
   - [integration/test\_car\_racing.py — CarRacing real-env end-to-end tests](#integrationtest_car_racingpy--caracing-real-env-end-to-end-tests)
+  - [integration/test\_gym\_classic.py — gym\_classic real-env end-to-end tests](#integrationtest_gym_classicpy--gym_classic-real-env-end-to-end-tests)
   - [integration/test\_convergence\_smoke.py — convergence regression smoke test (issue #484)](#integrationtest_convergence_smokepy--convergence-regression-smoke-test-issue-484)
   - [integration/test\_sc2.py — SC2 real-binary end-to-end tests](#integrationtest_sc2py--sc2-real-binary-end-to-end-tests)
 
@@ -124,7 +132,8 @@ needs a running game or display**. Every game client is replaced by a fake or
 a `MagicMock`; no Trackmania, TORCS, SC2, BeamNG or Assetto Corsa binary is
 ever launched, no game window is grabbed, no matplotlib window is rendered, no
 keyboard/joystick output is sent. End-to-end integration is covered separately
-in `tests/integration/` for CarRacing (Box2D, no external binary) and SC2
+in `tests/integration/` for CarRacing (Box2D, no external binary), gym_classic
+(pure-Python classic control) and SC2
 (headless Blizzard binary + PySC2 minigame maps).
 
 Per-area summary below; per-file details follow.
@@ -1151,6 +1160,63 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 ### test_minerl_env.py — MineRL env wrapper (mocked minerl)
 - reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent
 
+## Gymnasium classic control
+
+`games/gym_classic/` (issue #216) plus the shared `framework/gym_support.py`
+it is built on.
+
+**Tested.** The per-env observation specs and the hand-written env-spec table
+(dimensions, names, scales, supported-id resolution, and — against the real
+installed Gymnasium — that every table entry still matches the env's actual
+observation/action space and `reward_threshold`); `GymActionCodec`
+(Discrete snapping, Box rescaling, the `discrete_actions` table, round-trips of
+every table row, NaN/out-of-range safety, multi-dim table cap); the reward
+config/calculator (knobs, component breakdown, YAML key validation, master
+YAML in sync with the dataclass); `GymnasiumEnv` and `make_env` against a
+scripted fake env (terminal-step classification per env, step-cap precedence,
+episode-length ramp off by default, per-episode counters cleared) and against
+the real pure-Python classic-control envs; the adapter (registry, dirs,
+`GameSpec` shapes per env, unsupported-id and missing-Box2D errors raised at
+spec-build time, policy-shell registration, `alphazero_mcts` gate); and the
+analytics report.
+
+**Not tested.** Learning quality beyond the CartPole integration check;
+rendering (`render_mode`); the SB3-backed policies against this game (they
+need torch, which the CI jobs do not install).
+
+### test_gym_support.py — shared Gymnasium helpers (`GymActionCodec`, `GymnasiumEnv`, …)
+- `obs_spec_from_box_space`: default names/scales from bounds; unbounded and zero-range dims get scale 1.0; explicit names/scales/descriptions win; custom prefix; length mismatches, non-positive scales and non-flat spaces raise
+- `GymActionCodec` Discrete: evenly spaced column table, every row round-trips to its index, continuous values snap to the nearest action, `0.0`/`1.0` are continuous values (not indices), out-of-range/NaN/empty inputs never raise, `Discrete(1)`, `start` offset, normalised space, table returned as a copy
+- `GymActionCodec` Box: rescale onto bounds with clipping, asymmetric bounds + float32 output, zero-padding of short actions, head-name override/validation, full N-D table vs. axis-aligned fallback and its configurable cap, infinite bounds / bad `n_levels` / unsupported spaces rejected
+- `GymRewardConfig`/`GymRewardCalculator`: native passthrough, all four knobs, components sum to total, `step_penalty` scales with `n_ticks`, `from_yaml` rejects unknown keys and accepts empty files
+- `GymnasiumEnv` with a fake inner env: `gym.make` arguments, spaces, float32 obs, action decoding, `info` fields, terminal `episode_action_counts`, counters cleared on reset, Box action pass-through, custom terminal classifier, obs-dim mismatch raises (no padding), `close()`, episode-time-limit ramp off by default / opt-in / setter updates the TimeLimit wrapper
+
+### test_gym_classic_obs_spec.py — per-env observation specs + env-spec table
+- dims 4/2/6/3/8 for CartPole/MountainCar/Acrobot/Pendulum/LunarLander; unique names, positive float32 scales, descriptions present; CartPole feature order pinned
+- every supported id resolves; other version suffixes resolve; unsupported ids (`Hopper-v5`, bare `CartPole`, wrong case, ALE ids) raise listing the supported envs
+- the table matches the real installed Gymnasium env (obs dim, action space type/size/bounds, `reward_threshold`; LunarLander skipped without Box2D)
+
+### test_gym_classic_reward.py — reward config + calculator
+- defaults are pure native reward; the shipped `reward_config.yaml` equals the defaults and covers every dataclass field; unknown YAML keys rejected
+- `native_reward_scale` / `step_penalty`; `finish_bonus` only when finished; `crash_penalty` keyed on `termination_reason`; missing `native_reward` counts as 0
+
+### test_gym_classic_env.py — env factory (mocked `gymnasium.make` + real classic-control envs)
+- mocked step: CartPole `terminated` → `crash` with action counts; MountainCar `terminated` → `finish` + bonus; truncation → `timeout` without bonus; LunarLander terminal reward sign decides `finish`/`crash`; Pendulum torque rescaled to ±2 and never finishes
+- step-cap precedence (`max_episode_steps` > `in_game_episode_s` > Gymnasium default); progressive episode-length scaling disabled; reward config read from the experiment dir; `discrete_levels` only affects Box envs; unsupported id fails before `gym.make`
+- LunarLander without Box2D raises an `ImportError` naming `gymnasium[box2d]` before building; classic-control envs never need Box2D
+- real envs (CartPole, MountainCar, Acrobot, Pendulum): reset/step shapes and finiteness, CartPole crashes under a constant push and resets, step cap honoured, seeded reset deterministic; real LunarLander when Box2D is installed
+
+### test_gym_classic_adapter.py — game adapter
+- registered as `gym_classic` with the expected `config_dir`; experiment dir layout; `--track` overrides `map_name`; probe/warmup `None`; `decorate_reward_cfg` no-op
+- `GameSpec` per env: obs dim, `discrete_actions` shape/dtype, head names, track, `game_name`; `discrete_levels` sizes the Pendulum table; default env is CartPole
+- unsupported env raises at spec-build; LunarLander without Box2D raises `ImportError` at spec-build
+- `make_env_fn` builds a working env; `max_episode_steps` reaches the env
+- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts`, which is gated off
+
+### test_gym_classic_analytics.py — analytics plots and report
+- report contains the "Gym Classic Metrics" table, outcome counts (one episode per simulation), the solved-threshold line for CartPole, and all five plots on disk
+- threshold lookup per env (`None` for Pendulum and unknown tracks); no action histogram / threshold section for continuous envs; empty runs still write a report
+
 ## Rocket League
 
 `games/rocket_league/` — single-agent RL for Rocket League via RLGym.
@@ -1240,9 +1306,11 @@ that changed in the PR:
   trigger only the **sc2** job.
 - Changes confined to ``games/car_racing/`` (or
   ``tests/integration/test_car_racing.py``) trigger only the **car-racing** job.
+- Changes confined to ``games/gym_classic/`` (or
+  ``tests/integration/test_gym_classic.py``) trigger only the **gym-classic** job.
 - Changes to shared code (``framework/``, ``main.py``, ``grid_search.py``,
   ``policies.py``, ``analytics.py``, ``config/``, ``pyproject.toml``) trigger
-  **both** jobs because they could affect either game.
+  **all** jobs because they could affect any game.
 - A manual ``workflow_dispatch`` run always executes **all** suites regardless
   of path changes.
 
@@ -1292,6 +1360,18 @@ nonzero and the `gas` feature must echo the commanded action.
 - basics: reset obs shape; seed repeatability; step 5-tuple; reward finite; obs shape consistent; obs reflects real car state (not a constant-zero stub); termination reason set; native_reward present; close idempotent; speed_ms present and finite; out-of-bounds termination reports crash (not finish) and doesn't grant finish_bonus
 - full episode: terminates within step limit; total reward finite; multiple resets safe
 - training loop: hill_climbing 1 sim; genetic 1 generation (pop=2); epsilon_greedy 1 episode
+
+### integration/test_gym_classic.py — gym_classic real-env end-to-end tests
+
+Real Gymnasium envs through the real adapter and `train_rl()` — no mocking. The
+classic-control envs are pure Python; the LunarLander case skips without
+`gymnasium[box2d]`.
+
+- CartPole + `cmaes` (15 generations × 10 individuals): best episode return ≥ 100 (a random linear policy averages ~20; CMA-ES reached the 500 cap in 30 of 30 repeat runs of this config)
+- CartPole + `genetic` with an explicit 100-step cap: the first quarter of the run already gets full-length episodes (no 25 % → 100 % ramp) and the cap is honoured
+- every classic-control env runs end-to-end with `hill_climbing` and `epsilon_greedy`, with finite rewards and episodes inside the step cap
+- Pendulum: the +max and -max actions push `theta_dot` in opposite directions from the same seeded start (Box rescaling reaches the real env)
+- LunarLander runs end-to-end with `hill_climbing` (Box2D only)
 
 ### integration/test_convergence_smoke.py — convergence regression smoke test (issue #484)
 

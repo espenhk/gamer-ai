@@ -1,0 +1,39 @@
+# Grid search: neural_dqn on CartPole-v1
+#
+# Size DQN runs in env steps, not episodes: 100 episodes of up to 500 steps is
+# at most ~50 000 steps, so epsilon_decay_steps stays well below that.
+#
+# Primary axes:
+#   learning_rate       — the most sensitive DQN knob.
+#   epsilon_decay_steps — how long exploration lasts.
+#
+# Combos: 3 x 2 = 6
+
+base_name: "gs_gym_classic_dqn_v1"
+game: gym_classic
+
+training_params:
+  map_name: CartPole-v1
+  speed: 1.0
+  n_sims: 100
+  in_game_episode_s: 10.0
+  policy_type: neural_dqn
+  adaptive_mutation: false
+  patience: 0
+
+  # --- Search axes ---
+  learning_rate: [0.0003, 0.001, 0.003]
+  epsilon_decay_steps: [5000, 15000]
+
+  policy_params:
+    hidden_sizes: [64, 64]
+    replay_buffer_size: 20000
+    batch_size: 64
+    min_replay_size: 500
+    target_update_freq: 500
+
+reward_params:
+  native_reward_scale: 1.0
+  step_penalty: 0.0
+  finish_bonus: 0.0
+  crash_penalty: 0.0

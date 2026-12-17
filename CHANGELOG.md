@@ -17,6 +17,28 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- **New game: `gym_classic`** (issue #216, PR 1 of 2) — Gymnasium classic
+  control: `CartPole-v1`, `MountainCar-v0`, `Acrobot-v1`, `Pendulum-v1` and
+  `LunarLander-v3`, selected with `map_name` in
+  `games/gym_classic/config/training_params.yaml`. Pure Python, no game
+  binary (LunarLander additionally needs `gymnasium[box2d]`). Smoke test:
+  `python main.py smoke --game gym_classic --no-interrupt`. New reward keys
+  `native_reward_scale`, `step_penalty`, `finish_bonus`, `crash_penalty`;
+  new training keys `map_name`, `max_episode_steps`, `discrete_levels`,
+  `render_mode`; grid templates `gs_genetic.yaml`, `gs_cmaes.yaml`,
+  `gs_neural_dqn.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices
+  of `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
+  `gym-classic` job) and the new optional Poetry group `gym_classic`
+  (`gymnasium[classic-control]`, render-only). `alphazero_mcts` is gated off
+  (no `clone()` on the wrapper).
+- `framework/gym_support.py` — shared plumbing for Gymnasium-backed games
+  (`obs_spec_from_box_space`, `GymActionCodec`, `GymRewardConfig` /
+  `GymRewardCalculator`, `GymnasiumEnv`), documented in
+  `docs/framework/gym_support.md`, so a second Gymnasium family (the planned
+  `gym_mujoco`) can reuse it instead of copying `games/gym_classic/`.
+
 
 ---
 

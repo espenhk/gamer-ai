@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+
+- `tests/test_beamng_env.py` no longer breaks under pytest 9.2: the stubbed
+  `beamng_gym` is now swapped in as a plain namespace instead of patching
+  `make` on a `MagicMock` (whose `delattr` on teardown poisoned later tests).
+  Unblocks the `test-framework` CI job.
+
 
 ---
 

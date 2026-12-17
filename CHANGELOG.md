@@ -17,6 +17,24 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/run_supervised.py` (#489): cross-platform crash-restart supervisor
+  for long single runs — runs locally with no VM, optional webhook/log alert
+  on completion or give-up, `RUN_COMPLETE` marker, and optional
+  `--deallocate-azure-vm` self-stop to end cloud billing. Env var
+  `GAMER_AI_ALERT_WEBHOOK` sets the default webhook.
+- Terraform: `enable_self_deallocate` variable (default `true`) and
+  `azurerm_role_assignment.worker_self_deallocate` (VM-scoped Virtual Machine
+  Contributor) so a worker VM can deallocate itself. Nothing is provisioned
+  by this change.
+
+### Changed
+
+- `infrastructure/environment/run_supervised.ps1` is now a thin wrapper over
+  `scripts/run_supervised.py` and gains `-AlertWebhookUrl` and
+  `-DeallocateOnComplete`.
+
 
 ---
 

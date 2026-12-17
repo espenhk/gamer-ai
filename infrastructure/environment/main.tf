@@ -355,3 +355,17 @@ resource "azurerm_virtual_machine_extension" "setup" {
 
   tags = local.common_tags
 }
+
+# ============================================================================
+# Self-deallocate — lets a finished long run stop its own VM (issue #489)
+# ============================================================================
+# Scoped to the single VM (not the resource group), so a compromised worker
+# can only stop itself. Needs the applying principal to be allowed to create
+# role assignments (Owner / User Access Administrator on the scope).
+
+resource "azurerm_role_assignment" "worker_self_deallocate" {
+  count                = var.enable_self_deallocate ? var.worker_vm_count : 0
+  scope                = azurerm_windows_virtual_machine.worker[count.index].id
+  role_definition_name = "Virtual Machine Contributor"
+  principal_id         = azurerm_windows_virtual_machine.worker[count.index].identity[0].principal_id
+}

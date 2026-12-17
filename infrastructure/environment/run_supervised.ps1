@@ -3,8 +3,10 @@
     Crash-restart supervisor for a single long-horizon TMNF training run (issue #489).
 
 .DESCRIPTION
-    Repeatedly runs `main.py <Experiment> --game tmnf --no-interrupt` and
-    restarts it whenever it exits non-zero (crash, TMInterface disconnect,
+    Thin wrapper around scripts/run_supervised.py (the cross-platform
+    supervisor, which can also be run locally with no VM at all). Repeatedly
+    runs `main.py <Experiment> --game tmnf --no-interrupt` and restarts it
+    whenever it exits non-zero (crash, TMInterface disconnect,
     transient game-process death, etc). Each restart resumes from the SB3
     checkpoint/replay-buffer files written by the crash-safe resume mechanism
     (issue #488, PR #488) instead of retraining from scratch — see
@@ -29,6 +31,15 @@
 .PARAMETER RepoDir
     Path to the cloned repo on the VM (setup_and_run.ps1's default clone
     target). Default: C:\tmnf-ai.
+
+.PARAMETER AlertWebhookUrl
+    Optional URL (Slack/Discord/ntfy-style) that receives a message when the
+    run completes or the supervisor gives up. Falls back to the
+    GAMER_AI_ALERT_WEBHOOK environment variable. Treat the URL as a secret.
+
+.PARAMETER DeallocateOnComplete
+    After the final alert, deallocate this Azure VM (via its managed identity)
+    so compute billing stops. Disks are kept.
 
 .PARAMETER MaxRestarts
     Give up after this many restarts (0 = unlimited, the default — appropriate
@@ -55,46 +66,28 @@ param(
 
     [int]$MaxRestarts = 0,
 
-    [int]$RestartDelaySeconds = 30
+    [int]$RestartDelaySeconds = 30,
+
+    [string]$AlertWebhookUrl = "",
+
+    [switch]$DeallocateOnComplete
 )
 
 $ErrorActionPreference = "Stop"
 
-function Write-Supervisor {
-    param([string]$Message)
-    Write-Host "[supervisor $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message"
-}
-
 Push-Location $RepoDir
 try {
-    $attempt = 0
-    while ($true) {
-        $attempt++
-        Write-Supervisor "attempt $attempt : poetry run python main.py $Experiment --game tmnf --no-interrupt"
+    $argList = @(
+        "run", "python", "scripts/run_supervised.py", $Experiment,
+        "--game", "tmnf",
+        "--max-restarts", $MaxRestarts,
+        "--restart-delay", $RestartDelaySeconds
+    )
+    if ($AlertWebhookUrl) { $argList += @("--alert-webhook", $AlertWebhookUrl) }
+    if ($DeallocateOnComplete) { $argList += "--deallocate-azure-vm" }
 
-        & poetry run python main.py $Experiment --game tmnf --no-interrupt
-        $exitCode = $LASTEXITCODE
-
-        if ($exitCode -eq 0) {
-            Write-Supervisor "main.py exited cleanly (code 0) — run complete, stopping supervisor."
-            break
-        }
-
-        Write-Supervisor "main.py exited with code $exitCode (crash) — will resume from the last SB3 checkpoint (issue #488) on restart."
-
-        # $attempt counts runs (including the initial one), so restarts
-        # performed so far = $attempt - 1. Give up only once that many
-        # restarts have already been spent, so MaxRestarts=1 really allows
-        # one restart (two run attempts total).
-        $restartsSoFar = $attempt - 1
-        if ($MaxRestarts -gt 0 -and $restartsSoFar -ge $MaxRestarts) {
-            Write-Supervisor "reached MaxRestarts=$MaxRestarts restarts, giving up."
-            exit $exitCode
-        }
-
-        Write-Supervisor "waiting $RestartDelaySeconds s before restart..."
-        Start-Sleep -Seconds $RestartDelaySeconds
-    }
+    & poetry @argList
+    exit $LASTEXITCODE
 } finally {
     Pop-Location
 }

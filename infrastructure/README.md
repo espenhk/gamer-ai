@@ -168,19 +168,62 @@ later crashes), point the VM at the supervisor instead of a one-shot
 command. Update `terraform.tfvars`:
 
 ```hcl
-worker_command = "powershell -File C:\\tmnf-ai\\infrastructure\\environment\\run_supervised.ps1 -Experiment gs_sac_long_horizon"
+worker_command = "powershell -File C:\\tmnf-ai\\infrastructure\\environment\\run_supervised.ps1 -Experiment gs_sac_long_horizon -DeallocateOnComplete"
 ```
 
 `terraform apply` and restart the VM (or run the same command directly over
-RDP without waiting for a reboot). `run_supervised.ps1` loops
-`main.py gs_sac_long_horizon --game tmnf --no-interrupt`, restarting it with
-a backoff delay whenever it exits non-zero. Each restart resumes from the
-SB3 checkpoint / replay-buffer files written by the crash-safe resume
-mechanism (issue #488) rather than retraining from scratch — see
-CLAUDE.md's "Crash-safe resume" section. The supervisor stops on its own
-once `main.py` exits cleanly (code 0).
+RDP without waiting for a reboot). `run_supervised.ps1` is a thin wrapper
+around [`scripts/run_supervised.py`](../scripts/run_supervised.py), which
+loops `main.py gs_sac_long_horizon --game tmnf --no-interrupt`, restarting it
+with a delay whenever it exits non-zero. Each restart resumes from the SB3
+checkpoint / replay-buffer files written by the crash-safe resume mechanism
+(issue #488) rather than retraining from scratch — see CLAUDE.md's
+"Crash-safe resume" section. The supervisor stops on its own once `main.py`
+exits cleanly (code 0).
 
-### 4. Monitor
+### 4. Stop billing + alert when the run finishes
+
+- **Deallocate.** With `-DeallocateOnComplete` (`--deallocate-azure-vm` in the
+  Python supervisor), the VM deallocates *itself* after the final alert, on
+  clean completion **and** when the supervisor gives up (`-MaxRestarts`
+  reached), so an idle VM never keeps billing. It uses the VM's system-assigned
+  managed identity against the ARM `deallocate` endpoint. The Terraform grants
+  that identity *Virtual Machine Contributor scoped to its own VM only*
+  (`azurerm_role_assignment.worker_self_deallocate`; disable with
+  `enable_self_deallocate = false`, in which case stop the VM yourself:
+  `az vm deallocate -g rg-<project_name> -n vm-<project_name>-0`). Applying it
+  needs a principal allowed to create role assignments. Disks are kept, so
+  results survive; deallocated VMs still pay for disks and the static public IP.
+- **Alert.** Set `GAMER_AI_ALERT_WEBHOOK` (machine-wide env var on the VM, so
+  the URL stays out of `terraform.tfvars`/state) or pass `-AlertWebhookUrl`.
+  A Slack/Discord/Teams-style webhook receives JSON with `text` and `content`
+  keys; for [ntfy.sh](https://ntfy.sh) use the Python supervisor's
+  `--alert-format plain`. Alerts are sent for completion and for giving up, and
+  every alert is also appended to `supervisor_alerts.log` in the experiment
+  directory. Treat the URL as a secret. There is no heartbeat: silence for
+  longer than expected means check the VM.
+- **Re-boot safety.** On completion the supervisor writes a `RUN_COMPLETE`
+  marker in the experiment directory; the boot-time scheduled task re-runs the
+  supervisor, which sees the marker and exits without alerting or deallocating
+  again, so you can start the VM to collect results. Delete the marker (or use
+  `--ignore-marker`) to train further.
+
+### 5. Run it locally instead (no VM)
+
+No Azure is required. On any machine with TMNF + TMInterface set up (or
+substitute another `--game`):
+
+```bash
+poetry install --with deep_rl
+poetry run python grid_search.py games/tmnf/config/gs_sac_long_horizon.yaml --game tmnf  # once, creates the experiment
+poetry run python scripts/run_supervised.py gs_sac_long_horizon --game tmnf \
+    --alert-webhook https://ntfy.sh/my-topic --alert-format plain
+```
+
+Omit `--alert-webhook` to only log to `supervisor_alerts.log`; never pass
+`--deallocate-azure-vm` locally (it just logs a failure outside Azure).
+
+### 6. Monitor
 
 Progress is visible the same way as any other experiment: the `results/`
 analytics output under the experiment directory, plus #481's canonical-score

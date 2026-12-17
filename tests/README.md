@@ -1193,6 +1193,19 @@ real episode rollouts and goal-detection signals from the game process.
 
 ## CLI / misc
 
+### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
+
+- `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.
+- `test_supervise_gives_up_after_max_restarts` — `max_restarts` bounds restarts.
+- `test_send_alert_writes_log_and_posts_json` — alert log + JSON/plain webhook bodies.
+- `test_send_alert_never_raises` — webhook/log failures are swallowed.
+- `test_deallocate_calls_arm_with_imds_identity` — IMDS lookups + ARM deallocate POST (fake HTTP).
+- `test_deallocate_outside_azure_returns_false` — fails harmlessly off-Azure.
+- `test_main_completion_alerts_marks_and_deallocates` — completion alert, marker, deallocate; marker short-circuits a re-boot.
+- `test_main_failure_alerts_and_returns_exit_code` — give-up alert + exit code.
+
+Not tested: the real subprocess/`main.py` loop, real Azure/webhook endpoints, the PowerShell wrapper and the Terraform (no `terraform` available to validate).
+
 The entry point in `main.py` and the Assetto Corsa adapter, which is recent
 enough to only have a smoke test.
 

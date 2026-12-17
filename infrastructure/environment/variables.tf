@@ -83,3 +83,9 @@ variable "grid_token" {
   default     = ""
   sensitive   = true
 }
+
+variable "enable_self_deallocate" {
+  description = "Grant each worker VM's managed identity the right to deallocate ITSELF (Virtual Machine Contributor scoped to that one VM), so scripts/run_supervised.py --deallocate-azure-vm can stop compute billing when a long run finishes (issue #489). Set false to omit the role assignment."
+  type        = bool
+  default     = true
+}

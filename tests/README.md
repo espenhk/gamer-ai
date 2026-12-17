@@ -189,7 +189,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
 - `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
 - `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
-- ignore/glob expansion helper (`_expand`) honours `--ignore` and `--ignore-glob`
+- ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
+- `ALWAYS_SKIPPED` allowlist must match the files that skip at module level exactly
 
 #### Registering a new test file
 `test-framework` runs `pytest tests/` minus an ignore list, so a new generic
@@ -200,6 +201,18 @@ there) do you add it to that job's `pytest` command **and** its path filter in
 `detect-changes`. `tests/integration/*` are run by `integration-tests.yml`
 (which lists them by path). `test_ci_coverage.py` fails if a file ends up in
 no job. `infrastructure/` (Terraform) has no tests and no CI job.
+
+The guard is static: it reads the `pytest` command lines, so it cannot see
+module-level skips. A file that is collected but skipped at module level in
+every job (`pytest.importorskip(...)` of a dependency no workflow installs)
+counts as "covered" yet never runs. Such files must be listed, with a reason,
+in `ALWAYS_SKIPPED` in `test_ci_coverage.py` (a second test fails if a
+module-level skip is added or removed without updating it). Currently:
+`tests/test_sb3_policies.py` is collected by `test-framework` but always
+skipped (no SB3 / sb3-contrib in CI). No other file skips at module level.
+The guard also treats `--deselect` as dropping the file, counts `-m <name>`
+only for files carrying that marker, and rejects any other `-m` / `-k`
+expression as unsupported.
 
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1

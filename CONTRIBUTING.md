@@ -86,10 +86,12 @@ poetry install --with tmnf-test,torcs        # TORCS work
 poetry install --with tmnf,tmnf-test         # full TMNF on Windows
 ```
 
-If `poetry install --with tmnf` fails on Linux with `pywin32` / `mss` /
-`tminterface` errors, that's expected — install `tmnf-test` instead. The
-`tmnf-test` group pulls only the cross-platform dependencies the unit
-tests need.
+On Linux/macOS `poetry install --with tmnf` no longer fails: `pywin32`,
+`mss` and `tminterface` are skipped (`sys_platform == 'win32'` markers) while
+`pandas`, `scipy`, `opencv-python`, `tensorboard` and `pygbx` still install.
+The TMNF game itself only runs on Windows, so for unit-test work on any OS
+`tmnf-test` is the lighter choice: it pulls only the cross-platform
+dependencies the tests need.
 
 ### Smoke test
 

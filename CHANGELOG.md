@@ -55,6 +55,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- CI: the Auto Version Bump workflow runs again. It now triggers on the
+  `push` a PR merge makes to `main` and looks up the merged PR for that
+  commit to read the bump-type checkboxes. It previously used
+  `pull_request_target`, which GitHub now blocks by default on public
+  repositories, so every run ended in `startup_failure` and no version was
+  bumped. Direct pushes with no merged PR are skipped.
+
 - Cold-start probe floor: `_run_probes` measured the probe floor at `probe_s`
   while `_cold_start_search` ran at the full episode length, so the
   "beats the probe floor" early stop compared rewards from different lengths.

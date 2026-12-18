@@ -7,10 +7,12 @@ name: Integration Tests
 # Only the integration-test suites relevant to the changed files are run:
 # - changes to games/car_racing/ (or shared framework code) → car-racing job
 # - changes to games/sc2/ (or shared framework code) → sc2 job
+# - changes to games/gym_classic/ (or shared framework code) → gym-classic job
 # - workflow_dispatch always runs all suites
 #
-# To enforce this as a merge gate, add "Integration Tests / car-racing" and
-# "Integration Tests / sc2" as required status checks in the repository's
+# To enforce this as a merge gate, add "Integration Tests / car-racing",
+# "Integration Tests / gym-classic" and "Integration Tests / sc2" as required
+# status checks in the repository's
 # branch-protection rules for `main`.
 on:
   pull_request:
@@ -32,6 +34,7 @@ jobs:
     outputs:
       run-car-racing: ${{ steps.set-outputs.outputs.run-car-racing }}
       run-sc2: ${{ steps.set-outputs.outputs.run-sc2 }}
+      run-gym-classic: ${{ steps.set-outputs.outputs.run-gym-classic }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,6 +48,16 @@ jobs:
               - 'games/car_racing/**'
               - 'tests/integration/test_car_racing.py'
               - 'tests/integration/test_convergence_smoke.py'
+              - 'framework/**'
+              - 'main.py'
+              - 'grid_search.py'
+              - 'policies.py'
+              - 'analytics.py'
+              - 'config/**'
+              - 'pyproject.toml'
+            gym-classic:
+              - 'games/gym_classic/**'
+              - 'tests/integration/test_gym_classic.py'
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
@@ -69,9 +82,11 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "run-car-racing=true" >> "$GITHUB_OUTPUT"
             echo "run-sc2=true" >> "$GITHUB_OUTPUT"
+            echo "run-gym-classic=true" >> "$GITHUB_OUTPUT"
           else
             echo "run-car-racing=${{ steps.filter.outputs.car-racing }}" >> "$GITHUB_OUTPUT"
             echo "run-sc2=${{ steps.filter.outputs.sc2 }}" >> "$GITHUB_OUTPUT"
+            echo "run-gym-classic=${{ steps.filter.outputs.gym-classic }}" >> "$GITHUB_OUTPUT"
           fi
 
   # -----------------------------------------------------------------
@@ -101,6 +116,34 @@ jobs:
         run: |
           python -m pytest tests/integration/test_car_racing.py \
             tests/integration/test_convergence_smoke.py -m integration -v
+
+  # -----------------------------------------------------------------
+  # Gymnasium classic control — pure Python, no external binary.  The
+  # Box2D extra is installed so the LunarLander case runs too.
+  # -----------------------------------------------------------------
+  gym-classic:
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.run-gym-classic == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          pip install gymnasium[box2d]
+
+      - name: Run gym_classic integration tests
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pytest tests/integration/test_gym_classic.py -m integration -v
 
   # -----------------------------------------------------------------
   # StarCraft 2 — headless Linux binary + PySC2 mini-game maps

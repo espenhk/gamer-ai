@@ -83,6 +83,36 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - **Analytics declarations for beamng, iracing, assetto_corsa, atari, rocket_league (#449):** each game defines a module-level `*_ANALYTICS` (`GameAnalytics`) passed to every shared table/plot helper, has a `save_grid_summary` wrapper forwarding it, and guards `results.md` image links on file existence. iRacing ranks by best lap time (improvement is a secondary row), Rocket League by win rate over recorded results (sims without a `termination_reason` are "not recorded", not draws) (throttle/path/finish-time off) with a goals table and a new `rl_position_heatmap.png`; BeamNG/iRacing turn path panels off (no world position), Assetto Corsa keeps all. Atari episode returns now use the un-clipped native score (scalar `game_extras["native_return"]` via `episode_native_return`, kept by `slim()`; falls back to shaped reward when absent). The SB3 loop now records `game_extras` and `termination_reason` per episode. Rocket League env reports a fixed 10x8 `episode_xy_hist` grid on terminal steps (reset each episode).
 
+### Added
+
+- **New game: `gym_classic`** (issue #216, PR 1 of 2) — Gymnasium classic
+  control: `CartPole-v1`, `MountainCar-v0`, `Acrobot-v1`, `Pendulum-v1` and
+  `LunarLander-v3`, selected with `map_name` in
+  `games/gym_classic/config/training_params.yaml`. Pure Python, no game
+  binary (LunarLander additionally needs `gymnasium[box2d]`). Smoke test:
+  `python main.py smoke --game gym_classic --no-interrupt`. New reward keys
+  `native_reward_scale`, `step_penalty`, `finish_bonus`, `crash_penalty`;
+  new training keys `map_name`, `max_episode_steps`, `discrete_levels`,
+  `render_mode`; grid templates `gs_genetic.yaml`, `gs_cmaes.yaml`,
+  `gs_neural_dqn.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices
+  of `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
+  `gym-classic` job) and the new optional Poetry group `gym_classic`
+  (`gymnasium[classic-control]`, render-only). `alphazero_mcts` is gated off
+  (no `clone()` on the wrapper).
+
+- Fixed `redo_analytics.py`: `--game` choices now come from the adapter
+  registry (so `gym_classic`, `atari`, `minerl`, `iracing`, `rocket_league`
+  are accepted), and game auto-detection now uses the `experiments/<game>/`
+  path component (or the recorded weights path) before key sniffing; a
+  `map_name` key alone no longer routes an experiment to the SC2 report.
+  `distributed/worker.py --game` choices likewise follow the registry.
+
+- `framework/gym_support.py` — shared plumbing for Gymnasium-backed games
+  (`obs_spec_from_box_space`, `GymActionCodec`, `GymRewardConfig` /
+  `GymRewardCalculator`, `GymnasiumEnv`), documented in
+  `docs/framework/gym_support.md`, so a second Gymnasium family (the planned
+  `gym_mujoco`) can reuse it instead of copying `games/gym_classic/`.
+
 ---
 
 ## [0.9.15] - 2026-07-29

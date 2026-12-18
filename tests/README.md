@@ -1340,7 +1340,7 @@ need torch, which the CI jobs do not install).
 - unsupported env raises at spec-build; LunarLander without Box2D raises `ImportError` at spec-build
 - `make_env_fn` builds a working env; `max_episode_steps` reaches the env
 - episode length: the master config (`use_env_episode_length: true`) gives every env its native Gymnasium step limit instead of `in_game_episode_s`; `false` honours `in_game_episode_s` (×50 steps/s); `max_episode_steps` beats both
-- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts`, which is gated off
+- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts` (no `clone()`) and the pixel-only `cnn` / `cnn_discrete` (need dict observations), which are gated off
 
 ### test_gym_classic_analytics.py — analytics plots and report
 - report contains the "Gym Classic Metrics" table, outcome counts (one episode per simulation), the solved-threshold line for CartPole, and all five plots on disk

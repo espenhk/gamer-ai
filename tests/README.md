@@ -212,6 +212,10 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
 - `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
 - `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
+- `tests.yml` also triggers on push to `main`, and every `detect-changes` output is forced on for a push (full suite after each merge)
+- every `tests.yml` job's `if` depends only on `needs.detect-changes.outputs.*`; outputs and filters correspond one to one
+- catch-all: `framework` is true for every change except the `IGNORED` paths (no source/tests/markdown); each `games/<game>/` folder triggers it
+- every `paths-filter` entry (tests.yml and integration-tests.yml) must match at least one tracked file
 - ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
 - module-level-skip files (AST-detected) must be registered exactly in `DEP_INSTALLED_BY` (job verified to run the file) or `ALWAYS_SKIPPED`; missing files ignored
 - `--collect-only`, attached `-mname`/`-kname`, and commented-out marker mentions handled

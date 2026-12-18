@@ -65,9 +65,6 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
-              - 'policies.py'
-              - 'analytics.py'
-              - 'config/**'
               - 'pyproject.toml'
             gym-classic:
               - 'games/gym_classic/**'
@@ -75,9 +72,6 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
-              - 'policies.py'
-              - 'analytics.py'
-              - 'config/**'
               - 'pyproject.toml'
             gym-mujoco:
               - 'games/gym_mujoco/**'
@@ -85,9 +79,6 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
-              - 'policies.py'
-              - 'analytics.py'
-              - 'config/**'
               - 'pyproject.toml'
             vizdoom:
               - 'games/vizdoom/**'
@@ -102,9 +93,6 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
-              - 'policies.py'
-              - 'analytics.py'
-              - 'config/**'
               - 'pyproject.toml'
             minerl:
               - 'games/minerl/**'
@@ -123,7 +111,9 @@ jobs:
             echo "run-gym-classic=true" >> "$GITHUB_OUTPUT"
             echo "run-gym-mujoco=true" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.event_name }}" == "push" ]]; then
-            # Pushes to main only run minerl-smoke (path-filtered like PRs).
+            # Pushes to main only run minerl-smoke (path-filtered like PRs); the
+            # other suites need game binaries/heavy installs and run on PRs and
+            # workflow_dispatch.  tests.yml runs the unit suites on every push.
             echo "run-car-racing=false" >> "$GITHUB_OUTPUT"
             echo "run-sc2=false" >> "$GITHUB_OUTPUT"
             echo "run-vizdoom=false" >> "$GITHUB_OUTPUT"

@@ -27,6 +27,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ---
 
+## [0.10.6] - 2026-12-18
+
+### Changed
+
+- CI (#533): `tests.yml` also runs on push to `main` (every job forced on), and the generic `framework` job is now a real catch-all: it runs for every PR change except `graphify-out/`, `infrastructure/`, `plans/` and `LICENSE` (markdown is not ignored; tests read it), so an unmapped path runs everything. Stale path-filter entries (`policies.py`, root `analytics.py`, `rl/**`, `config/**`, `clients/**`, `tracks/**`) were removed, `test-gym-classic` installs `gymnasium[box2d]` so the LunarLander tests run, and `test_ci_coverage.py` now guards job gating, per-game coverage and dead filter entries.
+
+---
+
 ## [0.10.5] - 2026-12-18
 
 ### Changed

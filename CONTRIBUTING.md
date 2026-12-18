@@ -145,7 +145,7 @@ gamer-ai/
 │   ├── sc2/                # StarCraft 2 (PySC2)
 │   ├── beamng/             # BeamNG.drive
 │   ├── assetto_corsa/      # Assetto Corsa
-│   ├── car_racing/         # Gymnasium CarRacing-v2 (no binary)
+│   ├── car_racing/         # Gymnasium CarRacing-v3 (no binary)
 │   ├── rocket_league/      # Rocket League (RLGym + Bakkesmod)
 │   ├── iracing/            # iRacing (pyirsdk telemetry)
 │   ├── gym_classic/        # Gymnasium classic control + LunarLander (no binary)

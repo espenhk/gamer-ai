@@ -791,14 +791,14 @@ are documented in the StarCraft 2 section below.
 The game-agnostic `BaseGameEnv` contract (`reset`/`step`, `terminated` vs
 `truncated`, the `info` dict, the optional episode-time-limit hooks, and
 threading expectations) is documented in
-[`docs/framework/base_env.md`](docs/framework/base_env.md); the
+[`docs/framework/base_env.md`](../../docs/framework/base_env.md); the
 reward-side contract is in
-[`docs/framework/reward.md`](docs/framework/reward.md). The TMNF-specific
+[`docs/framework/reward.md`](../../docs/framework/reward.md). The TMNF-specific
 spaces below are one concrete instance of that contract.
 
 ### Observation (15 base + 2×lookahead-points + n_lidar_rays floats, float32; 21 total by default)
 
-Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names, scales, descriptions. The generic `ObsSpec` / `ObsDim` contract (naming, normalisation, auto-migration) is documented in [`docs/framework/obs_spec.md`](docs/framework/obs_spec.md).
+Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names, scales, descriptions. The generic `ObsSpec` / `ObsDim` contract (naming, normalisation, auto-migration) is documented in [`docs/framework/obs_spec.md`](../../docs/framework/obs_spec.md).
 
 | Index | Name | Scale | Description |
 |-------|------|-------|-------------|

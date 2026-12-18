@@ -1049,7 +1049,7 @@ The first run creates `experiments/sc2_<map>/<name>/` and copies both master con
 SC2 reads `.SC2Replay` files (with `--replay-dir`, `--bc-race`,
 `--bc-player`).  The framework BC contract and TMNF details are in the
 game-agnostic `--bc` section under **Running** above and in
-[`docs/framework/bc_adapter.md`](docs/framework/bc_adapter.md).
+[`docs/framework/bc_adapter.md`](../../docs/framework/bc_adapter.md).
 
 ### Config knobs
 

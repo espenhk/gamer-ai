@@ -5,19 +5,10 @@
 data "azurerm_client_config" "current" {}
 
 
-# tags
+# locals
 
 locals {
-  common_tags = {
-    ghs-dataclassification = "Public"
-    ghs-deployedby         = "Manual"
-    ghs-environmenttype    = "Sandbox"
-    ghs-los                = "Advisory"
-    ghs-serviceoffering    = "Sandbox"
-    ghs-solution           = "PwC Alliance Sandbox"
-    ghs-solutionexposure   = "PwC Internal"
-    ghs-tariff             = "zab"
-  }
+  common_tags = var.common_tags
 
   # Arguments passed to setup_and_run.ps1 in the worker scheduled task.
   # -Game selects which runtime services to start; the optional command starts
@@ -29,11 +20,9 @@ locals {
 # Resource Group
 # ============================================================================
 
-resource "azurerm_resource_group" "main" {
-  name     = "rg-${var.project_name}"
-  location = var.location
-
-  tags = local.common_tags
+# Created by the auth stage (the service principal is scoped to it).
+data "azurerm_resource_group" "main" {
+  name = "rg-${var.project_name}"
 }
 
 # ============================================================================
@@ -42,8 +31,8 @@ resource "azurerm_resource_group" "main" {
 
 resource "azurerm_virtual_network" "main" {
   name                = "vnet-${var.project_name}"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   address_space       = ["10.0.0.0/24"]
 
   tags = local.common_tags
@@ -51,7 +40,7 @@ resource "azurerm_virtual_network" "main" {
 
 resource "azurerm_subnet" "vms" {
   name                 = "snet-vms"
-  resource_group_name  = azurerm_resource_group.main.name
+  resource_group_name  = data.azurerm_resource_group.main.name
   virtual_network_name = azurerm_virtual_network.main.name
   address_prefixes     = ["10.0.0.0/24"]
 }
@@ -62,8 +51,8 @@ resource "azurerm_subnet" "vms" {
 
 resource "azurerm_network_security_group" "vms" {
   name                = "nsg-${var.project_name}"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
 
   security_rule {
     name                       = "AllowRDP"
@@ -94,8 +83,8 @@ resource "azurerm_subnet_network_security_group_association" "vms" {
 
 resource "azurerm_public_ip" "coordinator" {
   name                = "pip-${var.project_name}-coordinator"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   allocation_method   = "Static"
   sku                 = "Standard"
 
@@ -104,8 +93,8 @@ resource "azurerm_public_ip" "coordinator" {
 
 resource "azurerm_network_interface" "coordinator" {
   name                = "nic-${var.project_name}-coordinator"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
 
   ip_configuration {
     name                          = "primary"
@@ -124,8 +113,8 @@ resource "azurerm_network_interface" "coordinator" {
 resource "azurerm_public_ip" "worker" {
   count               = var.worker_vm_count
   name                = "pip-${var.project_name}-${count.index}"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
   allocation_method   = "Static"
   sku                 = "Standard"
 
@@ -135,8 +124,8 @@ resource "azurerm_public_ip" "worker" {
 resource "azurerm_network_interface" "worker" {
   count               = var.worker_vm_count
   name                = "nic-${var.project_name}-${count.index}"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
 
   ip_configuration {
     name                          = "primary"
@@ -162,8 +151,8 @@ resource "random_string" "kv_suffix" {
 
 resource "azurerm_key_vault" "main" {
   name                       = "kv-${var.project_name}-${random_string.kv_suffix.result}"
-  location                   = azurerm_resource_group.main.location
-  resource_group_name        = azurerm_resource_group.main.name
+  location                   = data.azurerm_resource_group.main.location
+  resource_group_name        = data.azurerm_resource_group.main.name
   tenant_id                  = data.azurerm_client_config.current.tenant_id
   sku_name                   = "standard"
   soft_delete_retention_days = 7
@@ -256,8 +245,8 @@ resource "azurerm_key_vault_secret" "worker_password" {
 
 resource "azurerm_windows_virtual_machine" "coordinator" {
   name                = "vm-${var.project_name}-coord"
-  resource_group_name = azurerm_resource_group.main.name
-  location            = azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
   size                = var.coordinator_vm_size
   admin_username      = var.admin_username
   admin_password      = random_password.coordinator.result
@@ -301,8 +290,8 @@ resource "azurerm_virtual_machine_extension" "clone_repo_to_coordinator" {
 resource "azurerm_windows_virtual_machine" "worker" {
   count               = var.worker_vm_count
   name                = "vm-${var.project_name}-${count.index}"
-  resource_group_name = azurerm_resource_group.main.name
-  location            = azurerm_resource_group.main.location
+  resource_group_name = data.azurerm_resource_group.main.name
+  location            = data.azurerm_resource_group.main.location
   size                = var.worker_vm_size
   admin_username      = var.admin_username
   admin_password      = random_password.worker[count.index].result
@@ -371,7 +360,7 @@ resource "azurerm_virtual_machine_extension" "setup" {
 resource "azurerm_role_definition" "worker_self_deallocate" {
   count       = var.enable_self_deallocate ? 1 : 0
   name        = "${var.project_name}-vm-self-deallocate"
-  scope       = azurerm_resource_group.main.id
+  scope       = data.azurerm_resource_group.main.id
   description = "Read and deallocate a VM (used by scripts/run_supervised.py); assign per VM."
 
   permissions {
@@ -382,7 +371,7 @@ resource "azurerm_role_definition" "worker_self_deallocate" {
     not_actions = []
   }
 
-  assignable_scopes = [azurerm_resource_group.main.id]
+  assignable_scopes = [data.azurerm_resource_group.main.id]
 }
 
 resource "azurerm_role_assignment" "worker_self_deallocate" {

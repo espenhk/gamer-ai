@@ -17,6 +17,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Security
+
+- `infrastructure/auth`: federated credential now targets `espenhk/gamer-ai` (main branch only); the `pull_request` and feature-branch credentials, the client-secret password and the Graph `Application.ReadWrite.All` permission are removed; `Contributor` is scoped to the project resource group (now created by this stage, looked up by `environment/`) instead of the subscription. Tag values moved to a `common_tags` variable supplied from an untracked tfvars; `repo_url` default fixed. Existing deployments need a state move, see `infrastructure/README.md`. Not applied.
+
 
 ---
 

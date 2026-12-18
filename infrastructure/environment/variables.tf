@@ -51,7 +51,7 @@ variable "my_ip_address" {
 variable "repo_url" {
   description = "Git repo to clone onto worker VMs"
   type        = string
-  default     = "https://github.com/espenhk/tmnf-ai.git"
+  default     = "https://github.com/espenhk/gamer-ai.git"
 }
 
 variable "worker_game" {
@@ -88,4 +88,10 @@ variable "enable_self_deallocate" {
   description = "Create a least-privilege custom role (virtualMachines/read + deallocate, scoped to each worker VM) and assign it to the VM's managed identity so scripts/run_supervised.py --deallocate-azure-vm can stop compute billing when a long run finishes (issue #489). Default false because writing role assignments needs Owner or User Access Administrator, which the repo's Terraform service principal (infrastructure/auth, Contributor only) does not have; set true only if you apply with a principal that does."
   type        = bool
   default     = false
+}
+
+variable "common_tags" {
+  description = "Tags applied to every resource. Supply from an untracked terraform.tfvars; keep organisation-specific values out of the repo."
+  type        = map(string)
+  default     = {}
 }

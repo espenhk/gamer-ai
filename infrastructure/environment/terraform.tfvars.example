@@ -3,6 +3,11 @@
 project_name   = "tmnf-ai"
 location       = "centralindia"
 
+# Tags on every resource (placeholders; keep real values in untracked terraform.tfvars)
+common_tags = {
+  example-tag-key = "example-value"
+}
+
 # Client VMs
 worker_vm_count       = 3
 worker_vm_size        = "Standard_D2as_v5"

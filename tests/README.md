@@ -243,10 +243,11 @@ fails otherwise):
 `tests/test_sb3_policies.py` is registered in `DEP_INSTALLED_BY` as
 `tests.yml:test-sb3`: that job installs CPU-only torch + `stable-baselines3` +
 `sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file. It is
-gated by its own narrow `sb3` path filter in `detect-changes`
-(`framework/sb3_*.py`, `policies.py`, `training.py`, `base_env.py`, the test
-files, `pyproject.toml`, `poetry.lock`, the workflow), not by every framework
-change. `test-framework` still collects the file and skips it; that is fine
+gated by its own `sb3` path filter in `detect-changes` (`framework/**`, the two
+test files, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
+`poetry.lock`, the workflow); `framework/**` rather than a narrow list because
+the SB3 path imports `obs_spec`, `analytics`, `run_config`, etc. and the job
+takes about two minutes. `test-framework` still collects the file and skips it; that is fine
 because the guard only requires the registered job to really run it.
 
 Entries for files that do not exist in the checkout are ignored, so a

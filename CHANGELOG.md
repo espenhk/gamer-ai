@@ -23,8 +23,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `stable-baselines3` / `sb3-contrib` (versions from `poetry.lock`) and runs
   `tests/test_sb3_policies.py` and `tests/test_game_analytics_wiring.py`, so
   the SB3-backed policies are exercised in CI for the first time (previously
-  skipped by `importorskip`). Gated by a narrow `sb3` path filter in
-  `detect-changes`; `tests/test_ci_coverage.py` now registers the file under
+  skipped by `importorskip`). Gated by an `sb3` path filter in
+  `detect-changes` (`framework/**`, the two test files, `pyproject.toml`,
+  `poetry.lock`, the workflow); `tests/test_ci_coverage.py` now registers the file under
   `DEP_INSTALLED_BY` (`ALWAYS_SKIPPED` is empty).
 
 ### Changed

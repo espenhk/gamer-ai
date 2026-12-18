@@ -170,11 +170,7 @@ jobs:
               - 'tests/_parallel_eval_helpers.py'
               - 'tests/assetto_corsa/**'
             sb3:
-              - 'framework/sb3_policies.py'
-              - 'framework/sb3_support.py'
-              - 'framework/policies.py'
-              - 'framework/training.py'
-              - 'framework/base_env.py'
+              - 'framework/**'
               - 'tests/test_sb3_policies.py'
               - 'tests/test_game_analytics_wiring.py'
               - 'tests/conftest.py'
@@ -507,7 +503,8 @@ jobs:
   # recurrent_ppo).  tests/test_sb3_policies.py importorskip()s SB3, so
   # test-framework collects but skips it; this job installs the stack
   # (CPU-only torch, versions matching poetry.lock) so it really runs.
-  # Narrow path filter on purpose: not every framework change needs it.
+  # Filter is framework/** (the SB3 path imports obs_spec, analytics,
+  # run_config, ...); the job takes ~2 minutes so a narrow list would only drift.
   # tests/test_game_analytics_wiring.py is also run here: its SB3
   # recorder test skips itself when stable_baselines3 is missing.
   # -----------------------------------------------------------------

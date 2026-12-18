@@ -988,3 +988,247 @@ When `grid_search.py` runs many SC2 experiments, `games/sc2/analytics.py::save_g
 | `comparison_supply_capped.png` | Cross-run bar chart of average fraction of time each experiment spent supply-capped |
 | `comparison_spatial_heatmap.png` | Aggregate spatial-target heatmap built from all greedy sims across all runs (SC2 screen-target concentration overview) |
 | `summary.md` | Framework tables plus an appended **SC2-specific cross-run charts** section embedding the SC2 summary plots above |
+
+---
+
+## Framework reference (moved from CLAUDE.md)
+
+SC2 scope, setup, config knobs, rewards, action/observation spaces and parallel evaluation moved from `CLAUDE.md` (#539).
+
+**Scope**: 7 standard PySC2 minigames and full 1v1 RL training against a built-in bot on any ladder map (e.g. `Simple64`). Fog-of-war belief machinery is deferred to a future issue.
+
+### Setup
+
+1. Install the Blizzard StarCraft 2 binary. On Linux use the [headless build](https://github.com/Blizzard/s2client-proto#linux-packages); on Windows/Mac the regular client works.
+2. Set `SC2PATH` to the install root (Linux), or place the install in `~/StarCraftII/` (the PySC2 default).
+3. Download the [PySC2 maps](https://github.com/Blizzard/s2client-proto#downloads) (mini-games + ladder maps) and unzip them into `Maps/` under the install root.
+4. Install the optional sc2 dependency group:
+   ```bash
+   poetry install --with sc2
+   ```
+
+### Running
+
+```bash
+# Default minigame (MoveToBeacon)
+python main.py myrun --game sc2
+
+# Choose a different minigame: edit games/sc2/config/training_params.yaml
+# (or the per-experiment copy under experiments/) and set map_name.
+
+# 1v1 ladder training against a very_easy bot on Simple64:
+#   1. Edit experiments/sc2_Simple64/<name>/training_params.yaml:
+#        map_name: Simple64
+#        in_game_episode_s: 600.0
+#        policy_type: sc2_genetic    # or sc2_cmaes, sc2_reinforce, sc2_lstm
+#   2. Edit experiments/sc2_Simple64/<name>/reward_config.yaml:
+#        score_weight: 0.0
+#        economy_weight: 0.001
+#   3. Run:
+python main.py myrun --game sc2 --no-interrupt
+
+# Interactive human-vs-AI play (loads champion from a completed experiment):
+python main.py myrun --game sc2 --play
+
+# Evaluation: replay the champion against the bot for N episodes and report
+# aggregate win rate / avg score / avg game length (no weight updates):
+python main.py myrun --game sc2 --eval --num-episodes 10
+
+# Behaviour cloning from replays (pre-train weights, then fine-tune):
+python main.py myrun --game sc2 --bc --replay-dir /path/to/replays --bc-race terran
+python main.py myrun --game sc2   # fine-tune from BC weights
+```
+
+The first run creates `experiments/sc2_<map>/<name>/` and copies both master configs in. Edit the experiment-local copies to tune without affecting other runs.
+
+`--play` launches a two-player PySC2 session; you control one side via the SC2 UI while the trained champion policy drives the other. No weight updates occur.
+
+`--eval` (SC2 only) loads the champion and runs it against the AI bot for `--num-episodes` episodes, reporting aggregate statistics. `--bot-difficulty` overrides the opponent difficulty and `--eval-speed` overrides `step_mul` for the eval run.
+
+`--bc` runs SC2 offline behaviour cloning into the experiment directory.
+SC2 reads `.SC2Replay` files (with `--replay-dir`, `--bc-race`,
+`--bc-player`).  The framework BC contract and TMNF details are in the
+game-agnostic `--bc` section under **Running** above and in
+[`docs/framework/bc_adapter.md`](../../docs/framework/bc_adapter.md).
+
+### Config knobs
+
+| Key | Default | Notes |
+|---|---|---|
+| `map_name` | `MoveToBeacon` | Any of the 7 minigame names or a ladder map (e.g. `Simple64`). |
+| `agent_race` | `random` | `protoss` / `terran` / `zerg` / `random`. |
+| `bot_difficulty` | `very_easy` | Only for ladder maps; ignored for minigames. |
+| `step_mul` | `1` | Game ticks per env step. `1` = finest granularity; the policy can act every engine tick (22.4 ticks/s). Higher values coarsen control and raise the effective APM ceiling (e.g. `step_mul=8` ≈ 168 game-time APM max). With `step_mul=1`, `max_apm` is the sole throttle on action rate. |
+| `screen_size`, `minimap_size` | `64` | Square feature-layer resolutions. |
+| `in_game_episode_s` | `120.0` | Seconds before truncation; use `600.0` for ladder maps. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims). Unset = minigame names → minigame, others → ladder. |
+| `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
+| `minimap_layers` | `[]` | Minimap channel names to concatenate with screen channels for `sc2_cnn`. |
+| `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt `mutation_scale` during the greedy phase. |
+| `patience` | `0` | Stop the greedy loop early if no improvement for this many consecutive sims (0 = run all). |
+| `log_stats_every_n_sims` | `10` | Log reward-component totals and action-frequency ratios every N sims/generations across all SC2 greedy loops (`0` = disable). |
+| `max_apm` | *(null)* | APM cap using a rolling token-bucket limiter measured in **game time** (`game_loop / 22.4`). `max_apm=300` means exactly 300 in-game actions per in-game minute regardless of training speed. Leave unset for no limit. |
+| `apm_burst_s` | `2.0` | Token-bucket burst window in seconds. |
+| `enable_belief` | `false` | Activate the fog-of-war belief + info-gain observation extension (adds ~192 dims for an 8×8 grid). |
+| `bc_replay_dir` | *(null)* | Directory of `.SC2Replay` files for `--bc` mode. Also settable via `--replay-dir`. |
+| `bc_player_id` | `winner` | Which player to clone: `winner`, `1`, or `2`. |
+| `bc_race` | `any` | Race filter: `terran`, `zerg`, `protoss`, or `any`. |
+| `bc_target` | `sc2_reinforce` | Policy architecture to pre-train. Supported: `sc2_reinforce`, `sc2_genetic`, `sc2_cmaes`, `sc2_neural_net`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, `epsilon_greedy`, `ucb_q`. |
+| `bc_max_replays` | *(null)* | Cap on how many replays to process; `null` = all. |
+| `bc_step_mul` | `step_mul` | Game ticks per replay step (should match the training `step_mul`). |
+| `bc_epochs` | `10` | Gradient-descent passes (MLP/LSTM BC targets only). |
+| `bc_learning_rate` | `0.001` | Learning rate for gradient BC targets. |
+| `bc_batch_size` | `256` | Mini-batch size for gradient BC targets. |
+| `bc_ignore_noop` | `true` | Drop `fn_idx=0` (no-op) steps before fitting. |
+| `bc_lstm_hidden_size` | `64` | LSTM hidden-state size (`sc2_lstm` BC target only). |
+
+### Supported policies
+
+SC2-specific policies and tabular framework policies work on both the 15-dim
+minigame and 46-dim ladder observation spaces.  The framework's generic linear
+policies (`hill_climbing`, `neural_net`, and the base `genetic`) are **not**
+compatible with SC2 because their output encoding clips `fn_idx` to `[-1, 1]`
+and thresholds `x`/`y` to binary — use `sc2_genetic` instead.
+
+| `policy_type` | Algorithm | Notes |
+|---|---|---|
+| `sc2_genetic` | Evolutionary (population of `SC2MultiHeadLinearPolicy`) | Default; recommended. Separate fn_idx (6×obs_dim) and sigmoid spatial (2×obs_dim) heads. |
+| `sc2_hierarchical` | Evolutionary (population of `SC2HierarchicalLinearPolicy`) | Hierarchical action space (issue #388): first selects meta-category (move/attack/build/train/upgrade), then fn_idx within it, then spatial + queue. |
+| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + sigmoid spatial) | `games/sc2/sc2_policies.py`; gradient-trained per episode |
+| `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | `games/sc2/sc2_policies.py` |
+| `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | `games/sc2/sc2_policies.py` |
+| `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES; spatial pixel obs | `games/sc2/cnn_policy.py`; requires non-empty `screen_layers` |
+| `sc2_neural_net` | TMNF-style MLP (pure numpy) with SC2-native multi-head action encoding; mutate-and-keep evolutionary search | `games/sc2/sc2_policies.py`; hyperparam `hidden_sizes` |
+| `epsilon_greedy` | Tabular Q-learning over `DISCRETE_ACTIONS` | Framework tabular policy |
+| `ucb_q` | UCB1 online Q-learning over `DISCRETE_ACTIONS` | Framework tabular policy (renamed from `mcts`) |
+
+> **Breaking change vs. earlier versions:** The bare-name `cmaes`, `reinforce`, `lstm`, and `neural_dqn` policy_types are no longer valid for SC2. Migrate configs to `sc2_cmaes`, `sc2_reinforce`, `sc2_lstm`, and `sc2_neural_dqn` respectively.
+
+### Reward tuning (`reward_config.yaml`)
+
+| Reward param | Default | Description |
+|---|---|---|
+| `score_weight` | `1.0` | Coefficient on the PySC2 cumulative `score` delta. |
+| `win_bonus` / `loss_penalty` | `100` / `-100` | Terminal reward on `player_outcome > 0` / `< 0` (ladder maps only). |
+| `step_penalty` | `-0.001` | Per-tick time cost. |
+| `idle_penalty` | `0.0` | Per-step penalty when `army_count == 0 and food_used < food_cap` (BuildMarines / economy maps). |
+| `idle_worker_penalty` | `0.0` | Per-step penalty scaled by `idle_worker_count` from PySC2 (issue #358).  Each idle worker subtracts this amount per step — workers should always be mining or building.  Opt-in default `0.0`; recommended range for economy/ladder maps: `-0.05` to `-0.5`. |
+| `idle_bonus` | `0.0` | Per-step bonus when the agent issues `no_op` AND friendly units are within combat range of an enemy on screen.  Issue #127 — opt-in, default `0.0`.  Useful for combat minigames (DefeatRoaches, DefeatZerglingsAndBanelings) where standing still lets units shoot. |
+| `move_exploration_bonus` | `0.01` | Bonus when a `Move_screen` is issued and the friendly-unit centroid is in a currently-unexplored cell of a `move_exploration_grid_size`² screen grid (default 8×8). A cell stays explored while the centroid keeps refreshing it and expires `move_exploration_decay_steps` env steps after the centroid leaves. A stationary centroid never re-triggers (blocks command spam); the decay stops the bonus going permanently silent once the screen is covered (which otherwise makes freezing optimal). |
+| `move_exploration_grid_size` | `8` | Cells per axis of the move-exploration screen grid (higher = finer cells / smaller meaningful relocation). |
+| `move_exploration_decay_steps` | `50` | Env steps before an explored cell may be rewarded again on a return visit. `0` = never expire (once per cell per episode); larger keeps an area "explored" longer. |
+| `move_repeat_penalty` | `-0.02` | Penalty when a `Move_screen` command is less than `_MOVE_MIN_MEANINGFUL_FRAC` from the previous move target (covers both exact repeats and tiny stutter steps). |
+| `move_self_penalty` | `-0.01` | Penalty for issuing `Move_screen` to the centroid of currently-visible friendly units. |
+| `attack_move_bonus` | `0.0` | Per-step bonus when the agent issues `Attack_screen` (fn_idx 3) with the target on empty ground while enemies are visible (A-move). Opt-in. |
+| `click_attack_bonus` | `0.0` | Per-step bonus when the agent issues `Attack_screen` with the target directly on a visible enemy unit. Subject to `click_attack_cooldown_steps`. Opt-in. |
+| `click_attack_cooldown_steps` | `8` | Minimum env steps between rewarded target switches for `click_attack_bonus`. |
+| `attack_bonus` | `0.0` | Per-step bonus whenever the agent issues `Attack_screen` (fn_idx 3), regardless of target type (A-move or click-to-attack). Simpler alternative to enabling both `attack_move_bonus` and `click_attack_bonus`. Opt-in. |
+| `attack_friendly_penalty` | `-10.0` | Per-step penalty when an `Attack_screen` target lands on/near the centroid of visible friendly units (ally fire). Penalised heavily; set `0.0` to disable. |
+| `economy_weight` | `0.0` | Coefficient on (minerals + vespene) delta — recommended `0.001` for ladder maps. |
+| `resource_banking_penalty` | `0.0` | Per-step penalty proportional to excess minerals/gas above the thresholds (issue #372). Fires when `minerals > mineral_banking_threshold` or `vespene > gas_banking_threshold`. Nudges agent to invest banked resources rather than hoard them. Recommended range for ladder maps: `-0.0001` to `-0.001`. Opt-in. |
+| `mineral_banking_threshold` | `300.0` | Minerals above this level are considered "banked" for `resource_banking_penalty`. |
+| `gas_banking_threshold` | `200.0` | Vespene above this level is considered "banked" for `resource_banking_penalty`. |
+| `unit_loss_penalty` | `0.0` | Penalty per army unit lost this step (army_count drop). Opt-in. |
+| `damage_taken_penalty` | `0.0` | Penalty per raw HP+shield point lost across visible friendly units. Only on-screen units counted — keep weight small. Opt-in. |
+| `passive_under_fire_penalty` | `0.0` | Per-step penalty when enemies are within attack range of friendlies and the agent did not issue `Attack_screen`. Opt-in. |
+| `small_selection_bonus` | `0.0` | Per-step bonus for unit-targeted commands (`Move_screen` / `Attack_screen` / `Harvest_Gather_screen`) when the active selection is a single unit or under 50% of visible friendlies. Encourages micro over full-army commands. Opt-in. |
+| `new_action_unlock_bonus` | `0.0` | One-shot bonus per tech-gated fn_idx that appears in `available_fn_ids` for the first time in an episode (issue #360). Tech-gated = has a required-building precondition **or** selection target is a production building that itself requires construction (e.g. `Train_Marine_quick` via Barracks, `Train_Zealot_quick` via Gateway). Basic-worker trains and always-available actions excluded. Recommended range: `1.0–10.0`. Opt-in. |
+| `new_action_usage_bonus` | `0.0` | Per-step bonus when the agent issues a tech-gated fn_idx that has already been unlocked this episode (issue #400). Fires up to `new_action_usage_max_uses` times per fn_idx per episode. Complements `new_action_unlock_bonus`. Recommended range: `0.1–2.0`. Opt-in. |
+| `new_action_usage_max_uses` | `50` | Cap on how many times per fn_idx per episode `new_action_usage_bonus` fires. After this many uses the bonus is silenced for that fn_idx for the rest of the episode. |
+| `build_bonus` | `0.0` | Per-step bonus when the agent issues a "build" (structure) category action (issue #416). Covers all construction fn_idxs for all three races. Encourages building infrastructure over idle movement. Recommended range: `0.2–1.0`. Opt-in. |
+| `build_repeat_penalty` | `0.0` | Per-step penalty when the same build fn_idx is issued on two consecutive steps. Set to `−build_bonus` to break placement-spam loops. Opt-in. |
+| `train_bonus` | `0.0` | Per-step bonus when the agent issues a "train" (unit production) category action. Intended to be `4 × build_bonus` — unit production has more immediate combat impact than placing a structure. Opt-in. |
+| `train_repeat_penalty` | `0.0` | Per-step penalty when the same train fn_idx is issued on two consecutive steps. Set to `−train_bonus` to break production-spam loops. Opt-in. |
+| `supply_block_penalty` | `0.0` | Per-step penalty while supply-blocked (`food_used >= food_cap` and `food_cap < 200`). Production halts when capped — the most common macro failure. Range `-0.05` to `-0.5`. Opt-in. |
+| `supply_growth_bonus` | `0.0` | Bonus per point of `food_cap` increase (build supply structures / expand). Only increases rewarded. Range `0.5–3.0`. Opt-in. |
+| `worker_growth_bonus` | `0.0` | Bonus per point of `food_workers` increase (train workers). Pairs with `idle_worker_penalty`. Range `0.5–3.0`. Opt-in. |
+| `army_growth_bonus` | `0.0` | Bonus per point of `food_army` increase (produce combat units). Only increases rewarded (losses → `unit_loss_penalty`). Range `0.5–3.0`. Opt-in. |
+| `tech_building_bonus` | `0.0` | One-shot bonus the first time each friendly structure *type* is seen this episode (climbing the build tree). Range `2.0–10.0`. Opt-in. |
+| `expansion_bonus` | `0.0` | One-shot bonus each time the friendly town-hall count reaches a new episode max (an expansion). Counted from visible town halls; running max keeps it monotonic and never rewards the starting base. Range `5.0–25.0`. Opt-in. |
+| `scout_bonus` | `0.0` | Bonus proportional to the increase in `minimap_explored_frac` (revealing new map). Captures scouting beyond the screen. Per-step delta is tiny, so the weight is large. Range `5.0–50.0`. Opt-in. |
+
+The bundled `reward_config.yaml` ships **tuned for 1v1 ladder play**:
+`score_weight: 0.0` (PySC2's spiky cumulative score would swamp the win/loss
+outcome over a full game), outcome-driven `win_bonus`/`loss_penalty`, and the
+macro-progression block (supply / worker / army growth, supply-block, tech
+unlock + usage, tech-building, expansion, scouting) enabled. Combat/movement
+shaping is dialled down from the combat-minigame values. The minimal ladder
+essentials are:
+
+```yaml
+score_weight: 0.0
+win_bonus: 100.0
+loss_penalty: -100.0
+step_penalty: -0.002
+economy_weight: 0.01
+supply_block_penalty: -0.1
+supply_growth_bonus: 1.0
+worker_growth_bonus: 1.0
+army_growth_bonus: 1.0
+tech_building_bonus: 5.0
+expansion_bonus: 10.0
+scout_bonus: 20.0
+new_action_usage_bonus: 0.1
+```
+
+`win_bonus` and `loss_penalty` are always active for ladder maps regardless of `score_weight`.
+
+### Action space (issues #122, #127)
+
+Continuous `Box([fn_idx, x, y, queue], shape=(4,))`.  `DISCRETE_ACTIONS` (used by tabular policies) is now ``[no_op, select_army, Move_screen × N×N]`` where ``N = SCREEN_GRID_RESOLUTION`` (default 8 → 64-cell grid, 66 rows total).
+
+- Row 0 is `no_op` so tabular policies can elect to do nothing (issue #127) — necessary for "stand still and shoot" tactics.
+- Row 1 is `select_army` (also the warmup action).
+- Rows 2..N-1 are `Move_screen` calls at cell centres of an 8×8 grid covering the screen at one-cell-per-8-pixels granularity.
+
+`SC2MultiHeadLinearPolicy` (the `sc2_genetic` default) now emits **continuous** `(x, y) ∈ [0, 1]²` coordinates via a sigmoid head (issue #122).  Pre-#122 weight files (with `spatial_{0..8}_weights` keys) load with the new `x_weights` / `y_weights` defaulting to zero.
+
+**Tech-tree mask + deferred-action queue (issue #346).** `info["available_fn_ids"]` is now race ∩ PySC2 `available_actions` ∩ tech-tree ∩ selection-filtered. Preconditions live in `games/sc2/tech_tree.py` (`Preconditions` records with required buildings as DNF OR-sets, required upgrades/research, and a `SelectionReq` — `NONE` / `ANY_UNIT` / `OF_TYPE` with a `selection_target` set). Closes the gap that prior PRs (#307, #311, #315, #317, #322, #339) didn't: PySC2 reports `Build_FusionCore_screen` as available with an SCV selected regardless of whether a Starport exists; the hardcoded tech tree now drops it from the mask, and the extreme-random sampler reads the filtered set rather than raw PySC2 IDs. When the policy's chosen action needs a different selection, `SC2Client._resolve_action()` emits the right `select_*` this tick (preferring `select_idle_worker`, falling back to `select_point` on a mining/busy worker — issue #346 explicitly required workers that aren't idle to still be selectable) and queues the original action in a 1-slot FIFO so it replays on the next tick. The reactive `select_army` substitution from `_action_to_call` and the proactive guard at `step()` were removed. With DEBUG logging enabled, `SC2Client` also dumps a readable game-state snapshot (current units / buildings / upgrades / available actions with per-action selection hints) every ~10 s.
+
+### Observation space (issue #126)
+
+Three preset specs, opt-in via the `obs_spec_preset` training param:
+
+| Preset | Dim | Default for | Notes |
+|---|---|---|---|
+| `minigame` | 15 | All minigame names | Player totals, selected-unit summary, screen `player_relative` summary, and minimap beacon centroid (`minimap_enemy_cx`/`minimap_enemy_cy`). |
+| `ladder` | 46 | All non-minigame maps | Adds `food_workers`/`food_army`, idle worker / warp gate / larva counts, minimap stats (`minimap_self_count`, `minimap_enemy_count`, `minimap_visible_frac`, `minimap_explored_frac`, `minimap_camera_x/y`, `game_loop`), the 13 PySC2 score-cumulative entries, screen unit-density / mean-HP, top-K enemy counts (`topk_enemy_within_8`, `topk_enemy_within_24`), and `alert_count` (non-zero when under major attack). |
+| `rich`  | 103 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (6), last-action one-hot (6), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
+
+Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under any preset, and the new feature weights default to zero.
+
+### Intra-run parallel evaluation (issue #229)
+
+Population-based policies (`sc2_genetic`, `sc2_cmaes`, `sc2_lstm`,
+`sc2_cnn`) can evaluate individuals concurrently across multiple local
+SC2 binaries.  Each worker holds one persistent `SC2Env` so the
+~10–20 s binary startup is paid once per run, not once per generation.
+
+Set `n_workers > 1` in `training_params.yaml`:
+
+| Key | Default | Notes |
+|---|---|---|
+| `n_workers` | `1` | Number of parallel SC2 binaries.  `1` keeps the existing serial behaviour, zero overhead.  Capped automatically at `population_size` (extra workers would just idle). |
+| `worker_start_stagger_s` | `5.0` | Sleep between spawning child workers so PySC2's port-picker / `absl.flags` init don't race. |
+| `worker_warmup_timeout_s` | `90.0` | Per-worker startup budget folded into the evaluator's per-job deadline. |
+| `worker_base_seed` | `0` | Worker `i` is seeded with `base_seed + i`. |
+
+**Semantics.** Evaluation is generation-synchronous: every individual in
+the generation is scored before the distribution update runs, so
+`sc2_cmaes`/`sc2_lstm`/`sc2_cnn` and `sc2_genetic` produce the same
+champion sequence as the serial loop (just faster wallclock).  True
+asynchronous ES is deferred — see `plans/issue-229-...md` §9.
+
+**Sizing.** One headless SC2 binary on Linux uses ≈1 CPU + ≈1.5 GB RSS;
+a 16-core / 32 GB box sustains roughly 8 binaries with overhead for the
+trainer process.  Total binaries = `n_workers + 1`: each worker holds
+its own SC2 env, plus the main process keeps one extra env so the
+greedy loop can call `env.get_episode_time_limit()` / scale episode
+length per generation.  Budget your `n_workers` accordingly.
+
+**Scope.**  Only the four population-based SC2 policies are eligible.
+Setting `n_workers > 1` for tabular / gradient-based policies
+(`epsilon_greedy`, `ucb_q`, `sc2_reinforce`, `neural_dqn`, `reinforce`)
+fails fast in `train_rl` before any binary spawns.  This is intra-run
+parallelism; for inter-run parallelism (one experiment per worker)
+keep using `python grid_search.py --local-workers N` (PR #244).

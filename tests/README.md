@@ -396,6 +396,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - AssettoCorsa: experiment_dir/root includes game/policy/track hierarchy; track_label default+override+from-params; build_probe returns ProbeSpec; build_warmup returns WarmupSpec(steps=5); decorate_reward_cfg is a no-op; name="assetto"
 - iRacing: experiment_dir, track_label default (laguna_seca) + override, build_probe/warmup = None
 - docs roster sync (issue #323): every `GAME_ADAPTERS` key appears in `CLAUDE.md`, so the top-level roster can't silently drift from the registry
+- policy docs sync (`tests/test_policy_docs.py`): the per-policy `Param | Default | Description` tables in `docs/policies/hyperparameters.md` match each registered policy's `VALID_POLICY_PARAMS` and audited defaults, and `docs/policies/README.md` keeps the "Choosing a policy" / "Sizing a run" guides (these lived in `CLAUDE.md` before #539)
 
 ### test_game_parity.py — per-game artifact completeness (issue #452)
 - for every `GAME_ADAPTERS` game: README.md exists with a `## Rewards` section containing a `Parameter | Default | Description` table / both config masters (`training_params.yaml`, `reward_config.yaml`) exist / ≥1 `gs_*.yaml` grid-search template / `analytics.py` defines ≥1 own `plot_*` function (not just framework re-exports) / minimum test files (obs_spec / reward / env, with documented per-game path aliases for tmnf and assetto)
@@ -527,6 +528,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - shape; reset fills initial; step shifts frames; k=1 passthrough; invalid k raises; most-recent zero-padded; clear
 
 ### test_reward.py — TMNF reward calculator + curiosity glue
+- Imports `RewardCalculator` / `RewardConfig` from `games.tmnf.reward` (the former `rl.reward` shim was removed, #539)
 - Config: defaults / custom / unknown-key raises / valid keys / partial keys
 - Components: progress / no-progress / centerline quadratic / on-center zero / finish bonus / over-par penalty / no-finish-no-bonus / accel bonus (requires actual speed gain) / accel bonus suppressed when stuck (speed unchanged) / step penalty / airborne / airborne above centreline
 - n_ticks scaling: centerline / speed / airborne / accel-bonus scale; finish-bonus + progress do *not* scale
@@ -634,7 +636,7 @@ Trackmania-Nations-Forever-specific code under `games/tmnf/`. Policies live
 in `games/tmnf/policies.py`; the bridge to the live game is in
 `games/tmnf/clients/`.
 
-**Tested.** Every policy listed in CLAUDE.md (`WeightedLinearPolicy`,
+**Tested.** Every policy listed in `docs/policies/README.md` (`WeightedLinearPolicy`,
 `NeuralNetPolicy`, `EpsilonGreedyPolicy`, `UCBQPolicy`, `GeneticPolicy`,
 `CMAESPolicy`, `NeuralDQNPolicy` (incl. Double / Dueling / Huber),
 `REINFORCEPolicy`, `LSTMEvolutionPolicy`)
@@ -696,6 +698,7 @@ real driving on the `a03_centerline` track.
 ### test_qtable_bound.py — Q-table size cap and LRU eviction (#536)
 - filling past `max_states` keeps all three tables at the cap and in sync; the warning is logged once; `n_evictions` counts drops
 - recently updated states survive while stale ones are evicted
+- SC2 BC tabular seeding (`_fit_bc_tabular`) honours `max_states` (test in `test_sc2_replay_bc.py`)
 - `max_states` reaches the policy via `_construct_or_resume` and `to_cfg`
 - an over-cap table still saves and reloads; loading into a smaller cap trims with a WARNING; `max_states < 2` rejected
 
@@ -1668,8 +1671,8 @@ coarser-binned `ObsSpec` (`build_car_racing_obs_spec_from_steps([])`,
 `n_bins=2` — 12 dims, 4096 states) rather than the full production spec: the
 full spec's lookahead dims push the tabular state space
 (`n_bins ** obs_dim`) well past what a few dozen episodes can visit, a known
-limitation of tabular methods at higher dimensionality (see CLAUDE.md's
-policy-selection guidance) rather than a training-loop regression. The
+limitation of tabular methods at higher dimensionality (see the
+policy-selection guidance in `docs/policies/README.md`) rather than a training-loop regression. The
 trimmed spec still includes the core perception features the policy needs
 to learn to follow the track at all. Runs in ~65 s.
 

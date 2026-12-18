@@ -8,7 +8,7 @@ import numpy as np
 from helpers import make_state_data
 
 from games.tmnf.curiosity import ICM, make_curiosity
-from rl.reward import RewardCalculator, RewardConfig
+from games.tmnf.reward import RewardCalculator, RewardConfig
 
 
 def _write_yaml(content: str) -> str:

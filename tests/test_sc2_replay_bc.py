@@ -2135,6 +2135,22 @@ class TestFitBCTabular(unittest.TestCase):
         )
         self.assertGreater(len(policy._q_table), 0)
 
+    def test_bc_import_respects_max_states(self):
+        """BC seeding goes through the capped insert path (#536)."""
+        from games.sc2.replay_bc import _fit_bc_tabular
+
+        rng = np.random.default_rng(0)
+        n_dims = len(SC2_MINIGAME_OBS_SPEC.scales)
+        obs = rng.uniform(-3, 3, size=(300, n_dims)).astype(np.float32) * SC2_MINIGAME_OBS_SPEC.scales
+        acts = np.zeros((300, 4), dtype=np.float32)
+        policy, _ = _fit_bc_tabular(
+            obs, acts, SC2_MINIGAME_OBS_SPEC, target="epsilon_greedy", n_bins=5, seed=0, max_states=10
+        )
+        self.assertLessEqual(len(policy._q_table), 10)
+        self.assertLessEqual(len(policy._n_sa), 10)
+        self.assertLessEqual(len(policy._n_s), 10)
+        self.assertGreater(policy.n_evictions, 0)
+
     def test_n_sa_populated(self):
         """Visit count table _n_sa should be populated."""
         dataset = self._make_dataset(n=40)

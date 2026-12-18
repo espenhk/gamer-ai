@@ -19,6 +19,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- CarRacing no longer claims an adjustable episode length. `CarRacingEnv`
+  returned a number from `get_episode_time_limit()` while its setter never
+  touched the real step cap (the `TimeLimit` wrapper from `gym.make`), so the
+  training loops "ramped" a length that never changed. Since the ramp fix
+  re-baselines the best reward at every length change, CarRacing runs were
+  throwing away their best reward three times per run for nothing, which made
+  `tests/integration/test_convergence_smoke.py` fail about 2 runs in 5. The
+  env now inherits the `BaseGameEnv` default (`None`): every episode runs the
+  configured length, as it always did in practice, and no re-baselining
+  happens.
+
 - `tests/test_beamng_env.py` no longer breaks under pytest 9.2: the stubbed
   `beamng_gym` is now swapped in as a plain namespace instead of patching
   `make` on a `MagicMock` (whose `delattr` on teardown poisoned later tests).
@@ -113,6 +124,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   that classify terminal steps (gym_mujoco: crash = fell / timeout) get
   outcome plots under SB3 policies. No effect on games that do not set it.
 
+- `infrastructure/environment/run_supervised.ps1` is now a thin wrapper over
+  `scripts/run_supervised.py` (supervises the SAC grid config by default) and
+  gains `-AlertWebhookUrl` and `-DeallocateOnComplete`.
+
 ### Added
 
 - **New game: `gym_classic`** (issue #216, PR 1 of 2) — Gymnasium classic
@@ -167,6 +182,24 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `gs_ppo.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices of
   `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
   `gym-mujoco` job).
+
+- `scripts/run_supervised.py` (#489): cross-platform crash-restart supervisor
+  for long single runs (`--grid-config <single-combo yaml>` or a `main.py`
+  experiment name) — runs locally with no VM, optional webhook/log alert on
+  completion, give-up and deallocate failure, crash-loop guard (gives up after
+  consecutive fast failures, exponential backoff), `RUN_COMPLETE` marker, opt-in
+  `--stall-timeout-s` stale-checkpoint alert, and
+  optional `--deallocate-azure-vm` self-stop to end cloud billing. Env var
+  `GAMER_AI_ALERT_WEBHOOK` sets the default webhook.
+
+- Terraform: opt-in `enable_self_deallocate` variable (default `false`) with one
+  resource-group custom role (read + deallocate only) assigned per VM so a
+  worker VM can deallocate itself. Nothing is provisioned
+  by this change.
+
+- `games/sc2/config/gs_minigame_benchmark.yaml` (issue #486): ready-to-run `sc2_genetic` grid search over `MoveToBeacon` and `CollectMineralShards` (16 combos per map, 144,000 episodes total) with a raw-PySC2-score reward (`score_weight: 1.0`, all shaping zeroed) for comparison against the published DeepMind / Reaver minigame scores. Documented in `games/sc2/README.md` ("Minigame benchmark"); `tests/test_sc2_minigame_benchmark_config.py` checks the expansion. Not yet run — needs the SC2 binary; the results table in the README is left unfilled.
+
+- `.claude/agents/issue-coder.md` and `.claude/agents/pr-reviewer.md`: Claude Code subagent definitions for the issue-to-PR workflow (one coder per issue that audits the issue against `main`, implements the gaps, opens a draft PR and addresses review threads; one reviewer per PR that posts an explicit APPROVED / CHANGES REQUESTED verdict with inline threads). `.gitignore` now tracks `.claude/agents/` while still ignoring the rest of `.claude/`.
 
 - CI: `minerl-smoke` job in `integration-tests.yml` (Java 8 via `actions/setup-java`,
   `MINERL_HEADLESS=1`, Linux only, path-filtered on `games/minerl/**`, `framework/**`, `main.py` and the workflow file, so the ~5 minute job runs on most framework PRs; it also runs on pushes to `main` with the same filter, the other jobs do not). Runs a 5 s

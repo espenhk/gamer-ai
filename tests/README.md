@@ -1409,6 +1409,26 @@ real episode rollouts and goal-detection signals from the game process.
 
 ## CLI / misc
 
+### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
+
+- `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.
+- `test_supervise_gives_up_after_max_restarts` — `max_restarts` bounds restarts.
+- `test_send_alert_writes_log_and_posts_json` — alert log + JSON/plain webhook bodies.
+- `test_send_alert_never_raises` — webhook/log failures are swallowed.
+- `test_deallocate_calls_arm_with_imds_identity` — IMDS lookups + ARM deallocate POST (fake HTTP).
+- `test_deallocate_outside_azure_returns_false` — fails harmlessly off-Azure.
+- `test_supervise_gives_up_on_consecutive_fast_failures` / `..._long_runs_reset_fast_failure_counter` — crash-loop guard with backoff; long runs never trip it.
+- `test_send_alert_sets_user_agent_and_does_not_log_url` — explicit User-Agent; webhook URL never logged.
+- `test_main_completion_alerts_marks_and_deallocates` — completion alert, marker, deallocate; marker short-circuits a re-boot.
+- `test_main_failed_deallocate_sends_second_alert` — failed deallocate triggers a "VM still running" alert.
+- `test_main_requires_exactly_one_target`, `test_grid_mode_runs_grid_search_with_track` — CLI target selection and `--track` passthrough.
+- `test_resolved_dirs_match_what_each_entry_point_computes` — real TMNF adapter: grid mode -> `experiments/tmnf/sac/...`, main.py mode -> master policy dir.
+- `test_same_named_dirs_do_not_collide_marker_follows_resolved_dir` — two same-named dirs; marker follows the resolved one.
+- `test_stall_watcher_alerts_once_and_rearms`, `test_stall_watcher_without_any_file_counts_from_start` — opt-in checkpoint-staleness alert (alert only).
+- `test_main_failure_alerts_and_returns_exit_code` — give-up alert + exit code.
+
+Not tested: the real subprocess/`main.py` loop, real Azure/webhook endpoints, the PowerShell wrapper and the Terraform (no `terraform` available to validate).
+
 The entry point in `main.py` and the Assetto Corsa adapter, which is recent
 enough to only have a smoke test.
 
@@ -1439,6 +1459,16 @@ Assetto Corsa shared-memory client.
 - `save_experiment_results`: report contains the "Assetto Corsa Plots" section + all four AC plots plus reused torcs plots (greedy progress / termination reasons) when data present; AC section omitted entirely when no AC-specific data; `greedy_best_run.png` link gated on file existence (no broken links when sims carry no trace)
 
 ---
+
+### test_sc2_minigame_benchmark_config.py — SC2 minigame benchmark grid config (issue #486)
+
+Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only expanded, never run (no SC2 binary needed). The benchmark run itself is not tested.
+
+- `test_expands_to_16_combos_per_map`: the `map_name` list is the outer axis (2 maps) and each map expands to 16 combos (32 total)
+- `test_elite_k_always_below_population_size`: no combination produces `elite_k >= population_size`
+- `test_every_run_has_thousands_of_episodes`: per-run budget `n_sims × population_size × eval_episodes` is at least 2,000 and the sweep totals 144,000
+- `test_merged_reward_is_raw_score_only`: via the real `_setup_experiment_dir` + `SC2RewardConfig.from_yaml`, master `reward_config.yaml` + the grid's `reward_params` leaves `score_weight: 1.0` as the only non-zero reward weight, so reported reward equals the raw PySC2 score
+- `test_episode_cap_is_a_loose_wall_clock_cap`: `in_game_episode_s` (a wall-clock cap in SC2) is large enough that even the 25% scaled cap exceeds the 120 s map timer
 
 ## Integration tests (`tests/integration/`)
 
@@ -1491,6 +1521,10 @@ is present and finite; forcing the car out of the playfield reports
 config's `finish_bonus` — CarRacing-v3 sets `terminated=True` on both a real
 lap finish and an out-of-bounds crash, distinguished only by
 `info['lap_finished']`.
+`TestCarRacingEpisodeLengthIsFixed`: the env reports no adjustable episode
+length (`get_episode_time_limit()` is `None`), setting one does not change
+how many steps an episode runs, and a Q-learning run's `best_reward` is the
+maximum over all its episodes (no re-baselining at fake ramp steps).
 
 Regression coverage: `CarRacingEnv._build_obs()` previously returned a
 constant all-zero vector from both `reset()` and `step()` — the documented

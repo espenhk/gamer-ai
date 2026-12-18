@@ -61,7 +61,7 @@ numpy = ">=1.26"
 gymnasium = ">=0.29"
 pyyaml = ">=6.0"
 pysc2 = ">=4.0"
-protobuf = ">=3.20,<4.0"
+protobuf = ">=3.20,<8.0"
 
 [tool.poetry.group.atari]
 optional = true

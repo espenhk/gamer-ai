@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import math
 import os
-import pickle
 from abc import ABC, abstractmethod
 from typing import Any, ClassVar
 
@@ -32,9 +31,35 @@ logger = logging.getLogger(__name__)
 _MAX_QTABLE_ENTRIES = 500_000
 
 
-def _qtable_pkl_path(yaml_path: str) -> str:
+def _qtable_path(yaml_path: str) -> str:
     base, _ = os.path.splitext(yaml_path)
-    return base + "_qtable.pkl"
+    return base + "_qtable.npz"
+
+
+def _pack_table(table: dict, width: int, dtype) -> tuple[np.ndarray, np.ndarray]:
+    """Flatten ``{state_tuple: value}`` into (int32 keys[N, D], values[N, ...])."""
+    if not table:
+        return np.zeros((0, 0), dtype=np.int32), np.zeros((0, width), dtype=dtype)
+    keys = np.asarray(list(table.keys()), dtype=np.int32)
+    vals = np.asarray(list(table.values()), dtype=dtype).reshape(len(table), width)
+    return keys, vals
+
+
+def save_qtable_npz(path: str, q_table: dict, n_sa: dict, n_s: dict, n_actions: int) -> None:
+    """Write the three tabular-policy tables as a pickle-free ``.npz``."""
+    qk, qv = _pack_table(q_table, n_actions, np.float32)
+    nk, nv = _pack_table(n_sa, n_actions, np.float32)
+    sk, sv = _pack_table({k: [v] for k, v in n_s.items()}, 1, np.int64)
+    np.savez(path, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0])
+
+
+def load_qtable_npz(path: str) -> tuple[dict, dict, dict]:
+    """Inverse of :func:`save_qtable_npz`; never unpickles."""
+    with np.load(path, allow_pickle=False) as data:
+        q = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["q_keys"], data["q_vals"])}
+        n_sa = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["n_sa_keys"], data["n_sa_vals"])}
+        n_s = {tuple(int(x) for x in k): int(v) for k, v in zip(data["n_s_keys"], data["n_s_vals"])}
+    return q, n_sa, n_s
 
 
 # ---------------------------------------------------------------------------
@@ -614,25 +639,20 @@ class QTablePolicy(BasePolicy):
         super().save(path)
         if len(self._q_table) > _MAX_QTABLE_ENTRIES:
             logger.warning(
-                "Q-table has %d entries (>%d), skipping pickle.",
+                "Q-table has %d entries (>%d), skipping Q-table save.",
                 len(self._q_table),
                 _MAX_QTABLE_ENTRIES,
             )
             return
-        pkl_path = _qtable_pkl_path(path)
-        with open(pkl_path, "wb") as f:
-            pickle.dump((self._q_table, self._n_sa, self._n_s), f)
-        logger.info("Q-table saved: %d states → %s", len(self._q_table), pkl_path)
+        table_path = _qtable_path(path)
+        save_qtable_npz(table_path, self._q_table, self._n_sa, self._n_s, self._n_actions)
+        logger.info("Q-table saved: %d states → %s", len(self._q_table), table_path)
 
     def _load_table(self, path: str) -> None:
-        pkl_path = _qtable_pkl_path(path)
-        if os.path.exists(pkl_path):
-            with open(pkl_path, "rb") as f:
-                q_table, n_sa, n_s = pickle.load(f)
-            self._q_table = q_table
-            self._n_sa = n_sa
-            self._n_s = n_s
-            logger.info("Q-table loaded: %d states from %s", len(q_table), pkl_path)
+        table_path = _qtable_path(path)
+        if os.path.exists(table_path):
+            self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path)
+            logger.info("Q-table loaded: %d states from %s", len(self._q_table), table_path)
 
 
 # ---------------------------------------------------------------------------

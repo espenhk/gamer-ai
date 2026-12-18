@@ -17,6 +17,15 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Security
+- Tabular policies (`epsilon_greedy`, `ucb_q`) now persist their Q-table as
+  `*_qtable.npz` (loaded with `allow_pickle=False`) instead of `*_qtable.pkl`;
+  no `pickle.load` remains on the framework policy resume path (#532).
+  **Breaking:** legacy `.pkl` Q-tables are no longer read. Convert trusted
+  ones once with `python scripts/migrate_qtable_pkl.py <file>.pkl`.
+  `*.pkl` is now git-ignored. SB3 `*_sb3_replay_buffer.pkl` / checkpoints are
+  SB3's own format: only resume from checkpoints you trust.
+
 
 ---
 

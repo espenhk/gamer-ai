@@ -65,3 +65,25 @@ def test_migrate_pkl(tmp_path):
     out = migrate_qtable_pkl.migrate(pkl)
     assert out.suffix == ".npz"
     _assert_equal(load_qtable_npz(str(out)), t)
+
+
+def test_width_mismatch_rejected(tmp_path):
+    p = str(tmp_path / "q.npz")
+    save_qtable_npz(p, *_tables(), n_actions=3)
+    with pytest.raises(ValueError):
+        load_qtable_npz(p, n_actions=5)
+
+
+def test_save_leaves_no_tmp_file(tmp_path):
+    save_qtable_npz(str(tmp_path / "q.npz"), *_tables(), n_actions=3)
+    assert sorted(os.listdir(tmp_path)) == ["q.npz"]
+
+
+def test_legacy_pkl_only_warns(tmp_path, caplog):
+    from framework.policies import EpsilonGreedyPolicy
+
+    (tmp_path / "w_qtable.pkl").write_bytes(b"not read")
+    policy = EpsilonGreedyPolicy.__new__(EpsilonGreedyPolicy)
+    with caplog.at_level("WARNING"):
+        policy._load_table(str(tmp_path / "w.yaml"))
+    assert "migrate_qtable_pkl.py" in caplog.text and "w_qtable.pkl" in caplog.text

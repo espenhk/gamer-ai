@@ -691,6 +691,7 @@ real driving on the `a03_centerline` track.
 - `save_qtable_npz` / `load_qtable_npz` round-trip (q, n_sa, n_s), including an empty table
 - saved file contains no object arrays; loader refuses a pickled `.npz`
 - `scripts/migrate_qtable_pkl.py` converts a legacy `.pkl` into a loadable `.npz`
+- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment logs a WARNING naming the migration script (pkl is not read)
 
 ### test_epsilon_greedy_policy.py — tabular Q-learning
 - action in range; greedy picks best; update +/- reward; Bellman backup; ε decays per episode; ε floored

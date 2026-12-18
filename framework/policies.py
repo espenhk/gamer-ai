@@ -50,12 +50,19 @@ def save_qtable_npz(path: str, q_table: dict, n_sa: dict, n_s: dict, n_actions: 
     qk, qv = _pack_table(q_table, n_actions, np.float32)
     nk, nv = _pack_table(n_sa, n_actions, np.float32)
     sk, sv = _pack_table({k: [v] for k, v in n_s.items()}, 1, np.int64)
-    np.savez(path, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0])
+    tmp = path + ".tmp.npz"  # np.savez appends .npz unless already present
+    np.savez(tmp, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0])
+    os.replace(tmp, path)
 
 
-def load_qtable_npz(path: str) -> tuple[dict, dict, dict]:
-    """Inverse of :func:`save_qtable_npz`; never unpickles."""
+def load_qtable_npz(path: str, n_actions: int | None = None) -> tuple[dict, dict, dict]:
+    """Inverse of :func:`save_qtable_npz`; never unpickles.
+
+    With *n_actions*, a table whose row width differs is rejected.
+    """
     with np.load(path, allow_pickle=False) as data:
+        if n_actions is not None and data["q_vals"].shape[1] != n_actions:
+            raise ValueError(f"{path}: Q-table has {data['q_vals'].shape[1]} actions, expected {n_actions}")
         q = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["q_keys"], data["q_vals"])}
         n_sa = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["n_sa_keys"], data["n_sa_vals"])}
         n_s = {tuple(int(x) for x in k): int(v) for k, v in zip(data["n_s_keys"], data["n_s_vals"])}
@@ -651,8 +658,18 @@ class QTablePolicy(BasePolicy):
     def _load_table(self, path: str) -> None:
         table_path = _qtable_path(path)
         if os.path.exists(table_path):
-            self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path)
+            self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path, self._n_actions)
             logger.info("Q-table loaded: %d states from %s", len(self._q_table), table_path)
+            return
+        legacy = os.path.splitext(table_path)[0] + ".pkl"
+        if os.path.exists(legacy):
+            logger.warning(
+                "Found legacy Q-table %s but no %s; starting with an empty table. "
+                "Convert it once with: python scripts/migrate_qtable_pkl.py %s",
+                legacy,
+                table_path,
+                legacy,
+            )
 
 
 # ---------------------------------------------------------------------------

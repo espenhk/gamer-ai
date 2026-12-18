@@ -44,8 +44,8 @@ the env's `action_space`.
 ### `to_cfg()` — **abstract**
 
 Return a YAML-serialisable dict fully representing the policy's state. The
-default `save()` dumps this to YAML. Tabular policies additionally pickle
-their Q-table alongside (see below).
+default `save()` dumps this to YAML. Tabular policies additionally write
+their Q-table to a sibling `.npz` (see below).
 
 ### `update(obs, action, reward, next_obs, done, **kwargs)` — optional
 

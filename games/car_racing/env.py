@@ -259,11 +259,18 @@ class CarRacingEnv(BaseGameEnv):
 
         return lateral_offset, yaw_error, track_progress, lookahead
 
-    def get_episode_time_limit(self) -> float:
-        return float(self._max_episode_steps) / 50.0
+    def get_episode_time_limit(self) -> None:
+        """Episode length is fixed at construction, so report no adjustable limit.
 
-    def set_episode_time_limit(self, seconds: float) -> None:
-        self._max_episode_steps = int(seconds * 50)
+        The step cap lives in the ``TimeLimit`` wrapper that ``gym.make`` installs
+        from ``max_episode_steps``; nothing here changes it afterwards.  Returning
+        ``None`` (the ``BaseGameEnv`` default) tells the training loops not to
+        run their 25% -> 100% episode-length ramp.  This env used to return a
+        number while its setter left the real cap untouched, so the loops
+        believed the length was changing and re-baselined their best reward at
+        every "ramp step" even though each episode ran the same number of steps.
+        """
+        return None
 
 
 def make_env(

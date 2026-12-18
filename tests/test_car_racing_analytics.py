@@ -176,7 +176,7 @@ class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
 
     def test_termination_rates(self):
         md = _termination_rates_md(_make_data([1.0, 2.0, 3.0, 4.0]))
-        self.assertIn("Left playfield (env out-of-bounds) | 50.0% (2/4 sims)", md)
+        self.assertIn("Crash (off track / left playfield) | 50.0% (2/4 sims)", md)
         self.assertIn("Lap finished | 50.0% (2/4 sims)", md)
         self.assertEqual(_termination_rates_md(_make_data([])), "")
 
@@ -185,7 +185,7 @@ class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
             save_experiment_results(_make_data([100.0, 200.0]), tmp)
             report = Path(tmp, "results.md").read_text(encoding="utf-8")
         self.assertIn("Best episode return", report)
-        self.assertIn("Left playfield (env out-of-bounds)", report)
+        self.assertIn("Crash (off track / left playfield)", report)
         self.assertNotIn("Finish Time", report)
         self.assertNotIn("Best track progress", report)
 
@@ -234,7 +234,7 @@ class TestEnvOffTrackCounters(unittest.TestCase):
         return info
 
     def test_offset_above_threshold_counts_and_reset_clears(self):
-        env = self._make_env(-1.0)  # abs(offset) > -1 is always true
+        env = self._make_env(1e-9)  # any real distance exceeds this
         try:
             env.reset(seed=0)
             info = self._run(env, 5)

@@ -89,10 +89,12 @@ def _termination_rates_md(data: ExperimentData) -> str:
 
     *Off-track* is derived from ``crash_threshold_m``: the env counts steps where
     the Euclidean distance to the nearest centreline point exceeds it (world units) and
-    reports a per-episode step fraction (``game_extras``).  It is analytics only;
-    it never terminates an episode.  The termination breakdown is the env's real
-    outcome: "crash" there means gymnasium ended the episode because the car left
-    the playfield, which is far wider than the road.
+    reports a per-episode step fraction (``game_extras``).  The same threshold
+    drives off-track termination (``off_track_patience_steps`` consecutive steps
+    beyond it), so with termination on the fraction is bounded by the patience
+    window.  The termination breakdown is the env's real outcome: "crash" is
+    either that off-track termination or gymnasium ending the episode because the
+    car left the (much wider than the road) playfield.
     """
     sims = data.greedy_sims
     if not sims:
@@ -116,7 +118,7 @@ def _termination_rates_md(data: ExperimentData) -> str:
     lines += [
         "| Termination | Rate |\n",
         "|---------|------|\n",
-        f"| Left playfield (env out-of-bounds) | {counts['crash'] / n:.1%} ({counts['crash']}/{n} sims) |\n",
+        f"| Crash (off track / left playfield) | {counts['crash'] / n:.1%} ({counts['crash']}/{n} sims) |\n",
         f"| Lap finished | {counts['finish'] / n:.1%} ({counts['finish']}/{n} sims) |\n",
         f"| Timeout | {counts['timeout'] / n:.1%} ({counts['timeout']}/{n} sims) |\n\n",
     ]

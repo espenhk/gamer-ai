@@ -7,6 +7,10 @@ from typing import Any
 
 import yaml
 
+#: Gymnasium CarRacing-v3 charges ``self.reward -= 0.1`` on every step
+#: (``CarRacing.step``), and a step that visits no new tile earns exactly that.
+NATIVE_STEP_REWARD = -0.1
+
 
 @dataclasses.dataclass
 class CarRacingRewardConfig:
@@ -20,6 +24,7 @@ class CarRacingRewardConfig:
     step_penalty: float = -0.1
     finish_bonus: float = 100.0
     crash_threshold_m: float = 25.0
+    off_track_patience_steps: int = 25
 
     @classmethod
     def from_yaml(cls, path: str) -> "CarRacingRewardConfig":
@@ -37,6 +42,10 @@ class CarRacingRewardCalculator:
     def reset(self) -> None:
         pass
 
+    def grass_step_reward(self) -> float:
+        """Reward of a step that visits no new tile (e.g. idling on the grass)."""
+        return float(self._cfg.native_reward_scale * NATIVE_STEP_REWARD + self._cfg.step_penalty)
+
     def compute(
         self,
         prev_state: Any,
@@ -49,4 +58,10 @@ class CarRacingRewardCalculator:
         reward += self._cfg.step_penalty
         if finished:
             reward += self._cfg.finish_bonus
+        # Off-track termination: charge the time cost of the steps the episode no
+        # longer runs, so a crash scores what idling on the grass to the step cap
+        # would have (ending early is never the better-scoring choice).
+        remaining = int(info.get("off_track_remaining_steps", 0))
+        if remaining > 0:
+            reward += remaining * self.grass_step_reward()
         return float(reward)

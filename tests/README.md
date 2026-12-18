@@ -798,11 +798,12 @@ files are written without crashing).
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
+- CI: run by `test-framework` (without Box2D, where the real-env `TestEnvOffTrackCounters` class is skipped) and again by the `car-racing` job in `integration-tests.yml` (its own un-marked pytest step, in that job's `detect-changes` filter), which has Box2D and actually runs those tests
 - `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing-v2's published "solved" benchmark (900 reward / 100 episodes)
 - `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims
 - issue #461: report includes `greedy_action_dist.png` / `greedy_best_run.png` / `termination_reasons.png` (reused from `games/torcs/analytics.py`, which only touch generic `ExperimentData`/`RunTrace` fields) plus the two new CarRacing plots `action_histograms.png` (gas/brake/steer value histograms of the best run) and `speed_trace.png` (best-run speed over time); these and `greedy_best_run.png` are gated on the best sim having a populated `trace`/`speed_trace` and omitted from the report (no crash, no file, no broken link) when that data is absent
 
-- issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's playfield termination "Left playfield (env out-of-bounds)"; a real-env test checks that steps farther than `crash_threshold_m` from the centreline are counted, including a full-gas no-steer drive that leaves the road (fails on a dead signal) and that counters reset between episodes (skipped without box2d)
+- issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's crash termination "Crash (off track / left playfield)"; a real-env test checks that steps farther than `crash_threshold_m` from the centreline are counted, including a full-gas no-steer drive that leaves the road (fails on a dead signal) and that counters reset between episodes (skipped without box2d)
 - issue #461 (declaration): `CAR_RACING_ANALYTICS` declares `supports_throttle=True`, `supports_path=False`, `supports_finish_time=False` with a best-episode-return headline; the report carries a "Task Metrics" headline row and an "Off-track / Finish Rates" table (crash/finish/timeout rates from `termination_reason`) and no racing progress/finish-time rows; `save_grid_summary` wrapper forwards the declaration (no Finish Time columns)
 
 ### test_game_analytics_wiring.py — GameAnalytics wiring for beamng / iracing / assetto_corsa / atari / rocket_league (issue #449)
@@ -1573,6 +1574,16 @@ is present and finite; forcing the car out of the playfield reports
 config's `finish_bonus` — CarRacing-v3 sets `terminated=True` on both a real
 lap finish and an out-of-bounds crash, distinguished only by
 `info['lap_finished']`.
+`TestCarRacingOffTrackTermination`: the env ends an episode as a crash
+(`terminated=True`, `termination_reason="crash"`) after exactly
+`off_track_patience_steps` consecutive steps beyond `crash_threshold_m` (the car
+is teleported far from the centreline on a real env; default patience 25),
+with the remaining-time charge on the terminal reward (and a parked car scores the same total with termination on or off); two excursions each
+shorter than the window do not terminate and the consecutive counter resets on
+return while the analytics counter keeps counting; `crash_threshold_m` of `0`
+or negative disables termination and the off-track counters (fraction 0); the counter resets between episodes; a
+lane-keeping controller never terminates over 500 steps on four seeds at the
+default threshold.
 `TestCarRacingEpisodeLengthIsFixed`: the env reports no adjustable episode
 length (`get_episode_time_limit()` is `None`), setting one does not change
 how many steps an episode runs, and a Q-learning run's `best_reward` is the

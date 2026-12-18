@@ -37,6 +37,22 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Docs: the `README.md` and `CONTRIBUTING.md` introductions now list Gymnasium
   MuJoCo (`gym_mujoco`), which was missing from both game lists.
 
+- **Behaviour change (CarRacing training):** episodes now end early, as a
+  crash, when the car is farther than `crash_threshold_m` (default `25.0`)
+  from the nearest centreline point for `off_track_patience_steps` (new key,
+  default `25`) consecutive steps. Previously `crash_threshold_m` only fed the
+  off-track analytics and a car that left the road kept driving on grass
+  until the step cap. `info["termination_reason"]` is `"crash"`. The terminal
+  step is charged `remaining_steps x (native_reward_scale * -0.1 +
+  step_penalty)` (what idling on the grass to the step cap would cost), so
+  crashing early is never the better-scoring choice. Set
+  `crash_threshold_m: 0` to switch the feature off entirely (no termination
+  and the off-track analytics count nothing; previously a non-positive value
+  counted every step as off-track).
+  The off-track fraction in the CarRacing report is now bounded by the
+  patience window, and its termination row is labelled "Crash (off track /
+  left playfield)". New grid-search abbreviation `otps`.
+
 ### Fixed
 
 - Cold-start probe floor: `_run_probes` measured the probe floor at `probe_s`

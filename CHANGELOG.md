@@ -21,10 +21,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - Distributed grid search robustness (issue #535): workers now report a failed `train_rl()` with a new `POST /fail`, and the coordinator gives up on a combo after `--max-attempts` dispatches (default 3, also `distribute.max_attempts`; counts heartbeat time-outs too) so `wait_for_all()` can return instead of re-queueing forever. Failed combos are logged and shown as `failed` in `/status` and the monitor. `POST /result` is retried with exponential backoff (`--post-retries`, default 5); an undeliverable result is kept in `experiments/_distributed_pending/` and re-posted instead of being retrained. A `401` or `403` now makes the worker exit non-zero instead of retrying forever. A result arriving for a combo that was re-queued removes the queued copy.
 
+---
+
+## [0.10.6] - 2026-12-18
+
 ### Changed
 
 - CI (#533): `tests.yml` also runs on push to `main` (every job forced on), and the generic `framework` job is now a real catch-all: it runs for every PR change except `graphify-out/`, `infrastructure/`, `plans/` and `LICENSE` (markdown is not ignored; tests read it), so an unmapped path runs everything. Stale path-filter entries (`policies.py`, root `analytics.py`, `rl/**`, `config/**`, `clients/**`, `tracks/**`) were removed, `test-gym-classic` installs `gymnasium[box2d]` so the LunarLander tests run, and `test_ci_coverage.py` now guards job gating, per-game coverage and dead filter entries.
-
 
 ---
 

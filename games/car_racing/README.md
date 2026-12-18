@@ -1,6 +1,6 @@
 # CarRacing
 
-Gymnasium `CarRacing-v2` integration for the tmnf-ai reinforcement learning framework. No separate game binary is needed — the environment runs entirely inside Python.
+Gymnasium `CarRacing-v3` integration for the tmnf-ai reinforcement learning framework. No separate game binary is needed — the environment runs entirely inside Python.
 
 - [Installation](#installation)
   - [Prerequisites](#prerequisites)
@@ -94,7 +94,7 @@ Configured in `games/car_racing/config/reward_config.yaml`.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `native_reward_scale` | 1.0 | Multiplier applied to the raw per-step reward from Gymnasium's `CarRacing-v2`. The native signal is positive for track tiles driven over and turns negative if the episode ends without completing the track. |
+| `native_reward_scale` | 1.0 | Multiplier applied to the raw per-step reward from Gymnasium's `CarRacing-v3`. The native signal is positive for track tiles driven over and turns negative if the episode ends without completing the track. |
 | `step_penalty` | −0.1 | Flat per-step time cost added on top of the scaled native reward. Encourages faster completion. |
 | `finish_bonus` | 100.0 | One-time reward when all track tiles have been visited. |
 | `crash_threshold_m` | 25.0 | Off-track distance (world units): the Euclidean distance from the car to the nearest centreline point (not the `lateral_offset_m` observation feature). Steps beyond it are counted for the off-track analytics, and `off_track_patience_steps` consecutive such steps end the episode as a crash (see [Termination](#termination)). `0` or negative disables the termination. The road half-width is about 6.7, so the default only fires well off the road; values below about 8 can false-positive on the road because the distance is taken to discrete centreline points. Terminating charges the remaining-time cost (see [Termination](#termination)). |

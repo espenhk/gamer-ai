@@ -735,3 +735,125 @@ policy_params:
   population_size: 20
   initial_sigma: 0.05
 ```
+
+---
+
+## Framework reference (moved from CLAUDE.md)
+
+TMNF-specific configuration, observation/action space, LIDAR and threading notes moved from `CLAUDE.md` (#539).
+
+## Configuration (TMNF masters)
+
+Each game keeps its own master configs under `games/<game>/config/`. The
+tables below describe the **TMNF** masters
+(`games/tmnf/config/training_params.yaml` and `reward_config.yaml`); other
+games define their own keys — see the per-game `README.md`. The SC2 keys
+are documented in the StarCraft 2 section below.
+
+### `games/tmnf/config/training_params.yaml`
+
+| Parameter | Default | Description |
+|---|---|---|
+| `track` | `a03_centerline` | Stem of `.npy` file in `tracks/` |
+| `speed` | `10.0` | Game speed multiplier (TMInterface max 10×) |
+| `in_game_episode_s` | `30.0` | In-game seconds per episode |
+| `n_sims` | `100` | Greedy simulations / generations |
+| `mutation_scale` | `0.05` | Std-dev of Gaussian noise per mutation |
+| `mutation_share` | `1.0` | Fraction of weights perturbed per mutation (1.0 = all) |
+| `probe_s` | `15.0` | In-game seconds per probe action run |
+| `cold_restarts` | `20` | Max random restarts in cold-start search |
+| `cold_sims` | `5` | Hill-climb sims per cold-start restart |
+| `n_lidar_rays` | `8` | LIDAR rays appended to observation (0 = disabled) |
+| `policy_type` | `genetic` | Algorithm (see Policies table above) |
+| `policy_params` | `{}` | Type-specific hyperparams |
+
+### `games/tmnf/config/reward_config.yaml`
+
+| Parameter | Default | Description |
+|---|---|---|
+| `progress_weight` | `10000.0` | Primary signal — proportional to track progress delta |
+| `centerline_weight` | `-0.1` | Lateral offset penalty coefficient |
+| `centerline_exp` | `2.0` | Exponent for centerline penalty (2 = quadratic) |
+| `speed_weight` | `0.05` | Bonus per m/s (tie-breaker) |
+| `step_penalty` | `-0.05` | Per-tick time cost |
+| `finish_bonus` | `5000.0` | One-time bonus at `track_progress >= 1.0` |
+| `finish_time_weight` | `-5.0` | Penalty/bonus relative to `par_time_s` |
+| `par_time_s` | `60.0` | Reference lap time in seconds |
+| `accel_bonus` | `0.5` | Flat reward per step when throttle pressed |
+| `airborne_penalty` | `-1.0` | Applied when ≤1 wheel contact AND `vertical_offset <= 0` |
+| `lidar_wall_weight` | `-5.0` | Wall proximity: `weight * (1 - min_ray)^2` |
+| `crash_threshold_m` | `25.0` | Terminates episode when `|lateral_offset| > threshold` |
+| `no_progress_patience_ticks` | `0` | Opt-in grace-period termination (issue #492): ends episode after this many consecutive game ticks with no `track_progress` advance (`0` = disabled) |
+| `no_progress_min_ticks` | `0` | Minimum game ticks before `no_progress_patience_ticks` can fire |
+
+## RL Environment (`games/tmnf/env.py`)
+
+The game-agnostic `BaseGameEnv` contract (`reset`/`step`, `terminated` vs
+`truncated`, the `info` dict, the optional episode-time-limit hooks, and
+threading expectations) is documented in
+[`docs/framework/base_env.md`](docs/framework/base_env.md); the
+reward-side contract is in
+[`docs/framework/reward.md`](docs/framework/reward.md). The TMNF-specific
+spaces below are one concrete instance of that contract.
+
+### Observation (15 base + 2×lookahead-points + n_lidar_rays floats, float32; 21 total by default)
+
+Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names, scales, descriptions. The generic `ObsSpec` / `ObsDim` contract (naming, normalisation, auto-migration) is documented in [`docs/framework/obs_spec.md`](docs/framework/obs_spec.md).
+
+| Index | Name | Scale | Description |
+|-------|------|-------|-------------|
+| 0 | `speed_ms` | 50.0 | Vehicle speed in m/s |
+| 1 | `lateral_offset_m` | 5.0 | Metres from centreline (neg=left, pos=right) |
+| 2 | `vertical_offset_m` | 2.0 | Metres above (+) / below (-) centreline |
+| 3 | `yaw_error_rad` | π | Track heading minus car heading, [−π, π] |
+| 4 | `pitch_rad` | 0.3 | Nose-up/down rotation |
+| 5 | `roll_rad` | 0.3 | Tilt left/right |
+| 6 | `track_progress` | 1.0 | Fraction of track completed, [0, 1] |
+| 7 | `turning_rate` | 65536.0 | Raw TMInterface steer value, ±65536 |
+| 8–11 | `wheel_N_contact` | 1.0 | Ground contact per wheel (0 or 1) |
+| 12–14 | `angular_vel_N` | 5.0 | Angular velocity x/y/z (rad/s) |
+| 15+ | `lookahead_{step}_lat` / `lookahead_{step}_yaw` | 5.0 / 3.14 | Lateral offset / heading change at each lookahead waypoint. Default: 3 points at centerline-index steps `[10, 25, 50]` (6 floats). Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (issue #493) — see `games/tmnf/obs_spec.py::build_lookahead_steps()`. |
+| after lookahead | `lidar_i` | 1.0 | Wall distance rays ~[0, 1] (if `n_lidar_rays > 0`) |
+
+### Action Space
+
+`Box([-1, 0, 0], [1, 1, 1], shape=(3,), dtype=float32)`
+
+| Index | Name | Range | Notes |
+|-------|------|-------|-------|
+| 0 | steer | [−1, 1] | Maps to [−65536, 65536] in-game |
+| 1 | accel | [0, 1] | Thresholded at 0.5 → bool |
+| 2 | brake | [0, 1] | Thresholded at 0.5 → bool; can fire simultaneously with accel |
+
+Policies using the Discrete(25) abstraction ({full brake, half brake, coast, half accel, full accel} × {full left, half left, straight, half right, full right}) convert internally via `ACTIONS` in `games/tmnf/clients/rl_client.py`.
+
+### Termination
+
+- **Finished:** `track_progress >= 1.0`
+- **Crashed:** `|lateral_offset| > crash_threshold_m`
+- **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
+- **Truncated:** elapsed time exceeded
+
+### Episode Warmup
+
+First 100 steps force full-throttle straight (`accel + straight, no brake`) regardless of policy. Covers braking-start phase so weights/Q-tables not updated during forced behaviour.
+
+## LIDAR (`games/tmnf/lidar.py`)
+
+Set `n_lidar_rays > 0` to append wall-distance observations. `LidarSensor`:
+1. Captures game window via MSS
+2. Converts to 128×32 binary edge image (grayscale → threshold → Canny → dilate → blur)
+3. Raycasts `n_lidar_rays` evenly spaced angles from 0 to π, returning normalised distances ~[0, 1]
+
+LIDAR rays appended to observation. All policies handle variable-length observations; `WeightedLinearPolicy` auto-migrates weight files to add new keys (initialised to 0.0).
+
+Requires `mss`, `opencv-python`, `pywin32`.
+
+## Threading Model
+
+TMInterface callback-driven (`on_run_step`); RL loop step-driven (`env.step()`). `RLClient` bridges with:
+- `_action` queue (RL thread → game thread)
+- `_state_queue` (game thread → RL thread, maxsize=1; drain before put)
+- `_episode_ready` event (signals env reset complete)
+
+Daemon keepalive thread keeps `iface.running` alive. `on_registered` sets event that `TMNFEnv.__init__` waits on before returning.

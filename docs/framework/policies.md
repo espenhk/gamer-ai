@@ -172,4 +172,4 @@ Register a new `policy_type` by adding it to the framework dispatch (for
 game-agnostic policies) or to your adapter's `PolicyExtras.factories` and
 `PolicyExtras.loop_dispatch` (for game-specific ones). The full policy
 taxonomy and per-type hyperparameters live in
-[`../../CLAUDE.md`](../../CLAUDE.md#policies).
+[`../policies/hyperparameters.md`](../policies/hyperparameters.md) and [`../policies/README.md`](../policies/README.md).

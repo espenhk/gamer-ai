@@ -117,7 +117,7 @@ or rename the divergent same-name policies — is the work tracked under
 > vanilla `dqn` was upgraded in place to Double-DQN + Huber + gradient clipping;
 > the mis-named `mcts` was renamed to `ucb_q`; and a *real* model-based MCTS
 > (`alphazero_mcts`, PUCT + self-play-trained policy/value net) was added for
-> cloneable simulators. See `CLAUDE.md` → Policies and the `CHANGELOG.md`
+> cloneable simulators. See `docs/policies/README.md` and the `CHANGELOG.md`
 > Unreleased section.
 
 ---

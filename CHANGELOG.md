@@ -17,6 +17,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- `CLAUDE.md` cut from about 1,430 to about 400 lines and corrected (#539): the repository structure block no longer lists nonexistent root paths (`policies.py`, `clients/`, `tracks/`, `replays/`, `runs/`; the last three live under `games/tmnf/`), CarRacing is `CarRacing-v3` (also fixed in `README.md` and `games/car_racing/README.md`), and `experiments/` is described as git-ignored runtime output. Moved verbatim, with pointers left in `CLAUDE.md`: policy tables, selection/sizing guides and per-policy hyperparameters to `docs/policies/` (`README.md`, `hyperparameters.md`); the StarCraft 2 section and the TMNF config / RL environment / LIDAR / threading sections to a "Framework reference" section at the end of `games/sc2/README.md` and `games/tmnf/README.md`; grid search, distributed training + infrastructure, analytics and versioning/releases to `docs/grid_search.md`, `docs/distributed.md`, `docs/analytics.md` and `docs/releases.md`. `tests/test_policy_docs.py` now reads the policy docs instead of `CLAUDE.md`.
+
 
 ---
 

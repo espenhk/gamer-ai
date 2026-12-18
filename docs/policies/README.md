@@ -1,0 +1,130 @@
+# Policies
+
+Moved from `CLAUDE.md` (#539). Per-policy hyperparameter tables and reasonable-choice notes are in
+[`hyperparameters.md`](hyperparameters.md); the `BasePolicy` method contract is in
+[`../framework/policies.md`](../framework/policies.md).
+
+Framework policies live in `framework/policies.py`, with additional game-specific policies under `games/<name>/`. All inherit `BasePolicy`. Active policy set via `policy_type` in `training_params.yaml`. The `BasePolicy` method contract (`__call__` / `update` / `save` / trainer-state, the weight-file format, and the "missing key → 0.0" migration rule) is documented in [`docs/framework/policies.md`](../framework/policies.md).
+
+| `policy_type` | Class | Algorithm |
+|---|---|---|
+| `hill_climbing` | `WeightedLinearPolicy` | Mutate-and-keep. Includes probe + cold-start phases. |
+| `neural_net` | `NeuralNetPolicy` | MLP (pure numpy). Mutate-and-keep on network weights. |
+| `epsilon_greedy` | `EpsilonGreedyPolicy` | Tabular Q-learning, ε-greedy exploration, ε decays per episode. |
+| `ucb_q` | `UCBQPolicy` | Tabular UCB1 online Q-learner (renamed from `mcts`; **not** tree search — no env cloning, builds Q/count tables over real episodes). |
+| `genetic` | `GeneticPolicy` | Population of `WeightedLinearPolicy` instances. Evolutionary selection + crossover + mutation. |
+| `cmaes` | `CMAESPolicy` | `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over flat `WeightedLinearPolicy` weights. Automatic step-size + covariance adaptation. |
+| `neural_dqn` | `NeuralDQNPolicy` | Deep Q-learning with replay buffer + target network. Double-DQN target, Huber loss, and gradient clipping on by default; optional Dueling architecture (see DQN knobs below). |
+| `reinforce` | `REINFORCEPolicy` | Monte Carlo policy gradient (optional running-mean baseline). |
+| `lstm` | `LSTMEvolutionPolicy` | Recurrent (LSTM) policy, trained by evolutionary search over network weights. |
+| `alphazero_mcts` | `AlphaZeroMCTSPolicy` | **Real** model-based MCTS (pure numpy): PUCT tree search expanded by cloning + stepping the env, guided by a policy/value net trained from self-play. Needs a cloneable simulator — see below. |
+| `cnn` | `CNNEvolutionPolicy` | Pure-numpy CNN (2 conv layers + adaptive pool + FC trunk) with a `tanh` Box-action head, evolved by isotropic ES (`LOOP_TYPE = "cmaes"`). Needs dict observations `{"flat", "spatial"}`; `framework/cnn_policy.py`, shared with `sc2_cnn`. Rejected on SC2. |
+| `cnn_discrete` | `CNNDiscreteEvolutionPolicy` | Same CNN/ES as `cnn` but with an argmax head over the game's `discrete_actions` (emits the chosen row), for `Discrete(N)` pixel games such as ViZDoom. `policy_params`: `population_size`, `initial_sigma`, `eval_episodes`, `conv1_out`, `conv2_out`, `pool_h`, `pool_w`, `kernel`, `fc_dim`; the game adapter injects `_n_channels`. |
+
+**Gradient deep-RL policies (Stable-Baselines3-backed).** These wrap SB3 /
+SB3-Contrib algorithms behind `BasePolicy` and share `LOOP_TYPE = "sb3"` (SB3
+owns its own training loop, driven by `framework/sb3_support.py`).  They live in
+`framework/sb3_policies.py`, register at framework load, and import the heavy
+SB3 / torch stack lazily.  Install with `poetry install --with deep_rl`.
+
+| `policy_type` | Class | Algorithm |
+|---|---|---|
+| `ppo` | `PPOPolicy` | Proximal Policy Optimization (on-policy, clipped surrogate + GAE). |
+| `a2c` | `A2CPolicy` | Advantage Actor-Critic (synchronous on-policy). |
+| `sac` | `SACPolicy` | Soft Actor-Critic (off-policy, max-entropy; **continuous action only**). |
+| `td3` | `TD3Policy` | Twin Delayed DDPG (off-policy deterministic; **continuous action only**). |
+| `qr_dqn` | `QRDQNPolicy` | Quantile-Regression DQN (distributional value; SB3-Contrib). Wraps the env's `Box` into a `Discrete` index over `discrete_actions`. |
+| `recurrent_ppo` | `RecurrentPPOPolicy` | PPO with an LSTM policy (gradient-trained recurrence; SB3-Contrib). The gradient counterpart to the ES-trained `lstm`. |
+
+SB3 policy budget is governed by `policy_params.total_timesteps` (default
+`n_sims × steps_per_sim`, `steps_per_sim` default `1000`); one
+`GreedySimResult` is recorded per completed episode, and the trained model is
+saved next to `policy_weights.yaml` as `*_sb3_model.zip`.  All SB3 policies are
+gated off SC2 (its multi-head `[fn_idx, x, y, queue]` action encoding is not a
+plain `Box`/`Discrete`) — use the `sc2_`-prefixed policies there.
+
+**Crash-safe resume.** Every `total_timesteps` seen by `total_timesteps()` is
+an absolute target, not a per-invocation budget: re-running
+`python main.py <name> --game <game>` against an experiment that already has a
+saved SB3 checkpoint resumes training toward that same target instead of
+restarting from zero. Every `checkpoint_freq` env steps (default `10_000`,
+tunable via `policy_params.checkpoint_freq`, `0` disables periodic saves —
+a final checkpoint is still written when `learn()` returns), the SB3 loop
+(`framework/sb3_support.py`) writes `*_sb3_checkpoint.zip` — the latest
+training state (model weights + optimizer + cumulative timestep counter) —
+distinct from the best-reward `*_sb3_model.zip` snapshot used for inference.
+Off-policy algorithms (`sac`, `td3`, `qr_dqn`) additionally persist their
+replay buffer to `*_sb3_replay_buffer.pkl` at the same cadence, since losing
+the buffer on a multi-day run would mean re-warming it from scratch. On
+resume, `_SB3Policy.build_model()` loads the checkpoint (falling back to the
+best-reward snapshot if no checkpoint exists yet) and the replay buffer if
+present, and `run_sb3_loop` computes `remaining = target_total_timesteps -
+model.num_timesteps` so training stops at the same absolute target regardless
+of how many times the process crashed and resumed. **`--re-initialize` is
+ignored when a `*_sb3_checkpoint.zip` exists** — a checkpoint exists
+specifically to be resumed after an interruption, so honoring the flag there
+would silently discard in-progress training on the routine relaunch that
+follows any crash/restart (a logical contradiction between "resume this
+checkpoint" and "start fresh"). A warning is logged when this happens. With
+no checkpoint present, `--re-initialize` still discards the best-reward
+`*_sb3_model.zip` and starts fresh, as with any other policy. To genuinely
+discard an existing checkpoint (e.g. after a code change invalidates it),
+delete `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` (or the whole
+experiment directory) rather than relying on `--re-initialize`.
+
+`alphazero_mcts` is gated off every current game (`compatible_with` returns
+`False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing/Atari/gym_classic/gym_mujoco/MineRL)
+because their envs bind to live processes/sockets and cannot be cloned for tree
+expansion.  To enable it on a game, give that game's env a `clone()` method (or
+make it `copy.deepcopy`-able) and drop it from
+`framework.alphazero._NON_CLONEABLE_GAMES`.
+
+`SimplePolicy` = non-trainable hand-coded PD baseline (see `steering.py`).
+
+### Choosing a policy
+
+| Situation | Start with | Why / constraints |
+|---|---|---|
+| Fastest sanity check on a continuous `[steer, accel, brake]` game | `hill_climbing` | No `policy_params`, tiny weight files, and one real episode per greedy sim. Great for validating observations and rewards before spending more compute. |
+| Linear control underfits but you still want a cheap evolutionary baseline | `neural_net` | Same mutate-and-keep loop as `hill_climbing`, but with a small MLP for non-linear feature interactions. |
+| Cheap simulator and noisy / non-smooth rewards | `genetic` or `cmaes` | Population methods parallelise well and tolerate noisy returns, but budget scales with `population_size` (and `eval_episodes` when present). |
+| Best sample-efficiency on a discrete action library | `neural_dqn` or `qr_dqn` | Replay + target networks reuse data far better than evolutionary search; size these runs in env steps, not just episodes. |
+| Simple episodic policy-gradient baseline on a discrete action set | `reinforce` | Fewer moving parts than DQN; useful when you want a small, easy-to-reason-about gradient baseline. |
+| Partial observability / memory matters | `lstm` or `recurrent_ppo` | `lstm` if simulations are cheap and ES search is acceptable; `recurrent_ppo` if sample efficiency matters more. |
+| Native continuous `Box` control with gradient RL | `sac` or `td3` | SB3-backed continuous-control baselines; `sac` is usually the safer first try, `td3` the deterministic alternative. |
+| Discrete control with a mature on-policy SB3 baseline | `ppo` | Strong first choice when you want a standard library implementation instead of the pure-numpy policies. |
+| Tiny discrete state space after coarse binning | `epsilon_greedy` or `ucb_q` | Tabular methods are only practical when `n_bins` stays small enough that the table is still visitable. |
+| Cloneable deterministic simulator and you explicitly want planning | `alphazero_mcts` | Only appropriate when the env can be cloned cheaply; all currently supported games are gated off today. |
+| Pixel observations (ViZDoom, or any game exposing `{"flat", "spatial"}` dict obs) | `cnn_discrete` (Discrete actions) or `cnn` (Box actions) | The only policies that consume the spatial observation. ViZDoom's adapter rejects every other `policy_type`. |
+| Any SC2 run | `sc2_genetic`, `sc2_hierarchical`, `sc2_cmaes`, `sc2_reinforce`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, or `sc2_neural_net` | The generic continuous-action framework policies (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `neural_dqn`, `reinforce`, `lstm`) and all SB3 policies are structurally incompatible with SC2's `[fn_idx, x, y, queue]` action encoding. Only the SC2-native wrappers (plus tabular `epsilon_greedy` / `ucb_q`) should be considered there. |
+
+### Sizing a run
+
+- **Mutate-and-keep (`hill_climbing`, `neural_net`)**: greedy cost is `n_sims`
+  full episodes, plus one incumbent re-evaluation episode each time the ramped
+  episode length changes (3 ramp steps, +1 at sim 1 when a cold-start baseline
+  exists; the ES variant on linear policies spends the same). Q-learning
+  loops reset their baseline instead and cost nothing extra. A
+  fresh run can additionally spend up to `6 + cold_restarts × cold_sims`
+  episodes in probe + cold-start, plus 1 episode to re-measure the best probe
+  action at full length (envs with an adjustable limit).
+- **Tabular + episodic gradient (`epsilon_greedy`, `ucb_q`, `reinforce`)**:
+  roughly `n_sims` full episodes. The tuning knobs change how much signal you
+  extract from each episode, not the raw episode count.
+- **Population methods (`genetic`, `cmaes`)**:
+  `total_episodes = n_sims × population_size × eval_episodes`, plus
+  `eval_episodes` champion re-score episodes at each of the 3 episode-length
+  ramp steps (none until a champion exists).
+- **LSTM evolution (`lstm`)**:
+  `total_episodes = n_sims × population_size`, plus `eval_episodes` (1) champion
+  re-score episodes at each of the 3 ramp steps.
+- **DQN-family (`neural_dqn`, `qr_dqn`)**: real episode count is still about
+  `n_sims`, but the important budget is **environment steps**. Keep
+  `epsilon_decay_steps`, `min_replay_size`, and `target_update_freq` in the same
+  ballpark as `total_env_steps ≈ n_sims × average_episode_steps`.
+- **SB3 policies (`ppo`, `a2c`, `sac`, `td3`, `qr_dqn`, `recurrent_ppo`)**:
+  training budget is `total_timesteps` if set, else
+  `n_sims × steps_per_sim` (`steps_per_sim` defaults to `1000`).
+- **AlphaZero MCTS**: you play `n_sims` real self-play games, but each action
+  also runs `n_simulations` clone-and-search rollouts, so wall-clock cost scales
+  much more like `episode_steps × n_simulations`.

@@ -30,18 +30,31 @@ import numpy as np
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
     plot_probe_rewards,
     plot_reward_trajectory,
 )
+from framework.analytics import save_grid_summary as _framework_save_grid_summary
 
 logger = logging.getLogger(__name__)
+
+
+def _native_return(sim) -> float:
+    """Un-clipped native game score of a greedy episode.
+
+    Read from the scalar ``game_extras["native_return"]`` (recorded by the env
+    and kept by ``slim()``); falls back to the shaped reward when absent.
+    """
+    value = sim.extra("native_return")
+    return float(value) if value is not None else float(sim.reward)
 
 
 def _save(fig: "Figure", path: str) -> None:
@@ -55,7 +68,7 @@ def plot_episode_returns(data: ExperimentData, results_dir: str) -> bool:
         return False
 
     sims = [s.sim for s in data.greedy_sims]
-    returns = [s.reward for s in data.greedy_sims]
+    returns = [_native_return(s) for s in data.greedy_sims]
     best_so_far: list[float] = []
     running_best = float("-inf")
     for score in returns:
@@ -66,7 +79,7 @@ def plot_episode_returns(data: ExperimentData, results_dir: str) -> bool:
     ax.plot(sims, returns, color="#3498db", linewidth=1.2, marker="o", markersize=3, label="episode return")
     ax.step(sims, best_so_far, where="post", color="#e67e22", linewidth=2.0, label="best so far")
     improved_xs = [s.sim for s in data.greedy_sims if s.improved]
-    improved_ys = [s.reward for s in data.greedy_sims if s.improved]
+    improved_ys = [_native_return(s) for s in data.greedy_sims if s.improved]
     if improved_xs:
         ax.scatter(improved_xs, improved_ys, color="#27ae60", s=50, marker="^", zorder=4, label="improved")
     ax.set_title(f"{data.experiment_name} — Atari Episode Return")
@@ -114,7 +127,7 @@ def plot_action_histogram(data: ExperimentData, results_dir: str) -> bool:
     """Plot aggregate action choices over the greedy phase."""
     if not _HAS_MPL:
         return False
-    sim_counts = [_normalized_action_counts(s.action_counts) for s in data.greedy_sims]
+    sim_counts = [_normalized_action_counts(s.extra("action_counts")) for s in data.greedy_sims]
     sim_counts = [counts for counts in sim_counts if counts]
     if not sim_counts:
         return False
@@ -135,12 +148,28 @@ def plot_action_histogram(data: ExperimentData, results_dir: str) -> bool:
     return True
 
 
+def _atari_task_metric(data: ExperimentData) -> float:
+    """Best greedy-phase episode return."""
+    return max((_native_return(s) for s in data.greedy_sims), default=0.0)
+
+
+ATARI_ANALYTICS = GameAnalytics(
+    greedy_columns=("steps",),
+    headline_fn=_atari_task_metric,
+    headline_label="Best episode return",
+    headline_fmt="{:+.1f}".format,
+    supports_throttle=False,
+    supports_path=False,
+    supports_finish_time=False,
+)
+
+
 def _atari_summary_md(data: ExperimentData) -> str:
     sims = data.greedy_sims
     if not sims:
         return ""
 
-    returns = [s.reward for s in sims]
+    returns = [_native_return(s) for s in sims]
     lengths = [s.total_steps for s in sims]
     lines = [
         "## Atari Metrics\n\n",
@@ -153,7 +182,7 @@ def _atari_summary_md(data: ExperimentData) -> str:
 
     aggregate_counts: dict[int, int] = {}
     for sim in sims:
-        for action_id, count in _normalized_action_counts(sim.action_counts).items():
+        for action_id, count in _normalized_action_counts(sim.extra("action_counts")).items():
             aggregate_counts[action_id] = aggregate_counts.get(action_id, 0) + count
     total = sum(aggregate_counts.values())
     if total > 0:
@@ -184,7 +213,8 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, ATARI_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, ATARI_ANALYTICS))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
 
     plot_reward_trajectory(data, results_dir)
@@ -207,3 +237,13 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     n = len(os.listdir(results_dir))
     logger.info("Saved %d file(s) to %s/ (report: results.md)", n, results_dir)
+
+
+def save_grid_summary(
+    runs: list[tuple[str, ExperimentData]],
+    varied_keys: list[str],
+    summary_dir: str,
+    base_name: str,
+) -> None:
+    """Grid summary ranked by Atari episode return instead of track progress."""
+    _framework_save_grid_summary(runs, varied_keys, summary_dir, base_name, analytics=ATARI_ANALYTICS)

@@ -32,6 +32,7 @@ except ImportError:
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
@@ -89,8 +90,39 @@ def _plot_throttle_trace(ax: "Axes", throttle_state: list, title: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def plot_probe_paths(data: ExperimentData, results_dir: str) -> None:
+def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
+    """Build the best-run figure: path panel and/or throttle panel, per capability flags.
+
+    Returns ``None`` when the trace has nothing the game supports plotting.
+    """
+    show_path = analytics is None or analytics.supports_path
+    show_thr = analytics is None or analytics.supports_throttle
+    if show_path and not trace.pos_x:
+        return None
+    if not show_path and not (show_thr and trace.throttle_state):
+        return None
+    if not (show_path or show_thr):
+        return None
+    n = int(show_path) + int(show_thr)
+    fig, axes = plt.subplots(1, n, figsize=(7 * n, 6))
+    axes = [axes] if n == 1 else list(axes)
+    if show_path:
+        ax_path = axes.pop(0)
+        ax_path.plot(trace.pos_x, trace.pos_z, color=color, linewidth=1.4)
+        ax_path.plot(trace.pos_x[0], trace.pos_z[0], "o", color=color, markersize=6)
+        ax_path.set_title("Path (bird's eye)")
+        ax_path.set_xlabel("World X")
+        ax_path.set_ylabel("World Z")
+        ax_path.set_aspect("equal", adjustable="datalim")
+    if show_thr:
+        _plot_throttle_trace(axes.pop(0), trace.throttle_state, f"Throttle/brake  (reward {trace.total_reward:+.1f})")
+    return fig
+
+
+def plot_probe_paths(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
     if not _HAS_MPL:
+        return
+    if analytics is not None and not analytics.supports_path:
         return
     probes = [p for p in sorted(data.probe_results, key=lambda p: p.action_idx) if p.trace and p.trace.pos_x]
     if not probes:
@@ -115,7 +147,7 @@ def plot_probe_paths(data: ExperimentData, results_dir: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def plot_cold_start_best_run(data: ExperimentData, results_dir: str) -> None:
+def plot_cold_start_best_run(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
     if not _HAS_MPL:
         return
     best_sim = None
@@ -125,25 +157,21 @@ def plot_cold_start_best_run(data: ExperimentData, results_dir: str) -> None:
             if s.reward > best_r:
                 best_r = s.reward
                 best_sim = s
-    if best_sim is None or not best_sim.trace or not best_sim.trace.pos_x:
+    if best_sim is None or not best_sim.trace:
         return
 
-    trace = best_sim.trace
-    fig, (ax_path, ax_thr) = plt.subplots(1, 2, figsize=(14, 6))
-    ax_path.plot(trace.pos_x, trace.pos_z, color="#9b59b6", linewidth=1.4)
-    ax_path.plot(trace.pos_x[0], trace.pos_z[0], "o", color="#9b59b6", markersize=6)
-    ax_path.set_title("Path (bird's eye)")
-    ax_path.set_xlabel("World X")
-    ax_path.set_ylabel("World Z")
-    ax_path.set_aspect("equal", adjustable="datalim")
-    _plot_throttle_trace(ax_thr, trace.throttle_state, f"Throttle/brake  (reward {trace.total_reward:+.1f})")
+    fig = _best_run_figure(best_sim.trace, "#9b59b6", analytics)
+    if fig is None:
+        return
     fig.suptitle(f"{data.experiment_name} — Cold-Start Best Run", fontsize=11)
     fig.tight_layout()
     _save(fig, os.path.join(results_dir, "cold_start_best_run.png"))
 
 
-def plot_cold_start_action_dist(data: ExperimentData, results_dir: str) -> None:
+def plot_cold_start_action_dist(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
     if not _HAS_MPL:
+        return
+    if analytics is not None and not analytics.supports_throttle:
         return
     restarts = data.cold_start_restarts
     xs = [r.restart for r in restarts]
@@ -177,31 +205,28 @@ def plot_cold_start_action_dist(data: ExperimentData, results_dir: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def plot_greedy_best_run(data: ExperimentData, results_dir: str) -> None:
+def plot_greedy_best_run(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
     if not _HAS_MPL:
         return
     if not data.greedy_sims:
         return
     best = max(data.greedy_sims, key=lambda s: s.reward)
     trace = best.trace
-    if not trace or not trace.pos_x:
+    if not trace:
         return
 
-    fig, (ax_path, ax_thr) = plt.subplots(1, 2, figsize=(14, 6))
-    ax_path.plot(trace.pos_x, trace.pos_z, color="#e67e22", linewidth=1.4)
-    ax_path.plot(trace.pos_x[0], trace.pos_z[0], "o", color="#e67e22", markersize=6)
-    ax_path.set_title("Path (bird's eye)")
-    ax_path.set_xlabel("World X")
-    ax_path.set_ylabel("World Z")
-    ax_path.set_aspect("equal", adjustable="datalim")
-    _plot_throttle_trace(ax_thr, trace.throttle_state, f"Throttle/brake  (reward {trace.total_reward:+.1f})")
+    fig = _best_run_figure(trace, "#e67e22", analytics)
+    if fig is None:
+        return
     fig.suptitle(f"{data.experiment_name} — Greedy Best Run (sim {best.sim})", fontsize=11)
     fig.tight_layout()
     _save(fig, os.path.join(results_dir, "greedy_best_run.png"))
 
 
-def plot_greedy_action_dist(data: ExperimentData, results_dir: str) -> None:
+def plot_greedy_action_dist(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
     if not _HAS_MPL:
+        return
+    if analytics is not None and not analytics.supports_throttle:
         return
     sims = data.greedy_sims
     xs = [s.sim for s in sims]

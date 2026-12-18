@@ -21,6 +21,7 @@ SC2 action names), but correctness does not depend on them.
 | [`policies.md`](policies.md) | `BasePolicy` | `framework/policies.py` | `framework/policies.py` or `games/<name>/` |
 | [`obs_spec.md`](obs_spec.md) | `ObsSpec`, `ObsDim` | `framework/obs_spec.py` | `games/<name>/obs_spec.py` |
 | [`bc_adapter.md`](bc_adapter.md) | `BCAdapter` | `framework/bc.py`, `framework/bc_io.py` | `games/<name>/bc_adapter.py` |
+| [`gym_support.md`](gym_support.md) | *(helpers, not a protocol)* `GymnasiumEnv`, `GymActionCodec`, `obs_spec_from_box_space`, `GymRewardConfig` | `framework/gym_support.py` | `games/<name>/` for games wrapping `gymnasium.make` |
 
 ## How the pieces fit together
 

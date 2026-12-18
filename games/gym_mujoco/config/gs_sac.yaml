@@ -1,0 +1,36 @@
+# Grid search: SAC on Hopper-v5
+#
+# SAC is the first thing to try on MuJoCo locomotion. Budget is env steps
+# (total_timesteps); 100k steps is a real but still modest Hopper run.
+#
+# Primary axes:
+#   learning_rate — the most sensitive SAC knob.
+#   batch_size    — minibatch size per gradient step.
+#
+# Combos: 2 x 2 = 4
+
+base_name: "gs_gym_mujoco_sac_v1"
+game: gym_mujoco
+
+training_params:
+  map_name: Hopper-v5
+  speed: 1.0
+  n_sims: 20
+  use_env_episode_length: true
+  in_game_episode_s: 20.0
+  policy_type: sac
+
+  # --- Search axes (top-level keys are promoted into policy_params by grid_search.py) ---
+  learning_rate: [0.0003, 0.001]
+  batch_size: [256, 512]
+
+  policy_params:
+    total_timesteps: 100000
+    learning_starts: 5000
+    buffer_size: 100000   # bounded replay buffer (see README: Replay buffer size)
+
+reward_params:
+  native_reward_scale: 1.0
+  step_penalty: 0.0
+  finish_bonus: 0.0
+  crash_penalty: 0.0

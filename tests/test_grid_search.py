@@ -838,6 +838,11 @@ class TestContinuousGameGridTemplates:
         ("games/assetto_corsa/config/gs_genetic.yaml", "assetto", 6),
         ("games/assetto_corsa/config/gs_cmaes.yaml", "assetto", 6),
         ("games/assetto_corsa/config/gs_hill_climbing.yaml", "assetto", 6),
+        ("games/gym_classic/config/gs_genetic.yaml", "gym_classic", 6),
+        ("games/gym_classic/config/gs_cmaes.yaml", "gym_classic", 4),
+        ("games/gym_classic/config/gs_neural_dqn.yaml", "gym_classic", 6),
+        ("games/gym_mujoco/config/gs_sac.yaml", "gym_mujoco", 4),
+        ("games/gym_mujoco/config/gs_ppo.yaml", "gym_mujoco", 4),
     ]
 
     @staticmethod
@@ -876,6 +881,8 @@ class TestContinuousGameGridTemplates:
             "beamng": ("games.beamng.reward", "BeamNGRewardConfig"),
             "iracing": ("games.iracing.reward", "IRacingRewardConfig"),
             "assetto": ("games.assetto_corsa.reward", "RewardConfig"),
+            "gym_classic": ("games.gym_classic.reward", "GymClassicRewardConfig"),
+            "gym_mujoco": ("games.gym_mujoco.reward", "GymMujocoRewardConfig"),
         }
         module_name, cls_name = config_cls[game]
         module = __import__(module_name, fromlist=[cls_name])

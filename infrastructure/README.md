@@ -4,7 +4,7 @@
 
 First time deploying, deploy resources in the following order:
 
-1. auth: terraform init, plan, apply
+1. auth: copy `auth/terraform.tfvars.example` to `auth/terraform.tfvars` (untracked), fill it in, then terraform init, plan, apply
 2. remote_state: terraform init, plan, apply
 3. make a backend-config file based on backend.conf.example, place in environment/, fill in the values for your backend as deployed from remote_state
 4. in environment/, run
@@ -14,6 +14,25 @@ First time deploying, deploy resources in the following order:
 ```
 
 5. then terraform plan and apply
+
+### Auth stage
+
+`auth/` creates the project resource group (`resource_group_name`, must equal
+`rg-<project_name>` of `environment/`) and a service principal with
+`Contributor` on that resource group only. It has a single GitHub OIDC
+federated credential, for `repo:<github_repo>:ref:refs/heads/main`; there is no
+`pull_request` or feature-branch credential and no client secret, so workflows
+must log in with `azure/login` using OIDC. The `repo:` subject does not follow a
+repository rename: update `github_repo` and re-apply when the repo is renamed.
+The Graph permission `Application.ReadWrite.All` is not requested.
+
+Tag values (`common_tags`) are supplied from the untracked `terraform.tfvars`
+in `auth/` and `environment/`, never committed.
+
+An environment already applied with the old layout owns the resource group in
+its state: run `terraform state rm azurerm_resource_group.main` in `environment/`
+and `terraform import azurerm_resource_group.main <rg id>` in `auth/` before
+applying either stage.
 
 ## Running/stopping VMs
 
@@ -195,9 +214,8 @@ exits cleanly. To verify which directory it will use without training:
   role (VM read + deallocate only) and assigns it to each VM's identity at that
   VM's scope. Role definitions/assignments
   need Owner or User Access Administrator; the repo's own service principal
-  (`infrastructure/auth`, Contributor only — the User Access Administrator
-  assignment there is commented out) cannot create them, so either apply with a
-  principal that can, or enable that assignment in `infrastructure/auth`. With
+  (`infrastructure/auth`, Contributor on the resource group only, no User Access
+  Administrator) cannot create them, so apply with a principal that can. With
   the variable off, the deallocate call fails: the supervisor then sends a
   **second alert, "deallocate FAILED ... VM is STILL RUNNING"**, and you must
   stop it yourself: `az vm deallocate -g rg-<project_name> -n vm-<project_name>-0`.

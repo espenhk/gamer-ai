@@ -17,6 +17,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+
+- Distributed grid search robustness (issue #535): workers now report a failed `train_rl()` with a new `POST /fail`, and the coordinator gives up on a combo after `--max-attempts` dispatches (default 3, also `distribute.max_attempts`; counts heartbeat time-outs too) so `wait_for_all()` can return instead of re-queueing forever. Failed combos are logged and shown as `failed` in `/status` and the monitor. `POST /result` is retried with exponential backoff (`--post-retries`, default 5); an undeliverable result is kept in `experiments/_distributed_pending/` and re-posted instead of being retrained. A `401` now makes the worker exit non-zero instead of retrying forever. A result arriving for a combo that was re-queued removes the queued copy.
+
 
 ---
 

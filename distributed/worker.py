@@ -19,6 +19,7 @@ Options:
     --heartbeat-interval Seconds between heartbeat POSTs during a run (default: 15)
     --no-interrupt       Pass --no-interrupt to each train_rl call
     --re-initialize      Re-initialize weights for every experiment
+    --post-retries N     Attempts for POST /result before keeping the result on disk (default: 5)
     --log-level LEVEL    DEBUG/INFO/WARNING/ERROR (default: INFO)
 """
 
@@ -28,6 +29,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -48,6 +50,14 @@ from distributed.protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Finished results the coordinator has not acknowledged yet are written here
+#: (one JSON file per combo, deleted on ack) so a flaky network never costs a
+#: finished training run.
+DEFAULT_PENDING_DIR = os.path.join("experiments", "_distributed_pending")
+
+_RETRY_BACKOFF_S = 2.0
+_RETRY_BACKOFF_MAX_S = 30.0
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +92,103 @@ def _http_post(url: str, body: dict | str, headers: dict | None = None) -> tuple
         if exc.code == 401:
             raise PermissionError("401 Unauthorized — check your --token") from exc
         return exc.code, exc.read()
+
+
+def _is_retryable(status: int) -> bool:
+    """5xx, request timeout and rate limiting are transient; other 4xx are not."""
+    return status >= 500 or status in (408, 429)
+
+
+def _post_with_retry(
+    url: str,
+    body: dict | str,
+    headers: dict,
+    attempts: int,
+    backoff_s: float | None = None,
+    sleep=None,
+) -> int | None:
+    """POST with exponential backoff. Returns the final HTTP status, or ``None`` if unreachable.
+
+    Stops early on a non-retryable status. ``PermissionError`` (401) propagates.
+    """
+    sleep = sleep or time.sleep
+    status: int | None = None
+    delay = _RETRY_BACKOFF_S if backoff_s is None else backoff_s
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            status, _ = _http_post(url, body, headers=headers)
+            if status == 200 or not _is_retryable(status):
+                return status
+            logger.warning("POST %s returned %d (attempt %d/%d)", url, status, attempt, attempts)
+        except PermissionError:
+            raise
+        except Exception as exc:
+            status = None
+            logger.warning("POST %s failed: %s (attempt %d/%d)", url, exc, attempt, attempts)
+        if attempt < attempts:
+            sleep(delay)
+            delay = min(delay * 2, _RETRY_BACKOFF_MAX_S)
+    return status
+
+
+def _pending_path(pending_dir: str, name: str) -> str:
+    return os.path.join(pending_dir, re.sub(r"[^A-Za-z0-9._-]", "_", name) + ".json")
+
+
+def _save_pending(pending_dir: str, name: str, payload_json: str) -> str:
+    os.makedirs(pending_dir, exist_ok=True)
+    path = _pending_path(pending_dir, name)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(payload_json)
+    os.replace(tmp, path)  # atomic: a crash never leaves a half-written payload
+    return path
+
+
+def _flush_pending(base: str, headers: dict, pending_dir: str, attempts: int = 1) -> None:
+    """Re-post results saved by an earlier failed POST /result (single pass, files stay on failure)."""
+    if not os.path.isdir(pending_dir):
+        return
+    for fname in sorted(os.listdir(pending_dir)):
+        if not fname.endswith(".json"):
+            continue
+        path = os.path.join(pending_dir, fname)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                payload_json = fh.read()
+        except OSError as exc:
+            logger.warning("Cannot read pending result %s: %s", path, exc)
+            continue
+        status = _post_with_retry(f"{base}/result", payload_json, headers, attempts)
+        if status == 200:
+            logger.info("Re-posted saved result %s", fname)
+            _remove_quietly(path)
+        elif status is not None and not _is_retryable(status):
+            # The coordinator will never accept it (e.g. 400 unknown combo from another grid).
+            logger.error("Coordinator rejected saved result %s with %d — discarding", fname, status)
+            _remove_quietly(path)
+        else:
+            logger.warning("Saved result %s still not accepted — keeping it for the next pass", fname)
+            return  # coordinator unreachable; no point trying the rest now
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError as exc:
+        logger.debug("Could not remove %s: %s", path, exc)
+
+
+def _report_failure(base: str, headers: dict, name: str, exc: BaseException, attempts: int = 3) -> None:
+    """Tell the coordinator this attempt failed so it can count it (best effort)."""
+    try:
+        _post_with_retry(
+            f"{base}/fail", {"name": name, "error": f"{type(exc).__name__}: {exc}"}, headers, attempts, backoff_s=1.0
+        )
+    except PermissionError:
+        raise
+    except Exception as err:  # never let reporting mask the original failure
+        logger.warning("POST /fail failed for %s: %s", name, err)
 
 
 # ---------------------------------------------------------------------------
@@ -127,6 +234,8 @@ def run_worker(
     no_interrupt: bool,
     re_initialize: bool,
     game_filter: str | None = None,
+    post_retries: int = 5,
+    pending_dir: str = DEFAULT_PENDING_DIR,
 ) -> None:
     """Poll for work, run experiments, post results. Returns when queue is empty.
 
@@ -142,6 +251,14 @@ def run_worker(
             skipped (released back to the coordinator via POST /skip so they
             can be reassigned to a compatible worker).  Pass ``None`` to
             accept jobs for any game.
+        post_retries: Attempts (with exponential backoff) for ``POST /result``
+            before the result is left on disk in ``pending_dir`` and re-posted
+            on the next loop iteration instead of retraining.
+        pending_dir: Where unacknowledged results are saved.
+
+    Raises:
+        PermissionError: the coordinator rejected the token (401); retrying
+            cannot help, so the worker stops.
     """
     base = coordinator_url.rstrip("/")
     auth_headers = {
@@ -159,9 +276,15 @@ def run_worker(
     logger.info("Worker %s connecting to %s", worker_id, base)
 
     while True:
+        # --- re-post results a previous POST /result could not deliver ---
+        _flush_pending(base, auth_headers, pending_dir)
+
         # --- fetch work item ---
         try:
             status, body = _http_get(f"{base}/work", headers=auth_headers)
+        except PermissionError:
+            logger.error("Coordinator rejected the token (401) — worker %s exiting", worker_id)
+            raise
         except Exception as exc:
             logger.error("GET /work failed: %s — retrying in 5 s", exc)
             time.sleep(5)
@@ -185,6 +308,8 @@ def run_worker(
                     )
                     time.sleep(5)
                     continue
+            except PermissionError:
+                raise
             except Exception as exc:
                 logger.debug("GET /status failed: %s", exc)
             logger.info("Queue empty — worker %s exiting", worker_id)
@@ -210,6 +335,8 @@ def run_worker(
             # Return the item to the coordinator so another worker can take it.
             try:
                 _http_post(f"{base}/skip", {"name": spec.name}, headers=auth_headers)
+            except PermissionError:
+                raise
             except Exception as exc:
                 logger.debug("POST /skip failed (coordinator may not support it): %s", exc)
             time.sleep(1)
@@ -253,6 +380,7 @@ def run_worker(
             logger.error("train_rl failed for %s: %s", spec.name, exc, exc_info=True)
             hb.stop()
             hb.join(timeout=2)
+            _report_failure(base, auth_headers, spec.name, exc)
             continue
         finally:
             hb.stop()
@@ -262,14 +390,22 @@ def run_worker(
         best = max((s.reward for s in data.greedy_sims), default=float("-inf"))
         logger.info("Finished %s  best_reward=%+.1f", spec.name, best)
 
-        # --- post result to coordinator ---
-        payload = ResultPayload(name=spec.name, data_json=experiment_to_json(data))
-        try:
-            status, _ = _http_post(f"{base}/result", json.dumps(result_to_dict(payload)), headers=auth_headers)
-            if status != 200:
-                logger.error("POST /result returned %d for %s", status, spec.name)
-        except Exception as exc:
-            logger.error("POST /result failed for %s: %s", spec.name, exc)
+        # --- post result to coordinator (saved first so a failed POST never costs the run) ---
+        payload_json = json.dumps(result_to_dict(ResultPayload(name=spec.name, data_json=experiment_to_json(data))))
+        pending_file = _save_pending(pending_dir, spec.name, payload_json)
+        status = _post_with_retry(f"{base}/result", payload_json, auth_headers, post_retries)
+        if status == 200:
+            _remove_quietly(pending_file)
+        elif status is not None and not _is_retryable(status):
+            logger.error("Coordinator rejected result for %s with %d — discarding saved copy", spec.name, status)
+            _remove_quietly(pending_file)
+        else:
+            logger.error(
+                "Could not deliver result for %s (last status %s) — kept at %s, will retry",
+                spec.name,
+                status,
+                pending_file,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +447,13 @@ def main() -> None:
     parser.add_argument(
         "--re-initialize", action="store_true", help="Ignore existing weights files and restart from scratch"
     )
+    parser.add_argument(
+        "--post-retries",
+        type=int,
+        default=5,
+        metavar="N",
+        help="Attempts (exponential backoff) for POST /result before keeping the result on disk (default: 5)",
+    )
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = parser.parse_args()
 
@@ -327,6 +470,14 @@ def main() -> None:
     if args.game:
         logger.info("Worker %s will only accept jobs for game: %s", args.worker_id, args.game)
 
+    try:
+        _run_worker_cli(args, token)
+    except PermissionError as exc:
+        logger.error("%s", exc)
+        raise SystemExit(1) from exc
+
+
+def _run_worker_cli(args: argparse.Namespace, token: str) -> None:
     run_worker(
         coordinator_url=args.coordinator,
         token=token,
@@ -335,6 +486,7 @@ def main() -> None:
         no_interrupt=args.no_interrupt,
         re_initialize=args.re_initialize,
         game_filter=args.game,
+        post_retries=max(1, args.post_retries),
     )
 
 

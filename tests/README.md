@@ -355,6 +355,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - game-filter: X-Worker-Game header returns matching combo; 204 when no match; preserves queue order for non-matching items
 - skip endpoint: POST /skip returns in-progress item to queue; unknown item is no-op
 - ComboSpec.game defaults to 'tmnf'; explicit game values round-trip correctly
+- failure handling (#535): `POST /fail` re-queues until `max_attempts` then records the combo as failed and sets the done event; unknown/not-in-progress and malformed bodies; error text truncated; one failed combo does not block the others; `/status` and monitor report `failed`; repeated heartbeat time-outs give up after `max_attempts`; `/skip` does not consume an attempt; a late result clears the failure record and the queued copy; `max_attempts < 1` rejected
+- worker robustness (#535): wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried
 
 ### test_early_stopping.py — early-stop logic in greedy + Q loops
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded

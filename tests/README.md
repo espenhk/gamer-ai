@@ -102,6 +102,12 @@
   - [test\_gym\_classic\_env.py — env factory (mocked `gymnasium.make` + real classic-control envs)](#test_gym_classic_envpy--env-factory-mocked-gymnasiummake--real-classic-control-envs)
   - [test\_gym\_classic\_adapter.py — game adapter](#test_gym_classic_adapterpy--game-adapter)
   - [test\_gym\_classic\_analytics.py — analytics plots and report](#test_gym_classic_analyticspy--analytics-plots-and-report)
+- [Gymnasium MuJoCo](#gymnasium-mujoco)
+  - [test\_gym\_mujoco\_obs\_spec.py — per-env observation specs + env-spec table](#test_gym_mujoco_obs_specpy--per-env-observation-specs--env-spec-table)
+  - [test\_gym\_mujoco\_reward.py — reward config + calculator](#test_gym_mujoco_rewardpy--reward-config--calculator)
+  - [test\_gym\_mujoco\_env.py — env factory (mocked `gymnasium.make` + real MuJoCo envs)](#test_gym_mujoco_envpy--env-factory-mocked-gymnasiummake--real-mujoco-envs)
+  - [test\_gym\_mujoco\_adapter.py — game adapter + policy-compatibility gate](#test_gym_mujoco_adapterpy--game-adapter--policy-compatibility-gate)
+  - [test\_gym\_mujoco\_analytics.py — analytics plots and report](#test_gym_mujoco_analyticspy--analytics-plots-and-report)
 - [Rocket League](#rocket-league)
   - [test\_rocket\_league\_obs\_spec.py — Rocket League observation spec (142-dim)](#test_rocket_league_obs_specpy--rocket-league-observation-spec-142-dim)
   - [test\_rocket\_league\_reward.py — Rocket League reward calc](#test_rocket_league_rewardpy--rocket-league-reward-calc)
@@ -112,6 +118,7 @@
 - [Integration tests (`tests/integration/`)](#integration-tests-testsintegration)
   - [integration/test\_car\_racing.py — CarRacing real-env end-to-end tests](#integrationtest_car_racingpy--caracing-real-env-end-to-end-tests)
   - [integration/test\_gym\_classic.py — gym\_classic real-env end-to-end tests](#integrationtest_gym_classicpy--gym_classic-real-env-end-to-end-tests)
+  - [integration/test\_gym\_mujoco.py — gym\_mujoco real-env end-to-end tests](#integrationtest_gym_mujocopy--gym_mujoco-real-env-end-to-end-tests)
   - [integration/test\_convergence\_smoke.py — convergence regression smoke test (issue #484)](#integrationtest_convergence_smokepy--convergence-regression-smoke-test-issue-484)
   - [integration/test\_sc2.py — SC2 real-binary end-to-end tests](#integrationtest_sc2py--sc2-real-binary-end-to-end-tests)
 
@@ -555,6 +562,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `NormalizeObsWrapper` (regression coverage for the SB3 loop training on raw, unnormalised observations — see `framework/sb3_support.py`): divides raw observations by `ObsSpec.scales`, matching the convention numpy-native policies apply internally; an end-to-end `train_rl()` run through a non-unit-scale `ObsSpec` completes without shape/wiring errors
 - end-to-end training on a dummy Gym env (continuous `a2c`/`ppo` and discrete `qr_dqn`): episodes recorded, `*_sb3_model.zip` saved, resume + predict
 - crash-safe resume (issue #483): off-policy (`sac`) run leaves `*_sb3_checkpoint.zip` + `*_sb3_replay_buffer.pkl`; on-policy (`ppo`) checkpoints the model but never writes a replay buffer; resuming loads the checkpoint and continues the cumulative `num_timesteps` count (with a non-empty restored replay buffer) instead of restarting; re-running once the `total_timesteps` target is already reached is a no-op that leaves the best-reward `*_sb3_model.zip` byte-identical (no clobber from the resumed checkpoint state); checkpoint/replay-buffer/best-model writes never leave a `.tmp` sibling behind (atomic save)
+- the SB3 loop copies `info["termination_reason"]` from the terminal step into `GreedySimResult.termination_reason` (`ppo` on a dummy env that classifies its terminal step records `"timeout"`) and leaves it `None` when the env sets none (added with `gym_mujoco`)
 - `--re-initialize` is ignored (with a resume instead) when a crash-safe checkpoint already exists — a checkpoint's whole purpose is being resumed after an interruption, so honoring the flag there would silently discard in-progress training on the routine relaunch that follows a crash/restart; `test_re_initialize_is_ignored_when_a_checkpoint_exists` re-runs `re_initialize=True` against an experiment dir that already has a checkpoint and asserts it still resumes (continues the cumulative timestep count, non-empty replay buffer) rather than restarting
 
 ### test_alphazero_mcts.py — AlphaZero-style model-based MCTS
@@ -1292,6 +1300,59 @@ need torch, which the CI jobs do not install).
 - report contains the "Gym Classic Metrics" table, outcome counts (one episode per simulation), the solved-threshold line for CartPole, and all five plots on disk
 - threshold lookup per env (`None` for Pendulum and unknown tracks); no action histogram / threshold section for continuous envs; empty runs still write a report
 
+## Gymnasium MuJoCo
+
+`games/gym_mujoco/` (issue #216, PR 2 of 2), built on the shared
+`framework/gym_support.py` (tested under *Gymnasium classic control* above).
+
+**Tested.** The per-env observation specs and the hand-written env-spec table
+(dimensions, documented Gymnasium layout order for Hopper / Ant / Humanoid,
+deliberate scales for unbounded dims, supported-id resolution, and — against the
+real installed Gymnasium and `mujoco` — that every entry still matches the env's
+observation/action space, `reward_threshold` and step limit); the reward
+config/calculator; `GymnasiumEnv` / `make_env` against a scripted fake env
+(per-head Box rescaling incl. Humanoid's ±0.4, terminal-step classification,
+step-cap precedence, episode-length ramp off, observation-length mismatch raises)
+and against the real MuJoCo envs (reset/step shapes for all five envs, Hopper falls
+when unactuated, HalfCheetah never terminates, per-head independence, seeded reset
+determinism); the adapter (registry, dirs, `GameSpec` shapes, missing-`mujoco`
+and unsupported-id errors at spec-build, the policy-compatibility gate —
+steer/accel/brake policies rejected with a pointer to SB3, SB3 policies and other
+games unaffected, `alphazero_mcts` gated); the analytics report; and, in
+`tests/integration/test_gym_mujoco.py`, real SAC / TD3 / PPO runs through
+`train_rl` on all five envs.
+
+**Not tested.** Learning quality (the integration budgets are a few hundred env
+steps; see the game README for the longer manual runs and their results);
+rendering (`render_mode`); the SB3 policies beyond `sac`, `td3` and `ppo` against
+this game (`a2c` and `recurrent_ppo` were run manually, see the README table).
+
+### test_gym_mujoco_obs_spec.py — per-env observation specs + env-spec table
+- dims 11/17/17/105/348 for Hopper/HalfCheetah/Walker2d/Ant/Humanoid; unique names (no generic `obs_N`), positive float32 scales, descriptions present
+- Hopper feature order pinned; Ant (`qpos | qvel | cfrc_ext`) and Humanoid (`qpos | qvel | cinert | cvel | qfrc_actuator | cfrc_ext`) block boundaries pinned; unbounded velocity dims get the deliberate (non-1.0) scales
+- supported ids cover every table entry; other version suffixes resolve; unsupported ids raise listing the supported ones
+- action names match the action-space dimensionality
+- table matches the real Gymnasium spaces / `reward_threshold` / step limit (skips without `mujoco`)
+
+### test_gym_mujoco_reward.py — reward config + calculator
+- defaults are pure native reward; master YAML covers every dataclass field and matches the defaults; unknown YAML keys rejected
+- native scale + step penalty; finish bonus only when finished; crash penalty keyed on `termination_reason`; missing `native_reward` counts as 0
+
+### test_gym_mujoco_env.py — env factory (mocked `gymnasium.make` + real MuJoCo envs)
+- mocked: each action head rescaled independently; Humanoid actions land on ±0.4; head names are actuator names; fall = `crash` (+ crash penalty), truncation = `timeout` (no bonus); step-cap precedence; no episode-length ramp; reward config read from the experiment dir; wrong observation length rejected; unsupported id fails before `gym.make`
+- missing `mujoco` raises an actionable `ImportError` before any env is built; MuJoCo's C-level warnings go to `logging` and no `MUJOCO_LOG.TXT` is created in the working directory
+- real (skip without `mujoco`): reset/step shapes and finiteness for all five envs; unactuated Hopper falls (`crash`) and resets; HalfCheetah only times out; per-head independence; seeded reset determinism
+
+### test_gym_mujoco_adapter.py — game adapter + policy-compatibility gate
+- registered as `gym_mujoco` with the expected `config_dir`; experiment dir layout; `--track` overrides `map_name`; probe/warmup `None`; `decorate_reward_cfg` no-op
+- `GameSpec` per env: obs dim, head count, `discrete_actions` shape (full grid for Hopper, axis-aligned for Ant), track, `game_name`; default env is Hopper
+- unsupported env / missing `mujoco` raise at spec-build; `make_env_fn` builds a working env
+- gate: `hill_climbing`/`neural_net`/`genetic`/`cmaes`/`lstm` rejected for `gym_mujoco` with a hint naming an SB3 policy; `sac`/`td3`/`ppo`/`a2c`/`recurrent_ppo` and the table-based `neural_dqn`/`reinforce`/`qr_dqn`/`epsilon_greedy`/`ucb_q` accepted; table sizes per env match the README; the gate does not leak to other games; `train_rl`'s pre-flight check raises; `alphazero_mcts` gated off
+
+### test_gym_mujoco_analytics.py — analytics plots and report
+- report contains the "Gym MuJoCo Metrics" table, outcome counts, the fall count, the solved-threshold line (Hopper 3800), and the plots on disk; no action histogram
+- threshold lookup per env (`None` for Walker2d / Humanoid / unknown tracks); empty runs still write a report
+
 ## Rocket League
 
 `games/rocket_league/` — single-agent RL for Rocket League via RLGym.
@@ -1384,6 +1445,8 @@ that changed in the PR:
   ``tests/integration/test_car_racing.py``) trigger only the **car-racing** job.
 - Changes confined to ``games/gym_classic/`` (or
   ``tests/integration/test_gym_classic.py``) trigger only the **gym-classic** job.
+- Changes confined to ``games/gym_mujoco/`` (or
+  ``tests/integration/test_gym_mujoco.py``) trigger only the **gym-mujoco** job.
 - Changes to shared code (``framework/``, ``main.py``, ``grid_search.py``,
   ``policies.py``, ``analytics.py``, ``config/``, ``pyproject.toml``) trigger
   **all** jobs because they could affect any game.
@@ -1448,6 +1511,17 @@ classic-control envs are pure Python; the LunarLander case skips without
 - every classic-control env runs end-to-end with `hill_climbing` and `epsilon_greedy`, with finite rewards and episodes inside the step cap
 - Pendulum: the +max and -max actions push `theta_dot` in opposite directions from the same seeded start (Box rescaling reaches the real env)
 - LunarLander runs end-to-end with `hill_climbing` (Box2D only)
+
+### integration/test_gym_mujoco.py — gym_mujoco real-env end-to-end tests
+
+Real MuJoCo envs through the real adapter, the SB3 policies and `train_rl()` — no
+mocking. Skips without `mujoco` or `stable-baselines3` / `sb3-contrib`.
+
+- Hopper + `sac` (600 steps): several episodes recorded, outcomes are `crash` / `timeout` with at least one `crash`, weights + `*_sb3_model.zip` written
+- HalfCheetah / Walker2d / Ant / Humanoid × (`ppo`, `td3`) run end-to-end with finite rewards and the explicit step cap honoured
+- HalfCheetah never falls: every episode is a `timeout`
+- gated policies (`genetic`, `hill_climbing`, `cmaes`, `neural_net`) fail fast with a message pointing at `sac` / `ppo`
+- each of HalfCheetah's six action heads, driven alone at an intermediate value, produces a distinct state (no head is thresholded or dropped)
 
 ### integration/test_convergence_smoke.py — convergence regression smoke test (issue #484)
 

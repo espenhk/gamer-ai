@@ -64,9 +64,10 @@ You don't have to write code to help:
   - **TMNF** training is Windows-only (TMInterface attaches to the live
     game process). You can still work on the framework or other games
     from Linux / macOS.
-  - **TORCS / SC2 / CarRacing / gym_classic** all work on Linux. SC2 has a
+  - **TORCS / SC2 / CarRacing / gym_classic / gym_mujoco** all work on Linux. SC2 has a
     headless Linux binary; CarRacing and gym_classic need no external binary
-    at all (gym_classic's classic-control envs need only core `gymnasium`).
+    at all (gym_classic's classic-control envs need only core `gymnasium`; gym_mujoco
+    needs the pip-installable `gymnasium[mujoco]` wheel, no licence).
   - **BeamNG / Assetto Corsa** are Windows-only games but their Python
     wrappers can be imported (and unit-tested) anywhere.
 
@@ -120,6 +121,7 @@ Practically:
 | `poetry run python -m pytest tests/test_<area>.py -v` | Focus a single area. |
 | `python main.py smoke --game car_racing --no-interrupt` | End-to-end smoke run that doesn't need any external binary. Great for spot-checking framework changes. |
 | `python main.py smoke --game gym_classic --no-interrupt` | Same idea, lighter: CartPole needs only core `gymnasium` and finishes in seconds. |
+| `python main.py smoke --game gym_mujoco --no-interrupt` | MuJoCo Hopper with SAC (needs `gymnasium[mujoco]` and `deep_rl`); about a minute on CPU at the master's 5 000-step budget. |
 
 ### Test-suite contract
 
@@ -145,7 +147,8 @@ gamer-ai/
 │   ├── car_racing/         # Gymnasium CarRacing-v2 (no binary)
 │   ├── rocket_league/      # Rocket League (RLGym + Bakkesmod)
 │   ├── iracing/            # iRacing (pyirsdk telemetry)
-│   └── gym_classic/        # Gymnasium classic control + LunarLander (no binary)
+│   ├── gym_classic/        # Gymnasium classic control + LunarLander (no binary)
+│   └── gym_mujoco/         # Gymnasium MuJoCo locomotion (SB3 policies)
 ├── distributed/            # HTTP coordinator + worker for multi-machine grid search
 ├── infrastructure/         # Terraform stack for Azure worker VMs
 ├── config/                 # Master training_params.yaml / reward_config.yaml templates

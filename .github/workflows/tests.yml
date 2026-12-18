@@ -43,6 +43,7 @@ jobs:
       sc2: ${{ steps.filter.outputs.sc2 }}
       atari: ${{ steps.filter.outputs.atari }}
       gym_classic: ${{ steps.filter.outputs.gym_classic }}
+      gym_mujoco: ${{ steps.filter.outputs.gym_mujoco }}
       torcs: ${{ steps.filter.outputs.torcs }}
       rocket_league: ${{ steps.filter.outputs.rocket_league }}
       iracing: ${{ steps.filter.outputs.iracing }}
@@ -111,6 +112,15 @@ jobs:
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
               - 'tests/test_gym_classic_*.py'
+            gym_mujoco:
+              - 'games/gym_mujoco/**'
+              - 'framework/**'
+              - 'main.py'
+              - 'pyproject.toml'
+              - 'tests/conftest.py'
+              - 'tests/helpers.py'
+              - 'tests/_parallel_eval_helpers.py'
+              - 'tests/test_gym_mujoco_*.py'
             torcs:
               - 'games/torcs/**'
               - 'framework/**'
@@ -190,6 +200,7 @@ jobs:
             --ignore-glob='tests/test_sc2_*.py' \
             --ignore-glob='tests/test_atari_*.py' \
             --ignore-glob='tests/test_gym_classic_*.py' \
+            --ignore-glob='tests/test_gym_mujoco_*.py' \
             --ignore-glob='tests/test_torcs_*.py' \
             --ignore-glob='tests/test_rocket_league_*.py' \
             --ignore=tests/test_iracing_controller.py \
@@ -307,6 +318,33 @@ jobs:
           PYTHONPATH: .
         # tests/test_gym_support.py is owned by test-framework (framework/gym_support.py is under framework/**).
         run: python -m pytest tests/test_gym_classic_*.py
+
+  # -----------------------------------------------------------------
+  # Gymnasium MuJoCo (gymnasium[mujoco] wheel; SB3 not needed — policy gate tests only)
+  # -----------------------------------------------------------------
+  test-gym-mujoco:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.gym_mujoco == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install pytest numpy scipy pyyaml matplotlib "gymnasium[mujoco]"
+
+      - name: Run gym_mujoco tests
+        env:
+          PYTHONPATH: .
+        # tests/test_gym_support.py is owned by test-framework (framework/gym_support.py is under framework/**).
+        run: python -m pytest tests/test_gym_mujoco_*.py
 
   # -----------------------------------------------------------------
   # TORCS

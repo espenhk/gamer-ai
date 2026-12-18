@@ -1,7 +1,7 @@
 # `framework/gym_support.py` — shared plumbing for Gymnasium-backed games
 
 **Source:** `framework/gym_support.py` · **Used by:** `games/gym_classic/`
-(and meant for the planned `games/gym_mujoco/`)
+and `games/gym_mujoco/`
 
 Several games are thin wrappers over `gymnasium.make(<id>)`. The pieces
 they all need live here so a new Gymnasium family only supplies a table of
@@ -38,7 +38,10 @@ and `NeuralNetPolicy` clip head 0 to `[-1, 1]` but **threshold heads 1.. to
 `{0, 1}`** (the steer/accel/brake convention), so those two policies cannot
 express continuous values on heads 1... `cmaes`/`genetic` build on
 `WeightedLinearPolicy` and inherit this. Expect to need either a continuous
-variant of those heads or SB3-backed policies for `gym_mujoco`.
+variant of those heads or SB3-backed policies for `gym_mujoco`. `gym_mujoco`
+took the second route: it registers itself via
+`register_continuous_action_incompatible("gym_mujoco", ...)` so those policies
+fail fast with a pointer to the SB3 ones.
 
 ## Writing a new Gymnasium-backed game
 
@@ -52,7 +55,10 @@ variant of those heads or SB3-backed policies for `gym_mujoco`.
 4. Register the game everywhere a game is registered (see the
    "Adding a new game" walkthrough in `CONTRIBUTING.md`).
 
-`games/gym_classic/` is the reference implementation.
+`games/gym_classic/` is the reference implementation; `games/gym_mujoco/` is
+the second consumer (multi-dim `Box` actions, per-env observation tables with
+hand-chosen scales for unbounded dims, a compatibility gate for policies that
+cannot express the action space).
 
 ## Behaviours worth knowing
 

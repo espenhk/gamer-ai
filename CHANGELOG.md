@@ -83,6 +83,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - **Analytics declarations for beamng, iracing, assetto_corsa, atari, rocket_league (#449):** each game defines a module-level `*_ANALYTICS` (`GameAnalytics`) passed to every shared table/plot helper, has a `save_grid_summary` wrapper forwarding it, and guards `results.md` image links on file existence. iRacing ranks by best lap time (improvement is a secondary row), Rocket League by win rate over recorded results (sims without a `termination_reason` are "not recorded", not draws) (throttle/path/finish-time off) with a goals table and a new `rl_position_heatmap.png`; BeamNG/iRacing turn path panels off (no world position), Assetto Corsa keeps all. Atari episode returns now use the un-clipped native score (scalar `game_extras["native_return"]` via `episode_native_return`, kept by `slim()`; falls back to shaped reward when absent). The SB3 loop now records `game_extras` and `termination_reason` per episode. Rocket League env reports a fixed 10x8 `episode_xy_hist` grid on terminal steps (reset each episode).
 
+- The SB3 training loop (`framework/sb3_support.py`) now copies
+  `info["termination_reason"]` from each episode's terminal step into
+  `GreedySimResult.termination_reason` (previously always `None`), so games
+  that classify terminal steps (gym_mujoco: crash = fell / timeout) get
+  outcome plots under SB3 policies. No effect on games that do not set it.
+
 ### Added
 
 - **New game: `gym_classic`** (issue #216, PR 1 of 2) — Gymnasium classic
@@ -112,6 +118,31 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `GymRewardCalculator`, `GymnasiumEnv`), documented in
   `docs/framework/gym_support.md`, so a second Gymnasium family (the planned
   `gym_mujoco`) can reuse it instead of copying `games/gym_classic/`.
+
+- **New game: `gym_mujoco`** (issue #216, PR 2 of 2; stacked on the `gym_classic`
+  PR) — Gymnasium MuJoCo locomotion: `Hopper-v5`, `HalfCheetah-v5`,
+  `Walker2d-v5`, `Ant-v5` and `Humanoid-v5`, selected with `map_name` in
+  `games/gym_mujoco/config/training_params.yaml`. Needs `gymnasium[mujoco]`
+  (new optional Poetry group `gym_mujoco`; the `mujoco` wheel is on PyPI, no
+  licence) and, for the policies, `deep_rl`. Per-env observation tables with
+  documented dimension names and hand-chosen scales for the unbounded
+  features. Only the SB3 continuous-control policies (`sac`, `td3`, `ppo`,
+  `a2c`, `recurrent_ppo`) can drive the 3-17 continuous action dims; the
+  policies that threshold every head after the first to {0, 1}
+  (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`) are gated off
+  with a clear error, and `alphazero_mcts` is gated off (no `clone()`). The
+  table-based policies (`neural_dqn`, `reinforce`, `qr_dqn`, `epsilon_greedy`,
+  `ucb_q`) are not gated but run on a coarse `discrete_actions` table and are
+  not recommended. `register_continuous_action_incompatible` gained an
+  optional `only=` set so a game can gate just some policy types. The master
+  config bounds the off-policy `buffer_size` (100 000), and MuJoCo's C-level
+  warnings are routed to `logging` instead of `MUJOCO_LOG.TXT`. Smoke test:
+  `python main.py smoke --game gym_mujoco --no-interrupt`. Reward keys
+  `native_reward_scale`, `step_penalty`, `finish_bonus`, `crash_penalty`
+  (`crash_penalty` fires when the robot falls); grid templates `gs_sac.yaml`,
+  `gs_ppo.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices of
+  `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
+  `gym-mujoco` job).
 
 ---
 

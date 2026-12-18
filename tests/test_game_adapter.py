@@ -33,6 +33,7 @@ class TestGameAdapterRegistry:
             "iracing",
             "atari",
             "gym_classic",
+            "gym_mujoco",
             "minerl",
         }
 

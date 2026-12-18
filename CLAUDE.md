@@ -75,6 +75,7 @@ policy-gradient methods. The project began as a Trackmania Nations Forever
 - iRacing: iRacing (commercial, Windows) telemetry via `pyirsdk`, with optional vJoy live action injection (`--game iracing`).
 - Atari: cross-platform, headless; Atari 2600 via `ale-py` (MIT-licensed ROMs bundled). 128-byte RAM observation, `Discrete(N)` action space. `poetry install --with atari` (`--game atari`).
 - Gymnasium classic control (`gym_classic`): cross-platform, headless, pure-Python; CartPole / MountainCar / Acrobot / Pendulum (core `gymnasium` only) and LunarLander (needs `gymnasium[box2d]`), selected via `map_name`. Fast no-binary smoke test: `python main.py smoke --game gym_classic --no-interrupt` (`--game gym_classic`).
+- Gymnasium MuJoCo (`gym_mujoco`): cross-platform, headless; Hopper / HalfCheetah / Walker2d / Ant / Humanoid (`-v5`), selected via `map_name` (needs `gymnasium[mujoco]`; the `mujoco` wheel is on PyPI, no licence). 3-17 continuous action dims, so only the SB3 continuous-control policies (`sac`, `td3`, `ppo`, `a2c`, `recurrent_ppo`; `poetry install --with gym_mujoco,deep_rl`) can drive it — the steer/accel/brake framework policies are gated off (see the game README). Smoke test: `python main.py smoke --game gym_mujoco --no-interrupt` (`--game gym_mujoco`).
 - MineRL: cross-platform; Minecraft via `minerl` (requires Java 8 + `pip install minerl`). Phase 1 uses 3-dim vector obs (compass + inventory); no pixel obs yet (`--game minerl`).
 
 Each game ships a `games/<game>/README.md` documenting its install,
@@ -136,6 +137,7 @@ gamer-ai/
 │   ├── iracing/            # iRacing telemetry via pyirsdk (+ optional vJoy injection)
 │   ├── atari/              # Atari 2600 via ale-py (RAM observation, Discrete actions)
 │   ├── gym_classic/        # Gymnasium classic control + LunarLander (pure-Python, no game binary)
+│   ├── gym_mujoco/         # Gymnasium MuJoCo locomotion (Hopper/HalfCheetah/Walker2d/Ant/Humanoid; SB3 policies only)
 │   └── minerl/             # Minecraft via MineRL (Phase 1: vector obs, pip install minerl)
 ├── clients/                # Backward-compat shim → games/tmnf/clients
 ├── rl/                     # Backward-compat shim (legacy; BC now lives in framework/bc.py)
@@ -159,7 +161,7 @@ Master configs and grid-search templates live **per game** under
 # Single experiment (TMNF — default)
 python main.py <experiment_name> [--no-interrupt] [--re-initialize]
 
-# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | gym_classic | minerl)
+# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | gym_classic | gym_mujoco | minerl)
 python main.py <experiment_name> --game torcs
 python main.py <experiment_name> --game sc2
 python main.py <experiment_name> --game car_racing
@@ -433,7 +435,7 @@ delete `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` (or the whole
 experiment directory) rather than relying on `--re-initialize`.
 
 `alphazero_mcts` is gated off every current game (`compatible_with` returns
-`False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing/Atari/gym_classic/MineRL)
+`False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing/Atari/gym_classic/gym_mujoco/MineRL)
 because their envs bind to live processes/sockets and cannot be cloned for tree
 expansion.  To enable it on a game, give that game's env a `clone()` method (or
 make it `copy.deepcopy`-able) and drop it from
@@ -1053,7 +1055,7 @@ Ready-made templates ship per game (e.g.
 `games/sc2/config/grid_search_template.yaml`,
 `games/torcs/config/gs_genetic.yaml`). Pick the target game with `--game`
 (choices: `tmnf`, `beamng`, `car_racing`, `torcs`, `sc2`, `rocket_league`,
-`iracing`, `atari`, `gym_classic`, `assetto`, `minerl`).
+`iracing`, `atari`, `gym_classic`, `gym_mujoco`, `assetto`, `minerl`).
 
 Set any param to list to sweep it:
 
@@ -1408,6 +1410,7 @@ Game- and tooling-specific deps live in Poetry groups:
 | `atari` *(optional)* | `ale-py` (MIT-licensed Atari 2600 ROMs bundled) | Atari — `poetry install --with atari` |
 | `deep_rl` *(optional)* | `stable-baselines3`, `sb3-contrib` (pulls `torch`) | Gradient deep-RL policies (`ppo`, `a2c`, `sac`, `td3`, `qr_dqn`, `recurrent_ppo`) — `poetry install --with deep_rl`. Cross-platform. |
 | `gym_classic` *(optional)* | `gymnasium[classic-control]` (`pygame`) | Gymnasium classic control — training needs only core `gymnasium`; this group just adds pygame for `render_mode`. LunarLander also needs the box2d extra: `poetry install --with gym_classic,car_racing`. |
+| `gym_mujoco` *(optional)* | `gymnasium[mujoco]` (`mujoco`, `imageio`) | Gymnasium MuJoCo locomotion. Add `deep_rl` for the SB3 policies, the only ones that can drive these multi-joint continuous action spaces: `poetry install --with gym_mujoco,deep_rl`. |
 | `car_racing` *(optional)* | `gymnasium[box2d]` (`box2d`, `swig`, `pygame`) | CarRacing — `poetry install --with car_racing`. Cross-platform; add `deep_rl` too for SAC/PPO/etc. (`--with car_racing,deep_rl`). |
 
 BeamNG needs `beamng-gym` (`pip install beamng-gym`), pulled in outside the

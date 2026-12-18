@@ -72,6 +72,19 @@ optional = true
 [tool.poetry.group.gym_classic.dependencies]
 gymnasium = { version = ">=0.29", extras = ["classic-control"] }
 
+[tool.poetry.group.gym_mujoco]
+# Optional, cross-platform. gymnasium's mujoco extra (the `mujoco` wheel from
+# PyPI, no licence needed, plus imageio for rendering) for the Hopper /
+# HalfCheetah / Walker2d / Ant / Humanoid integration.  The framework's own
+# evolutionary policies cannot drive these multi-joint continuous action
+# spaces, so add deep_rl for the SB3 policies (sac, td3, ppo, a2c,
+# recurrent_ppo):
+#   poetry install --with gym_mujoco,deep_rl
+optional = true
+
+[tool.poetry.group.gym_mujoco.dependencies]
+gymnasium = { version = ">=0.29", extras = ["mujoco"] }
+
 [tool.poetry.group.deep_rl]
 # Optional, cross-platform. Stable-Baselines3 + SB3-Contrib back the gradient
 # deep-RL policies (ppo, sac, td3, a2c, qr_dqn, recurrent_ppo). SB3 pulls in

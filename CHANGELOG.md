@@ -105,6 +105,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   that classify terminal steps (gym_mujoco: crash = fell / timeout) get
   outcome plots under SB3 policies. No effect on games that do not set it.
 
+- `infrastructure/environment/run_supervised.ps1` is now a thin wrapper over
+  `scripts/run_supervised.py` (supervises the SAC grid config by default) and
+  gains `-AlertWebhookUrl` and `-DeallocateOnComplete`.
+
 ### Added
 
 - **New game: `gym_classic`** (issue #216, PR 1 of 2) — Gymnasium classic
@@ -159,6 +163,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `gs_ppo.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices of
   `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
   `gym-mujoco` job).
+
+- `scripts/run_supervised.py` (#489): cross-platform crash-restart supervisor
+  for long single runs (`--grid-config <single-combo yaml>` or a `main.py`
+  experiment name) — runs locally with no VM, optional webhook/log alert on
+  completion, give-up and deallocate failure, crash-loop guard (gives up after
+  consecutive fast failures, exponential backoff), `RUN_COMPLETE` marker, opt-in
+  `--stall-timeout-s` stale-checkpoint alert, and
+  optional `--deallocate-azure-vm` self-stop to end cloud billing. Env var
+  `GAMER_AI_ALERT_WEBHOOK` sets the default webhook.
+
+- Terraform: opt-in `enable_self_deallocate` variable (default `false`) with one
+  resource-group custom role (read + deallocate only) assigned per VM so a
+  worker VM can deallocate itself. Nothing is provisioned
+  by this change.
 
 ---
 

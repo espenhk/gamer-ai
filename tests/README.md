@@ -1409,6 +1409,26 @@ real episode rollouts and goal-detection signals from the game process.
 
 ## CLI / misc
 
+### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
+
+- `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.
+- `test_supervise_gives_up_after_max_restarts` — `max_restarts` bounds restarts.
+- `test_send_alert_writes_log_and_posts_json` — alert log + JSON/plain webhook bodies.
+- `test_send_alert_never_raises` — webhook/log failures are swallowed.
+- `test_deallocate_calls_arm_with_imds_identity` — IMDS lookups + ARM deallocate POST (fake HTTP).
+- `test_deallocate_outside_azure_returns_false` — fails harmlessly off-Azure.
+- `test_supervise_gives_up_on_consecutive_fast_failures` / `..._long_runs_reset_fast_failure_counter` — crash-loop guard with backoff; long runs never trip it.
+- `test_send_alert_sets_user_agent_and_does_not_log_url` — explicit User-Agent; webhook URL never logged.
+- `test_main_completion_alerts_marks_and_deallocates` — completion alert, marker, deallocate; marker short-circuits a re-boot.
+- `test_main_failed_deallocate_sends_second_alert` — failed deallocate triggers a "VM still running" alert.
+- `test_main_requires_exactly_one_target`, `test_grid_mode_runs_grid_search_with_track` — CLI target selection and `--track` passthrough.
+- `test_resolved_dirs_match_what_each_entry_point_computes` — real TMNF adapter: grid mode -> `experiments/tmnf/sac/...`, main.py mode -> master policy dir.
+- `test_same_named_dirs_do_not_collide_marker_follows_resolved_dir` — two same-named dirs; marker follows the resolved one.
+- `test_stall_watcher_alerts_once_and_rearms`, `test_stall_watcher_without_any_file_counts_from_start` — opt-in checkpoint-staleness alert (alert only).
+- `test_main_failure_alerts_and_returns_exit_code` — give-up alert + exit code.
+
+Not tested: the real subprocess/`main.py` loop, real Azure/webhook endpoints, the PowerShell wrapper and the Terraform (no `terraform` available to validate).
+
 The entry point in `main.py` and the Assetto Corsa adapter, which is recent
 enough to only have a smoke test.
 

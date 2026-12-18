@@ -70,6 +70,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
   cold-start phases still compare mixed lengths (known follow-up).
   No change when the env has no adjustable episode limit.
 
+- `main.py --game minerl` was rejected by argparse (`minerl` was missing from the
+  `--game` choices) even though the adapter is registered. `--game` choices are now
+  derived from `GAME_ADAPTERS` so they cannot drift.
+
+- `MineRLEnv` now falls back to the legacy `gym` registry (and normalises its
+  `reset()` / 4-tuple `step()`), because `minerl` 0.4.x registers its
+  environments there rather than in Gymnasium.
+
 ### Changed
 
 - **Breaking (Python API, #444):** the eight game-specific fields on
@@ -192,6 +200,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `games/sc2/config/gs_minigame_benchmark.yaml` (issue #486): ready-to-run `sc2_genetic` grid search over `MoveToBeacon` and `CollectMineralShards` (16 combos per map, 144,000 episodes total) with a raw-PySC2-score reward (`score_weight: 1.0`, all shaping zeroed) for comparison against the published DeepMind / Reaver minigame scores. Documented in `games/sc2/README.md` ("Minigame benchmark"); `tests/test_sc2_minigame_benchmark_config.py` checks the expansion. Not yet run — needs the SC2 binary; the results table in the README is left unfilled.
 
 - `.claude/agents/issue-coder.md` and `.claude/agents/pr-reviewer.md`: Claude Code subagent definitions for the issue-to-PR workflow (one coder per issue that audits the issue against `main`, implements the gaps, opens a draft PR and addresses review threads; one reviewer per PR that posts an explicit APPROVED / CHANGES REQUESTED verdict with inline threads). `.gitignore` now tracks `.claude/agents/` while still ignoring the rest of `.claude/`.
+
+- CI: `minerl-smoke` job in `integration-tests.yml` (Java 8 via `actions/setup-java`,
+  `MINERL_HEADLESS=1`, Linux only, path-filtered on `games/minerl/**`, `framework/**`, `main.py` and the workflow file, so the ~5 minute job runs on most framework PRs; it also runs on pushes to `main` with the same filter, the other jobs do not). Runs a 5 s
+  smoke episode green. The minerl 0.4.4 sdist is pinned by sha256 and patched to
+  resolve MixinGradle from `repo.spongepowered.org` (an unpinnable `-SNAPSHOT`;
+  the job has read-only permissions and no persisted credentials). Needs
+  `xvfb` and `x11-xserver-utils` (xrandr).
 
 ---
 

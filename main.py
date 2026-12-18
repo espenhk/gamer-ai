@@ -56,23 +56,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--game",
         default="tmnf",
-        choices=[
-            "tmnf",
-            "beamng",
-            "assetto",
-            "car_racing",
-            "torcs",
-            "sc2",
-            "rocket_league",
-            "iracing",
-            "atari",
-            "gym_classic",
-            "gym_mujoco",
-        ],
+        choices=sorted(GAME_ADAPTERS),
         help=(
             "Select which simulator to use. "
             "Choices: tmnf (default), beamng, assetto, car_racing, torcs, sc2, "
-            "rocket_league, iracing, atari, gym_classic, gym_mujoco. "
+            "rocket_league, iracing, atari, minerl, gym_classic, gym_mujoco. "
             "beamng, assetto, rocket_league and iracing require optional simulator "
             "dependencies; atari requires ale-py; gym_classic needs only gymnasium "
             "(LunarLander additionally needs gymnasium[box2d]); gym_mujoco needs "

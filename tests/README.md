@@ -1253,7 +1253,7 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 - config defaults; `from_yaml` loads fields and ignores unknown keys; `compute` scales native reward, applies step penalty, adds finish bonus on termination only; missing `native_reward` defaults to 0.0; `reset()` clears `_total_native_reward` accumulator
 
 ### test_minerl_env.py — MineRL env wrapper (mocked minerl)
-- reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent
+- reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent; legacy-`gym` fallback (adapter normalises reset/step, `_make_inner_env` falls back when the id is not in Gymnasium)
 
 ## Gymnasium classic control
 
@@ -1444,7 +1444,7 @@ stubbed client.
 Assetto Corsa shared-memory client.
 
 ### cli/test_game_flag.py — `--game` CLI flag in `main.py`
-- default tmnf; all valid choices accepted; invalid → SystemExit; help text mentions flag; `--track` accepted; main parser has all choices
+- default tmnf; all valid choices accepted; invalid → SystemExit; help text mentions flag; `--track` accepted; main parser has all choices; `main._build_arg_parser()`'s real `--game` choices equal `set(GAME_ADAPTERS)` (guards against drift, e.g. a missing `minerl`)
 - dispatch: all games (tmnf / beamng / car_racing / torcs / sc2 / assetto / rocket_league / iracing) → run_one; assetto registered in GAME_ADAPTERS; adapter experiment_dir contains game name
 
 ### assetto_corsa/test_smoke.py — Assetto Corsa smoke tests (against fake client)

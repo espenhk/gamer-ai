@@ -7,8 +7,10 @@ name: Integration Tests
 # Only the integration-test suites relevant to the changed files are run:
 # - changes to games/car_racing/ (or shared framework code) → car-racing job
 # - changes to games/sc2/ (or shared framework code) → sc2 job
+# - changes to games/minerl/ (or shared framework code) → minerl-smoke job
 # - changes to games/gym_classic/ (or shared framework code) → gym-classic job
 # - changes to games/gym_mujoco/ (or shared framework code) → gym-mujoco job
+# - pushes to main run only minerl-smoke (same path filter)
 # - workflow_dispatch always runs all suites
 #
 # To enforce this as a merge gate, add "Integration Tests / car-racing",
@@ -18,6 +20,11 @@ name: Integration Tests
 on:
   pull_request:
     types: [opened, ready_for_review, synchronize]
+    branches:
+      - main
+  # Only minerl-smoke runs on pushes to main (to catch breakage after merge);
+  # car-racing and sc2 keep their PR / manual-only behaviour.
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -30,11 +37,12 @@ jobs:
   detect-changes:
     runs-on: ubuntu-latest
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'pull_request' ||
       github.event.pull_request.draft == false
     outputs:
       run-car-racing: ${{ steps.set-outputs.outputs.run-car-racing }}
       run-sc2: ${{ steps.set-outputs.outputs.run-sc2 }}
+      run-minerl: ${{ steps.set-outputs.outputs.run-minerl }}
       run-gym-classic: ${{ steps.set-outputs.outputs.run-gym-classic }}
       run-gym-mujoco: ${{ steps.set-outputs.outputs.run-gym-mujoco }}
     steps:
@@ -88,6 +96,11 @@ jobs:
               - 'analytics.py'
               - 'config/**'
               - 'pyproject.toml'
+            minerl:
+              - 'games/minerl/**'
+              - 'framework/**'
+              - 'main.py'
+              - '.github/workflows/integration-tests.yml'
 
       - name: Resolve which suites to run
         id: set-outputs
@@ -95,11 +108,20 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "run-car-racing=true" >> "$GITHUB_OUTPUT"
             echo "run-sc2=true" >> "$GITHUB_OUTPUT"
+            echo "run-minerl=true" >> "$GITHUB_OUTPUT"
             echo "run-gym-classic=true" >> "$GITHUB_OUTPUT"
             echo "run-gym-mujoco=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "push" ]]; then
+            # Pushes to main only run minerl-smoke (path-filtered like PRs).
+            echo "run-car-racing=false" >> "$GITHUB_OUTPUT"
+            echo "run-sc2=false" >> "$GITHUB_OUTPUT"
+            echo "run-gym-classic=false" >> "$GITHUB_OUTPUT"
+            echo "run-gym-mujoco=false" >> "$GITHUB_OUTPUT"
+            echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
           else
             echo "run-car-racing=${{ steps.filter.outputs.car-racing }}" >> "$GITHUB_OUTPUT"
             echo "run-sc2=${{ steps.filter.outputs.sc2 }}" >> "$GITHUB_OUTPUT"
+            echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
             echo "run-gym-classic=${{ steps.filter.outputs.gym-classic }}" >> "$GITHUB_OUTPUT"
             echo "run-gym-mujoco=${{ steps.filter.outputs.gym-mujoco }}" >> "$GITHUB_OUTPUT"
           fi
@@ -246,3 +268,77 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/integration/test_sc2.py -m integration -v
+
+  # -----------------------------------------------------------------
+  # MineRL — Minecraft via a JVM (Malmo) subprocess; Linux + Java 8 only
+  # -----------------------------------------------------------------
+  minerl-smoke:
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.run-minerl == 'true'
+    # Verified green on a runner (run 50032750191): the sdist is patched,
+    # Minecraft starts under MINERL_HEADLESS's own xvfb wrapper, and a 5 s
+    # smoke episode completes.
+    #
+    # Supply-chain notes: the job runs third-party build code.  minerl 0.4.4's
+    # Gradle build pins a MixinGradle commit nobody serves any more, so CI
+    # points it at org.spongepowered:mixingradle:0.6-SNAPSHOT from
+    # repo.spongepowered.org.  A -SNAPSHOT coordinate is mutable and cannot be
+    # pinned by hash through Gradle, so that plugin is NOT pinned; the minerl
+    # sdist itself is pinned by version + sha256 below.  Exposure is limited by
+    # read-only permissions, no persisted checkout credentials and no secrets.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    env:
+      MINERL_HEADLESS: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Xvfb and xrandr
+        # MINERL_HEADLESS=1 makes launchClient.sh wrap the client in xvfb-run;
+        # LWJGL 2's Display init throws ArrayIndexOutOfBoundsException: 0 when
+        # `xrandr` is missing/reports no modes, hence x11-xserver-utils.
+        run: sudo apt-get update && sudo apt-get install -y xvfb x11-xserver-utils
+
+      - name: Install dependencies
+        run: |
+          # minerl 0.4.x pins gym<0.20, whose sdist needs an older pip/setuptools.
+          pip install "pip<24.1" "setuptools<66" "wheel<0.40"
+          pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          # The sdist's Gradle build pins com.github.SpongePowered:MixinGradle:dcfaf61,
+          # which no configured repository serves any more.  Verify the sdist hash,
+          # then patch it before building.
+          pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
+          echo "8cdaefade9eac20177044cb87c009fe5b539ef7dd74c59f4103a8b161ae19580  /tmp/minerl-src/minerl-0.4.4.tar.gz" | sha256sum -c -
+          mkdir /tmp/minerl-x && tar xzf /tmp/minerl-src/minerl-0.4.4.tar.gz -C /tmp/minerl-x
+          G=/tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
+          sed -i "s#com.github.SpongePowered:MixinGradle:dcfaf61#org.spongepowered:mixingradle:0.6-SNAPSHOT#" "$G"
+          sed -i "0,/maven { url 'https:\/\/jitpack.io' }/s##maven { url 'https://jitpack.io' }\n        maven { url 'https://repo.spongepowered.org/maven' }#" "$G"
+          grep -n -i -B1 -A1 "spongepowered" "$G" | head -20
+          pip install /tmp/minerl-x/minerl-0.4.4
+
+      - name: Shorten the smoke episode
+        run: |
+          sed -i 's/^in_game_episode_s:.*/in_game_episode_s: 5.0/; s/^n_sims:.*/n_sims: 1/; s/^  population_size:.*/  population_size: 2/; s/^  elite_k:.*/  elite_k: 1/' \
+            games/minerl/config/training_params.yaml
+
+      - name: Run MineRL smoke episode
+        env:
+          PYTHONPATH: .
+        run: python main.py smoke --game minerl --no-interrupt

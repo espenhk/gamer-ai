@@ -307,6 +307,159 @@ class TestCarRacingFullEpisode(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Off-track termination (crash_threshold_m / off_track_patience_steps)
+# ---------------------------------------------------------------------------
+
+
+def _make_off_track_env(threshold: float = 25.0, patience: int = 25, max_steps: int = 400):
+    from games.car_racing.env import CarRacingEnv
+    from games.car_racing.reward import CarRacingRewardConfig
+
+    cfg = CarRacingRewardConfig(crash_threshold_m=threshold, off_track_patience_steps=patience)
+    return CarRacingEnv(reward_config=cfg, max_episode_steps=max_steps)
+
+
+def _teleport(env, xy) -> None:
+    """Move the whole car (hull + wheels) so the hull sits at ``xy``, at rest."""
+    car = env._env.unwrapped.car
+    hx, hy = car.hull.position
+    dx, dy = float(xy[0]) - hx, float(xy[1]) - hy
+    for body in car.drawlist:
+        body.position = (body.position[0] + dx, body.position[1] + dy)
+        body.linearVelocity = (0.0, 0.0)
+        body.angularVelocity = 0.0
+
+
+def _far_point(env, min_dist: float = 40.0):
+    """A point at least ``min_dist`` from every centreline point, inside the playfield."""
+    track = env._track_xy
+    for ang in np.linspace(0.0, 2 * np.pi, 72, endpoint=False):
+        for radius in (50.0, 70.0, 90.0):
+            cand = track[0] + radius * np.array([np.cos(ang), np.sin(ang)])
+            if np.abs(cand).max() > 300.0:
+                continue
+            if np.linalg.norm(track - cand, axis=1).min() >= min_dist:
+                return cand
+    raise AssertionError("no far-from-track point found")
+
+
+_IDLE = np.zeros(3, dtype=np.float32)
+
+
+@_skip_no_box2d
+class TestCarRacingOffTrackTermination(unittest.TestCase):
+    def _hold_off_track(self, env, n):
+        """Teleport far away and idle for up to ``n`` steps; returns (steps, last step tuple)."""
+        env.reset(seed=3)
+        far = _far_point(env)
+        out = None
+        for i in range(1, n + 1):
+            _teleport(env, far)
+            out = env.step(_IDLE)
+            if out[2] or out[3]:
+                return i, out
+        return n, out
+
+    def test_terminates_after_exactly_the_patience_window(self):
+        env = _make_off_track_env(patience=7)
+        try:
+            steps, (_, reward, terminated, truncated, info) = self._hold_off_track(env, 50)
+            self.assertEqual(steps, 7)
+            self.assertTrue(terminated)
+            self.assertFalse(truncated)
+            self.assertEqual(info["termination_reason"], "crash")
+            self.assertGreater(info["centreline_dist_m"], 25.0)
+            # No extra crash penalty: native reward + step_penalty only.
+            cfg = env._reward_config
+            self.assertAlmostEqual(reward, cfg.native_reward_scale * info["native_reward"] + cfg.step_penalty)
+        finally:
+            env.close()
+
+    def test_default_patience_is_25_steps(self):
+        env = _make_off_track_env(patience=25)
+        try:
+            steps, (_, _, terminated, _, info) = self._hold_off_track(env, 100)
+            self.assertEqual(steps, 25)
+            self.assertTrue(terminated)
+            self.assertEqual(info["termination_reason"], "crash")
+        finally:
+            env.close()
+
+    def test_short_excursion_does_not_terminate_and_counter_resets(self):
+        env = _make_off_track_env(patience=10)
+        try:
+            env.reset(seed=3)
+            far = _far_point(env)
+            home = env._track_xy[0]
+            # Two 9-step excursions separated by one step back on the road: 18 off-track
+            # steps in total, but never 10 in a row.
+            for _ in range(2):
+                for _ in range(9):
+                    _teleport(env, far)
+                    _, _, terminated, truncated, info = env.step(_IDLE)
+                    self.assertFalse(terminated or truncated)
+                self.assertEqual(env._off_track_run, 9)
+                _teleport(env, home)
+                _, _, terminated, truncated, info = env.step(_IDLE)
+                self.assertFalse(terminated or truncated)
+                self.assertEqual(env._off_track_run, 0)
+            self.assertEqual(env._off_track_steps, 18)  # analytics counter still counts every step
+            self.assertIsNone(info["termination_reason"])
+        finally:
+            env.close()
+
+    def test_zero_or_negative_threshold_disables_termination(self):
+        for thr in (0.0, -1.0):
+            env = _make_off_track_env(threshold=thr, patience=3)
+            try:
+                steps, (_, _, terminated, truncated, info) = self._hold_off_track(env, 40)
+                self.assertEqual(steps, 40)
+                self.assertFalse(terminated or truncated)
+                self.assertIsNone(info["termination_reason"])
+            finally:
+                env.close()
+
+    def test_counter_resets_between_episodes(self):
+        env = _make_off_track_env(patience=5)
+        try:
+            env.reset(seed=3)
+            far = _far_point(env)
+            for _ in range(4):
+                _teleport(env, far)
+                env.step(_IDLE)
+            self.assertEqual(env._off_track_run, 4)
+            env.reset(seed=3)
+            self.assertEqual(env._off_track_run, 0)
+            for _ in range(4):  # 4 + 4 would hit patience if the counter leaked
+                _teleport(env, far)
+                _, _, terminated, truncated, _ = env.step(_IDLE)
+                self.assertFalse(terminated or truncated)
+        finally:
+            env.close()
+
+    def test_on_road_controller_never_terminates(self):
+        """A simple lane-keeping controller must never trip the default threshold."""
+        for seed in range(4):
+            env = _make_off_track_env(max_steps=500)
+            try:
+                obs, _ = env.reset(seed=seed)
+                worst = 0.0
+                for _ in range(500):
+                    speed, yaw, lat = float(obs[0]), float(obs[10]), float(obs[9])
+                    steer = float(np.clip(-(1.5 * yaw + 0.15 * lat), -1.0, 1.0))
+                    gas = 0.3 if speed < 12.0 else 0.0
+                    obs, _, terminated, truncated, info = env.step(np.array([steer, gas, 0.0], dtype=np.float32))
+                    worst = max(worst, info["centreline_dist_m"])
+                    self.assertFalse(terminated, f"seed {seed}: terminated ({info['termination_reason']})")
+                    if truncated:
+                        break
+                self.assertLess(worst, 25.0, f"seed {seed}: strayed {worst:.1f} from the centreline")
+                self.assertEqual(env._off_track_steps, 0)
+            finally:
+                env.close()
+
+
+# ---------------------------------------------------------------------------
 # Training-loop integration
 # ---------------------------------------------------------------------------
 

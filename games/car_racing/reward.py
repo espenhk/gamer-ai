@@ -20,6 +20,7 @@ class CarRacingRewardConfig:
     step_penalty: float = -0.1
     finish_bonus: float = 100.0
     crash_threshold_m: float = 25.0
+    off_track_patience_steps: int = 25
 
     @classmethod
     def from_yaml(cls, path: str) -> "CarRacingRewardConfig":

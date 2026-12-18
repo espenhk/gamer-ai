@@ -86,6 +86,7 @@ class CarRacingEnv(BaseGameEnv):
         self._reward_calc = CarRacingRewardCalculator(self._reward_config)
         self._max_episode_steps = max_episode_steps
         self._off_track_steps = 0
+        self._off_track_run = 0  # consecutive off-track steps (termination counter)
         self._last_centre_dist = 0.0
 
         # Resolve the lookahead schedule once so obs_dim and the observation
@@ -130,6 +131,7 @@ class CarRacingEnv(BaseGameEnv):
         _raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
         self._off_track_steps = 0
+        self._off_track_run = 0
         self._prev_info = info
         self._last_action = np.zeros(3, dtype=np.float32)
         self._reward_calc.reset()
@@ -162,6 +164,19 @@ class CarRacingEnv(BaseGameEnv):
         info["speed_ms"] = float(np.hypot(vx, vy))
         info.setdefault("termination_reason", None)
 
+        # Build the observation first: it refreshes ``_last_centre_dist``, which the
+        # off-track termination below needs.
+        obs = self._build_obs()
+
+        # Off-track bookkeeping.  Per-episode scalars only (no per-step storage),
+        # all reset in reset().  ``_off_track_steps`` feeds the analytics fraction;
+        # ``_off_track_run`` counts *consecutive* off-track steps for termination.
+        if self._last_centre_dist > self._reward_config.crash_threshold_m:
+            self._off_track_steps += 1
+            self._off_track_run += 1
+        else:
+            self._off_track_run = 0
+
         if terminated:
             # CarRacing-v3 sets terminated=True both on finishing the lap and on
             # driving out of the playfield; info["lap_finished"] (set by the env
@@ -169,6 +184,13 @@ class CarRacingEnv(BaseGameEnv):
             info["termination_reason"] = "finish" if info.get("lap_finished", True) else "crash"
         elif truncated:
             info["termination_reason"] = "timeout"
+        elif self._reward_config.crash_threshold_m > 0 and self._off_track_run >= max(
+            1, int(self._reward_config.off_track_patience_steps)
+        ):
+            # Far from the road for `off_track_patience_steps` steps in a row.  An
+            # ordinary terminal step (no reward shaping beyond the native signal).
+            terminated = True
+            info["termination_reason"] = "crash"
 
         reward = self._reward_calc.compute(
             prev_state=None,
@@ -178,12 +200,6 @@ class CarRacingEnv(BaseGameEnv):
             info=info,
         )
 
-        obs = self._build_obs()
-
-        # Analytics-only off-track bookkeeping: two scalars per episode, no
-        # per-step storage, reset in reset().  Does not change episode dynamics.
-        if self._last_centre_dist > self._reward_config.crash_threshold_m:
-            self._off_track_steps += 1
         info["centreline_dist_m"] = self._last_centre_dist
         info["episode_off_track_step_fraction"] = self._off_track_steps / self._step_count
         info["episode_ever_off_track"] = self._off_track_steps > 0

@@ -183,6 +183,7 @@ _ABBREV = {
     "train_repeat_penalty": "trp",
     "airborne_penalty": "ap",
     "crash_threshold_m": "ct",
+    "off_track_patience_steps": "otps",
     "no_progress_patience_ticks": "nppt",
     "no_progress_min_ticks": "npmt",
     "off_track_penalty": "otp",

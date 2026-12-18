@@ -19,6 +19,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- **Behaviour change (CarRacing training):** episodes now end early, as a
+  crash, when the car is farther than `crash_threshold_m` (default `25.0`)
+  from the nearest centreline point for `off_track_patience_steps` (new key,
+  default `25`) consecutive steps. Previously `crash_threshold_m` only fed the
+  off-track analytics and a car that left the road kept driving on grass
+  until the step cap. `info["termination_reason"]` is `"crash"`; the reward
+  gains no new term. Set `crash_threshold_m: 0` to restore the old behaviour.
+  The off-track fraction in the CarRacing report is now bounded by the
+  patience window, and its termination row is labelled "Crash (off track /
+  left playfield)". New grid-search abbreviation `otps`.
 - Docs: `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` no longer state a
   number of supported games (the counts disagreed and went stale with every
   new game); they list the games instead.

@@ -10,6 +10,7 @@ Gymnasium `CarRacing-v2` integration for the tmnf-ai reinforcement learning fram
 - [Observation space](#observation-space)
 - [Action space](#action-space)
 - [Rewards](#rewards)
+- [Termination](#termination)
 - [Example commands](#example-commands)
   - [Single experiment](#single-experiment)
   - [Grid search](#grid-search)
@@ -96,13 +97,33 @@ Configured in `games/car_racing/config/reward_config.yaml`.
 | `native_reward_scale` | 1.0 | Multiplier applied to the raw per-step reward from Gymnasium's `CarRacing-v2`. The native signal is positive for track tiles driven over and turns negative if the episode ends without completing the track. |
 | `step_penalty` | −0.1 | Flat per-step time cost added on top of the scaled native reward. Encourages faster completion. |
 | `finish_bonus` | 100.0 | One-time reward when all track tiles have been visited. |
-| `crash_threshold_m` | 25.0 | Analytics threshold (world units) on the Euclidean distance from the car to the nearest centreline point (not the `lateral_offset_m` observation feature). The env counts steps beyond it and reports the per-episode off-track step fraction and whether the car ever left the road in the results report. It does **not** terminate episodes or alter the reward. The road half-width is about 6.7, so the default only flags a car well off the road. |
+| `crash_threshold_m` | 25.0 | Off-track distance (world units): the Euclidean distance from the car to the nearest centreline point (not the `lateral_offset_m` observation feature). Steps beyond it are counted for the off-track analytics, and `off_track_patience_steps` consecutive such steps end the episode as a crash (see [Termination](#termination)). `0` or negative disables the termination. The road half-width is about 6.7, so the default only fires well off the road; values below about 8 can false-positive on the road because the distance is taken to discrete centreline points. Terminating adds no reward term. |
+| `off_track_patience_steps` | 25 | Consecutive steps the car must stay beyond `crash_threshold_m` before the episode ends (25 steps is about half a second at 50 steps/s). The run resets when the car is back within the threshold and at `reset()`. Values below 1 behave as 1. |
+
+---
+
+## Termination
+
+An episode ends when one of these happens:
+
+| `info["termination_reason"]` | `terminated` / `truncated` | Cause |
+|---|---|---|
+| `finish` | terminated | Lap completed (`finish_bonus` is granted). |
+| `crash` | terminated | Either the car was farther than `crash_threshold_m` from the nearest centreline point for `off_track_patience_steps` consecutive steps, or Gymnasium ended the episode because the car left the whole playfield (far wider than the road). |
+| `timeout` | truncated | The step cap (`in_game_episode_s` x 50) was reached. |
+
+Gymnasium's `CarRacing-v3` on its own only ends an episode on a lap finish or a playfield exit, so before this check a car that left the road kept driving on grass until the step cap. The off-track crash is an ordinary `terminated=True`, so every training loop (including the SB3 path) handles it like any other early end. It does not change the reward: the step that ends the episode gets the usual scaled native reward plus `step_penalty`, with no extra crash penalty and without the `-100` Gymnasium applies on a playfield exit.
+
+**Opt-out.** `crash_threshold_m: 0` (or any negative value) disables the off-track termination and restores the previous behaviour. The off-track analytics keep counting steps against the threshold, so with a non-positive value they report every step as off track; use a very large threshold instead if you want both off.
+
+**Analytics.** The off-track fraction in `results.md` is still the share of an episode's steps beyond `crash_threshold_m`. With termination on, an episode that goes off track ends after `off_track_patience_steps` consecutive off-track steps, so its off-track fraction is bounded by roughly the patience window over the episode length (plus any non-consecutive excursions); compare it with runs trained before this change only with that in mind.
+
 
 ---
 
 ## Analytics
 
-`results/results.md` reports the best episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the reward curve with best-so-far and the 100-episode moving average against the "solved" threshold (900), and an off-track table (share of episodes that went off track and mean off-track step fraction, from `crash_threshold_m`) plus the termination breakdown (left playfield / lap finished / timeout). The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and finish-time panels off (the env reports no world position or finish time).
+`results/results.md` reports the best episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the reward curve with best-so-far and the 100-episode moving average against the "solved" threshold (900), and an off-track table (share of episodes that went off track and mean off-track step fraction, from `crash_threshold_m`) plus the termination breakdown (crash / lap finished / timeout; crash covers both the off-track termination and a playfield exit). The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and finish-time panels off (the env reports no world position or finish time).
 
 ## Example commands
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -724,21 +725,105 @@ def _cold_start_table_md(data: ExperimentData) -> str:
     return "".join(lines)
 
 
-def _greedy_table_md(data: ExperimentData) -> str:
+DEFAULT_TASK_METRIC_LABEL = "Best Task Metric"
+
+
+@dataclass(frozen=True)
+class GreedyColumn:
+    """One extra column of the single-run greedy-phase table.
+
+    *header* is the display name; *fn* maps a ``GreedySimResult`` to the cell
+    text; *width* is the minimum cell width (cosmetic padding only).
+    """
+
+    header: str
+    fn: Callable[["GreedySimResult"], str]
+    width: int = 8
+
+
+def _col_progress(s: "GreedySimResult") -> str:
+    return f"{s.final_track_progress:.3f}"
+
+
+def _col_finish_time(s: "GreedySimResult") -> str:
+    return f"{s.finish_time_s:.1f}s" if s.finish_time_s is not None else "—"
+
+
+def _col_lateral(s: "GreedySimResult") -> str:
+    return f"{s.mean_abs_lateral_offset:.2f}m" if s.mean_abs_lateral_offset is not None else "—"
+
+
+def _col_steps(s: "GreedySimResult") -> str:
+    return str(s.total_steps)
+
+
+# Built-in columns selectable by name from ``GameAnalytics.greedy_columns``.
+GREEDY_COLUMNS: dict[str, GreedyColumn] = {
+    "progress": GreedyColumn("Progress", _col_progress, 8),
+    "finish_time": GreedyColumn("Finish Time", _col_finish_time, 11),
+    "lateral": GreedyColumn("Mean abs lat", _col_lateral, 7),
+    "steps": GreedyColumn("Steps", _col_steps, 6),
+}
+
+# Racing columns: what every game rendered before issue #443.
+RACING_GREEDY_COLUMNS: tuple = ("progress", "finish_time", "lateral")
+
+
+@dataclass(frozen=True)
+class GameAnalytics:
+    """Per-game declaration of what the shared single-run report shows.
+
+    A game defines one module-level instance in its ``analytics.py`` and passes
+    it to ``_greedy_table_md`` / ``_task_metrics_table_md`` (and, for grid
+    summaries, ``save_grid_summary``).  The default instance reproduces the
+    racing report exactly, so games that declare nothing are unchanged.
+
+    Attributes:
+        greedy_columns: Columns between *Reward* and *Reason* in the greedy
+            table; each entry is a key of ``GREEDY_COLUMNS`` or a
+            ``GreedyColumn``.  Use ``()`` for none.
+        headline_fn: Optional ``callable(ExperimentData) -> float``: the game's
+            headline task metric (e.g. SC2 win rate).  When set, the single-run
+            "Task Metrics" table reports it instead of the racing
+            progress/finish-time rows, and grid summaries rank by it.
+        headline_label: Display name of the headline metric.
+        headline_fmt: Optional ``callable(float) -> str`` used to format it.
+
+    Per-game capability flags (e.g. which plots/tables a game supports) belong
+    here as additional fields with racing-compatible defaults.
+    """
+
+    greedy_columns: tuple[str | GreedyColumn, ...] = RACING_GREEDY_COLUMNS
+    headline_fn: Callable[["ExperimentData"], float] | None = None
+    headline_label: str = DEFAULT_TASK_METRIC_LABEL
+    headline_fmt: Callable[[float], str] | None = None
+
+
+RACING_ANALYTICS = GameAnalytics()
+
+
+def _resolve_columns(analytics: "GameAnalytics | None") -> list[GreedyColumn]:
+    spec = analytics or RACING_ANALYTICS
+    return [GREEDY_COLUMNS[c] if isinstance(c, str) else c for c in spec.greedy_columns]
+
+
+def _greedy_table_md(data: ExperimentData, analytics: "GameAnalytics | None" = None) -> str:
+    cols = _resolve_columns(analytics)
     best_r = max((s.reward for s in data.greedy_sims), default=float("-inf"))
-    lines = [
-        "## Greedy Phase\n\n",
-        f"Best reward: **{best_r:+.1f}**\n\n",
-        "| Sim  | Reward   | Progress | Finish Time | Mean abs lat | Reason       | Result       |\n",
-        "|------|----------|----------|-------------|--------------|--------------|-------------|\n",
-    ]
+    head = "| Sim  | Reward   |"
+    sep = "|------|----------|"
+    for c in cols:
+        w = max(c.width, len(c.header)) + 2
+        head += f"{(' ' + c.header + ' ').ljust(w)}|"
+        sep += "-" * w + "|"
+    head += " Reason       | Result       |\n"
+    sep += "--------------|-------------|\n"
+    lines = ["## Greedy Phase\n\n", f"Best reward: **{best_r:+.1f}**\n\n", head, sep]
     for s in data.greedy_sims:
         tag = "**NEW BEST**" if s.improved else ""
         reason = s.termination_reason or ""
-        prog = f"{s.final_track_progress:.3f}"
-        ft = f"{s.finish_time_s:.1f}s" if s.finish_time_s is not None else "—"
-        lat = f"{s.mean_abs_lateral_offset:.2f}m" if s.mean_abs_lateral_offset is not None else "—"
-        lines.append(f"| {s.sim:4d} | {s.reward:+8.1f} | {prog:8s} | {ft:11s} | {lat:7s} | {reason:12s} | {tag} |\n")
+        cells = "".join(f" {c.fn(s):{c.width}s} |" for c in cols)
+        lines.append(f"| {s.sim:4d} | {s.reward:+8.1f} |{cells} {reason:12s} | {tag} |\n")
     return "".join(lines)
 
 
@@ -764,11 +849,27 @@ def _reward_moving_average_md(
     return "".join(lines)
 
 
-def _task_metrics_table_md(data: ExperimentData) -> str:
-    """Markdown table of config-independent task metrics for the greedy phase."""
+def _headline_metric_md(data: ExperimentData, analytics: GameAnalytics) -> str:
+    fmt = analytics.headline_fmt or "{:.4f}".format
+    return (
+        "## Task Metrics\n\n"
+        "| Metric | Value |\n"
+        "|--------|-------|\n"
+        f"| {analytics.headline_label} | {fmt(analytics.headline_fn(data))} |\n\n"
+    )
+
+
+def _task_metrics_table_md(data: ExperimentData, analytics: GameAnalytics | None = None) -> str:
+    """Markdown table of config-independent task metrics for the greedy phase.
+
+    With a ``GameAnalytics`` that declares a ``headline_fn`` the table reports
+    that metric instead of the racing progress / finish-time rows.
+    """
     sims = data.greedy_sims
     if not sims:
         return ""
+    if analytics is not None and analytics.headline_fn is not None:
+        return _headline_metric_md(data, analytics)
     finished_sims = [s for s in sims if s.finish_time_s is not None]
     finish_rate = len(finished_sims) / len(sims)
     best_progress = max(s.final_track_progress for s in sims)
@@ -1045,8 +1146,9 @@ def save_grid_summary(
     base_name: str,
     extra_plots_fn=None,
     task_metric_fn=None,
-    task_metric_label: str = "Best Task Metric",
+    task_metric_label: str = DEFAULT_TASK_METRIC_LABEL,
     task_metric_fmt=None,
+    analytics: GameAnalytics | None = None,
 ) -> None:
     """Generate a cross-experiment summary report and plots in *summary_dir*.
 
@@ -1059,7 +1161,19 @@ def save_grid_summary(
     task_metric_fmt: optional callable(float) -> str for formatting the metric
         value.  When None, defaults to "{:.4f}".format.
         Pass e.g. "{:.1%}".format for rate/percentage metrics.
+    analytics: optional ``GameAnalytics``.  When ``task_metric_fn`` is not
+        given, its headline metric supplies the fn, and the label / format
+        unless those are passed explicitly.  An explicit ``task_metric_fn``
+        wins outright: nothing is borrowed from *analytics*.
+    The grid summary's Finish Rate / Best Finish Time columns remain
+    racing-only (per-game gating is issue #445).
     """
+    if analytics is not None and analytics.headline_fn is not None and task_metric_fn is None:
+        task_metric_fn = analytics.headline_fn
+        if task_metric_label == DEFAULT_TASK_METRIC_LABEL:
+            task_metric_label = analytics.headline_label
+        if task_metric_fmt is None:
+            task_metric_fmt = analytics.headline_fmt
     os.makedirs(summary_dir, exist_ok=True)
     stats = [(name, _gs_stats(data)) for name, data in runs]
 

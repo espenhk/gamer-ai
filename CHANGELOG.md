@@ -52,6 +52,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
   that carry the old top-level fields still load — they are folded into
   `game_extras` on read; newly written files use the nested shape.
 
+- **Single-run report no longer hardcodes racing columns (#443):** new
+  `framework.analytics.GameAnalytics` declaration (greedy-table columns +
+  headline task metric/label/formatter) passed to `_greedy_table_md`,
+  `_task_metrics_table_md` and `save_grid_summary(analytics=...)`. Games that
+  declare nothing render exactly the previous racing report (Progress /
+  Finish Time / Mean abs lat). SC2 (win rate), Atari (episode return) and
+  MineRL now show a `Steps` column (Atari also gets a `save_grid_summary` ranked by episode return) instead of the always-empty racing ones.
+
 ---
 
 ## [0.9.15] - 2026-07-29

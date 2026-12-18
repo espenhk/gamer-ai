@@ -5,6 +5,11 @@ on:
     types: [opened, ready_for_review, synchronize]
     branches:
       - main
+  # Full suite after every merge so a main-only breakage (or a PR that
+  # skipped a job through its path filter) is caught.
+  push:
+    branches:
+      - main
 
 jobs:
   pre-commit:
@@ -30,6 +35,9 @@ jobs:
   #
   # Each game filter includes framework/** so that framework changes
   # trigger all game test suites (framework code affects every game).
+  # On a push to main every job runs.  The `framework` filter is the
+  # catch-all for PRs: it covers games/** (so beamng, car_racing, minerl and
+  # _template run the generic suite) and every other code path listed there.
   # -----------------------------------------------------------------
   detect-changes:
     runs-on: ubuntu-latest
@@ -38,18 +46,18 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      framework: ${{ steps.filter.outputs.framework }}
-      tmnf: ${{ steps.filter.outputs.tmnf }}
-      sc2: ${{ steps.filter.outputs.sc2 }}
-      atari: ${{ steps.filter.outputs.atari }}
-      vizdoom: ${{ steps.filter.outputs.vizdoom }}
-      gym_classic: ${{ steps.filter.outputs.gym_classic }}
-      gym_mujoco: ${{ steps.filter.outputs.gym_mujoco }}
-      torcs: ${{ steps.filter.outputs.torcs }}
-      rocket_league: ${{ steps.filter.outputs.rocket_league }}
-      iracing: ${{ steps.filter.outputs.iracing }}
-      assetto_corsa: ${{ steps.filter.outputs.assetto_corsa }}
-      sb3: ${{ steps.filter.outputs.sb3 }}
+      framework: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.framework }}
+      tmnf: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.tmnf }}
+      sc2: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.sc2 }}
+      atari: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.atari }}
+      vizdoom: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.vizdoom }}
+      gym_classic: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.gym_classic }}
+      gym_mujoco: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.gym_mujoco }}
+      torcs: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.torcs }}
+      rocket_league: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.rocket_league }}
+      iracing: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.iracing }}
+      assetto_corsa: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.assetto_corsa }}
+      sb3: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.sb3 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -71,6 +79,9 @@ jobs:
               - 'scripts/**'
               - 'games/**'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - 'clients/**'
+              - 'tracks/**'
               - 'tests/**'
               - '.github/workflows/tests.yml'
             tmnf:

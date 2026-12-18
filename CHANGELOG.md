@@ -17,6 +17,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- CI (#533): `tests.yml` now also runs on push to `main`, with every job forced on, so the full suite runs after each merge. The catch-all `framework` filter also covers `clients/**`, `tracks/**` and `poetry.lock`. (`test_grid_search.py`, `test_env_termination.py` and the SB3 tests already run via the framework and `test-sb3` jobs.)
+
 
 ---
 

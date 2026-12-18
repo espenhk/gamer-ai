@@ -305,6 +305,16 @@ def test_scripts_changes_trigger_the_framework_job():
         assert any(p.match(probe) for p in patterns), probe
 
 
+def test_tests_workflow_runs_everything_on_push_to_main():
+    """A push to main must run every job, not just the ones a path filter selects."""
+    wf = yaml.safe_load(TESTS_YML.read_text(encoding="utf-8"))
+    triggers = wf.get("on", wf.get(True))
+    assert triggers["push"]["branches"] == ["main"]
+    outputs = _jobs(TESTS_YML)["detect-changes"]["outputs"]
+    unforced = [k for k, v in outputs.items() if "github.event_name == 'push'" not in str(v)]
+    assert not unforced, f"detect-changes outputs not forced on for push: {unforced}"
+
+
 @pytest.mark.parametrize(
     "args, expected",
     [

@@ -10,7 +10,7 @@ from ``games/torcs/analytics.py`` — they only touch generic ``ExperimentData``
 / ``GreedySimResult`` fields.
 
 The BeamNG-specific panels (airborne fraction / wheel contact, mean speed,
-centerline distribution) read ``GreedySimResult.obs_averages``, which the
+centerline distribution) read ``GreedySimResult.game_extras["obs_averages"]``, which the
 BeamNG env populates via ``episode_obs_averages`` in terminal-step info; they
 are silently skipped for old experiment data recorded before that field
 existed.
@@ -32,16 +32,19 @@ from matplotlib.figure import Figure
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
     plot_probe_rewards,
     plot_reward_trajectory,
 )
+from framework.analytics import save_grid_summary as _framework_save_grid_summary
 from games.torcs.analytics import (
     plot_cold_start_action_dist,
     plot_cold_start_best_run,
@@ -55,6 +58,16 @@ logger = logging.getLogger(__name__)
 
 _CORNER_COLORS = ["#3498db", "#e67e22", "#27ae60", "#9b59b6"]
 _CORNER_LABELS = ["FL", "FR", "RL", "RR"]
+# BeamNG reports ``track_progress``, ``finished`` and ``elapsed_s`` and has
+# throttle/brake actions, but its env info carries no world position
+# (``pos_x``/``pos_z``), so path panels are off.  Headline stays the racing
+# default (track progress / finish time).
+BEAMNG_ANALYTICS = GameAnalytics(
+    supports_throttle=True,
+    supports_path=False,
+    supports_finish_time=True,
+)
+
 _WHEEL_CONTACT_KEYS = ["wheel_0_contact", "wheel_1_contact", "wheel_2_contact", "wheel_3_contact"]
 
 
@@ -64,7 +77,7 @@ def _save(fig: "Figure", path: str) -> None:
 
 
 def _obs_avg_sims(data: ExperimentData) -> list:
-    return [s for s in data.greedy_sims if s.obs_averages]
+    return [s for s in data.greedy_sims if s.extra("obs_averages")]
 
 
 # ---------------------------------------------------------------------------
@@ -78,11 +91,11 @@ def plot_airborne(data: ExperimentData, results_dir: str) -> bool:
     if not sims:
         return False
     xs = [s.sim for s in sims]
-    airborne = [s.obs_averages.get("airborne") for s in sims]
+    airborne = [s.extra("obs_averages").get("airborne") for s in sims]
     has_airborne = any(v is not None for v in airborne)
     contact_series = []
     for key in _WHEEL_CONTACT_KEYS:
-        ys = [s.obs_averages.get(key) for s in sims]
+        ys = [s.extra("obs_averages").get(key) for s in sims]
         contact_series.append(ys if any(v is not None for v in ys) else None)
     has_contacts = any(s is not None for s in contact_series)
     if not (has_airborne or has_contacts):
@@ -136,7 +149,7 @@ def plot_mean_speed(data: ExperimentData, results_dir: str) -> bool:
     sims = _obs_avg_sims(data)
     if not sims:
         return False
-    speed = [s.obs_averages.get("speed_ms") for s in sims]
+    speed = [s.extra("obs_averages").get("speed_ms") for s in sims]
     if not any(v is not None for v in speed):
         return False
     xs = [s.sim for s in sims]
@@ -169,9 +182,9 @@ def plot_centerline_distribution(data: ExperimentData, results_dir: str) -> bool
     if not values:
         # Fall back to the obs-average key when the generic field is absent.
         values = [
-            s.obs_averages["abs_lateral_offset_m"]
+            s.extra("obs_averages")["abs_lateral_offset_m"]
             for s in _obs_avg_sims(data)
-            if "abs_lateral_offset_m" in s.obs_averages
+            if "abs_lateral_offset_m" in s.extra("obs_averages")
         ]
     if not values:
         return False
@@ -253,24 +266,28 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.cold_start_restarts:
         plot_cold_start_rewards(data, results_dir)
-        plot_cold_start_action_dist(data, results_dir)
-        plot_cold_start_best_run(data, results_dir)
+        plot_cold_start_action_dist(data, results_dir, BEAMNG_ANALYTICS)
+        plot_cold_start_best_run(data, results_dir, BEAMNG_ANALYTICS)
         sections.append(_cold_start_table_md(data))
         sections.append("\n![Cold-start best rewards](cold_start_best_rewards.png)\n\n")
-        sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "cold_start_action_dist.png")):
+            sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "cold_start_best_run.png")):
             sections.append("![Cold-start best run](cold_start_best_run.png)\n\n")
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
         plot_greedy_progress(data, results_dir)
-        plot_greedy_action_dist(data, results_dir)
-        plot_greedy_best_run(data, results_dir)
+        plot_greedy_action_dist(data, results_dir, BEAMNG_ANALYTICS)
+        plot_greedy_best_run(data, results_dir, BEAMNG_ANALYTICS)
         plot_termination_reasons(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, BEAMNG_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, BEAMNG_ANALYTICS))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
-        sections.append("![Greedy progress](greedy_progress.png)\n\n")
-        sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_progress.png")):
+            sections.append("![Greedy progress](greedy_progress.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_action_dist.png")):
+            sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "greedy_best_run.png")):
             sections.append("![Greedy best run](greedy_best_run.png)\n\n")
         sections.append("![Termination reasons](termination_reasons.png)\n\n")
@@ -299,3 +316,13 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     n = len(os.listdir(results_dir))
     logger.info("Saved %d file(s) to %s/ (report: results.md)", n, results_dir)
+
+
+def save_grid_summary(
+    runs: list[tuple[str, ExperimentData]],
+    varied_keys: list[str],
+    summary_dir: str,
+    base_name: str,
+) -> None:
+    """Grid summary honouring ``BEAMNG_ANALYTICS`` flags."""
+    _framework_save_grid_summary(runs, varied_keys, summary_dir, base_name, analytics=BEAMNG_ANALYTICS)

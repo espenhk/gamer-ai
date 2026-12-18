@@ -42,6 +42,8 @@ jobs:
       tmnf: ${{ steps.filter.outputs.tmnf }}
       sc2: ${{ steps.filter.outputs.sc2 }}
       atari: ${{ steps.filter.outputs.atari }}
+      gym_classic: ${{ steps.filter.outputs.gym_classic }}
+      gym_mujoco: ${{ steps.filter.outputs.gym_mujoco }}
       torcs: ${{ steps.filter.outputs.torcs }}
       rocket_league: ${{ steps.filter.outputs.rocket_league }}
       iracing: ${{ steps.filter.outputs.iracing }}
@@ -64,11 +66,11 @@ jobs:
               - 'param_explorer.py'
               - 'distributed/**'
               - 'rl/**'
+              - 'scripts/**'
+              - 'games/**'
               - 'pyproject.toml'
-              - 'tests/conftest.py'
-              - 'tests/helpers.py'
-              - 'tests/_parallel_eval_helpers.py'
-              - 'tests/cli/**'
+              - 'tests/**'
+              - '.github/workflows/tests.yml'
             tmnf:
               - 'games/tmnf/**'
               - 'clients/**'
@@ -101,6 +103,24 @@ jobs:
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
               - 'tests/test_atari_*.py'
+            gym_classic:
+              - 'games/gym_classic/**'
+              - 'framework/**'
+              - 'main.py'
+              - 'pyproject.toml'
+              - 'tests/conftest.py'
+              - 'tests/helpers.py'
+              - 'tests/_parallel_eval_helpers.py'
+              - 'tests/test_gym_classic_*.py'
+            gym_mujoco:
+              - 'games/gym_mujoco/**'
+              - 'framework/**'
+              - 'main.py'
+              - 'pyproject.toml'
+              - 'tests/conftest.py'
+              - 'tests/helpers.py'
+              - 'tests/_parallel_eval_helpers.py'
+              - 'tests/test_gym_mujoco_*.py'
             torcs:
               - 'games/torcs/**'
               - 'framework/**'
@@ -140,8 +160,14 @@ jobs:
 
   # -----------------------------------------------------------------
   # Framework / core — everything that is not game-specific.
-  # Runs when framework source, shared entry points, or framework-level
-  # test infrastructure changes.
+  # Runs when framework source, shared entry points, scripts/, any
+  # games/ code (the generic tests exercise every game's adapter, obs
+  # spec and policies) or any test file changes.
+  #
+  # This job is the catch-all: it runs tests/ minus an explicit ignore
+  # list, so a NEW test file is picked up automatically.  Every ignore
+  # below must be re-run by another job (see tests/test_ci_coverage.py,
+  # which fails if a tests/**/test_*.py file is run by no job).
   # -----------------------------------------------------------------
   test-framework:
     needs: detect-changes
@@ -164,16 +190,17 @@ jobs:
       - name: Run framework tests
         env:
           PYTHONPATH: .
-        # Exclude game-specific test files and the suites that require
-        # platform-only deps (tminterface, gymnasium[box2d]).
+        # Exclude files that a game-specific job runs and the suites that
+        # need a game binary / gymnasium[box2d] (tests/integration/ is run
+        # by integration-tests.yml).
         run: |
           python -m pytest tests/ \
-            --ignore=tests/test_env_termination.py \
-            --ignore=tests/test_grid_search.py \
             --ignore=tests/integration/ \
             --ignore=tests/assetto_corsa/ \
             --ignore-glob='tests/test_sc2_*.py' \
             --ignore-glob='tests/test_atari_*.py' \
+            --ignore-glob='tests/test_gym_classic_*.py' \
+            --ignore-glob='tests/test_gym_mujoco_*.py' \
             --ignore-glob='tests/test_torcs_*.py' \
             --ignore-glob='tests/test_rocket_league_*.py' \
             --ignore=tests/test_iracing_controller.py \
@@ -204,8 +231,6 @@ jobs:
         run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
 
       - name: Run TMNF tests
-        # test_env_termination requires tminterface (Windows-only) so it is
-        # excluded here; test_grid_search also requires it.
         env:
           PYTHONPATH: .
         run: |
@@ -266,6 +291,60 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/test_atari_*.py
+
+  # -----------------------------------------------------------------
+  # Gymnasium classic control (pure Python — gymnasium only, no extras)
+  # -----------------------------------------------------------------
+  test-gym-classic:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.gym_classic == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+
+      - name: Run gym_classic tests
+        env:
+          PYTHONPATH: .
+        # tests/test_gym_support.py is owned by test-framework (framework/gym_support.py is under framework/**).
+        run: python -m pytest tests/test_gym_classic_*.py
+
+  # -----------------------------------------------------------------
+  # Gymnasium MuJoCo (gymnasium[mujoco] wheel; SB3 not needed — policy gate tests only)
+  # -----------------------------------------------------------------
+  test-gym-mujoco:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.gym_mujoco == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install pytest numpy scipy pyyaml matplotlib "gymnasium[mujoco]"
+
+      - name: Run gym_mujoco tests
+        env:
+          PYTHONPATH: .
+        # tests/test_gym_support.py is owned by test-framework (framework/gym_support.py is under framework/**).
+        run: python -m pytest tests/test_gym_mujoco_*.py
 
   # -----------------------------------------------------------------
   # TORCS

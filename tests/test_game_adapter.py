@@ -32,6 +32,8 @@ class TestGameAdapterRegistry:
             "rocket_league",
             "iracing",
             "atari",
+            "gym_classic",
+            "gym_mujoco",
             "minerl",
         }
 

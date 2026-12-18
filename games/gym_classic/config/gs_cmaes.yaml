@@ -1,0 +1,27 @@
+# Grid search: CMAESPolicy on CartPole-v1 ((mu/mu_w, lambda)-CMA-ES)
+#
+# Primary axes:
+#   population_size — lambda in CMA-ES. Total episodes = n_sims * population_size.
+#   initial_sigma   — starting step size; CSA adapts it every generation.
+#
+# Combos: 2 x 2 = 4
+
+base_name: "gs_gym_classic_cmaes_v1"
+game: gym_classic
+
+training_params:
+  map_name: CartPole-v1
+  speed: 1.0
+  n_sims: 20
+  in_game_episode_s: 10.0
+  policy_type: cmaes
+
+  # --- Search axes ---
+  population_size: [10, 20]
+  initial_sigma: [0.1, 0.3]
+
+reward_params:
+  native_reward_scale: 1.0
+  step_penalty: 0.0
+  finish_bonus: 0.0
+  crash_penalty: 0.0

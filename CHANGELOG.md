@@ -17,6 +17,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` no longer state a
+  number of supported games (the counts disagreed and went stale with every
+  new game); they list the games instead.
 
 ---
 

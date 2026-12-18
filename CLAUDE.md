@@ -114,7 +114,6 @@ per-protocol method contracts and worked examples.
 gamer-ai/
 ├── main.py                 # Entry point — python main.py <experiment_name> [--game <game>]
 ├── grid_search.py          # Grid search over param combos (supports --distribute / --local-workers)
-├── analytics.py            # Backward-compat shim → framework.analytics
 ├── cross_grid_report.py    # Recursive cross-grid-search comparison report
 ├── redo_analytics.py       # Regenerate analytics from saved experiment data (no re-training)
 ├── param_explorer.py       # Interactive weight/param exploration tool
@@ -140,7 +139,6 @@ gamer-ai/
 │   ├── gym_mujoco/         # Gymnasium MuJoCo locomotion (Hopper/HalfCheetah/Walker2d/Ant/Humanoid; SB3 policies only)
 │   ├── vizdoom/            # ViZDoom via vizdoom (pixel observation + CNN policy, Discrete actions)
 │   └── minerl/             # Minecraft via MineRL (Phase 1: vector obs, pip install minerl)
-├── rl/                     # Backward-compat shim → games/tmnf (env, reward); BC now lives in framework/bc.py
 ├── distributed/            # Coordinator, worker, protocol for distributed grid search
 ├── infrastructure/         # Terraform: auth, remote_state, environment (Azure VMs)
 ├── docs/                   # framework/ (protocol contracts), policies/, grid_search.md, distributed.md, analytics.md, releases.md, research/

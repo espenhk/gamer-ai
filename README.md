@@ -592,19 +592,13 @@ tmnf-ai/
 │       └── tools/          # CLI helpers (build_centerline, debug_straight, …)
 ├── distributed/            # HTTP coordinator + worker for multi-box sweeps
 ├── infrastructure/         # Terraform stack for Azure worker VMs — see infrastructure/README.md
-├── clients/                # Backward-compat shim → re-exports games.tmnf.clients.*
-├── rl/                     # Backward-compat shim → re-exports games.tmnf.env
-├── config/                 # Master training / reward / grid-search config templates
-├── tracks/                 # Centerline `.npy` files
-├── replays/                # `.Replay.Gbx` inputs for centerline builds
 ├── tests/                  # Pytest suite (policies, env, reward, distributed, …)
 ├── experiments/            # Per-experiment results (git-ignored)
-├── runs/                   # Saved run artefacts
 ├── plans/                  # Design notes
 └── .github/                # CI workflows + agent configs
 ```
 
-> **Heads-up on shims** — the top-level `clients/` and `rl/` directories are thin backward-compat re-exports for code that moved under `games/tmnf/`. Treat `games/tmnf/` as the source of truth when reading, debugging, or editing — the shims only exist so older import paths keep working.
+> **Where things live** — TMNF code, `config/`, `tracks/`, `replays/` and `runs/` are under `games/tmnf/`; each game keeps its master configs in `games/<game>/config/`.
 
 ---
 

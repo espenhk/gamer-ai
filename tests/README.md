@@ -528,6 +528,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - shape; reset fills initial; step shifts frames; k=1 passthrough; invalid k raises; most-recent zero-padded; clear
 
 ### test_reward.py — TMNF reward calculator + curiosity glue
+- Imports `RewardCalculator` / `RewardConfig` from `games.tmnf.reward` (the former `rl.reward` shim was removed, #539)
 - Config: defaults / custom / unknown-key raises / valid keys / partial keys
 - Components: progress / no-progress / centerline quadratic / on-center zero / finish bonus / over-par penalty / no-finish-no-bonus / accel bonus (requires actual speed gain) / accel bonus suppressed when stuck (speed unchanged) / step penalty / airborne / airborne above centreline
 - n_ticks scaling: centerline / speed / airborne / accel-bonus scale; finish-bonus + progress do *not* scale

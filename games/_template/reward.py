@@ -21,7 +21,7 @@ class RewardConfig:
     step_penalty: float = -0.1
 
     @classmethod
-    def from_yaml(cls, path: str) -> "RewardConfig":
+    def from_yaml(cls, path: str) -> RewardConfig:
         with open(path) as f:
             d = yaml.safe_load(f) or {}
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})

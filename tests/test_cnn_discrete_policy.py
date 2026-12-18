@@ -79,15 +79,15 @@ class TestCNNDiscreteEvolutionPolicy(unittest.TestCase):
         self.assertIn("cnn", POLICY_REGISTRY)
 
     def test_compatibility(self):
-        from framework.game_adapter import GAME_ADAPTERS  # noqa: PLC0415
+        from framework.game_adapter import GAME_ADAPTERS
 
         GAME_ADAPTERS["vizdoom"]()  # importing the adapter registers it as a pixel game
         self.assertTrue(CNNDiscreteEvolutionPolicy.compatible_with("vizdoom")[0])
         self.assertFalse(CNNDiscreteEvolutionPolicy.compatible_with("sc2")[0])
 
     def test_flat_obs_games_rejected_with_hint_naming_supported_games(self):
-        from framework.game_adapter import GAME_ADAPTERS  # noqa: PLC0415
-        from framework.training import _make_policy  # noqa: PLC0415
+        from framework.game_adapter import GAME_ADAPTERS
+        from framework.training import _make_policy
 
         GAME_ADAPTERS["vizdoom"]()
         for game in ("tmnf", "atari", "car_racing"):

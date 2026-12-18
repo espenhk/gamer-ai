@@ -28,7 +28,7 @@ from typing import Any
 # Optional dependency — fails loudly if not installed so the caller can
 # convert the ImportError into a descriptive ValueError.
 try:
-    import irsdk  # noqa: F401
+    import irsdk
 except ImportError as _exc:
     raise ImportError(
         "pyirsdk is not installed.  Install the iRacing Python SDK with:\n"

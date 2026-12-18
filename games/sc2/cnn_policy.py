@@ -199,7 +199,7 @@ class SC2CNNModel:
             ]
         ).astype(np.float32)
 
-    def with_flat(self, flat: np.ndarray) -> "SC2CNNModel":
+    def with_flat(self, flat: np.ndarray) -> SC2CNNModel:
         flat = np.asarray(flat, dtype=np.float32)
         if flat.shape[0] != self.flat_dim:
             raise ValueError(f"SC2CNNModel.with_flat: expected {self.flat_dim} params, got {flat.shape[0]}")
@@ -266,9 +266,7 @@ class SC2CNNModel:
         fn_scores, sp_scores = self.forward(spatial, flat_obs)
         # Apply permanent race mask, then per-step availability mask.
         for i in range(_N_FUNCS):
-            if i not in self._race_fn_ids:
-                fn_scores[i] = -np.inf
-            elif self._available_fn_ids is not None and i not in self._available_fn_ids:
+            if i not in self._race_fn_ids or (self._available_fn_ids is not None and i not in self._available_fn_ids):
                 fn_scores[i] = -np.inf
         if not np.isfinite(fn_scores).any():
             fn_scores[0] = 0.0

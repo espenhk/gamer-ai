@@ -128,7 +128,7 @@ class SC2Adapter:
         training_params: dict,
         track_override: str | None,
     ) -> GameSpec:
-        import games.sc2.cnn_policy  # noqa: F401 — sc2_cnn
+        import games.sc2.cnn_policy
 
         # Side-effect imports register the SC2 policy types in POLICY_REGISTRY
         # so train_rl._make_policy can resolve them.
@@ -187,7 +187,7 @@ class SC2Adapter:
             minimap_layers=minimap_layers,
             obs_spec_preset=obs_spec_preset,
             enable_belief=enable_belief,
-            max_apm=training_params.get("max_apm", None),
+            max_apm=training_params.get("max_apm"),
             apm_burst_s=training_params.get("apm_burst_s", 2.0),
             self_play=training_params.get("self_play", False),
             # NOTE: extreme_random_run_count is a *per-client* (per-worker /

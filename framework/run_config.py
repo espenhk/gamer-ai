@@ -8,8 +8,9 @@ WarmupSpec handle TMNF-specific probe/cold-start and warmup phases.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Game / track binding

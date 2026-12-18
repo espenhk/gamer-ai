@@ -146,9 +146,7 @@ class BasePolicy(ABC):
             )
 
     @classmethod
-    def make(
-        cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "BasePolicy":
+    def make(cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize) -> BasePolicy:
         cls._validate_params(policy_params)
         return cls._construct_or_resume(
             obs_spec=obs_spec,
@@ -162,7 +160,7 @@ class BasePolicy(ABC):
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "BasePolicy":
+    ) -> BasePolicy:
         raise NotImplementedError("Subclass must override _construct_or_resume or make")
 
 
@@ -204,7 +202,7 @@ def register_continuous_action_incompatible(
     game_name: str,
     alternatives: dict[str, str] | None = None,
     *,
-    only: "frozenset[str] | set[str] | None" = None,
+    only: frozenset[str] | set[str] | None = None,
 ) -> None:
     """Register a game incompatible with continuous steer/accel/brake policies.
 
@@ -305,7 +303,7 @@ class WeightedLinearPolicy(BasePolicy):
         cfg: dict,
         obs_spec: ObsSpec,
         head_names: list[str],
-    ) -> "WeightedLinearPolicy":
+    ) -> WeightedLinearPolicy:
         """Create a policy from a weights dict (not backed by a file)."""
         obj = object.__new__(cls)
         obj._weights_file = None
@@ -334,7 +332,7 @@ class WeightedLinearPolicy(BasePolicy):
         """Return all head weights concatenated as a single float32 vector."""
         return np.concatenate([self._weights[h] for h in self._head_names])
 
-    def with_flat(self, flat: np.ndarray) -> "WeightedLinearPolicy":
+    def with_flat(self, flat: np.ndarray) -> WeightedLinearPolicy:
         """Return a new policy with weights replaced by a flat vector."""
         n = self._obs_spec.dim
         obj = object.__new__(type(self))
@@ -347,7 +345,7 @@ class WeightedLinearPolicy(BasePolicy):
             obj._weights[head] = flat[offset : offset + n].astype(np.float32).copy()
         return obj
 
-    def mutated(self, scale: float = 0.1, share: float = 1.0) -> "WeightedLinearPolicy":
+    def mutated(self, scale: float = 0.1, share: float = 1.0) -> WeightedLinearPolicy:
         """Return a new policy with Gaussian perturbation applied to a random subset of weights.
 
         share: probability [0, 1] that each individual weight is perturbed.
@@ -437,7 +435,7 @@ class WeightedLinearPolicy(BasePolicy):
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "WeightedLinearPolicy":
+    ) -> WeightedLinearPolicy:
         if re_initialize and os.path.exists(weights_file):
             os.remove(weights_file)
             logger.info("[WeightedLinearPolicy] removed existing weights file for re-initialization: %s", weights_file)
@@ -490,7 +488,7 @@ class NeuralNetPolicy(BasePolicy):
             self._biases.append(b)
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> "NeuralNetPolicy":
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> NeuralNetPolicy:
         obj = object.__new__(cls)
         obj._obs_spec = obs_spec
         obj._action_dim = len(cfg["biases"][-1]) if cfg.get("biases") else 3
@@ -511,7 +509,7 @@ class NeuralNetPolicy(BasePolicy):
             outputs.append(1.0 if float(x[j]) > 0.0 else 0.0)
         return np.array(outputs, dtype=np.float32)
 
-    def mutated(self, scale: float = 0.1, **_) -> "NeuralNetPolicy":
+    def mutated(self, scale: float = 0.1, **_) -> NeuralNetPolicy:
         """Return a new policy with Gaussian noise added to all weights and biases."""
         rng = np.random.default_rng()
         obj = object.__new__(type(self))
@@ -534,7 +532,7 @@ class NeuralNetPolicy(BasePolicy):
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "NeuralNetPolicy":
+    ) -> NeuralNetPolicy:
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as f:
                 loaded_cfg = yaml.safe_load(f)
@@ -733,7 +731,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "EpsilonGreedyPolicy":
+    ) -> EpsilonGreedyPolicy:
         epsilon = policy_params.get("epsilon", 1.0)
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as f:
@@ -814,7 +812,7 @@ class UCBQPolicy(QTablePolicy):
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "UCBQPolicy":
+    ) -> UCBQPolicy:
         policy = cls(
             obs_spec=obs_spec,
             discrete_actions=discrete_actions,
@@ -989,7 +987,7 @@ class GeneticPolicy(BasePolicy):
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "GeneticPolicy":
+    ) -> GeneticPolicy:
         pop_size = policy_params.get("population_size", 10)
         elite_k = policy_params.get("elite_k", 3)
         policy = cls(
@@ -1017,10 +1015,10 @@ class GeneticPolicy(BasePolicy):
 # SB3 / torch stack stays lazily imported inside the policy methods.
 # ---------------------------------------------------------------------------
 # Register the pure-numpy AlphaZero-style MCTS policy (alphazero_mcts).
-from framework import alphazero as _alphazero  # noqa: E402,F401
+from framework import alphazero as _alphazero  # noqa: F401
 
 # Register the game-agnostic numpy CNN policies (cnn, cnn_discrete).  Without
 # this, ``policy_type: cnn`` only resolved after games/sc2 happened to import
 # framework.cnn_policy; non-SC2 pixel games need it registered at framework load.
-from framework import cnn_policy as _cnn_policy  # noqa: E402,F401
-from framework import sb3_policies as _sb3_policies  # noqa: E402,F401
+from framework import cnn_policy as _cnn_policy  # noqa: F401
+from framework import sb3_policies as _sb3_policies  # noqa: F401

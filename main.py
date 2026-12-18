@@ -410,7 +410,7 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
 
 def _run_eval_sc2(args: argparse.Namespace) -> None:
     try:
-        from games.sc2.eval import eval_sc2  # noqa: PLC0415
+        from games.sc2.eval import eval_sc2
 
         eval_sc2(args.experiment, args)
     except ImportError as exc:
@@ -420,7 +420,7 @@ def _run_eval_sc2(args: argparse.Namespace) -> None:
 
 
 def _run_eval_atari(args: argparse.Namespace) -> None:
-    from games.atari.eval import eval_atari  # noqa: PLC0415
+    from games.atari.eval import eval_atari
 
     eval_atari(args.experiment, args)
 
@@ -432,7 +432,7 @@ def _run_eval_atari(args: argparse.Namespace) -> None:
 
 def _run_play_sc2(args: argparse.Namespace) -> None:
     try:
-        from games.sc2.play import play_sc2  # noqa: PLC0415
+        from games.sc2.play import play_sc2
 
         play_sc2(args.experiment, args)
     except ImportError as exc:

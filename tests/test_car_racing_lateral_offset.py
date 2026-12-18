@@ -17,7 +17,7 @@ import pytest
 pytest.importorskip("Box2D", reason="gymnasium[box2d] not installed", exc_type=ImportError)
 pytest.importorskip("pygame", reason="gymnasium[box2d] not installed", exc_type=ImportError)
 
-from games.car_racing.env import CarRacingEnv  # noqa: E402
+from games.car_racing.env import CarRacingEnv
 
 
 def _fwd(beta: float) -> np.ndarray:

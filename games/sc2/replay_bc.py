@@ -55,11 +55,12 @@ import contextlib
 import json
 import logging
 import pathlib
-from typing import Any, Iterator
+from collections.abc import Iterator
+from typing import Any
 
 import numpy as np
 
-from framework.bc_io import load_dataset  # noqa: F401  (re-exported)
+from framework.bc_io import load_dataset
 from framework.obs_spec import ObsSpec
 
 logger = logging.getLogger(__name__)
@@ -621,7 +622,7 @@ def build_dataset(
                     _controller=controller,
                     _run_config=_shared_run_config,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("Failed to process %s: %s", replay_path.name, exc)
                 failed += 1
                 continue
@@ -1013,7 +1014,7 @@ def _fit_bc_dqn(
     act_arr: np.ndarray,
     obs_spec: ObsSpec,
     *,
-    episode_starts: "np.ndarray | None",
+    episode_starts: np.ndarray | None,
     seed: int | None,
 ) -> tuple[Any, float]:
     """Pre-fill an SC2NeuralDQNPolicy replay buffer with demonstration transitions.
@@ -1072,7 +1073,7 @@ def _fit_bc_dqn(
     return policy, bc_loss
 
 
-def _iter_episodes_from_dataset(dataset: dict) -> "Iterator[tuple[np.ndarray, np.ndarray]]":
+def _iter_episodes_from_dataset(dataset: dict) -> Iterator[tuple[np.ndarray, np.ndarray]]:
     """Yield ``(obs_seq, act_seq)`` episode pairs from a dataset dict.
 
     Works with both file-loaded datasets (numpy arrays) and raw dict datasets
@@ -1087,7 +1088,7 @@ def _iter_episodes_from_dataset(dataset: dict) -> "Iterator[tuple[np.ndarray, np
 
 
 def _fit_bc_lstm_supervised(
-    episodes: "list[tuple[np.ndarray, np.ndarray]]",
+    episodes: list[tuple[np.ndarray, np.ndarray]],
     obs_spec: ObsSpec,
     *,
     hidden_size: int,
@@ -1387,7 +1388,7 @@ _SUPPORTED_TARGETS: frozenset[str] = frozenset(
 
 
 def fit_bc(
-    dataset: "dict | str | pathlib.Path",
+    dataset: dict | str | pathlib.Path,
     obs_spec: ObsSpec,
     *,
     target: str = "sc2_reinforce",
@@ -1572,12 +1573,12 @@ def fit_bc(
 
 
 def run(
-    replay_dir: "str | pathlib.Path",
-    experiment_dir: "str | pathlib.Path",
+    replay_dir: str | pathlib.Path,
+    experiment_dir: str | pathlib.Path,
     obs_spec: ObsSpec,
     *,
     target: str = "sc2_reinforce",
-    player_id: "int | str" = "winner",
+    player_id: int | str = "winner",
     race: str | None = None,
     max_replays: int | None = None,
     step_mul: int = 1,

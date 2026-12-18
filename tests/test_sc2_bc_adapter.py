@@ -57,9 +57,9 @@ def _inject_pysc2_stubs() -> None:
 
 _inject_pysc2_stubs()
 
-from framework.bc import run as fw_run  # noqa: E402
-from games.sc2.bc_adapter import SC2BCAdapter  # noqa: E402
-from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC  # noqa: E402
+from framework.bc import run as fw_run
+from games.sc2.bc_adapter import SC2BCAdapter
+from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
 
 _OBS_DIM = len(SC2_MINIGAME_OBS_SPEC.names)
 

@@ -27,9 +27,9 @@ for _name in ("cv2", "win32", "win32.win32gui", "mss"):
     except ImportError:
         sys.modules[_name] = MagicMock()
 
-from games.tmnf.env import TMNFEnv  # noqa: E402
-from games.tmnf.reward import RewardConfig  # noqa: E402
-from games.tmnf.state import Vec3  # noqa: E402
+from games.tmnf.env import TMNFEnv
+from games.tmnf.reward import RewardConfig
+from games.tmnf.state import Vec3
 
 # ---------------------------------------------------------------------------
 # Helpers

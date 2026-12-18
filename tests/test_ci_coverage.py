@@ -175,7 +175,7 @@ def _expand(args: list[str], root: Path = REPO) -> set[str]:
             deselects.append(next(it, ""))
         elif tok in ("--co", "--collect-only"):
             collect_only = True
-        elif tok in ("-m", "-k") or tok.startswith(("-m", "-k")) and not tok.startswith("--"):
+        elif tok in ("-m", "-k") or (tok.startswith(("-m", "-k")) and not tok.startswith("--")):
             opt = tok[:2]
             expr = next(it, "") if tok == opt else tok[2:].removeprefix("=")
             if opt == "-m" and _BARE_NAME.match(expr) and marker is None:

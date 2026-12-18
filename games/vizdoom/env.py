@@ -50,7 +50,7 @@ SOURCE_HEIGHT: int = 120
 
 def _import_vizdoom():
     try:
-        import vizdoom as vzd  # noqa: PLC0415
+        import vizdoom as vzd
     except ImportError as exc:  # pragma: no cover — only when vizdoom missing
         raise ImportError(
             "ViZDoom support requires the vizdoom package.  Install with:\n    pip install vizdoom\n"

@@ -61,7 +61,7 @@ class TestVizDoomAdapter(unittest.TestCase):
         self.assertIn("cnn_discrete", str(ctx.exception))
 
     def test_cnn_discrete_registered_for_vizdoom(self):
-        import framework.policies as pol  # noqa: PLC0415
+        import framework.policies as pol
 
         ok, _ = pol.POLICY_REGISTRY["cnn_discrete"].compatible_with("vizdoom")
         self.assertTrue(ok)

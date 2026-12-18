@@ -66,7 +66,7 @@ class ObsSpec:
     # Helpers
     # ------------------------------------------------------------------
 
-    def with_extra_dims(self, dims: list["ObsDim"]) -> "ObsSpec":
+    def with_extra_dims(self, dims: list[ObsDim]) -> ObsSpec:
         """Return a new ObsSpec extended with *dims* appended.
 
         Returns self unchanged when *dims* is empty.
@@ -75,7 +75,7 @@ class ObsSpec:
             return self
         return ObsSpec(self._dims + list(dims))
 
-    def with_lidar(self, n_rays: int) -> "ObsSpec":
+    def with_lidar(self, n_rays: int) -> ObsSpec:
         """Return a new ObsSpec extended with *n_rays* LIDAR ray dimensions.
 
         Convenience wrapper around :meth:`with_extra_dims` for games that use a

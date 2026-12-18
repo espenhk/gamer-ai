@@ -441,8 +441,8 @@ def _run_inline_bc(
             f"Inline BC pre-training (grid config 'bc:' section) is only supported for game='sc2', got {game_name!r}."
         )
     try:
-        from games.sc2.adapter import _get_obs_spec  # noqa: PLC0415
-        from games.sc2.replay_bc import run as bc_run  # noqa: PLC0415
+        from games.sc2.adapter import _get_obs_spec
+        from games.sc2.replay_bc import run as bc_run
     except ImportError as exc:
         raise SystemExit(f"Cannot import SC2 BC dependencies: {exc}\nInstall with: poetry install --with sc2") from exc
 

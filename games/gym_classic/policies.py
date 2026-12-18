@@ -13,4 +13,4 @@ from __future__ import annotations
 
 def ensure_policies_registered() -> None:
     """Import the shell modules whose side effect registers the policy types."""
-    import games.tmnf.policies  # noqa: F401, PLC0415 — side-effect: registers cmaes / neural_dqn / reinforce / lstm
+    import games.tmnf.policies  # noqa: F401 — side-effect: registers cmaes / neural_dqn / reinforce / lstm

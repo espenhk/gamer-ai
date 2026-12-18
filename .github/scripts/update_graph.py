@@ -10,6 +10,7 @@ No LLM calls — safe to run in CI without an API key.
 
 import json
 import sys
+from datetime import UTC
 from pathlib import Path
 
 from graphify.analyze import god_nodes, suggest_questions, surprising_connections
@@ -163,11 +164,11 @@ def main() -> None:
             "total_output_tokens": 0,
         }
     )
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     cost["runs"].append(
         {
-            "date": datetime.now(timezone.utc).isoformat(),
+            "date": datetime.now(UTC).isoformat(),
             "input_tokens": 0,
             "output_tokens": 0,
             "files": len(code_changed),

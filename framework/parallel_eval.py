@@ -26,7 +26,8 @@ import logging
 import multiprocessing as mp
 import queue as queue_mod
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 

@@ -28,7 +28,7 @@ class BeamNGRewardConfig:
     crash_threshold_m: float = 25.0
 
     @classmethod
-    def from_yaml(cls, path: str) -> "BeamNGRewardConfig":
+    def from_yaml(cls, path: str) -> BeamNGRewardConfig:
         with open(path) as f:
             d = yaml.safe_load(f) or {}
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})

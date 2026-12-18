@@ -497,7 +497,7 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
 
     def test_default_race_allows_all_fn_ids(self):
         p = _make_policy()
-        mask = p._build_fn_mask(None)  # noqa: SLF001 - white-box test
+        mask = p._build_fn_mask(None)
         # All function IDs should be unmasked for race="random".
         self.assertTrue(mask.all())
 
@@ -505,7 +505,7 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
         from games.sc2.actions import _ZERG_FN_IDS
 
         p = SC2REINFORCEPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="terran")
-        mask = p._build_fn_mask(None)  # noqa: SLF001
+        mask = p._build_fn_mask(None)
         for i in _ZERG_FN_IDS:
             self.assertFalse(mask[i], f"fn_idx={i} should be masked for terran")
 
@@ -513,7 +513,7 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
         from games.sc2.actions import _TERRAN_FN_IDS
 
         p = SC2REINFORCEPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="terran")
-        mask = p._build_fn_mask(None)  # noqa: SLF001
+        mask = p._build_fn_mask(None)
         for i in _TERRAN_FN_IDS:
             self.assertTrue(mask[i], f"fn_idx={i} should be allowed for terran")
 
@@ -521,7 +521,7 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
         """Race mask and per-step mask are both applied."""
         p = SC2REINFORCEPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="terran")
         # Only fn_idx=0 available per step; 0 is also in Terran race.
-        mask = p._build_fn_mask({0})  # noqa: SLF001
+        mask = p._build_fn_mask({0})
         self.assertTrue(mask[0])
         for i in range(1, N_FUNCTION_IDS):
             self.assertFalse(mask[i])
@@ -532,7 +532,7 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
         p2 = SC2REINFORCEPolicy.from_cfg(cfg, SC2_MINIGAME_OBS_SPEC)
         from games.sc2.actions import fn_ids_for_race
 
-        self.assertEqual(p2._race_fn_ids, fn_ids_for_race("terran"))  # noqa: SLF001
+        self.assertEqual(p2._race_fn_ids, fn_ids_for_race("terran"))
 
     def test_construct_or_resume_reads_agent_race(self):
         p = SC2REINFORCEPolicy._construct_or_resume(
@@ -545,7 +545,7 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
         )
         from games.sc2.actions import fn_ids_for_race
 
-        self.assertEqual(p._race_fn_ids, fn_ids_for_race("terran"))  # noqa: SLF001
+        self.assertEqual(p._race_fn_ids, fn_ids_for_race("terran"))
 
 
 if __name__ == "__main__":

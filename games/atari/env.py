@@ -92,7 +92,7 @@ class AtariEnv(BaseGameEnv):
         # what triggers its env registration; do it lazily so plain
         # ``import games.atari`` works in environments without ale-py.
         try:
-            import ale_py  # noqa: F401,PLC0415
+            import ale_py
 
             if hasattr(gym, "register_envs"):
                 gym.register_envs(ale_py)  # type: ignore[attr-defined]

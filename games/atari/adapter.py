@@ -65,7 +65,7 @@ class AtariAdapter:
         import games.atari.policies  # noqa: F401 — side-effect: registers Atari policy types
 
         map_name = track_override or training_params.get("map_name", "Pong-v5")
-        render_mode = training_params.get("render_mode", None)
+        render_mode = training_params.get("render_mode")
 
         def _make_env():
             return make_env(

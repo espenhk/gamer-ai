@@ -11,7 +11,8 @@ TwoHeadREINFORCEPolicy — shared trunk + fn_idx softmax head + spatial sigmoid
 from __future__ import annotations
 
 import logging
-from typing import Callable, NamedTuple
+from collections.abc import Callable
+from typing import NamedTuple
 
 import numpy as np
 
@@ -305,7 +306,7 @@ class REINFORCEPolicy(BasePolicy):
         cfg: dict,
         obs_spec: ObsSpec,
         action_decoder: Callable[[int], np.ndarray],
-    ) -> "REINFORCEPolicy":
+    ) -> REINFORCEPolicy:
         obj = cls(
             obs_spec=obs_spec,
             action_decoder=action_decoder,
@@ -406,7 +407,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         gamma: float = 0.995,
         entropy_coeff: float = 0.05,
         baseline: str = "running_mean",
-        available_fn_ids_fn: Callable[..., "set[int] | None"] | None = None,
+        available_fn_ids_fn: Callable[..., set[int] | None] | None = None,
         seed: int | None = None,
     ) -> None:
         self._obs_spec = obs_spec
@@ -439,7 +440,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         self._baseline_val = 0.0
         self._baseline_alpha = 0.05
 
-        self._available_fn_ids: "set[int] | None" = None
+        self._available_fn_ids: set[int] | None = None
 
     # ------------------------------------------------------------------
     # Network construction
@@ -501,7 +502,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             x = np.maximum(0.0, z)
         return x, layer_inputs, pre_relu
 
-    def _build_fn_mask(self, available_fn_ids: "set[int] | None") -> np.ndarray:
+    def _build_fn_mask(self, available_fn_ids: set[int] | None) -> np.ndarray:
         mask = np.ones(self._n_fn_ids, dtype=bool)
         if available_fn_ids is not None:
             for i in range(self._n_fn_ids):
@@ -683,8 +684,8 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         cfg: dict,
         obs_spec: ObsSpec,
         action_fn: Callable[[int, np.ndarray], np.ndarray],
-        available_fn_ids_fn: "Callable[..., set[int] | None] | None" = None,
-    ) -> "TwoHeadREINFORCEPolicy":
+        available_fn_ids_fn: Callable[..., set[int] | None] | None = None,
+    ) -> TwoHeadREINFORCEPolicy:
         obj = cls(
             obs_spec=obs_spec,
             n_fn_ids=cfg.get("n_fn_ids", 6),

@@ -387,7 +387,7 @@ class TestMaybeBuildEvaluator:
         (sc2_cmaes / sc2_lstm / sc2_cnn) or "genetic" (sc2_genetic),
         both of which ``_PARALLEL_EVAL_LOOPS`` accepts.
         """
-        import games.sc2.cnn_policy  # noqa: F401
+        import games.sc2.cnn_policy
 
         # Import SC2 policies so they register themselves.
         import games.sc2.sc2_policies  # noqa: F401

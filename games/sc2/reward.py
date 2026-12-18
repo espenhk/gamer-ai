@@ -709,9 +709,7 @@ class SC2RewardCalculator(RewardCalculatorBase):
             # every step, so it never re-triggers — preserving the
             # anti-stationary-spam guarantee.  decay_steps <= 0 disables
             # expiry entirely (permanent once-per-episode behaviour).
-            if last_visit is None:
-                newly_visited_unit_cell = True
-            elif decay_steps > 0 and (self._step_count - last_visit) > decay_steps:
+            if last_visit is None or (decay_steps > 0 and (self._step_count - last_visit) > decay_steps):
                 newly_visited_unit_cell = True
             self._visited_unit_cells[cell] = self._step_count
 

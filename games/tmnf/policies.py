@@ -90,7 +90,7 @@ class WeightedLinearPolicy(_FrameworkWLP):
         logger.info("[WeightedLinearPolicy] loaded weights from %s", weights_file)
 
     @classmethod
-    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0, head_names: list[str] | None = None) -> "WeightedLinearPolicy":
+    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0, head_names: list[str] | None = None) -> WeightedLinearPolicy:
         """Create a policy from a weights dict (not backed by a file)."""
         obs_spec = TMNF_OBS_SPEC.with_lidar(n_lidar_rays)
         normalized = _normalize_weight_cfg(cfg, obs_spec.names)
@@ -152,7 +152,7 @@ class NeuralNetPolicy(_FrameworkNNP):
         )
 
     @classmethod
-    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> "NeuralNetPolicy":
+    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> NeuralNetPolicy:
         obj = object.__new__(cls)
         obj._obs_spec = TMNF_OBS_SPEC.with_lidar(n_lidar_rays)
         obj._action_dim = 3
@@ -233,7 +233,7 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
         )
 
     @classmethod
-    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> "EpsilonGreedyPolicy":
+    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> EpsilonGreedyPolicy:
         return cls(
             n_bins=cfg.get("n_bins", 3),
             epsilon=cfg.get("epsilon", 1.0),
@@ -273,7 +273,7 @@ class UCBQPolicy(_FrameworkUCBQ):
         )
 
     @classmethod
-    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> "UCBQPolicy":
+    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> UCBQPolicy:
         return cls(
             c=cfg.get("c", 1.41),
             alpha=cfg.get("alpha", 0.1),
@@ -315,7 +315,7 @@ class GeneticPolicy(_FrameworkGP):
         return WeightedLinearPolicy.from_cfg(cfg, self._n_lidar_rays)
 
     @classmethod
-    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> "GeneticPolicy":
+    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> GeneticPolicy:
         obj = cls(
             population_size=cfg.get("population_size", 10),
             elite_k=cfg.get("elite_k", 3),

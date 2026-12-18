@@ -212,6 +212,10 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
 - `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
 - `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
+- `tests.yml` also triggers on push to `main`, and every `detect-changes` output is forced on for a push (full suite after each merge)
+- every `tests.yml` job's `if` depends only on `needs.detect-changes.outputs.*`; outputs and filters correspond one to one
+- catch-all: `framework` is true for every change except the `IGNORED` paths (no source/tests/markdown); each `games/<game>/` folder triggers it
+- every `paths-filter` entry (tests.yml and integration-tests.yml) must match at least one tracked file
 - ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
 - module-level-skip files (AST-detected) must be registered exactly in `DEP_INSTALLED_BY` (job verified to run the file) or `ALWAYS_SKIPPED`; missing files ignored
 - `--collect-only`, attached `-mname`/`-kname`, and commented-out marker mentions handled
@@ -399,6 +403,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - AssettoCorsa: experiment_dir/root includes game/policy/track hierarchy; track_label default+override+from-params; build_probe returns ProbeSpec; build_warmup returns WarmupSpec(steps=5); decorate_reward_cfg is a no-op; name="assetto"
 - iRacing: experiment_dir, track_label default (laguna_seca) + override, build_probe/warmup = None
 - docs roster sync (issue #323): every `GAME_ADAPTERS` key appears in `CLAUDE.md`, so the top-level roster can't silently drift from the registry
+- policy docs sync (`tests/test_policy_docs.py`): the per-policy `Param | Default | Description` tables in `docs/policies/hyperparameters.md` match each registered policy's `VALID_POLICY_PARAMS` and audited defaults, and `docs/policies/README.md` keeps the "Choosing a policy" / "Sizing a run" guides (these lived in `CLAUDE.md` before #539)
 
 ### test_game_parity.py — per-game artifact completeness (issue #452)
 - for every `GAME_ADAPTERS` game: README.md exists with a `## Rewards` section containing a `Parameter | Default | Description` table / both config masters (`training_params.yaml`, `reward_config.yaml`) exist / ≥1 `gs_*.yaml` grid-search template / `analytics.py` defines ≥1 own `plot_*` function (not just framework re-exports) / minimum test files (obs_spec / reward / env, with documented per-game path aliases for tmnf and assetto)
@@ -530,6 +535,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - shape; reset fills initial; step shifts frames; k=1 passthrough; invalid k raises; most-recent zero-padded; clear
 
 ### test_reward.py — TMNF reward calculator + curiosity glue
+- Imports `RewardCalculator` / `RewardConfig` from `games.tmnf.reward` (the former `rl.reward` shim was removed, #539)
 - Config: defaults / custom / unknown-key raises / valid keys / partial keys
 - Components: progress / no-progress / centerline quadratic / on-center zero / finish bonus / over-par penalty / no-finish-no-bonus / accel bonus (requires actual speed gain) / accel bonus suppressed when stuck (speed unchanged) / step penalty / airborne / airborne above centreline
 - n_ticks scaling: centerline / speed / airborne / accel-bonus scale; finish-bonus + progress do *not* scale
@@ -637,7 +643,7 @@ Trackmania-Nations-Forever-specific code under `games/tmnf/`. Policies live
 in `games/tmnf/policies.py`; the bridge to the live game is in
 `games/tmnf/clients/`.
 
-**Tested.** Every policy listed in CLAUDE.md (`WeightedLinearPolicy`,
+**Tested.** Every policy listed in `docs/policies/README.md` (`WeightedLinearPolicy`,
 `NeuralNetPolicy`, `EpsilonGreedyPolicy`, `UCBQPolicy`, `GeneticPolicy`,
 `CMAESPolicy`, `NeuralDQNPolicy` (incl. Double / Dueling / Huber),
 `REINFORCEPolicy`, `LSTMEvolutionPolicy`)
@@ -1665,8 +1671,8 @@ coarser-binned `ObsSpec` (`build_car_racing_obs_spec_from_steps([])`,
 `n_bins=2` — 12 dims, 4096 states) rather than the full production spec: the
 full spec's lookahead dims push the tabular state space
 (`n_bins ** obs_dim`) well past what a few dozen episodes can visit, a known
-limitation of tabular methods at higher dimensionality (see CLAUDE.md's
-policy-selection guidance) rather than a training-loop regression. The
+limitation of tabular methods at higher dimensionality (see the
+policy-selection guidance in `docs/policies/README.md`) rather than a training-loop regression. The
 trimmed spec still includes the core perception features the policy needs
 to learn to follow the track at all. Runs in ~65 s.
 

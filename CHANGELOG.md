@@ -17,6 +17,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+
+---
+
+## [0.10.1] - 2026-12-18
+
 ### Added
 
 - CI: new `test-sb3` job in `tests.yml` installs CPU-only torch plus

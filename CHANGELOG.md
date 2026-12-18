@@ -25,6 +25,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
   gone (SC2 behaviour-cloning seeding uses the same capped insert), and a loaded table larger than the cap is trimmed with a warning (#536).
 
 
+
+---
+
+## [0.10.8] - 2026-12-18
+
 ---
 
 ## [0.10.7] - 2026-12-18

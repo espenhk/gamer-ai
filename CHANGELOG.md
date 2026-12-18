@@ -17,6 +17,21 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- The version now comes from git tags instead of `pyproject.toml` / `framework/version.py`
+  (`PACKAGE_VERSION` is replaced by `package_version()` plus a static `FALLBACK_VERSION` for
+  checkouts without a readable `vX.Y.Z` tag). `code_version()` keeps its format. (#538)
+- `auto-version-bump.yml` pushes an annotated tag on each merge to `main` instead of a
+  release commit, so `main` can be branch-protected. It does nothing until a first `vX.Y.Z`
+  tag exists. A PR that promotes `[Unreleased]` to a newer versioned heading is tagged with that
+  version.
+- `scripts/release.py` now only prepares the release PR (changelog promotion and
+  `FALLBACK_VERSION`); it no longer commits, tags, or edits `pyproject.toml` (placeholder `0.0.0`).
+- `update-graph.yml` opens a PR with the regenerated knowledge graph (weekly and on dispatch,
+  locked `graphifyy`) instead of pushing to `main`; the graph is no longer refreshed on every
+  minor/major merge.
+
 
 ---
 

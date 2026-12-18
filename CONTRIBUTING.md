@@ -374,22 +374,23 @@ PR review *will* push back if any of these are out of date.
 
 ### Cutting a release
 
-`gamer-ai` carries a `pyproject.toml` / `framework/version.py` version
-number so every run can be traced back to a known code state via the
-`code_version` field recorded in `experiment_data.json`. Cut a release
-when a logical chunk of work lands and you want a quotable tag to refer
-to it from issues, plots, or experiment notes.
+The version of `gamer-ai` is the latest `vX.Y.Z` git tag, so every run can
+be traced back to a known code state via the `code_version` field recorded
+in `experiment_data.json`. Merging a PR tags `main` automatically: the
+tag is the latest one plus the PR template's Patch (default), Minor or
+Major checkbox. Nothing is committed to `main`.
 
-From a clean `main`:
+To also move the changelog entries under a versioned heading, prepare a
+release PR on a branch:
 
 ```bash
 python scripts/release.py 0.2.0
-git push origin main --tags
 ```
 
-The script bumps both version locations, promotes `## [Unreleased]` in
-`CHANGELOG.md` to `## [0.2.0] - YYYY-MM-DD`, commits as `Release v0.2.0`,
-and creates an annotated `v0.2.0` tag. Follow
+The script updates `FALLBACK_VERSION` in `framework/version.py` and
+promotes `## [Unreleased]` in `CHANGELOG.md` to
+`## [0.2.0] - YYYY-MM-DD`; commit and open a PR. Merging it tags exactly
+`v0.2.0`. Follow
 [SemVer](https://semver.org/): patch for bug fixes, minor for
 backward-compatible features, major for breaking changes to configs,
 weight-file format, or experiment data on disk.

@@ -7,18 +7,26 @@ Moved from `CLAUDE.md` (#539).
 `gamer-ai` does not (yet) ship to PyPI, but it has a version number so
 runs can be traced back to a known code state.
 
-**Source of truth.** The current version lives in two places that
-`scripts/release.py` keeps in lockstep:
+**Source of truth.** The latest `vX.Y.Z` git tag. `framework/version.py`
+reads it at runtime with `git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*'`.
+`pyproject.toml` carries the placeholder `0.0.0` that nothing reads. Without a
+usable tag (source archive, no git, a shallow clone that lacks the tag, or no
+tag yet) it falls back to `FALLBACK_VERSION` in `framework/version.py`, which
+`scripts/release.py` refreshes in the release PR. Use `fetch-depth: 0` (or
+`git fetch --tags --unshallow`) for an exact version in CI.
 
-- `pyproject.toml` — `[tool.poetry] version`.
-- `framework/version.py` — `PACKAGE_VERSION`.
+**Tagging.** On every merge to `main`, `.github/workflows/auto-version-bump.yml`
+pushes an annotated tag on the merge commit: the latest tag plus the PR
+template's Patch (default) / Minor / Major checkbox. It commits nothing, so
+`main` can be protected by a ruleset. It does nothing until the first tag
+exists (create it once by hand).
 
 **Runtime resolution.** `framework.version.code_version()` returns:
 
 ```
-<PACKAGE_VERSION>+g<sha7>            # clean working tree
-<PACKAGE_VERSION>+g<sha7>.dirty      # uncommitted changes
-<PACKAGE_VERSION>                    # not in a git repo
+<version>+g<sha7>            # clean working tree
+<version>+g<sha7>.dirty      # uncommitted changes
+<version>                    # not in a git repo
 ```
 
 `main.py` and `grid_search.py` log this at startup, and the value is
@@ -37,19 +45,17 @@ produced a given run:
 git checkout <sha7>
 ```
 
-**Cutting a release.** From a clean working tree on `main`:
+**Release PR.** Changelog entries accumulate under `## [Unreleased]`. To
+promote them, on a branch:
 
 ```bash
 python scripts/release.py 0.2.0
-git push origin main --tags
 ```
 
-The script bumps `pyproject.toml` + `framework/version.py`, promotes
-`## [Unreleased]` in `CHANGELOG.md` to `## [0.2.0] - YYYY-MM-DD`, commits
-as `Release v0.2.0`, and creates an annotated `v0.2.0` tag. Until a
-tag is pushed, all runs report a development version
-(`0.2.0+g<sha>...`) — that's intentional: the SHA already pins the
-state, the tag just makes it human-quotable.
+The script updates `FALLBACK_VERSION` and rewrites `CHANGELOG.md` so
+`## [Unreleased]` becomes `## [0.2.0] - YYYY-MM-DD`. It commits and tags
+nothing; commit it and open a PR. When it merges, the workflow sees the new
+top changelog heading is ahead of the latest tag and tags exactly `v0.2.0`.
 
 Version numbers follow [SemVer](https://semver.org/): bump **patch**
 for bug fixes, **minor** for backward-compatible features, **major**

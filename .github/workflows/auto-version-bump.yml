@@ -1,9 +1,9 @@
 name: Auto Version Bump
 
-# Runs on the push that a PR merge makes to main. It used to run on
-# `pull_request_target`, which GitHub now blocks by default on public
-# repositories. Pushes made with GITHUB_TOKEN (this workflow's own release
-# commit) do not trigger workflows, so there is no loop.
+# Runs on the push that a PR merge makes to main and pushes an annotated
+# `vX.Y.Z` tag on that merge commit. The version is read from the latest tag
+# (framework/version.py), so nothing is committed to main and the branch can be
+# protected. Needs a starting tag to count from; without one this does nothing.
 on:
   push:
     branches: [main]
@@ -25,8 +25,9 @@ jobs:
       - name: Check out main
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Find the merged pull request for this push
         id: pr
@@ -56,7 +57,7 @@ jobs:
           import os
           import pathlib
           import re
-          import tomllib
+          import subprocess
 
           pr = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "pr.json").read_text())
           body = pr.get("body") or ""
@@ -65,64 +66,57 @@ jobs:
               pattern = rf"- \[(x|X)\]\s+{re.escape(label)}\b"
               return re.search(pattern, body, flags=re.IGNORECASE) is not None
 
-          bump = "patch"
-          if checked("Major"):
-              bump = "major"
-          elif checked("Minor"):
-              bump = "minor"
-
-          pyproject = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
-          current = pyproject["tool"]["poetry"]["version"]
-          match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", current)
-          if match is None:
-              raise SystemExit(f"Unexpected version in pyproject.toml: {current!r}")
-          major, minor, patch = map(int, match.groups())
-
-          if bump == "major":
-              next_version = f"{major + 1}.0.0"
-          elif bump == "minor":
-              next_version = f"{major}.{minor + 1}.0"
-          else:
-              next_version = f"{major}.{minor}.{patch + 1}"
+          def version_key(v: str) -> tuple[int, int, int]:
+              return tuple(map(int, v.split(".")))
 
           out = pathlib.Path(os.environ["GITHUB_OUTPUT"])
-          with out.open("a") as fh:
-              fh.write(f"bump={bump}\n")
-              fh.write(f"current={current}\n")
-              fh.write(f"next={next_version}\n")
+
+          def emit(**values: str) -> None:
+              with out.open("a") as fh:
+                  for key, value in values.items():
+                      fh.write(f"{key}={value}\n")
+
+          tags = subprocess.run(
+              ["git", "tag", "--list", "v[0-9]*.[0-9]*.[0-9]*"],
+              capture_output=True, text=True, check=True,
+          ).stdout.split()
+          versions = [t[1:] for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+          if not versions:
+              print("::warning::No vX.Y.Z tag exists yet; create the starting tag by hand. Skipping.")
+              emit(next="")
+              raise SystemExit(0)
+          current = max(versions, key=version_key)
+
+          # A release PR (scripts/release.py) promotes [Unreleased] to a
+          # versioned heading; that heading is the version to tag.
+          changelog = pathlib.Path("CHANGELOG.md").read_text()
+          heading = re.search(r"^## \[(\d+\.\d+\.\d+)\]", changelog, flags=re.MULTILINE)
+          if heading and version_key(heading.group(1)) > version_key(current):
+              emit(bump="release", current=current, next=heading.group(1))
+              raise SystemExit(0)
+
+          major, minor, patch = version_key(current)
+          if checked("Major"):
+              bump, next_version = "major", f"{major + 1}.0.0"
+          elif checked("Minor"):
+              bump, next_version = "minor", f"{major}.{minor + 1}.0"
+          else:
+              bump, next_version = "patch", f"{major}.{minor}.{patch + 1}"
+          emit(bump=bump, current=current, next=next_version)
           PY
 
-      - name: Configure git identity
-        if: steps.pr.outputs.found == 'true'
+      - name: Push release tag
+        if: steps.pr.outputs.found == 'true' && steps.bump.outputs.next != ''
+        env:
+          NEXT: ${{ steps.bump.outputs.next }}
+          BUMP: ${{ steps.bump.outputs.bump }}
         run: |
+          tag="v${NEXT}"
+          if git rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then
+            echo "Tag ${tag} already exists; nothing to do."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Create release commit
-        if: steps.pr.outputs.found == 'true'
-        run: |
-          python scripts/release.py "${{ steps.bump.outputs.next }}" --no-tag
-
-      - name: Push release commit
-        if: steps.pr.outputs.found == 'true'
-        run: |
-          git push origin HEAD:main
-
-      - name: Install graphify (minor/major only)
-        if: steps.pr.outputs.found == 'true' && steps.bump.outputs.bump != 'patch'
-        run: pip install graphifyy -q
-
-      - name: Update knowledge graph (minor/major only)
-        if: steps.pr.outputs.found == 'true' && steps.bump.outputs.bump != 'patch'
-        run: python .github/scripts/update_graph.py
-
-      - name: Commit and push updated graph
-        if: steps.pr.outputs.found == 'true' && steps.bump.outputs.bump != 'patch'
-        run: |
-          git add graphify-out/graph.json graphify-out/GRAPH_REPORT.md graphify-out/manifest.json graphify-out/cost.json
-          if git diff --cached --quiet; then
-            echo "No graph changes — nothing to commit."
-          else
-            git commit -m "chore: update knowledge graph [skip ci]"
-            git push origin HEAD:main
-          fi
+          git tag -a "${tag}" -m "Release ${tag} (${BUMP})" "${GITHUB_SHA}"
+          git push origin "refs/tags/${tag}"

@@ -3,7 +3,8 @@
 ## Knowledge graph
 
 A knowledge graph of this codebase lives at `graphify-out/graph.json` (7,025 nodes,
-16,446 edges, 371 communities). It is kept current by CI on every merge to `main`.
+16,446 edges, 371 communities). It is refreshed by a weekly (or manually dispatched) workflow that opens a PR with the
+regenerated graph, so it can lag `main` by up to a week.
 
 **Use `/graphify query "<question>"` instead of reading individual files when exploring
 architecture, tracing a dependency, or understanding how a concept is used across the
@@ -311,11 +312,12 @@ rule on top of it:
 ## Versioning & releases
 
 `gamer-ai` does not (yet) ship to PyPI, but it has a version number so runs can be
-traced back to a known code state. The version lives in `pyproject.toml` and
-`framework/version.py` (kept in lockstep by `scripts/release.py`);
+traced back to a known code state. The version is the latest `vX.Y.Z` git tag, read at
+runtime by `framework/version.py` (`pyproject.toml` holds a placeholder). Every merge to
+`main` gets a new tag from `auto-version-bump.yml`; no workflow commits to `main`.
 `framework.version.code_version()` appends `+g<sha7>` (and `.dirty`), is logged at
 startup, and is persisted in every run's `experiment_data.json`. Print it with
-`python main.py --version`. Cut a release from a clean `main` with
+`python main.py --version`. Prepare a changelog release PR with
 `python scripts/release.py 0.2.0`. Full details (runtime resolution, checking out a run's
 code, release steps, SemVer rules): [`docs/releases.md`](docs/releases.md).
 

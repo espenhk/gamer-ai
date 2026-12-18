@@ -43,6 +43,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - **Grid summary links (#449):** `save_grid_summary` now guards every per-experiment image link (`greedy_best_run`, `weight_evolution`, `reward_trajectory`, `task_metrics`) on file existence, and locates each experiment's `results/` from its recorded `weights_file` directory (`<base>/<suffix>/`, what `grid_search.py` writes) instead of the nonexistent `../<base>__<suffix>/`. `plot_gs_comparison_task_metrics` accepts a `fmt` for custom headline metrics.
 
+- **CarRacing: `lateral_offset_m` and the `lookahead_*_lat` features now measure across-track distance (behaviour-changing).** Since #508 they were projected onto the along-track axis, so `lateral_offset_m` was ~0 anywhere on the road regardless of sideways position and the lookahead `lat` values were forward distances. They are now projected onto the across-track axis `(cos b, sin b)` (positive = right, as documented). The observation layout is unchanged, but its meaning is not: **CarRacing weights, checkpoints and experiments trained since #508 learned from the wrong feature and should be retrained** (no compatibility switch). `yaw_error` and the other features were already correct.
+
 ### Changed
 
 - **Breaking (Python API, #444):** the eight game-specific fields on

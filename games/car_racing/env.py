@@ -237,11 +237,12 @@ class CarRacingEnv(BaseGameEnv):
         self._last_centre_dist = float(np.sqrt(deltas[nearest_idx] @ deltas[nearest_idx]))
         track_beta = float(self._track_beta[nearest_idx])
         track_point = self._track_xy[nearest_idx]
-        # Perpendicular ("right") of the track heading, in the same rotation
-        # convention as track_beta (CarRacing spawns the car with
-        # hull.angle == track[0].beta, so this frame is consistent with the
-        # car's own angle without needing to know Box2D's forward-axis choice).
-        track_right = np.array([np.sin(track_beta), -np.cos(track_beta)])
+        # Across-track unit vector pointing to the car's right.  CarRacing lays
+        # the road edges out along (cos b, sin b) (see gymnasium's
+        # ``_create_track``: road_r = centre + TRACK_WIDTH * (cos b, sin b)) while
+        # the direction of travel is (-sin b, cos b), so (cos b, sin b) is the
+        # right-hand side (positive = right, matching the documented convention).
+        track_right = np.array([np.cos(track_beta), np.sin(track_beta)])
 
         lateral_offset = float(np.dot(car_pos - track_point, track_right))
         yaw_error = _wrap_to_pi(track_beta - car_angle)

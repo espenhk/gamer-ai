@@ -734,6 +734,11 @@ files are written without crashing).
 
 ## CarRacing
 
+### test_car_racing_lateral_offset.py — CarRacing across-track lateral features (regression)
+- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
+- lookahead `lat` features are across-track with the same sign convention
+- real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
+
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
 - `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing-v2's published "solved" benchmark (900 reward / 100 episodes)
 - `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims

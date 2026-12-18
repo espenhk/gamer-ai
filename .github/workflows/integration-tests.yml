@@ -49,6 +49,7 @@ jobs:
             car-racing:
               - 'games/car_racing/**'
               - 'tests/integration/test_car_racing.py'
+              - 'tests/test_car_racing_lateral_offset.py'
               - 'tests/integration/test_convergence_smoke.py'
               - 'framework/**'
               - 'main.py'
@@ -130,6 +131,11 @@ jobs:
         run: |
           python -m pytest tests/integration/test_car_racing.py \
             tests/integration/test_convergence_smoke.py -m integration -v
+
+      - name: Run CarRacing lateral-offset regression tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_car_racing_lateral_offset.py -v
 
   # -----------------------------------------------------------------
   # Gymnasium classic control — pure Python, no external binary.  The

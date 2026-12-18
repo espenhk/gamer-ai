@@ -19,6 +19,7 @@ import io
 import posixpath
 import re
 import shlex
+import subprocess
 import tokenize
 from pathlib import Path
 
@@ -255,15 +256,39 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(out + r"\Z")
 
 
-def _filters() -> dict[str, list[re.Pattern[str]]]:
-    """``detect-changes`` filter name -> compiled path patterns (tests.yml)."""
-    step = next(
-        s
-        for s in _jobs(TESTS_YML)["detect-changes"]["steps"]
-        if str(s.get("uses", "")).startswith("dorny/paths-filter")
-    )
-    raw = yaml.safe_load(step["with"]["filters"])
-    return {name: [_glob_to_regex(p) for p in patterns] for name, patterns in raw.items()}
+def _paths_filter(workflow: Path, job_id: str) -> dict[str, list[str]]:
+    step = next(s for s in _jobs(workflow)[job_id]["steps"] if str(s.get("uses", "")).startswith("dorny/paths-filter"))
+    return yaml.safe_load(step["with"]["filters"])
+
+
+def _ignored_patterns() -> list[str]:
+    """Paths the catch-all (`framework` output) deliberately does not run for."""
+    step = next(s for s in _jobs(TESTS_YML)["detect-changes"]["steps"] if s.get("id") == "relevant")
+    return [p for p in step["env"]["IGNORED"].splitlines() if p.strip()]
+
+
+class _CatchAll:
+    """Everything except the IGNORED paths (``*`` crosses ``/`` like bash ``==``)."""
+
+    def match(self, path: str) -> bool:
+        return not any(fnmatch.fnmatchcase(path, pat) for pat in _ignored_patterns())
+
+
+def _filters() -> dict[str, list]:
+    """``detect-changes`` output name -> objects with ``.match(path)`` (tests.yml)."""
+    out: dict[str, list] = {
+        name: [_glob_to_regex(p) for p in patterns]
+        for name, patterns in _paths_filter(TESTS_YML, "detect-changes").items()
+    }
+    out["framework"] = [_CatchAll()]
+    return out
+
+
+def _tracked_files() -> list[str]:
+    res = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True)
+    if res.returncode != 0:
+        pytest.skip("not a git checkout")
+    return res.stdout.splitlines()
 
 
 def test_every_test_file_is_run_by_some_job():
@@ -310,9 +335,90 @@ def test_tests_workflow_runs_everything_on_push_to_main():
     wf = yaml.safe_load(TESTS_YML.read_text(encoding="utf-8"))
     triggers = wf.get("on", wf.get(True))
     assert triggers["push"]["branches"] == ["main"]
-    outputs = _jobs(TESTS_YML)["detect-changes"]["outputs"]
-    unforced = [k for k, v in outputs.items() if "github.event_name == 'push'" not in str(v)]
+    jobs = _jobs(TESTS_YML)
+    outputs = jobs["detect-changes"]["outputs"]
+    # framework is computed by the "relevant" step, which returns true for any non-PR event.
+    unforced = [k for k, v in outputs.items() if k != "framework" and "github.event_name == 'push'" not in str(v)]
     assert not unforced, f"detect-changes outputs not forced on for push: {unforced}"
+    relevant = next(s for s in jobs["detect-changes"]["steps"] if s.get("id") == "relevant")
+    assert '"$EVENT" != "pull_request"' in relevant["run"]
+    assert outputs["framework"] == "${{ steps.relevant.outputs.framework }}"
+
+
+_DRAFT_GATE = "${{ !github.event.pull_request.draft }}"
+
+
+def test_every_job_is_gated_only_by_detect_changes_outputs():
+    """A job whose `if` uses anything else (e.g. a draft check) could silently skip on push."""
+    jobs = _jobs(TESTS_YML)
+    outputs = set(jobs["detect-changes"]["outputs"])
+    problems = []
+    for name, job in jobs.items():
+        cond = str(job.get("if", "")).strip()
+        if name in ("pre-commit", "detect-changes"):
+            if cond != _DRAFT_GATE:
+                problems.append(f"{name}: if must be exactly {_DRAFT_GATE!r}, got {cond!r}")
+            continue
+        m = re.fullmatch(r"needs\.detect-changes\.outputs\.(\w+) == 'true'", cond)
+        if not m or m.group(1) not in outputs:
+            problems.append(f"{name}: if must be `needs.detect-changes.outputs.<output> == 'true'`, got {cond!r}")
+        if "detect-changes" not in ([job["needs"]] if isinstance(job.get("needs"), str) else job.get("needs", [])):
+            problems.append(f"{name}: must declare needs: detect-changes")
+    assert not problems, "\n".join(problems)
+
+
+def test_every_detect_changes_output_has_a_filter_and_a_job():
+    jobs = _jobs(TESTS_YML)
+    outputs = set(jobs["detect-changes"]["outputs"])
+    filters = set(_paths_filter(TESTS_YML, "detect-changes")) | {"framework"}
+    assert outputs == filters, f"outputs vs filters differ: {sorted(outputs ^ filters)}"
+    used = {m.group(1) for j in jobs.values() for m in [re.search(r"outputs\.(\w+)", str(j.get("if", "")))] if m}
+    assert outputs <= used, f"outputs no job uses: {sorted(outputs - used)}"
+
+
+def test_every_game_folder_runs_tests_on_change():
+    """Done-when of #533: a PR touching any games/<game>/ folder runs that game's tests (at least the generic suite)."""
+    filters = _filters()
+    games = sorted(p.name for p in (REPO / "games").iterdir() if p.is_dir() and not p.name.startswith("__"))
+    assert games, "no games found"
+    for game in games:
+        probe = f"games/{game}/anything.py"
+        assert any(p.match(probe) for p in filters["framework"]), f"games/{game}/ does not trigger the generic suite"
+
+
+def test_catch_all_ignores_only_paths_no_test_can_observe():
+    """Source, tests, workflows and markdown (read by tests) must never be ignored."""
+    catch_all = _CatchAll()
+    ignorable = [f for f in _tracked_files() if not catch_all.match(f)]
+    bad = [
+        f
+        for f in ignorable
+        if f.endswith((".py", ".yml", ".yaml", ".md", ".toml", ".lock", ".sh"))
+        and not f.startswith(("plans/", "infrastructure/", "graphify-out/"))
+    ]
+    assert not bad, f"catch-all ignores files tests or CI may depend on: {bad[:10]}"
+    for probe in (
+        ".pre-commit-config.yaml",
+        ".github/workflows/integration-tests.yml",
+        "new_root_module.py",
+        "CLAUDE.md",
+    ):
+        assert catch_all.match(probe), probe
+
+
+@pytest.mark.parametrize(
+    "workflow, job_id", [("tests.yml", "detect-changes"), ("integration-tests.yml", "detect-changes")]
+)
+def test_path_filter_entries_match_something_in_the_tree(workflow, job_id):
+    """A dead filter entry (renamed/removed path) silently stops triggering its job."""
+    files = _tracked_files()
+    dead = []
+    for name, patterns in _paths_filter(WORKFLOWS / workflow, job_id).items():
+        for pat in patterns:
+            rx = _glob_to_regex(pat)
+            if not any(rx.match(f) for f in files):
+                dead.append(f"{workflow}:{name}: {pat}")
+    assert not dead, "path-filter entries that match no tracked file:\n  " + "\n  ".join(dead)
 
 
 @pytest.mark.parametrize(

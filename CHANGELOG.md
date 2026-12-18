@@ -19,7 +19,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
-- CI (#533): `tests.yml` now also runs on push to `main`, with every job forced on, so the full suite runs after each merge. The catch-all `framework` filter also covers `clients/**`, `tracks/**` and `poetry.lock`. (`test_grid_search.py`, `test_env_termination.py` and the SB3 tests already run via the framework and `test-sb3` jobs.)
+- CI (#533): `tests.yml` also runs on push to `main` (every job forced on), and the generic `framework` job is now a real catch-all: it runs for every PR change except `graphify-out/`, `infrastructure/`, `plans/` and `LICENSE` (markdown is not ignored; tests read it), so an unmapped path runs everything. Stale path-filter entries (`policies.py`, root `analytics.py`, `rl/**`, `config/**`, `clients/**`, `tracks/**`) were removed, `test-gym-classic` installs `gymnasium[box2d]` so the LunarLander tests run, and `test_ci_coverage.py` now guards job gating, per-game coverage and dead filter entries.
 
 
 ---

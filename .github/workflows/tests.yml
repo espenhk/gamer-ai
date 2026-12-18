@@ -35,9 +35,10 @@ jobs:
   #
   # Each game filter includes framework/** so that framework changes
   # trigger all game test suites (framework code affects every game).
-  # On a push to main every job runs.  The `framework` filter is the
-  # catch-all for PRs: it covers games/** (so beamng, car_racing, minerl and
-  # _template run the generic suite) and every other code path listed there.
+  # On a push to main every job runs.  `framework` is the catch-all for PRs
+  # (see the "Decide whether the generic suite must run" step): every game
+  # folder, including those without a game filter (beamng, car_racing,
+  # minerl, _template), runs the generic suite.
   # -----------------------------------------------------------------
   detect-changes:
     runs-on: ubuntu-latest
@@ -46,7 +47,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      framework: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.framework }}
+      framework: ${{ steps.relevant.outputs.framework }}
       tmnf: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.tmnf }}
       sc2: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.sc2 }}
       atari: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.atari }}
@@ -61,33 +62,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Catch-all: `framework` (the generic suite over tests/ minus explicit
+      # ignores) runs for every change EXCEPT paths listed in IGNORED, so an
+      # unmapped path (new root module, workflow, lockfile, ...) runs
+      # everything.  Only changes that no test can observe are ignored:
+      # generated graph output, Terraform, planning notes and the licence.
+      # Markdown is NOT ignored (tests read CLAUDE.md and the game READMEs).
+      # A push to main always runs everything.  Failing to list the PR's files
+      # fails the job rather than skipping tests.
+      - name: Decide whether the generic suite must run
+        id: relevant
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          IGNORED: |
+            graphify-out/*
+            infrastructure/*
+            plans/*
+            LICENSE
+        run: |
+          relevant=false
+          if [[ "$EVENT" != "pull_request" ]]; then
+            relevant=true
+          else
+            files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            while IFS= read -r f; do
+              [[ -z "$f" ]] && continue
+              skip=false
+              while IFS= read -r pat; do
+                [[ -n "$pat" && "$f" == $pat ]] && skip=true
+              done <<< "$IGNORED"
+              if [[ "$skip" == false ]]; then relevant=true; break; fi
+            done <<< "$files"
+          fi
+          echo "framework=$relevant" >> "$GITHUB_OUTPUT"
+
       - uses: dorny/paths-filter@v3
         id: filter
         with:
           filters: |
-            framework:
-              - 'framework/**'
-              - 'main.py'
-              - 'grid_search.py'
-              - 'policies.py'
-              - 'analytics.py'
-              - 'redo_analytics.py'
-              - 'cross_grid_report.py'
-              - 'param_explorer.py'
-              - 'distributed/**'
-              - 'rl/**'
-              - 'scripts/**'
-              - 'games/**'
-              - 'pyproject.toml'
-              - 'poetry.lock'
-              - 'clients/**'
-              - 'tracks/**'
-              - 'tests/**'
-              - '.github/workflows/tests.yml'
             tmnf:
               - 'games/tmnf/**'
-              - 'clients/**'
-              - 'tracks/**'
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
@@ -370,7 +387,8 @@ jobs:
           python-version: "3.11"
 
       - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+        # box2d so the LunarLander tests run instead of skipping.
+        run: pip install pytest numpy scipy pyyaml matplotlib "gymnasium[box2d]"
 
       - name: Run gym_classic tests
         env:

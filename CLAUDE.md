@@ -538,6 +538,7 @@ set. Exploration decays **per episode**.
 |---|---|---|
 | `epsilon` | `1.0` | Initial exploration rate |
 | `n_bins` | `3` | Observation bins per dimension for state discretisation |
+| `max_states` | `500000` | Cap on stored states; least-recently-used states are evicted (and logged once) past it |
 | `epsilon_decay` | `0.995` | Multiplicative ε decay applied at episode end |
 | `epsilon_min` | `0.05` | Floor on ε after decay |
 | `alpha` | `0.1` | Q-learning step size |
@@ -561,6 +562,7 @@ Tabular online Q-learning with UCB1 action selection instead of ε-greedy.
 | `alpha` | `0.1` | Q-learning step size |
 | `gamma` | `0.99` | Discount factor |
 | `n_bins` | `3` | Observation bins per dimension for state discretisation |
+| `max_states` | `500000` | Cap on stored states; least-recently-used states are evicted (and logged once) past it |
 
 **Reasonable choices / tune first**: again, make sure `n_bins` (`3–7`) keeps
 the table size manageable. Then tune `c`: `0.5–2.0` is the useful range, with

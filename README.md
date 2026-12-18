@@ -579,7 +579,7 @@ tmnf-ai/
 ├── main.py                 # Entry point — python main.py <experiment_name>
 ├── grid_search.py          # Local + distributed grid search driver
 ├── setup_and_run.ps1       # Windows bootstrap (Python/Poetry/TMInterface + run)
-├── pyproject.toml          # Poetry dependencies (tmnf / tmnf-test groups)
+├── pyproject.toml          # Poetry dependencies (optional per-game groups, tmnf-test)
 ├── framework/              # Game-agnostic RL primitives (base env, policies, training loop, analytics)
 ├── games/
 │   └── tmnf/               # Trackmania-specific code — the real source of truth
@@ -609,6 +609,6 @@ tmnf-ai/
 | **"Game window not found" / LIDAR returns all zeros** | Trackmania window isn't focused or its title doesn't start with `TmForever` (see `games/tmnf/lidar.py`). Bring the game window to the foreground and retry. |
 | **`401 Unauthorized` in worker logs** | Token mismatch between coordinator and worker. Pass the same value via `--token` on both ends, or set `TMNF_GRID_TOKEN` in the environment. |
 | **Worker never picks up work** | Coordinator is unreachable. Double-check the `--coordinator` URL, any host firewall, and — on Azure — that the coordinator port (5555 by default) is reachable. The current Terraform NSG does **not** open 5555; use the VNet private IP, add an NSG rule, or RDP port-forward while testing. |
-| **`poetry install` fails on Linux** | Expected. The `tmnf` group depends on `pywin32`, `mss`, and `tminterface`, none of which work off Windows. On non-Windows CI, install `--with tmnf-test` instead — it pulls only the cross-platform deps the test suite needs. |
+| **`poetry install --with tmnf` is a no-op for the Windows-only packages on Linux** | The `tmnf` group is optional and `pywin32`, `mss` and `tminterface` carry `sys_platform == 'win32'` markers, so a plain `poetry install` works on Linux; the TMNF game itself still needs Windows. On non-Windows CI, install `--with tmnf-test` for the cross-platform deps the test suite needs. |
 | **No progress after cold-start** | The reward config is likely off. Start with the [Reward & parameter tuning reference](#reward--parameter-tuning-reference) tables — `progress_weight`, `centerline_weight`, and `accel_bonus` are the usual culprits. |
 | **Weights file schema mismatch on load** | `WeightedLinearPolicy` auto-migrates new observation keys, but if load still fails, rerun with `--re-initialize` to discard the stale weights and re-run probe + cold-start. |

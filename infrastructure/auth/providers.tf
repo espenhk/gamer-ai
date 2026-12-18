@@ -9,10 +9,6 @@ terraform {
       source  = "hashicorp/azuread"
       version = "~> 3.8"
     }
-    random = {
-      source  = "hashicorp/random"
-      version = "~> 3.8"
-    }
   }
 }
 

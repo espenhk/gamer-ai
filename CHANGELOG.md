@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+- Tabular policies (`epsilon_greedy`, `ucb_q`) now bound their Q-table at insert
+  time: new `policy_params.max_states` (default 500000) evicts the least-recently-used state
+  (from `_q_table`, `_n_sa` and `_n_s`) and logs a WARNING once when the cap is
+  first hit. The table is always saved; the old "warn and skip the save" path is
+  gone (SC2 behaviour-cloning seeding uses the same capped insert), and a loaded table larger than the cap is trimmed with a warning (#536).
+
 
 ---
 

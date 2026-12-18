@@ -13,7 +13,14 @@ from games.vizdoom.analytics import save_experiment_results
 class TestVizDoomAnalytics(unittest.TestCase):
     def test_report_includes_metrics_and_artifacts(self):
         sims = [
-            GreedySimResult(sim=i, reward=r, improved=True, throttle_counts=[0, 0, 0], total_steps=s, action_counts=ac)
+            GreedySimResult(
+                sim=i,
+                reward=r,
+                improved=True,
+                throttle_counts=[0, 0, 0],
+                total_steps=s,
+                game_extras={"action_counts": ac},
+            )
             for i, (r, s, ac) in enumerate([(-50.0, 40, {0: 10, 1: 30}), (60.0, 12, {1: 5, 4: 7})], start=1)
         ]
         data = ExperimentData(

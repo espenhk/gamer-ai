@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+project_name        = "tmnf"
+github_repo         = "owner/repo"
+resource_group_name = "rg-tmnf-ai"  # must equal rg-<project_name> in environment/terraform.tfvars
+location            = "centralindia"
+
+common_tags = {
+  example-tag-key = "example-value"
+}

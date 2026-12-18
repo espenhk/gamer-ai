@@ -381,8 +381,9 @@ Game- and tooling-specific deps live in Poetry groups:
 
 | Group | Installs | For |
 |---|---|---|
-| `tmnf` | `pandas`, `scipy`, `stable-baselines3`, `tensorboard`, `opencv-python`, `mss`, `pywin32`, `tminterface`, `pygbx` | TMNF (Windows) + LIDAR |
+| `tmnf` *(optional)* | `pandas`, `scipy`, `tensorboard`, `opencv-python`, `pygbx`, plus `mss`, `pywin32`, `tminterface` (Windows-only, `sys_platform == 'win32'` markers) | TMNF (Windows) + LIDAR — `poetry install --with tmnf`. SB3 policies on TMNF also need `--with deep_rl`. |
 | `tmnf-test` | `pytest`, `scipy` | Running the unit suite |
+| `docs` *(optional)* | `graphifyy` | Knowledge-graph tooling (`graphify-out/`); CI installs it with pip, not needed to run or test. |
 | `torcs` | *(empty group)* | TORCS — `gym_torcs` installed from source (not on PyPI) |
 | `sc2` *(optional)* | `pysc2`, `protobuf` | StarCraft 2 — `poetry install --with sc2` |
 | `assetto_corsa` *(optional)* | `assetto-corsa-rl` | Assetto Corsa — `poetry install --with assetto_corsa` |

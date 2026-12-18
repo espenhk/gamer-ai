@@ -124,31 +124,9 @@ def experiment_from_dict(d: dict[str, Any]) -> Any:
         )
 
     def _greedy_sim(s: dict) -> GreedySimResult:
-        # action_counts: JSON serialisation turns int dict keys into strings;
-        # convert them back to int for a lossless round-trip.
-        raw_ac = s.get("action_counts")
-        action_counts = {int(k): v for k, v in raw_ac.items()} if raw_ac is not None else None
-        return GreedySimResult(
-            sim=s["sim"],
-            reward=s["reward"],
-            improved=s["improved"],
-            throttle_counts=s["throttle_counts"],
-            total_steps=s["total_steps"],
-            trace=_trace(s.get("trace")),
-            weights=s.get("weights"),
-            final_track_progress=s.get("final_track_progress", 0.0),
-            laps_completed=s.get("laps_completed", 0),
-            mutation_scale=s.get("mutation_scale"),
-            termination_reason=s.get("termination_reason"),
-            finish_time_s=s.get("finish_time_s"),
-            mean_abs_lateral_offset=s.get("mean_abs_lateral_offset"),
-            reward_components=s.get("reward_components"),
-            action_counts=action_counts,
-            obs_averages=s.get("obs_averages"),
-            xy_hist=s.get("xy_hist"),
-            skipped_frames=s.get("skipped_frames"),
-            canonical_score=s.get("canonical_score"),
-        )
+        # from_dict folds legacy top-level SC2 fields into ``game_extras`` and
+        # restores int action_counts keys that JSON turned into strings.
+        return GreedySimResult.from_dict({**s, "trace": _trace(s.get("trace"))})
 
     return ExperimentData(
         experiment_name=d["experiment_name"],

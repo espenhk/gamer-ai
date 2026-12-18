@@ -11,7 +11,7 @@ distribution, termination reasons) are reused from ``games/torcs/analytics.py``
 — they only touch generic ``ExperimentData`` / ``GreedySimResult`` fields.
 
 The AC-specific panels (wheel slip, RPM/gear, centerline distribution) read
-``GreedySimResult.obs_averages``, which the AC env populates via
+``GreedySimResult.game_extras["obs_averages"]``, which the AC env populates via
 ``episode_obs_averages`` in terminal-step info; they are silently skipped for
 old experiment data recorded before that field existed.
 """
@@ -32,10 +32,12 @@ from matplotlib.figure import Figure
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
@@ -58,6 +60,15 @@ logger = logging.getLogger(__name__)
 
 _CORNER_COLORS = ["#3498db", "#e67e22", "#27ae60", "#9b59b6"]
 _CORNER_LABELS = ["FL", "FR", "RL", "RR"]
+# Assetto Corsa reports ``track_progress``, ``finished``/``elapsed_s`` and
+# ``pos_x``/``pos_z`` (env ``_get_game_info``) and has throttle/brake actions,
+# so every racing panel applies; declared explicitly rather than by default.
+ASSETTO_CORSA_ANALYTICS = GameAnalytics(
+    supports_throttle=True,
+    supports_path=True,
+    supports_finish_time=True,
+)
+
 _WHEEL_SLIP_KEYS = ["wheel_0_slip", "wheel_1_slip", "wheel_2_slip", "wheel_3_slip"]
 
 
@@ -67,7 +78,7 @@ def _save(fig: "Figure", path: str) -> None:
 
 
 def _obs_avg_sims(data: ExperimentData) -> list:
-    return [s for s in data.greedy_sims if s.obs_averages]
+    return [s for s in data.greedy_sims if s.extra("obs_averages")]
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +96,7 @@ def plot_wheel_slip(data: ExperimentData, results_dir: str) -> bool:
 
     fig, ax = plt.subplots(figsize=(max(8, len(xs) * 0.15), 4))
     for i, key in enumerate(_WHEEL_SLIP_KEYS):
-        ys = [s.obs_averages.get(key) for s in sims]
+        ys = [s.extra("obs_averages").get(key) for s in sims]
         if not any(v is not None for v in ys):
             continue
         any_series = True
@@ -122,8 +133,8 @@ def plot_rpm_gear(data: ExperimentData, results_dir: str) -> bool:
     if not sims:
         return False
     xs = [s.sim for s in sims]
-    rpm = [s.obs_averages.get("engine_rpm") for s in sims]
-    gear = [s.obs_averages.get("gear") for s in sims]
+    rpm = [s.extra("obs_averages").get("engine_rpm") for s in sims]
+    gear = [s.extra("obs_averages").get("gear") for s in sims]
     has_rpm = any(v is not None for v in rpm)
     has_gear = any(v is not None for v in gear)
     if not (has_rpm or has_gear):
@@ -171,9 +182,9 @@ def plot_centerline_distribution(data: ExperimentData, results_dir: str) -> bool
     if not values:
         # Fall back to the obs-average key when the generic field is absent.
         values = [
-            s.obs_averages["abs_lateral_offset_m"]
+            s.extra("obs_averages")["abs_lateral_offset_m"]
             for s in _obs_avg_sims(data)
-            if "abs_lateral_offset_m" in s.obs_averages
+            if "abs_lateral_offset_m" in s.extra("obs_averages")
         ]
     if not values:
         return False
@@ -256,24 +267,28 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.cold_start_restarts:
         plot_cold_start_rewards(data, results_dir)
-        plot_cold_start_action_dist(data, results_dir)
-        plot_cold_start_best_run(data, results_dir)
+        plot_cold_start_action_dist(data, results_dir, ASSETTO_CORSA_ANALYTICS)
+        plot_cold_start_best_run(data, results_dir, ASSETTO_CORSA_ANALYTICS)
         sections.append(_cold_start_table_md(data))
         sections.append("\n![Cold-start best rewards](cold_start_best_rewards.png)\n\n")
-        sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "cold_start_action_dist.png")):
+            sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "cold_start_best_run.png")):
             sections.append("![Cold-start best run](cold_start_best_run.png)\n\n")
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
         plot_greedy_progress(data, results_dir)
-        plot_greedy_action_dist(data, results_dir)
-        plot_greedy_best_run(data, results_dir)
+        plot_greedy_action_dist(data, results_dir, ASSETTO_CORSA_ANALYTICS)
+        plot_greedy_best_run(data, results_dir, ASSETTO_CORSA_ANALYTICS)
         plot_termination_reasons(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, ASSETTO_CORSA_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, ASSETTO_CORSA_ANALYTICS))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
-        sections.append("![Greedy progress](greedy_progress.png)\n\n")
-        sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_progress.png")):
+            sections.append("![Greedy progress](greedy_progress.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_action_dist.png")):
+            sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "greedy_best_run.png")):
             sections.append("![Greedy best run](greedy_best_run.png)\n\n")
         sections.append("![Termination reasons](termination_reasons.png)\n\n")
@@ -305,5 +320,6 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
 
 def save_grid_summary(*args, **kwargs) -> None:
-    """AC grid-summary wrapper: framework defaults, no extra plots."""
+    """AC grid-summary wrapper: forwards ``ASSETTO_CORSA_ANALYTICS`` to the framework."""
+    kwargs.setdefault("analytics", ASSETTO_CORSA_ANALYTICS)
     _framework_save_grid_summary(*args, **kwargs)

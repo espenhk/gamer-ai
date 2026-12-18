@@ -49,7 +49,7 @@ def _make_data(
             termination_reason="finish" if i == n_sims - 1 else "timeout",
             finish_time_s=(140.0 - i) if (with_finish_times and i >= n_sims // 2) else None,
             mean_abs_lateral_offset=1.0 + 0.1 * i,
-            obs_averages=_obs_averages(rpm=4000.0 + 100 * i) if with_obs_averages else None,
+            game_extras={"obs_averages": _obs_averages(rpm=4000.0 + 100 * i)} if with_obs_averages else None,
         )
         for i in range(n_sims)
     ]
@@ -87,7 +87,7 @@ class TestPlotWheelSlip(unittest.TestCase):
     def test_skips_when_slip_keys_absent(self):
         data = _make_data()
         for s in data.greedy_sims:
-            s.obs_averages = {"engine_rpm": 4000.0}
+            s.game_extras = {"obs_averages": {"engine_rpm": 4000.0}}
         with tempfile.TemporaryDirectory() as tmp:
             self.assertFalse(plot_wheel_slip(data, tmp))
             self.assertFalse(Path(tmp, "ac_wheel_slip.png").exists())

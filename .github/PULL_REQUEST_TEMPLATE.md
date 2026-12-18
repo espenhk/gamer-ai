@@ -24,8 +24,6 @@ Closes #<issue>
 
 ```bash
 PYTHONPATH=. poetry run python -m pytest tests/ \
-    --ignore=tests/test_env_termination.py \
-    --ignore=tests/test_grid_search.py \
     --ignore=tests/integration/
 ```
 

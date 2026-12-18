@@ -2,6 +2,7 @@
 
 - [Coverage at a glance](#coverage-at-a-glance)
 - [Framework / shared](#framework--shared)
+  - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
@@ -200,6 +201,49 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 `train_rl()` loop end-to-end on a real env is now covered by
 `integration/test_convergence_smoke.py` — see the CarRacing section.)
 
+### test_ci_coverage.py — every test file is run by some CI job
+- statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
+- `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
+- `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
+- ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
+- module-level-skip files (AST-detected) must be registered exactly in `DEP_INSTALLED_BY` (job verified to run the file) or `ALWAYS_SKIPPED`; missing files ignored
+- `--collect-only`, attached `-mname`/`-kname`, and commented-out marker mentions handled
+
+#### Registering a new test file
+`test-framework` runs `pytest tests/` minus an ignore list, so a new generic
+`tests/test_*.py` (including one for `scripts/`) is picked up with no workflow
+edit, and `tests/**` in the `framework` path filter triggers it. Only if the
+file needs a game-specific job (extra deps, or it is already `--ignore`d
+there) do you add it to that job's `pytest` command **and** its path filter in
+`detect-changes`. `tests/integration/*` are run by `integration-tests.yml`
+(which lists them by path). `test_ci_coverage.py` fails if a file ends up in
+no job. `infrastructure/` (Terraform) has no tests and no CI job.
+
+The guard is static: it reads the `pytest` command lines, so it cannot see
+module-level skips (`pytest.importorskip(...)`, `pytest.skip(...,
+allow_module_level=True)`, `raise unittest.SkipTest`, found via the AST). Every
+file that skips itself at import time must be registered in **one** of two dicts
+at the top of `test_ci_coverage.py` (`test_module_level_skips_are_registered_exactly`
+fails otherwise):
+
+- `DEP_INSTALLED_BY` - a job installs the optional dependency (Box2D, mujoco,
+  ...): add one line `"tests/test_x.py": "<workflow file>:<job id>"`, e.g.
+  `"tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing"`.
+  The guard checks that job really runs the file.
+- `ALWAYS_SKIPPED` - no job installs it, so CI never runs the file (currently
+  `tests/test_sb3_policies.py`: no SB3 / sb3-contrib in CI). Prefer wiring the
+  dependency into a job.
+
+Entries for files that do not exist in the checkout are ignored, so a
+registration can land before or after the branch that adds the file.
+
+The guard treats `--deselect` as dropping the file, `--collect-only`/`--co` as
+covering nothing, counts `-m <name>` (also `-mname`) only for files carrying
+`pytest.mark.<name>` outside comments, and rejects any other `-m` / `-k`
+expression as unsupported. Out of scope for a static guard, not handled:
+a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
+`--ignore-glob='./...'`.
+
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1
 - initialize_random: mean set to zero
@@ -223,6 +267,23 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `plot_reward_component_breakdown`: renders to file / skips when no component data / skips when no sims / skips when all-zero / positive-only / negative-only / partial-None sims use zero for missing keys
 - `_reward_moving_average_md` / `plot_reward_moving_average` (issue #482 follow-up): empty-sims → empty string / no-op; rolling mean over a window smaller than history; window larger than history falls back to all sims; solved-threshold met/not-met wording; no threshold line when unset; renders `reward_moving_average.png`; zero/negative `window` clamps to 1 instead of raising `ZeroDivisionError` (both the markdown summary and the plot)
 - `_clamp_window` / `_rolling_mean` (issue #482 follow-up, review fix): clamps zero/negative window to 1, clamps an over-large window to the series length, passes through in-range values, `n=0` → `0`; `_rolling_mean` matches the naive windowed-mean computation and handles empty input / zero / negative window without raising
+
+### test_game_analytics_declaration.py — per-game `GameAnalytics` declaration (issue #443)
+- default / `RACING_ANALYTICS` greedy table is byte-identical to the pre-#443 output (with and without sims); racing task-metrics table unchanged when no headline is declared
+- custom columns: `("steps",)` drops Progress / Finish Time / Mean abs lat; `GreedyColumn` objects render; header and rows keep the same column count
+- headline metric replaces the racing task-metrics rows (custom and default formatting); `save_grid_summary(analytics=...)` takes label/format from it
+- grid-summary precedence: an explicit `task_metric_fn` borrows nothing from the declaration; Atari single-run report shows the episode-return headline and Atari `save_grid_summary` ranks by it (not `Best Task Metric`)
+- Atari, SC2 and MineRL `results.md` generated from synthetic `ExperimentData` contain no racing columns (SC2 reports its win rate)
+
+### test_analytics_capability_flags.py — `GameAnalytics` capability flags (issue #445)
+- grid summary (issue #461): the golden fixture now lays out `../<name>/results/greedy_weight_evolution.png`; the weight-evolution link is emitted only when that file exists (absent when results dirs lack it)
+- defaults: a bare `GameAnalytics()` / `RACING_ANALYTICS` supports throttle, path and finish time; Atari, MineRL and SC2 declare all three `False`
+- `supports_finish_time`: racing task-metrics table unchanged by default; `False` with no headline yields no table; a `headline_fn` still wins; `plot_task_metrics` writes no file when `False`
+- TMNF helpers: best-run figure renders for default / path-only / throttle-only declarations and writes nothing when both are off; `plot_*_action_dist` skipped without `supports_throttle`; `plot_probe_paths` skipped without `supports_path`
+- TORCS helpers (reused by BeamNG / Assetto / CarRacing): best-run and action-distribution plots skipped without `supports_throttle`, rendered by default
+- `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
+- `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
+- Not tested: each game's own `save_experiment_results` wiring beyond the SC2/Atari/MineRL reports already covered by `test_game_analytics_declaration.py`
 
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)
 - `compute_canonical_score`: full clean lap ≈1500; half-lap crash at 2m offset; `finished` flag adds a flat +500; lateral-offset penalty is quadratic; all-zero inputs → 0
@@ -267,7 +328,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 
 ### test_distributed.py — coordinator/worker protocol + HTTP server
 - ComboSpec round-trip + JSON serialisable; ResultPayload round-trip + valid JSON
-- payload preserves greedy_sims / throttle counts / trace / none-trace / metadata / task-metric fields / SC2 analytics fields
+- payload preserves greedy_sims / throttle counts / trace / none-trace / metadata / task-metric fields / `game_extras` (SC2 analytics fields; int `action_counts` keys restored)
+- legacy `experiment_data.json` with top-level SC2 fields (pre-#444) loads into `game_extras`
 - numpy arrays serialised
 - HTTP: serves all combos / lightweight status endpoint (counts + workers) / result accepted + done event
 - mobile monitor: `/monitor` login page is public, does not prefill custom monitor usernames, `/monitor/api/status` requires session login, authenticated status includes per-run queued/in-progress/done state + selected-run details
@@ -283,6 +345,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - Q loop: stops on patience / patience=0 runs all
 
 ### test_env_termination.py — `_classify_termination()`
+- stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
 
@@ -676,6 +739,16 @@ files are written without crashing).
 - `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims
 - issue #461: report includes `greedy_action_dist.png` / `greedy_best_run.png` / `termination_reasons.png` (reused from `games/torcs/analytics.py`, which only touch generic `ExperimentData`/`RunTrace` fields) plus the two new CarRacing plots `action_histograms.png` (gas/brake/steer value histograms of the best run) and `speed_trace.png` (best-run speed over time); these and `greedy_best_run.png` are gated on the best sim having a populated `trace`/`speed_trace` and omitted from the report (no crash, no file, no broken link) when that data is absent
 
+- issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's playfield termination "Left playfield (env out-of-bounds)"; a real-env test checks that steps farther than `crash_threshold_m` from the centreline are counted, including a full-gas no-steer drive that leaves the road (fails on a dead signal) and that counters reset between episodes (skipped without box2d)
+- issue #461 (declaration): `CAR_RACING_ANALYTICS` declares `supports_throttle=True`, `supports_path=False`, `supports_finish_time=False` with a best-episode-return headline; the report carries a "Task Metrics" headline row and an "Off-track / Finish Rates" table (crash/finish/timeout rates from `termination_reason`) and no racing progress/finish-time rows; `save_grid_summary` wrapper forwards the declaration (no Finish Time columns)
+
+### test_game_analytics_wiring.py — GameAnalytics wiring for beamng / iracing / assetto_corsa / atari / rocket_league (issue #449)
+- per game (report level): `results.md` has no dead image links; the grid `summary.md` (laid out the way `grid_search.py` does: `<root>/<base>/<suffix>/` + `<base>__summary/`) has no dead links and shows Finish/Accel columns only where the game's flags are on
+- iracing: headline is best lap time (carried as 1/lap, shown as a lap time, `—` when no lap finished); a faster run outranks a slower one with a bigger first-to-best improvement; never-finished ranks last; improvement is a secondary row
+- rocket_league: win-rate headline over *recorded* results only; sims without `termination_reason` (e.g. SB3 runs) are listed as "Result not recorded", never as draws, and the headline shows `—`; position heatmap from `xy_hist`
+- atari: headline uses the scalar `game_extras["native_return"]`, survives `slim_for_summary()`, falls back to the shaped reward; `_game_extras_from_info` plumbing; the SB3 recorder stores `game_extras` and `termination_reason`
+- Synthetic `ExperimentData` only; none of these games is run for real here
+
 ### test_run_episode_speed_steer_trace.py — RunTrace telemetry: steer in throttle_state, speed_trace (issue #461)
 - `throttle_state` entries are now `(accel, brake, steer)` 3-tuples (previously `(accel, brake)`) — steer is read from `action_stats[0]`, same source already used for the turning-rate counter
 - `speed_trace` is sampled from `info["speed_ms"]` at the same cadence as `pos_x`/`pos_z` (every `_TRACE_SAMPLE_EVERY` steps); stays empty for games that never report `speed_ms` (mirrors the `track_progress` gating pattern)
@@ -722,7 +795,7 @@ policy loading, episode loop, lifecycle hooks and outcome handling; a
 Simple64-specific integration suite that runs every supported policy through one
 training-loop iteration against a mocked env, plus trainer-state save/load
 round-trips for cmaes and neural_dqn; and the SC2-specific analytics module
-(`SUPPORTS_THROTTLE`/`SUPPORTS_PATH` flags, action-frequency breakdown, obs
+(`SC2_ANALYTICS` capability flags, action-frequency breakdown, obs
 feature averages, spatial heatmap, outcome breakdown, and the full
 `save_experiment_results` integration including that no racing plots appear);
 and `SelfPlayManager` — all three opponent modes (`exact`, `mutated`, `top_n`),
@@ -957,9 +1030,9 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - `TestTrainRLSelfPlayModes`: verifies that all three modes (`exact`, `mutated`, `top_n`) wire a `SelfPlayManager` through `train_rl` and that the genetic greedy loop receives the correct `self_play_manager` kwarg
 
 ### test_sc2_analytics.py — SC2-specific analytics plots and flags
-- `SUPPORTS_THROTTLE=False` / `SUPPORTS_PATH=False` flags
-- `GreedySimResult` new fields: `action_counts` / `obs_averages` / `xy_hist` / `skipped_frames` — default None; stored correctly
-- `GreedySimResult` end-screen fields: `supply_capped_fraction` / `build_order` / `army_count_series` / `resource_series` — default None; stored correctly
+- `SC2_ANALYTICS.supports_throttle/supports_path/supports_finish_time` are `False`; the old module-level `SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants are gone (issue #445)
+- `GreedySimResult.game_extras` keys `action_counts` / `obs_averages` / `xy_hist` / `skipped_frames` — absent → None via `extra()`; stored correctly
+- `GreedySimResult.game_extras` end-screen keys `supply_capped_fraction` / `build_order` / `army_count_series` / `resource_series` — absent → None; stored correctly
 - `plot_action_frequency`: renders to file / skips when no data / skips when no sims / single fn_idx / no_op (fn_idx 0) excluded from all panels (issue #382) / all-no_op input → no file written (early return)
 - `plot_obs_averages`: renders to file / skips when no data / skips when all-zero / unknown feature key safe
 - `plot_spatial_heatmap`: renders to file / skips when no data / skips all-zero hist / partial None sims ignored
@@ -1315,9 +1388,10 @@ real episode rollouts and goal-detection signals from the game process.
 - `episode_obs_averages` (issue #466): terminal-step info carries per-episode means (boost, dist_to_ball, vel_towards_ball) plus the `ball_touches` step count; absent on non-terminal steps; accumulators reset between episodes
 
 ### test_rocket_league_analytics.py — Rocket League match analytics plots and report (issue #466)
-- `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); unknown reasons count as draws; skipped without greedy sims
+- `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); sims with no/unknown reason are left out of the breakdown (not draws); skipped when no sim has a recorded result
 - `plot_ball_touches` / `plot_boost_usage`: per-episode touch counts / mean boost from `obs_averages`; skipped without obs_averages
 - `plot_ball_pursuit`: two-panel mean dist_to_ball + vel_towards_ball per episode; skipped without obs_averages or when the pursuit keys are absent
+- issue #449: `plot_position_heatmap` writes `rl_position_heatmap.png` from `game_extras["xy_hist"]`; env tests (`test_rocket_league_env.py`) cover the bounded 10x8 per-episode grid: centre, an off-centre cell, and out-of-range positions that must hit the clamp
 - `save_experiment_results`: report contains the "Rocket League Plots" section with all four plots when data present; match-results plot still fires without obs_averages (termination_reason is always recorded); section omitted entirely without greedy sims
 
 ## CLI / misc

@@ -145,7 +145,7 @@ gamer-ai/
 │   ├── sc2/                # StarCraft 2 (PySC2)
 │   ├── beamng/             # BeamNG.drive
 │   ├── assetto_corsa/      # Assetto Corsa
-│   ├── car_racing/         # Gymnasium CarRacing-v2 (no binary)
+│   ├── car_racing/         # Gymnasium CarRacing-v3 (no binary)
 │   ├── rocket_league/      # Rocket League (RLGym + Bakkesmod)
 │   ├── iracing/            # iRacing (pyirsdk telemetry)
 │   ├── gym_classic/        # Gymnasium classic control + LunarLander (no binary)
@@ -270,7 +270,7 @@ full interface with a worked example. In short:
   (`from_cfg` / the weights-file constructor argument) — there is no
   `load()` method.
 
-Add the new `policy_type` string to `CLAUDE.md`'s policy table, update
+Add the new `policy_type` string to the policy table in `docs/policies/README.md` (and its section to `docs/policies/hyperparameters.md`), update
 the `README.md` policy table if it's game-agnostic, and ship at least
 one test under `tests/test_<policy>_policy.py`.
 

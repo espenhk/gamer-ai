@@ -120,6 +120,7 @@ class TestTrainRLWiring(unittest.TestCase):
     """``train_rl`` must hand the full-length floor to cold-start and the result."""
 
     def _run(self, env):
+        """Return the full (unslimmed) ExperimentData handed to ``save_results_fn``."""
         from unittest.mock import patch
 
         from framework.run_config import GameSpec, ProbeSpec, RunConfig
@@ -136,6 +137,7 @@ class TestTrainRLWiring(unittest.TestCase):
             "adaptive_mutation": False,
             "patience": 0,
         }
+        captured: list = []
         with tempfile.TemporaryDirectory() as d:
             game = GameSpec(
                 experiment_name="probe_len",
@@ -146,7 +148,7 @@ class TestTrainRLWiring(unittest.TestCase):
                 discrete_actions=DISCRETE_ACTIONS,
                 weights_file=os.path.join(d, "w.yaml"),
                 reward_config_file="",
-                save_results_fn=None,
+                save_results_fn=lambda data, _results_dir: captured.append(data),
                 game_name="tmnf",
             )
             probe = ProbeSpec(actions=ACTIONS, probe_in_game_s=PROBE_S, cold_start_restarts=3, cold_start_sims=2)
@@ -154,7 +156,6 @@ class TestTrainRLWiring(unittest.TestCase):
                 patch("framework.training._greedy_loop") as loop,
                 patch("framework.training._maybe_build_evaluator", return_value=None),
                 patch("framework.training.make_live_monitor", return_value=None),
-                patch("framework.analytics.ExperimentData.slim_for_summary", lambda self: self),
             ):
                 loop.return_value = GreedyLoopResult(
                     policy=MagicMock(),
@@ -163,7 +164,9 @@ class TestTrainRLWiring(unittest.TestCase):
                     early_stopped=False,
                     early_stop_sim=None,
                 )
-                return train_rl(game, RunConfig.from_training_params(params), probe=probe, no_interrupt=True)
+                train_rl(game, RunConfig.from_training_params(params), probe=probe, no_interrupt=True)
+        self.assertEqual(len(captured), 1)
+        return captured[0]
 
     def test_floor_is_full_length_and_cold_start_runs_all_restarts(self):
         data = self._run(_LengthEnv())

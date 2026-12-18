@@ -11,10 +11,9 @@ module skips those racing-specific plots entirely and instead produces:
 - Episode outcome breakdown (2e — win/loss/finish/timeout stacked bars)
 - Skipped-frame trend (2f — per-sim bars, with improved-run markers)
 
-Flags consumed by any caller that needs to know which plot families this
-game supports:
-    SUPPORTS_THROTTLE = False   — no accel/brake distribution plots
-    SUPPORTS_PATH     = False   — no pos_x / pos_z bird's-eye path traces
+The plot families this game does not support are declared on ``SC2_ANALYTICS``
+(``supports_throttle`` / ``supports_path`` / ``supports_finish_time`` all
+``False``; see ``framework.analytics.GameAnalytics``).
 
 Entry point called by main.py / grid_search.py:
     save_experiment_results(data: ExperimentData, results_dir: str) -> None
@@ -43,11 +42,13 @@ import yaml
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     GreedySimResult,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
@@ -63,12 +64,6 @@ from games.sc2.actions import FUNCTION_IDS
 from games.sc2.reward import SC2RewardConfig
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Feature flags (Part 1)
-# ---------------------------------------------------------------------------
-SUPPORTS_THROTTLE: bool = False  # no accel/brake distribution plots for SC2
-SUPPORTS_PATH: bool = False  # no pos_x / pos_z path-trace plots for SC2
 
 _REWARD_COMPONENT_TO_CFG_KEY: dict[str, str] = {
     "score": "score_weight",
@@ -141,7 +136,7 @@ def plot_action_frequency(data: ExperimentData, results_dir: str) -> None:
     """
     if not _HAS_MPL:
         return
-    sims = [s for s in data.greedy_sims if s.action_counts]
+    sims = [s for s in data.greedy_sims if s.extra("action_counts")]
     if not sims:
         return
 
@@ -149,7 +144,7 @@ def plot_action_frequency(data: ExperimentData, results_dir: str) -> None:
     all_fn: list[int] = []
     seen: set[int] = set()
     for s in sims:
-        for k in s.action_counts:
+        for k in s.extra("action_counts"):
             if k not in seen and k != 0:
                 all_fn.append(k)
                 seen.add(k)
@@ -165,7 +160,7 @@ def plot_action_frequency(data: ExperimentData, results_dir: str) -> None:
     cmap_colors = [cm.tab10(i / max(n_fns - 1, 1)) for i in range(n_fns)]
 
     # Build per-sim count matrix (n_sims × n_fns).
-    counts_mat = np.array([[s.action_counts.get(k, 0) for k in all_fn] for s in sims], dtype=float)
+    counts_mat = np.array([[s.extra("action_counts").get(k, 0) for k in all_fn] for s in sims], dtype=float)
 
     # Normalise rows to fractions.
     row_totals = counts_mat.sum(axis=1, keepdims=True)
@@ -243,13 +238,13 @@ def plot_obs_averages(data: ExperimentData, results_dir: str) -> None:
     """
     if not _HAS_MPL:
         return
-    sims = [s for s in data.greedy_sims if s.obs_averages]
+    sims = [s for s in data.greedy_sims if s.extra("obs_averages")]
     if not sims:
         return
 
     # Determine which features to plot.
     all_feats = list(_OBS_FEATURE_LABELS.keys())
-    active = [f for f in all_feats if any(s.obs_averages.get(f, 0.0) != 0.0 for s in sims)]
+    active = [f for f in all_feats if any(s.extra("obs_averages").get(f, 0.0) != 0.0 for s in sims)]
     if not active:
         return
 
@@ -261,11 +256,11 @@ def plot_obs_averages(data: ExperimentData, results_dir: str) -> None:
 
     colors = cm.tab10(np.linspace(0, 1, n))
     for ax, feat, color in zip(axes, active, colors):
-        ys = [s.obs_averages.get(feat, 0.0) for s in sims]
+        ys = [s.extra("obs_averages").get(feat, 0.0) for s in sims]
         ax.plot(xs, ys, color=color, linewidth=1.4)
         ax.set_ylabel(_OBS_FEATURE_LABELS.get(feat, feat), fontsize=9)
         improvement_xs = [s.sim for s in sims if s.improved]
-        improvement_ys = [s.obs_averages.get(feat, 0.0) for s in sims if s.improved]
+        improvement_ys = [s.extra("obs_averages").get(feat, 0.0) for s in sims if s.improved]
         if improvement_xs:
             ax.scatter(improvement_xs, improvement_ys, color="#27ae60", s=40, zorder=4, marker="^")
 
@@ -288,13 +283,13 @@ def plot_spatial_heatmap(data: ExperimentData, results_dir: str) -> None:
     """
     if not _HAS_MPL:
         return
-    sims_with_hist = [s for s in data.greedy_sims if s.xy_hist is not None]
+    sims_with_hist = [s for s in data.greedy_sims if s.extra("xy_hist") is not None]
     if not sims_with_hist:
         return
 
     agg = np.zeros((8, 8), dtype=float)
     for s in sims_with_hist:
-        agg += np.array(s.xy_hist, dtype=float)
+        agg += np.array(s.extra("xy_hist"), dtype=float)
 
     if agg.sum() == 0:
         return
@@ -385,19 +380,19 @@ def plot_skipped_frames(data: ExperimentData, results_dir: str) -> None:
     """Bar chart of skipped frames per greedy sim."""
     if not _HAS_MPL:
         return
-    sims = [s for s in data.greedy_sims if s.skipped_frames is not None]
+    sims = [s for s in data.greedy_sims if s.extra("skipped_frames") is not None]
     if not sims:
         return
 
     xs = [s.sim for s in sims]
-    ys = [max(0, int(s.skipped_frames or 0)) for s in sims]
+    ys = [max(0, int(s.extra("skipped_frames") or 0)) for s in sims]
     colors = ["#e74c3c" if v > 0 else "#27ae60" for v in ys]
 
     fig, ax = plt.subplots(figsize=(max(8, len(xs) * 0.15), 4))
     ax.bar(xs, ys, color=colors, edgecolor="none", width=1.0)
 
     improved_xs = [s.sim for s in sims if s.improved]
-    improved_ys = [max(0, int(s.skipped_frames or 0)) for s in sims if s.improved]
+    improved_ys = [max(0, int(s.extra("skipped_frames") or 0)) for s in sims if s.improved]
     if improved_xs:
         ax.scatter(improved_xs, improved_ys, color="#2c3e50", s=40, zorder=4, marker="^", label="improved")
         ax.legend(fontsize=9)
@@ -424,12 +419,12 @@ def plot_supply_capped(data: ExperimentData, results_dir: str) -> None:
     """
     if not _HAS_MPL:
         return
-    sims = [s for s in data.greedy_sims if s.supply_capped_fraction is not None]
+    sims = [s for s in data.greedy_sims if s.extra("supply_capped_fraction") is not None]
     if not sims:
         return
 
     xs = [s.sim for s in sims]
-    ys = [s.supply_capped_fraction for s in sims]
+    ys = [s.extra("supply_capped_fraction") for s in sims]
     colors = ["#e74c3c" if v > 0.5 else "#f39c12" if v > 0.25 else "#27ae60" for v in ys]
 
     fig, ax = plt.subplots(figsize=(max(8, len(xs) * 0.15), 4))
@@ -437,7 +432,7 @@ def plot_supply_capped(data: ExperimentData, results_dir: str) -> None:
 
     # Mark sims where the policy improved.
     improved_xs = [s.sim for s in sims if s.improved]
-    improved_ys = [s.supply_capped_fraction for s in sims if s.improved]
+    improved_ys = [s.extra("supply_capped_fraction") for s in sims if s.improved]
     if improved_xs:
         ax.scatter(improved_xs, improved_ys, color="#2c3e50", s=40, zorder=4, marker="^", label="improved")
         ax.legend(fontsize=9)
@@ -473,10 +468,10 @@ def plot_resource_series(data: ExperimentData, results_dir: str) -> None:
     if not _HAS_MPL:
         return
     best = _best_sim(data)
-    if best is None or not best.resource_series:
+    if best is None or not best.extra("resource_series"):
         return
 
-    series = best.resource_series
+    series = best.extra("resource_series")
     xs = [pt[0] for pt in series]
     ys = [pt[1] for pt in series]
 
@@ -510,10 +505,10 @@ def plot_army_count(data: ExperimentData, results_dir: str) -> None:
     if not _HAS_MPL:
         return
     best = _best_sim(data)
-    if best is None or not best.army_count_series:
+    if best is None or not best.extra("army_count_series"):
         return
 
-    series = best.army_count_series
+    series = best.extra("army_count_series")
     xs = [pt[0] for pt in series]
     ys = [pt[1] for pt in series]
 
@@ -550,10 +545,10 @@ def plot_build_order(data: ExperimentData, results_dir: str) -> None:
     if not _HAS_MPL:
         return
     best = _best_sim(data)
-    if best is None or not best.build_order:
+    if best is None or not best.extra("build_order"):
         return
 
-    events = best.build_order  # [[game_time_s, unit_name], ...]
+    events = best.extra("build_order")  # [[game_time_s, unit_name], ...]
 
     # Collect unique unit names in order of first appearance.
     seen: dict[str, int] = {}
@@ -614,6 +609,17 @@ def _sc2_task_metric(data: ExperimentData) -> float:
     return sum(1 for s in sims if s.termination_reason in _GS_SUCCESS_REASONS) / len(sims)
 
 
+SC2_ANALYTICS = GameAnalytics(
+    greedy_columns=("steps",),
+    headline_fn=_sc2_task_metric,
+    headline_label="Win/Success Rate",
+    headline_fmt="{:.1%}".format,
+    supports_throttle=False,  # no accel/brake action pair
+    supports_path=False,  # no pos_x / pos_z world positions
+    supports_finish_time=False,  # no course to finish
+)
+
+
 def plot_gs_action_entropy(
     runs: list[tuple[str, ExperimentData]],
     summary_dir: str,
@@ -623,7 +629,9 @@ def plot_gs_action_entropy(
         return
     rows: list[tuple[str, float]] = []
     for name, data in runs:
-        entropies = [e for e in (_entropy_from_counts(s.action_counts) for s in data.greedy_sims) if e is not None]
+        entropies = [
+            e for e in (_entropy_from_counts(s.extra("action_counts")) for s in data.greedy_sims) if e is not None
+        ]
         if entropies:
             rows.append((name, float(np.mean(entropies))))
     if not rows:
@@ -701,7 +709,11 @@ def plot_gs_supply_capped(
         return
     rows: list[tuple[str, float]] = []
     for name, data in runs:
-        values = [float(s.supply_capped_fraction) for s in data.greedy_sims if s.supply_capped_fraction is not None]
+        values = [
+            float(s.extra("supply_capped_fraction"))
+            for s in data.greedy_sims
+            if s.extra("supply_capped_fraction") is not None
+        ]
         if values:
             rows.append((name, float(np.mean(values))))
     if not rows:
@@ -733,7 +745,11 @@ def plot_gs_skipped_frames(
         return
     rows: list[tuple[str, float]] = []
     for name, data in runs:
-        values = [float(max(0, int(s.skipped_frames or 0))) for s in data.greedy_sims if s.skipped_frames is not None]
+        values = [
+            float(max(0, int(s.extra("skipped_frames") or 0)))
+            for s in data.greedy_sims
+            if s.extra("skipped_frames") is not None
+        ]
         if values:
             rows.append((name, float(np.mean(values))))
     if not rows:
@@ -765,9 +781,9 @@ def plot_gs_spatial_heatmap(
     agg = np.zeros((8, 8), dtype=float)
     for _, data in runs:
         for s in data.greedy_sims:
-            if s.xy_hist is None:
+            if s.extra("xy_hist") is None:
                 continue
-            agg += np.array(s.xy_hist, dtype=float)
+            agg += np.array(s.extra("xy_hist"), dtype=float)
     if agg.sum() == 0:
         return
 
@@ -1064,7 +1080,8 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, SC2_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, SC2_ANALYTICS))
         sections.append(_img("greedy_rewards.png", "Greedy rewards"))
 
         # 2b — Reward-component breakdown (line chart + diverging bar chart).
@@ -1143,8 +1160,6 @@ def save_grid_summary(
         summary_dir,
         base_name,
         extra_plots_fn=_sc2_extra,
-        task_metric_fn=_sc2_task_metric,
-        task_metric_label="Win/Success Rate",
-        task_metric_fmt="{:.1%}".format,
+        analytics=SC2_ANALYTICS,
     )
     _append_sc2_grid_summary_section(summary_dir)

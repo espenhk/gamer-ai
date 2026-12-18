@@ -8,11 +8,14 @@ name: Integration Tests
 # - changes to games/car_racing/ (or shared framework code) → car-racing job
 # - changes to games/sc2/ (or shared framework code) → sc2 job
 # - changes to games/minerl/ (or shared framework code) → minerl-smoke job
+# - changes to games/gym_classic/ (or shared framework code) → gym-classic job
+# - changes to games/gym_mujoco/ (or shared framework code) → gym-mujoco job
 # - pushes to main run only minerl-smoke (same path filter)
 # - workflow_dispatch always runs all suites
 #
-# To enforce this as a merge gate, add "Integration Tests / car-racing" and
-# "Integration Tests / sc2" as required status checks in the repository's
+# To enforce this as a merge gate, add "Integration Tests / car-racing",
+# "Integration Tests / gym-classic", "Integration Tests / gym-mujoco" and "Integration Tests / sc2" as required
+# status checks in the repository's
 # branch-protection rules for `main`.
 on:
   pull_request:
@@ -40,6 +43,8 @@ jobs:
       run-car-racing: ${{ steps.set-outputs.outputs.run-car-racing }}
       run-sc2: ${{ steps.set-outputs.outputs.run-sc2 }}
       run-minerl: ${{ steps.set-outputs.outputs.run-minerl }}
+      run-gym-classic: ${{ steps.set-outputs.outputs.run-gym-classic }}
+      run-gym-mujoco: ${{ steps.set-outputs.outputs.run-gym-mujoco }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,7 +57,28 @@ jobs:
             car-racing:
               - 'games/car_racing/**'
               - 'tests/integration/test_car_racing.py'
+              - 'tests/test_car_racing_lateral_offset.py'
               - 'tests/integration/test_convergence_smoke.py'
+              - 'framework/**'
+              - 'main.py'
+              - 'grid_search.py'
+              - 'policies.py'
+              - 'analytics.py'
+              - 'config/**'
+              - 'pyproject.toml'
+            gym-classic:
+              - 'games/gym_classic/**'
+              - 'tests/integration/test_gym_classic.py'
+              - 'framework/**'
+              - 'main.py'
+              - 'grid_search.py'
+              - 'policies.py'
+              - 'analytics.py'
+              - 'config/**'
+              - 'pyproject.toml'
+            gym-mujoco:
+              - 'games/gym_mujoco/**'
+              - 'tests/integration/test_gym_mujoco.py'
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
@@ -83,15 +109,21 @@ jobs:
             echo "run-car-racing=true" >> "$GITHUB_OUTPUT"
             echo "run-sc2=true" >> "$GITHUB_OUTPUT"
             echo "run-minerl=true" >> "$GITHUB_OUTPUT"
+            echo "run-gym-classic=true" >> "$GITHUB_OUTPUT"
+            echo "run-gym-mujoco=true" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.event_name }}" == "push" ]]; then
             # Pushes to main only run minerl-smoke (path-filtered like PRs).
             echo "run-car-racing=false" >> "$GITHUB_OUTPUT"
             echo "run-sc2=false" >> "$GITHUB_OUTPUT"
+            echo "run-gym-classic=false" >> "$GITHUB_OUTPUT"
+            echo "run-gym-mujoco=false" >> "$GITHUB_OUTPUT"
             echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
           else
             echo "run-car-racing=${{ steps.filter.outputs.car-racing }}" >> "$GITHUB_OUTPUT"
             echo "run-sc2=${{ steps.filter.outputs.sc2 }}" >> "$GITHUB_OUTPUT"
             echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
+            echo "run-gym-classic=${{ steps.filter.outputs.gym-classic }}" >> "$GITHUB_OUTPUT"
+            echo "run-gym-mujoco=${{ steps.filter.outputs.gym-mujoco }}" >> "$GITHUB_OUTPUT"
           fi
 
   # -----------------------------------------------------------------
@@ -121,6 +153,67 @@ jobs:
         run: |
           python -m pytest tests/integration/test_car_racing.py \
             tests/integration/test_convergence_smoke.py -m integration -v
+
+      - name: Run CarRacing lateral-offset regression tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_car_racing_lateral_offset.py -v
+
+  # -----------------------------------------------------------------
+  # Gymnasium classic control — pure Python, no external binary.  The
+  # Box2D extra is installed so the LunarLander case runs too.
+  # -----------------------------------------------------------------
+  gym-classic:
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.run-gym-classic == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          pip install gymnasium[box2d]
+
+      - name: Run gym_classic integration tests
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pytest tests/integration/test_gym_classic.py -m integration -v
+
+  # -----------------------------------------------------------------
+  # Gymnasium MuJoCo — `mujoco` wheel (no licence); SB3 policies need CPU torch
+  # -----------------------------------------------------------------
+  gym-mujoco:
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.run-gym-mujoco == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install pytest numpy scipy pyyaml matplotlib "gymnasium[mujoco]"
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install stable-baselines3 sb3-contrib
+
+      - name: Run gym_mujoco integration tests
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pytest tests/integration/test_gym_mujoco.py -m integration -v
 
   # -----------------------------------------------------------------
   # StarCraft 2 — headless Linux binary + PySC2 mini-game maps

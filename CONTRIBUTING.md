@@ -3,7 +3,8 @@
 Thanks for thinking about contributing! `gamer-ai` started as a Trackmania
 Nations Forever experiment and has grown into a small multi-game RL
 framework — TMNF, TORCS, StarCraft 2, BeamNG, Assetto Corsa, Gymnasium's
-CarRacing, Rocket League, iRacing, Atari, and MineRL (ten games) all share
+CarRacing, Rocket League, iRacing, Atari, MineRL, and Gymnasium's classic-control
+suite (eleven games) all share
 the same training loop today, and the explicit goal is to keep adding games.
 
 This document covers:
@@ -63,8 +64,10 @@ You don't have to write code to help:
   - **TMNF** training is Windows-only (TMInterface attaches to the live
     game process). You can still work on the framework or other games
     from Linux / macOS.
-  - **TORCS / SC2 / CarRacing** all work on Linux. SC2 has a headless
-    Linux binary; CarRacing needs no external binary at all.
+  - **TORCS / SC2 / CarRacing / gym_classic / gym_mujoco** all work on Linux. SC2 has a
+    headless Linux binary; CarRacing and gym_classic need no external binary
+    at all (gym_classic's classic-control envs need only core `gymnasium`; gym_mujoco
+    needs the pip-installable `gymnasium[mujoco]` wheel, no licence).
   - **BeamNG / Assetto Corsa** are Windows-only games but their Python
     wrappers can be imported (and unit-tested) anywhere.
 
@@ -95,8 +98,6 @@ optional binaries (TMInterface, SC2, Box2D):
 
 ```bash
 PYTHONPATH=. poetry run python -m pytest tests/ \
-    --ignore=tests/test_env_termination.py \
-    --ignore=tests/test_grid_search.py \
     --ignore=tests/integration/
 ```
 
@@ -114,11 +115,13 @@ Practically:
 
 | Command | What it runs |
 |---|---|
-| `PYTHONPATH=. poetry run python -m pytest tests/ --ignore=tests/test_env_termination.py --ignore=tests/test_grid_search.py --ignore=tests/integration/` | Cross-platform unit-test suite — same set of files the `Tests / test` CI job runs. The two ignored top-level files import `tminterface` (Windows-only); `tests/integration/` needs optional binaries. |
+| `PYTHONPATH=. poetry run python -m pytest tests/ --ignore=tests/integration/` | Cross-platform unit-test suite — same set of files the `Tests / test` CI job runs. `tests/integration/` needs optional binaries and runs in `integration-tests.yml`; `test_env_termination.py` stubs `tminterface`, so it runs everywhere. |
 | `poetry run python -m pytest tests/` | Full suite. Only green if you've installed the `tmnf` group on Windows **and** the integration extras (`gymnasium[box2d]`, SC2 binary). Skip this unless you're on a fully-provisioned dev box. |
 | `poetry run python -m pytest tests/integration/ -m integration` | Integration tests on their own (need `gymnasium[box2d]` for CarRacing, the SC2 binary for SC2). |
 | `poetry run python -m pytest tests/test_<area>.py -v` | Focus a single area. |
 | `python main.py smoke --game car_racing --no-interrupt` | End-to-end smoke run that doesn't need any external binary. Great for spot-checking framework changes. |
+| `python main.py smoke --game gym_classic --no-interrupt` | Same idea, lighter: CartPole needs only core `gymnasium` and finishes in seconds. |
+| `python main.py smoke --game gym_mujoco --no-interrupt` | MuJoCo Hopper with SAC (needs `gymnasium[mujoco]` and `deep_rl`); about a minute on CPU at the master's 5 000-step budget. |
 
 ### Test-suite contract
 
@@ -143,7 +146,9 @@ gamer-ai/
 │   ├── assetto_corsa/      # Assetto Corsa
 │   ├── car_racing/         # Gymnasium CarRacing-v2 (no binary)
 │   ├── rocket_league/      # Rocket League (RLGym + Bakkesmod)
-│   └── iracing/            # iRacing (pyirsdk telemetry)
+│   ├── iracing/            # iRacing (pyirsdk telemetry)
+│   ├── gym_classic/        # Gymnasium classic control + LunarLander (no binary)
+│   └── gym_mujoco/         # Gymnasium MuJoCo locomotion (SB3 policies)
 ├── distributed/            # HTTP coordinator + worker for multi-machine grid search
 ├── infrastructure/         # Terraform stack for Azure worker VMs
 ├── config/                 # Master training_params.yaml / reward_config.yaml templates
@@ -346,12 +351,10 @@ PR review *will* push back if any of these are out of date.
    command CI runs so you get the same result:
    ```bash
    PYTHONPATH=. poetry run python -m pytest tests/ \
-       --ignore=tests/test_env_termination.py \
-       --ignore=tests/test_grid_search.py \
        --ignore=tests/integration/
    ```
-   If you're on a fully-provisioned Windows dev box with `tminterface`
-   installed, drop the `--ignore` flags to run the full suite.
+   If you have the optional game binaries / Box2D installed, drop the
+   `--ignore` flag to also run `tests/integration/`.
 4. **Open the PR against `main`**. Use the
    [PR template](.github/PULL_REQUEST_TEMPLATE.md), keep the section(s)
    that apply to your change, and delete the rest.

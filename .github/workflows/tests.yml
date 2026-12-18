@@ -15,9 +15,10 @@ permissions:
   contents: read
 
 # Cancel superseded PR runs.  Runs on main and manual runs get a unique group
-# (run id) so a push is never cancelled or replaced in the queue.
+# (run id) so a push is never cancelled or replaced in the queue.  Draft runs
+# do nothing and use their own group so they cannot cancel a ready run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.pull_request.draft && 'draft' || 'ready' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

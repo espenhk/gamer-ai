@@ -8,7 +8,7 @@ Moved from `CLAUDE.md` (#539).
 runs can be traced back to a known code state.
 
 **Source of truth.** The latest `vX.Y.Z` git tag. `framework/version.py`
-reads it at runtime with `git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*'`.
+reads it at runtime (highest plain `vX.Y.Z` tag merged into HEAD; pre-release tags such as `v1.0.0-rc1` are ignored).
 `pyproject.toml` carries the placeholder `0.0.0` that nothing reads. Without a
 usable tag (source archive, no git, a shallow clone that lacks the tag, or no
 tag yet) it falls back to `FALLBACK_VERSION` in `framework/version.py`, which
@@ -55,7 +55,7 @@ python scripts/release.py 0.2.0
 The script updates `FALLBACK_VERSION` and rewrites `CHANGELOG.md` so
 `## [Unreleased]` becomes `## [0.2.0] - YYYY-MM-DD`. It commits and tags
 nothing; commit it and open a PR. When it merges, the workflow sees the new
-top changelog heading is ahead of the latest tag and tags exactly `v0.2.0`.
+top changelog heading is ahead of the latest tag and matches `FALLBACK_VERSION`, and tags exactly `v0.2.0`.
 
 Version numbers follow [SemVer](https://semver.org/): bump **patch**
 for bug fixes, **minor** for backward-compatible features, **major**

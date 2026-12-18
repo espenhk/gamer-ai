@@ -10,7 +10,7 @@ Format follows PEP 440 local version identifiers:
     <package_version>+g<sha7>.dirty      # uncommitted changes
     <package_version>                    # not in a git repo
 
-The package version is the latest reachable `vX.Y.Z` git tag (without the
+The package version is the highest `vX.Y.Z` git tag reachable from HEAD (without the
 `v`).  Tags are created by `.github/workflows/auto-version-bump.yml` on every
 merge to `main`, so nothing commits a version bump.  When there is no git
 repo, no tag, or the tag is outside a shallow clone's history, it falls back
@@ -67,9 +67,12 @@ def git_revision() -> tuple[str | None, bool]:
 
 def package_version() -> str:
     """Return the latest reachable release tag as `X.Y.Z`, else `FALLBACK_VERSION`."""
-    tag = _run_git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*")
-    match = _TAG_RE.match(tag) if tag else None
-    return match.group(1) if match else FALLBACK_VERSION
+    tags = _run_git("tag", "--merged", "HEAD", "--list", "v[0-9]*", "--sort=-v:refname")
+    for tag in (tags or "").splitlines():
+        match = _TAG_RE.match(tag)
+        if match:  # skips pre-releases such as v1.0.0-rc1
+            return match.group(1)
+    return FALLBACK_VERSION
 
 
 @functools.lru_cache(maxsize=1)

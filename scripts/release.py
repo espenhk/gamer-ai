@@ -31,6 +31,11 @@ VERSION_PY = REPO_ROOT / "framework" / "version.py"
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+
+
+def _version_key(tag: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in tag.lstrip("v").split("."))
 
 
 def _run(*args: str) -> str:
@@ -106,6 +111,11 @@ def main() -> None:
     tag = f"v{args.new_version}"
     if _run("git", "tag", "--list", tag):
         sys.exit(f"git tag {tag} already exists")
+    tags = [t for t in _run("git", "tag", "--list", "v*").split() if _TAG_RE.match(t)]
+    if tags:
+        latest = max(tags, key=_version_key)
+        if _version_key(tag) <= _version_key(latest):
+            sys.exit(f"{tag} is not newer than the latest tag {latest}")
 
     _bump_version_py(args.new_version)
     _roll_changelog(args.new_version, datetime.date.today().isoformat())

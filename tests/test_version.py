@@ -76,6 +76,13 @@ def test_no_tag_uses_fallback(repo):
 
 
 @needs_git
+def test_prerelease_tag_does_not_hide_release_tag(repo):
+    _git(repo, "tag", "-a", "v1.0.0", "-m", "r")
+    _git(repo, "tag", "-a", "v2.0.0-rc1", "-m", "r")
+    assert package_version() == "1.0.0"
+
+
+@needs_git
 def test_non_release_tags_are_ignored(repo):
     _git(repo, "tag", "-a", "nightly", "-m", "r")
     _git(repo, "tag", "-a", "v3", "-m", "r")

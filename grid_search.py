@@ -217,6 +217,13 @@ _ABBREV = {
     "curiosity_lr": "clr",
     "curiosity_beta": "cbeta",
     "curiosity_seed": "csd",
+    # ViZDoom (issue #454)
+    "frame_skip": "fsk",
+    "frame_stack": "fst",
+    "frame_height": "fh",
+    "frame_width": "fw",
+    "terminal_bonus": "tmb",
+    "death_penalty": "dp",
 }
 
 # Top-level training_params keys that should be forwarded into policy_params.

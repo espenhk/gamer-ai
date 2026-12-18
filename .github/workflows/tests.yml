@@ -120,6 +120,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -132,6 +134,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -141,6 +145,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -150,6 +156,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -160,6 +168,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -169,6 +179,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -178,6 +190,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -187,6 +201,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -196,6 +212,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -205,6 +223,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -217,7 +237,7 @@ jobs:
               - 'tests/helpers.py'
               - 'pyproject.toml'
               - 'poetry.lock'
-              - '.github/workflows/tests.yml'
+              - '.github/actions/setup-poetry/**'
               - '.github/actions/setup-poetry/**'
 
   # -----------------------------------------------------------------
@@ -522,7 +542,7 @@ jobs:
   # Stable-Baselines3 policies (ppo / a2c / sac / td3 / qr_dqn /
   # recurrent_ppo).  tests/test_sb3_policies.py importorskip()s SB3, so
   # test-framework collects but skips it; this job installs the stack
-  # (CPU-only torch, versions matching poetry.lock) so it really runs.
+  # (CPU-only torch, versions matching poetry.lock on Python 3.11) so it really runs.
   # Filter is framework/** (the SB3 path imports obs_spec, analytics,
   # run_config, ...); the job takes ~2 minutes so a narrow list would only drift.
   # tests/test_game_analytics_wiring.py is also run here: its SB3
@@ -545,11 +565,11 @@ jobs:
           install-args: "--only main,tmnf-test"
 
       # CPU-only torch first (the lock resolves the CUDA wheels, multi-GB).
-      # These pins match poetry.lock; pip leaves SB3's torch requirement
+      # torch 2.11.0 is what poetry.lock resolves on Python 3.11 (SB3 pins match too); pip leaves SB3's torch requirement
       # satisfied.  Keep in step with the deep_rl group.
       - name: Install CPU torch and SB3
         run: |
-          pip install "torch==2.7.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install "torch==2.11.0" --index-url https://download.pytorch.org/whl/cpu
           pip install "stable-baselines3==2.8.0" "sb3-contrib==2.8.0"
 
       - name: Run SB3 policy tests

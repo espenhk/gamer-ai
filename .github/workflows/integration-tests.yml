@@ -225,10 +225,10 @@ jobs:
         with:
           install-args: "--only main,tmnf-test,gym_mujoco"
 
-      # CPU-only torch (the lock resolves CUDA wheels); pins match poetry.lock.
+      # CPU-only torch (the lock resolves CUDA wheels); the pin is the version poetry.lock resolves on Python 3.11.
       - name: Install CPU torch and SB3
         run: |
-          pip install "torch==2.7.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install "torch==2.11.0" --index-url https://download.pytorch.org/whl/cpu
           pip install "stable-baselines3==2.8.0" "sb3-contrib==2.8.0"
 
       - name: Run gym_mujoco integration tests

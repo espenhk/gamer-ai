@@ -81,14 +81,13 @@ DEP_INSTALLED_BY = {
     # file) once the file lands.  Register new Box2D / mujoco tests the same way.
     "tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing",
     "tests/integration/test_gym_mujoco.py": "integration-tests.yml:gym-mujoco",
+    # pytest.importorskip("stable_baselines3") / ("sb3_contrib"); the test-sb3
+    # job installs CPU torch + SB3.  test-framework still collects (and skips) it.
+    "tests/test_sb3_policies.py": "tests.yml:test-sb3",
 }
 # 2. No job installs the dependency, so CI never actually runs the file:
 #    map file -> reason.  Prefer wiring the dependency into a job instead.
-ALWAYS_SKIPPED = {
-    # pytest.importorskip("stable_baselines3") / ("sb3_contrib"); no workflow
-    # installs the SB3/torch stack.
-    "tests/test_sb3_policies.py": "no SB3 / sb3-contrib in CI",
-}
+ALWAYS_SKIPPED: dict[str, str] = {}
 
 
 def _norm(path: str) -> str:

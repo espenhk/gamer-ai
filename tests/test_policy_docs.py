@@ -8,8 +8,9 @@ import framework.sb3_policies  # noqa: F401
 import games.tmnf.policies  # noqa: F401
 from framework.policies import POLICY_REGISTRY
 
-_CLAUDE_MD = Path(__file__).resolve().parents[1] / "CLAUDE.md"
-_POLICY_BLOCK = _CLAUDE_MD.read_text(encoding="utf-8").split("## Policies", 1)[1].split("## Training Phases", 1)[0]
+_POLICY_DOCS = Path(__file__).resolve().parents[1] / "docs" / "policies"
+_POLICY_BLOCK = (_POLICY_DOCS / "README.md").read_text(encoding="utf-8")
+_HYPERPARAMS_BLOCK = (_POLICY_DOCS / "hyperparameters.md").read_text(encoding="utf-8")
 
 _HEADING_TO_POLICY_TYPE = {
     "WeightedLinearPolicy": "hill_climbing",
@@ -202,8 +203,10 @@ _EXPECTED_DEFAULTS = {
 
 
 def _section(title: str) -> str:
-    match = re.search(rf"^### {re.escape(title)}\n(.*?)(?=^### |\Z)", _POLICY_BLOCK, flags=re.MULTILINE | re.DOTALL)
-    assert match, f"missing CLAUDE.md section for {title}"
+    match = re.search(
+        rf"^### {re.escape(title)}\n(.*?)(?=^### |\Z)", _HYPERPARAMS_BLOCK, flags=re.MULTILINE | re.DOTALL
+    )
+    assert match, f"missing docs/policies/hyperparameters.md section for {title}"
     return match.group(1)
 
 

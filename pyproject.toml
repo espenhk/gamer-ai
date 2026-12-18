@@ -1,7 +1,7 @@
 [tool.poetry]
-name = "espenhk/tmnf-ai"
-version = "0.10.5"
-description = "Trackmania AI hobby project"
+name = "gamer-ai"
+version = "0.10.9"
+description = "Multi-game RL agent framework (Trackmania, StarCraft 2, TORCS, Gymnasium and more)"
 authors = []
 package-mode = false
 
@@ -11,17 +11,29 @@ numpy = ">=1.26"
 gymnasium = ">=0.29"
 pyyaml = ">=6.0"
 matplotlib = ">=3.8"
+
+[tool.poetry.group.docs]
+# Optional: graphify builds the knowledge graph under graphify-out/ (CI installs
+# it with pip). Not needed to run or test the framework.
+optional = true
+
+[tool.poetry.group.docs.dependencies]
 graphifyy = "^0.8.28"
+
+[tool.poetry.group.tmnf]
+# Optional: TMNF is Windows-only, so a plain `poetry install` on Linux/macOS must
+# not try to resolve its game-binding packages. Install with `poetry install --with tmnf`.
+# SB3 policies on TMNF additionally need `--with deep_rl`.
+optional = true
 
 [tool.poetry.group.tmnf.dependencies]
 pandas = ">=2.0"
 scipy = ">=1.12"
-stable-baselines3 = ">=2.0"
 tensorboard = ">=2.0"
 opencv-python = ">=4.8"
-mss = ">=9.0"
-pywin32 = ">=306"
-tminterface = ">=1.0"
+mss = { version = ">=9.0", markers = "sys_platform == 'win32'" }
+pywin32 = { version = ">=306", markers = "sys_platform == 'win32'" }
+tminterface = { version = ">=1.0", markers = "sys_platform == 'win32'" }
 pygbx = ">=0.3"
 
 [tool.poetry.group.tmnf-test.dependencies]

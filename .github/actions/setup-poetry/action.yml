@@ -1,0 +1,37 @@
+name: Set up Python and install from poetry.lock
+description: Installs Poetry, sets up Python with a Poetry cache keyed on poetry.lock, and installs the requested dependency groups from the lockfile.
+
+inputs:
+  python-version:
+    description: Python version to run the job on.
+    default: "3.11"
+  install-args:
+    description: Arguments for `poetry install`, which decide the dependency groups (for example `--only main,tmnf-test,car_racing`).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Poetry first: setup-python's `cache: poetry` shells out to it.
+    # 2.3.3 is the version that wrote poetry.lock.
+    - name: Install Poetry
+      shell: bash
+      run: pipx install poetry==2.3.3
+
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: poetry
+        cache-dependency-path: poetry.lock
+
+    # --no-root: the project is not a package (package-mode = false).
+    - name: Install dependencies from poetry.lock
+      shell: bash
+      env:
+        INSTALL_ARGS: ${{ inputs.install-args }}
+      run: |
+        poetry env use "$(command -v python)"
+        # shellcheck disable=SC2086
+        poetry install --no-root --no-interaction $INSTALL_ARGS
+        echo "$(poetry env info --path)/bin" >> "$GITHUB_PATH"

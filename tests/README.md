@@ -212,6 +212,10 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
 - `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
 - `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
+- `tests.yml` also triggers on push to `main`, and every `detect-changes` output is forced on for a push (full suite after each merge)
+- every `tests.yml` job's `if` depends only on `needs.detect-changes.outputs.*`; outputs and filters correspond one to one
+- catch-all: `framework` is true for every change except the `IGNORED` paths (no source/tests/markdown); each `games/<game>/` folder triggers it
+- every `paths-filter` entry (tests.yml and integration-tests.yml) must match at least one tracked file
 - ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
 - module-level-skip files (AST-detected) must be registered exactly in `DEP_INSTALLED_BY` (job verified to run the file) or `ALWAYS_SKIPPED`; missing files ignored
 - `--collect-only`, attached `-mname`/`-kname`, and commented-out marker mentions handled
@@ -355,6 +359,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - game-filter: X-Worker-Game header returns matching combo; 204 when no match; preserves queue order for non-matching items
 - skip endpoint: POST /skip returns in-progress item to queue; unknown item is no-op
 - ComboSpec.game defaults to 'tmnf'; explicit game values round-trip correctly
+- failure handling (#535): `POST /fail` re-queues until `max_attempts` then records the combo as failed and sets the done event; unknown/not-in-progress and malformed bodies; error text truncated; one failed combo does not block the others; `/status` and monitor report `failed`; repeated heartbeat time-outs give up after `max_attempts`; `/skip` does not consume an attempt; a late result clears the failure record and the queued copy; `max_attempts < 1` rejected
+- stale `/fail` from a previous dispatch ignored (attempt number); dispatch carries `run_id`, `/status` exposes it
+- worker robustness (#535): saved results kept on 403/404, discarded on 400 or a different coordinator run; pending file names do not collide and the dir is bounded; 403 raises `PermissionError`; wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried
 
 ### test_early_stopping.py — early-stop logic in greedy + Q loops
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded

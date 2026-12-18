@@ -27,6 +27,35 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ---
 
+## [0.10.9] - 2026-12-18
+
+### Changed
+
+- CI (#540): jobs install from `poetry.lock` (new composite action `.github/actions/setup-poetry`, Poetry cache keyed on the lockfile) instead of unpinned `pip install`; the SB3 jobs still install CPU torch and SB3 with pip, pinned to the versions the lock resolves on Python 3.11 (torch 2.11.0, SB3 2.8.0), to avoid the CUDA wheels. Actions are pinned to commit SHAs, `tests.yml` and `integration-tests.yml` get top-level `permissions: contents: read`, per-job `timeout-minutes`, and PR-only cancel-in-progress concurrency (runs on `main` are never cancelled). Added `.github/dependabot.yml` (`github-actions` and `pip`) and bumped the pre-commit ruff to v0.17.8 (Python files only). SC2 and MineRL integration jobs keep their pip installs (Python 3.10 / legacy gym chain).
+
+---
+
+## [0.10.8] - 2026-12-18
+
+---
+
+## [0.10.7] - 2026-12-18
+
+### Fixed
+
+- Distributed grid search robustness (issue #535): workers now report a failed `train_rl()` with a new `POST /fail`, and the coordinator gives up on a combo after `--max-attempts` dispatches (default 3, also `distribute.max_attempts`; counts heartbeat time-outs too) so `wait_for_all()` can return instead of re-queueing forever. Failed combos are logged and shown as `failed` in `/status` and the monitor. `POST /result` is retried with exponential backoff (`--post-retries`, default 5); an undeliverable result is kept in `experiments/_distributed_pending/` and re-posted instead of being retrained. A `401` or `403` now makes the worker exit non-zero instead of retrying forever. A result arriving for a combo that was re-queued removes the queued copy.
+
+---
+
+## [0.10.6] - 2026-12-18
+
+### Changed
+
+- Dependencies (#537): `pyproject.toml` is renamed from the stale `espenhk/tmnf-ai` to `gamer-ai` with an updated description. The `tmnf` Poetry group is now optional (`poetry install --with tmnf`, as `setup_and_run.ps1` already does) and `mss`, `pywin32` and `tminterface` carry `sys_platform == 'win32'` markers, so a plain `poetry install` works on Linux. `graphifyy` moved from the core dependencies to a new optional `docs` group (CI installs it with pip), and the duplicate `stable-baselines3` was dropped from `tmnf` (use `--with deep_rl` for SB3 policies). `poetry.lock` regenerated with Poetry 2.3.3; only group/marker metadata and the content hash changed.
+- CI (#533): `tests.yml` also runs on push to `main` (every job forced on), and the generic `framework` job is now a real catch-all: it runs for every PR change except `graphify-out/`, `infrastructure/`, `plans/` and `LICENSE` (markdown is not ignored; tests read it), so an unmapped path runs everything. Stale path-filter entries (`policies.py`, root `analytics.py`, `rl/**`, `config/**`, `clients/**`, `tracks/**`) were removed, `test-gym-classic` installs `gymnasium[box2d]` so the LunarLander tests run, and `test_ci_coverage.py` now guards job gating, per-game coverage and dead filter entries.
+
+---
+
 ## [0.10.5] - 2026-12-18
 
 ### Changed

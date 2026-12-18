@@ -5,24 +5,40 @@ on:
     types: [opened, ready_for_review, synchronize]
     branches:
       - main
+  # Full suite after every merge so a main-only breakage (or a PR that
+  # skipped a job through its path filter) is caught.
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# Cancel superseded PR runs.  Runs on main and manual runs get a unique group
+# (run id) so a push is never cancelled or replaced in the queue.  Draft runs
+# do nothing and use their own group so they cannot cancel a ready run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.pull_request.draft && 'draft' || 'ready' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pre-commit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.11"
 
       - name: Run pre-commit
-        uses: pre-commit/action@v3.0.1
+        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
 
   # -----------------------------------------------------------------
   # Detect which parts of the codebase changed so that only the
@@ -30,56 +46,82 @@ jobs:
   #
   # Each game filter includes framework/** so that framework changes
   # trigger all game test suites (framework code affects every game).
+  # On a push to main every job runs.  `framework` is the catch-all for PRs
+  # (see the "Decide whether the generic suite must run" step): every game
+  # folder, including those without a game filter (beamng, car_racing,
+  # minerl, _template), runs the generic suite.
   # -----------------------------------------------------------------
   detect-changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: ${{ !github.event.pull_request.draft }}
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      framework: ${{ steps.filter.outputs.framework }}
-      tmnf: ${{ steps.filter.outputs.tmnf }}
-      sc2: ${{ steps.filter.outputs.sc2 }}
-      atari: ${{ steps.filter.outputs.atari }}
-      vizdoom: ${{ steps.filter.outputs.vizdoom }}
-      gym_classic: ${{ steps.filter.outputs.gym_classic }}
-      gym_mujoco: ${{ steps.filter.outputs.gym_mujoco }}
-      torcs: ${{ steps.filter.outputs.torcs }}
-      rocket_league: ${{ steps.filter.outputs.rocket_league }}
-      iracing: ${{ steps.filter.outputs.iracing }}
-      assetto_corsa: ${{ steps.filter.outputs.assetto_corsa }}
-      sb3: ${{ steps.filter.outputs.sb3 }}
+      framework: ${{ steps.relevant.outputs.framework }}
+      tmnf: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.tmnf }}
+      sc2: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.sc2 }}
+      atari: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.atari }}
+      vizdoom: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.vizdoom }}
+      gym_classic: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.gym_classic }}
+      gym_mujoco: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.gym_mujoco }}
+      torcs: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.torcs }}
+      rocket_league: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.rocket_league }}
+      iracing: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.iracing }}
+      assetto_corsa: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.assetto_corsa }}
+      sb3: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.sb3 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - uses: dorny/paths-filter@v3
+      # Catch-all: `framework` (the generic suite over tests/ minus explicit
+      # ignores) runs for every change EXCEPT paths listed in IGNORED, so an
+      # unmapped path (new root module, workflow, lockfile, ...) runs
+      # everything.  Only changes that no test can observe are ignored:
+      # generated graph output, Terraform, planning notes and the licence.
+      # Markdown is NOT ignored (tests read CLAUDE.md and the game READMEs).
+      # A push to main always runs everything.  Failing to list the PR's files
+      # fails the job rather than skipping tests.
+      - name: Decide whether the generic suite must run
+        id: relevant
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          IGNORED: |
+            graphify-out/*
+            infrastructure/*
+            plans/*
+            LICENSE
+        run: |
+          relevant=false
+          if [[ "$EVENT" != "pull_request" ]]; then
+            relevant=true
+          else
+            files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            while IFS= read -r f; do
+              [[ -z "$f" ]] && continue
+              skip=false
+              while IFS= read -r pat; do
+                [[ -n "$pat" && "$f" == $pat ]] && skip=true
+              done <<< "$IGNORED"
+              if [[ "$skip" == false ]]; then relevant=true; break; fi
+            done <<< "$files"
+          fi
+          echo "framework=$relevant" >> "$GITHUB_OUTPUT"
+
+      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
         id: filter
         with:
           filters: |
-            framework:
-              - 'framework/**'
-              - 'main.py'
-              - 'grid_search.py'
-              - 'policies.py'
-              - 'analytics.py'
-              - 'redo_analytics.py'
-              - 'cross_grid_report.py'
-              - 'param_explorer.py'
-              - 'distributed/**'
-              - 'rl/**'
-              - 'scripts/**'
-              - 'games/**'
-              - 'pyproject.toml'
-              - 'tests/**'
-              - '.github/workflows/tests.yml'
             tmnf:
               - 'games/tmnf/**'
-              - 'clients/**'
-              - 'tracks/**'
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -92,6 +134,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -101,6 +145,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -110,6 +156,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -120,6 +168,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -129,6 +179,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -138,6 +190,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -147,6 +201,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -156,6 +212,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -165,6 +223,8 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/actions/setup-poetry/**'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
@@ -178,6 +238,7 @@ jobs:
               - 'pyproject.toml'
               - 'poetry.lock'
               - '.github/workflows/tests.yml'
+              - '.github/actions/setup-poetry/**'
 
   # -----------------------------------------------------------------
   # Framework / core — everything that is not game-specific.
@@ -194,19 +255,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.framework == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run framework tests
         env:
@@ -238,19 +297,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.tmnf == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run TMNF tests
         env:
@@ -269,19 +326,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.sc2 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run SC2 unit tests
         env:
@@ -295,19 +350,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.atari == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run Atari tests
         env:
@@ -321,19 +374,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.vizdoom == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run ViZDoom tests
         env:
@@ -347,19 +398,18 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.gym_classic == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        # box2d so the LunarLander tests run instead of skipping.
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test,car_racing"
 
       - name: Run gym_classic tests
         env:
@@ -374,19 +424,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.gym_mujoco == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml matplotlib "gymnasium[mujoco]"
+          install-args: "--only main,tmnf-test,gym_mujoco"
 
       - name: Run gym_mujoco tests
         env:
@@ -401,19 +449,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.torcs == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run TORCS tests
         env:
@@ -427,19 +473,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.rocket_league == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run Rocket League tests
         env:
@@ -453,19 +497,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.iracing == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run iRacing tests
         env:
@@ -479,19 +521,17 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.assetto_corsa == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-
-      - name: Install test dependencies
-        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          install-args: "--only main,tmnf-test"
 
       - name: Run Assetto Corsa tests
         env:
@@ -502,7 +542,7 @@ jobs:
   # Stable-Baselines3 policies (ppo / a2c / sac / td3 / qr_dqn /
   # recurrent_ppo).  tests/test_sb3_policies.py importorskip()s SB3, so
   # test-framework collects but skips it; this job installs the stack
-  # (CPU-only torch, versions matching poetry.lock) so it really runs.
+  # (CPU-only torch, versions matching poetry.lock on Python 3.11) so it really runs.
   # Filter is framework/** (the SB3 path imports obs_spec, analytics,
   # run_config, ...); the job takes ~2 minutes so a narrow list would only drift.
   # tests/test_game_analytics_wiring.py is also run here: its SB3
@@ -512,25 +552,24 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.sb3 == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install dependencies from poetry.lock
+        uses: ./.github/actions/setup-poetry
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: poetry.lock
+          install-args: "--only main,tmnf-test"
 
-      - name: Install test dependencies
-        # CPU-only torch first (avoids the multi-GB CUDA wheels); the pins
-        # match poetry.lock.
+      # CPU-only torch first (the lock resolves the CUDA wheels, multi-GB).
+      # torch 2.11.0 is what poetry.lock resolves on Python 3.11 (SB3 pins match too); pip leaves SB3's torch requirement
+      # satisfied.  Keep in step with the deep_rl group.
+      - name: Install CPU torch and SB3
         run: |
-          pip install pytest numpy scipy pyyaml gymnasium matplotlib
-          pip install "torch==2.7.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install "torch==2.11.0" --index-url https://download.pytorch.org/whl/cpu
           pip install "stable-baselines3==2.8.0" "sb3-contrib==2.8.0"
 
       - name: Run SB3 policy tests

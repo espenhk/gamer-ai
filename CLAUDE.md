@@ -243,7 +243,7 @@ hook.** Fix the underlying issue instead.
 
 **Do not run the test suite (`pytest`, `poetry run pytest`, etc.) while
 writing or reviewing code.** CI runs the full suite automatically on PR
-creation (and on every push to an open PR) — running it locally too is
+creation (and on every push to an open PR, and to `main`) — running it locally too is
 duplicated work, not extra safety. Pre-commit's lint/format checks above are
 unaffected by this and should still run as normal. If a specific test's
 behavior needs to be inspected while debugging a CI failure, that's fine —
@@ -381,8 +381,9 @@ Game- and tooling-specific deps live in Poetry groups:
 
 | Group | Installs | For |
 |---|---|---|
-| `tmnf` | `pandas`, `scipy`, `stable-baselines3`, `tensorboard`, `opencv-python`, `mss`, `pywin32`, `tminterface`, `pygbx` | TMNF (Windows) + LIDAR |
+| `tmnf` *(optional)* | `pandas`, `scipy`, `tensorboard`, `opencv-python`, `pygbx`, plus `mss`, `pywin32`, `tminterface` (Windows-only, `sys_platform == 'win32'` markers) | TMNF (Windows) + LIDAR — `poetry install --with tmnf`. SB3 policies on TMNF also need `--with deep_rl`. |
 | `tmnf-test` | `pytest`, `scipy` | Running the unit suite |
+| `docs` *(optional)* | `graphifyy` | Knowledge-graph tooling (`graphify-out/`); CI installs it with pip, not needed to run or test. |
 | `torcs` | *(empty group)* | TORCS — `gym_torcs` installed from source (not on PyPI) |
 | `sc2` *(optional)* | `pysc2`, `protobuf` | StarCraft 2 — `poetry install --with sc2` |
 | `assetto_corsa` *(optional)* | `assetto-corsa-rl` | Assetto Corsa — `poetry install --with assetto_corsa` |

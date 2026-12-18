@@ -152,8 +152,17 @@ class EpisodeResult:
 class ProbePhaseResult:
     """Result of the cold-start probe phase returned by ``_run_probes``."""
 
-    best_reward: float  # reward of the best probe action
+    best_reward: float  # reward of the best probe action (at probe length)
     probe_results: list[ProbeResult]  # per-action probe results
+    # Reward of the best probe action re-measured at the full episode length
+    # (the length cold-start runs at), or None when the env has no adjustable
+    # limit / the probe already ran at full length.  Use ``floor_reward``.
+    full_length_reward: float | None = None
+
+    @property
+    def floor_reward(self) -> float:
+        """Probe floor comparable with full-length cold-start rewards."""
+        return self.best_reward if self.full_length_reward is None else self.full_length_reward
 
 
 @_dataclass
@@ -804,13 +813,43 @@ def _run_probes(
             env.set_episode_time_limit(saved_limit)
 
     best_idx = max(results, key=lambda i: results[i])
+
+    # Cold-start runs at the full episode length, the probes at the (shorter)
+    # probe length; rewards from different lengths are not comparable, so
+    # re-measure the best probe action once at full length for a like-for-like
+    # floor.  Skipped (behaviour unchanged) when the env has no adjustable
+    # limit or the lengths already match.
+    full_length_reward: float | None = None
+    probe_length = probe_in_game_s / speed
+    if saved_limit is not None and abs(saved_limit - probe_length) > 1e-9:
+        logger.info(
+            "Re-measuring best probe action (%s) at full episode length for a like-for-like floor.",
+            probe_actions[best_idx].name,
+        )
+        obs, reset_info = env.reset()
+        full_ep: EpisodeResult = _run_episode(
+            env,
+            _ConstantPolicy(probe_actions[best_idx].action),
+            obs,
+            warmup_action=warmup_action,
+            warmup_steps=warmup_steps,
+            reset_info=reset_info,
+            live_monitor=live_monitor,
+        )
+        full_length_reward = full_ep.reward
+        logger.info("Probe floor at full length: %+.1f", full_length_reward)
+
     logger.info("Probe results:")
     for i, r in results.items():
         marker = " <-- best" if i == best_idx else ""
         logger.info("  action %d (%-15s)  reward=%+.1f%s", i, probe_actions[i].name, r, marker)
     logger.info("Probe best: %+.1f", results[best_idx])
     time.sleep(1)
-    return ProbePhaseResult(best_reward=results[best_idx], probe_results=probe_results)
+    return ProbePhaseResult(
+        best_reward=results[best_idx],
+        probe_results=probe_results,
+        full_length_reward=full_length_reward,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2110,7 +2149,7 @@ def train_rl(
             warmup_steps=warmup_steps,
             live_monitor=live_monitor,
         )
-        probe_best = probe_phase.best_reward
+        probe_best = probe_phase.floor_reward
         probe_results = probe_phase.probe_results
         t_after_probe = datetime.datetime.now()
 

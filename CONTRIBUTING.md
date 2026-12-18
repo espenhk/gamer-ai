@@ -4,7 +4,7 @@ Thanks for thinking about contributing! `gamer-ai` started as a Trackmania
 Nations Forever experiment and has grown into a small multi-game RL
 framework — TMNF, TORCS, StarCraft 2, BeamNG, Assetto Corsa, Gymnasium's
 CarRacing, Rocket League, iRacing, Atari, ViZDoom, MineRL, and Gymnasium's classic-control
-suite all share
+and MuJoCo suites all share
 the same training loop today, and the explicit goal is to keep adding games.
 
 This document covers:
@@ -122,6 +122,7 @@ Practically:
 | `python main.py smoke --game car_racing --no-interrupt` | End-to-end smoke run that doesn't need any external binary. Great for spot-checking framework changes. |
 | `python main.py smoke --game gym_classic --no-interrupt` | Same idea, lighter: CartPole needs only core `gymnasium` and finishes in seconds. |
 | `python main.py smoke --game gym_mujoco --no-interrupt` | MuJoCo Hopper with SAC (needs `gymnasium[mujoco]` and `deep_rl`); about a minute on CPU at the master's 5 000-step budget. |
+| `pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install stable-baselines3 sb3-contrib && PYTHONPATH=. python -m pytest tests/test_sb3_policies.py` | SB3 policy tests. `test-framework` skips this file (no SB3 installed); the `test-sb3` CI job runs it whenever `framework/**`, the SB3 test files, `pyproject.toml`, `poetry.lock` or the workflow change. |
 
 ### Test-suite contract
 

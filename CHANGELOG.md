@@ -17,6 +17,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- CI: new `test-sb3` job in `tests.yml` installs CPU-only torch plus
+  `stable-baselines3` / `sb3-contrib` (versions from `poetry.lock`) and runs
+  `tests/test_sb3_policies.py` and `tests/test_game_analytics_wiring.py`, so
+  the SB3-backed policies are exercised in CI for the first time (previously
+  skipped by `importorskip`). Gated by an `sb3` path filter in
+  `detect-changes` (`framework/**`, the two test files, `pyproject.toml`,
+  `poetry.lock`, the workflow); `tests/test_ci_coverage.py` now registers the file under
+  `DEP_INSTALLED_BY` (`ALWAYS_SKIPPED` is empty).
+
 ### Changed
 
 - **Behaviour change (CarRacing training):** episodes now end early, as a
@@ -37,6 +48,23 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Docs: `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` no longer state a
   number of supported games (the counts disagreed and went stale with every
   new game); they list the games instead.
+
+- Docs: the `README.md` and `CONTRIBUTING.md` introductions now list Gymnasium
+  MuJoCo (`gym_mujoco`), which was missing from both game lists.
+
+### Fixed
+
+- Cold-start probe floor: `_run_probes` measured the probe floor at `probe_s`
+  while `_cold_start_search` ran at the full episode length, so the
+  "beats the probe floor" early stop compared rewards from different lengths.
+  The best probe action is now re-measured once at full length (one extra
+  episode, only for `hill_climbing` runs on envs with an adjustable episode
+  limit) and that value is the floor (`ExperimentData.probe_floor`, plots).
+  The probe-rewards plot now draws its line at the best probe-length bar
+  (labelled as the best probe action); the cold-start plot and table label the
+  full-length value as the cold-start floor. Runs saved before this change keep a
+  probe-length `probe_floor`. Per-action probe results are unchanged; envs without an adjustable limit are
+  unaffected.
 
 ---
 

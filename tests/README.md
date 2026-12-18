@@ -238,8 +238,17 @@ fails otherwise):
   `"tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing"`.
   The guard checks that job really runs the file.
 - `ALWAYS_SKIPPED` - no job installs it, so CI never runs the file (currently
-  `tests/test_sb3_policies.py`: no SB3 / sb3-contrib in CI). Prefer wiring the
-  dependency into a job.
+  empty). Prefer wiring the dependency into a job.
+
+`tests/test_sb3_policies.py` is registered in `DEP_INSTALLED_BY` as
+`tests.yml:test-sb3`: that job installs CPU-only torch + `stable-baselines3` +
+`sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file. It is
+gated by its own `sb3` path filter in `detect-changes` (`framework/**`, the two
+test files, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
+`poetry.lock`, the workflow); `framework/**` rather than a narrow list because
+the SB3 path imports `obs_spec`, `analytics`, `run_config`, etc. and the job
+takes about two minutes. `test-framework` still collects the file and skips it; that is fine
+because the guard only requires the registered job to really run it.
 
 Entries for files that do not exist in the checkout are ignored, so a
 registration can land before or after the branch that adds the file.
@@ -358,6 +367,14 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - genetic / CMA-ES loops re-score the champion at each length change (re-score episodes are not sims); a worse offspring generation leaves the champion object and weights file intact; no extra episode when no champion exists yet (checked on the gen-1 step); parallel (evaluator) CMA-ES path makes exactly one single-candidate `[champion]` call per ramp step at 50/75/100 %, before that generation's batch, with no episodes on the main env
 - Q-learning loop resets its baseline at each length change with zero extra episodes
 - no-ramp (env without adjustable limit): no re-evaluation, episode counts and `improved` flags unchanged
+
+### test_probe_cold_start_length.py — probe floor vs cold-start episode length
+- fake env whose reward scales with the episode limit: best probe action is re-measured once at full length (limit restored), `floor_reward` is that value
+- no adjustable limit (`get_episode_time_limit()` is `None`) or probe length == full length: no extra episode, floor unchanged
+- cold-start vs the old probe-length floor stops early after restart 1 (bug repro); against the new floor all restarts run (positive and negative reward shapes)
+- `ProbePhaseResult` still constructs without the new field
+- `train_rl` end to end (patched greedy loop): `data.probe_floor` is the full-length value and all cold-start restarts run (fails if `train_rl` passes the probe-length reward); no-limit env unchanged
+- plots: probe-rewards line sits on the best probe bar and is labelled as the best probe action; cold-start plot and table label the full-length cold-start floor
 
 ### test_env_termination.py — `_classify_termination()`
 - stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
@@ -597,7 +614,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - gradient clipping keeps weights finite under extreme TD error; Double-DQN path runs and stays finite
 
 ### test_sb3_policies.py — Stable-Baselines3-backed deep-RL policies
-- Skipped unless `stable-baselines3` / `sb3-contrib` are installed (`poetry install --with deep_rl`)
+- Skipped unless `stable-baselines3` / `sb3-contrib` are installed (`poetry install --with deep_rl`). In CI it is skipped by `test-framework` and actually run by the `test-sb3` job in `tests.yml` (alongside `test_game_analytics_wiring.py`, whose SB3 recorder test skips without SB3)
 - `ppo`/`a2c`/`sac`/`td3`/`qr_dqn`/`recurrent_ppo` are registered with `LOOP_TYPE == "sb3"`; all gated off SC2, allowed on racing games
 - unknown `policy_params` rejected; `total_timesteps` resolution (explicit vs `n_sims × steps_per_sim`)
 - `NormalizeObsWrapper` (regression coverage for the SB3 loop training on raw, unnormalised observations — see `framework/sb3_support.py`): divides raw observations by `ObsSpec.scales`, matching the convention numpy-native policies apply internally; an end-to-end `train_rl()` run through a non-unit-scale `ObsSpec` completes without shape/wiring errors

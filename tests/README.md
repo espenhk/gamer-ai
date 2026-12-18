@@ -1460,6 +1460,16 @@ Assetto Corsa shared-memory client.
 
 ---
 
+### test_sc2_minigame_benchmark_config.py — SC2 minigame benchmark grid config (issue #486)
+
+Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only expanded, never run (no SC2 binary needed). The benchmark run itself is not tested.
+
+- `test_expands_to_16_combos_per_map`: the `map_name` list is the outer axis (2 maps) and each map expands to 16 combos (32 total)
+- `test_elite_k_always_below_population_size`: no combination produces `elite_k >= population_size`
+- `test_every_run_has_thousands_of_episodes`: per-run budget `n_sims × population_size × eval_episodes` is at least 2,000 and the sweep totals 144,000
+- `test_merged_reward_is_raw_score_only`: via the real `_setup_experiment_dir` + `SC2RewardConfig.from_yaml`, master `reward_config.yaml` + the grid's `reward_params` leaves `score_weight: 1.0` as the only non-zero reward weight, so reported reward equals the raw PySC2 score
+- `test_episode_cap_is_a_loose_wall_clock_cap`: `in_game_episode_s` (a wall-clock cap in SC2) is large enough that even the 25% scaled cap exceeds the 120 s map timer
+
 ## Integration tests (`tests/integration/`)
 
 End-to-end tests that spin up a real gymnasium environment (no mocking) and

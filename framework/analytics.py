@@ -122,6 +122,8 @@ GAME_EXTRAS_KEYS = (
     "xy_hist",
     "skipped_frames",
     "supply_capped_fraction",
+    "off_track_step_fraction",
+    "ever_off_track",
     "build_order",
     "army_count_series",
     "resource_series",
@@ -1351,10 +1353,10 @@ def save_grid_summary(
         lines.append("\n")
         if spec.supports_path or spec.supports_throttle:
             lines.append(f"![Best run path + throttle]({results_rel}/greedy_best_run.png)\n\n")
-        lines += [
-            f"![Weight evolution]({results_rel}/greedy_weight_evolution.png)\n\n",
-            f"![Reward trajectory]({results_rel}/reward_trajectory.png)\n\n",
-        ]
+        weight_png = os.path.join(summary_dir, results_rel, "greedy_weight_evolution.png")
+        if os.path.exists(weight_png):
+            lines.append(f"![Weight evolution]({results_rel}/greedy_weight_evolution.png)\n\n")
+        lines.append(f"![Reward trajectory]({results_rel}/reward_trajectory.png)\n\n")
         if show_finish:
             lines.append(f"![Task metrics]({results_rel}/task_metrics.png)\n\n")
 

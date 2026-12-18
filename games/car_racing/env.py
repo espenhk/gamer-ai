@@ -85,6 +85,8 @@ class CarRacingEnv(BaseGameEnv):
         self._reward_config = reward_config or CarRacingRewardConfig()
         self._reward_calc = CarRacingRewardCalculator(self._reward_config)
         self._max_episode_steps = max_episode_steps
+        self._off_track_steps = 0
+        self._last_centre_dist = 0.0
 
         # Resolve the lookahead schedule once so obs_dim and the observation
         # space agree (mirrors games/tmnf/env.py, issue #493).
@@ -127,6 +129,7 @@ class CarRacingEnv(BaseGameEnv):
 
         _raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
+        self._off_track_steps = 0
         self._prev_info = info
         self._last_action = np.zeros(3, dtype=np.float32)
         self._reward_calc.reset()
@@ -176,6 +179,14 @@ class CarRacingEnv(BaseGameEnv):
         )
 
         obs = self._build_obs()
+
+        # Analytics-only off-track bookkeeping: two scalars per episode, no
+        # per-step storage, reset in reset().  Does not change episode dynamics.
+        if self._last_centre_dist > self._reward_config.crash_threshold_m:
+            self._off_track_steps += 1
+        info["centreline_dist_m"] = self._last_centre_dist
+        info["episode_off_track_step_fraction"] = self._off_track_steps / self._step_count
+        info["episode_ever_off_track"] = self._off_track_steps > 0
         return obs, reward, terminated, truncated, info
 
     def close(self) -> None:
@@ -211,6 +222,7 @@ class CarRacingEnv(BaseGameEnv):
         fraction, and (lateral offset, heading change) for each configured
         lookahead checkpoint. Mirrors games/tmnf's centreline projection."""
         n_lookahead = len(self._lookahead_steps)
+        self._last_centre_dist = 0.0
         if self._track_xy is None or len(self._track_xy) == 0:
             return 0.0, 0.0, 0.0, [(0.0, 0.0)] * n_lookahead
 
@@ -218,6 +230,11 @@ class CarRacingEnv(BaseGameEnv):
         nearest_idx = int(np.argmin(np.einsum("ij,ij->i", deltas, deltas)))
         n = len(self._track_xy)
 
+        # Off-track analytics distance: Euclidean distance to the nearest centreline
+        # point.  Deliberately NOT ``lateral_offset`` below: that projects onto
+        # (sin b, -cos b), the along-track axis, so it stays ~0 off the road.
+        # Euclidean distance needs no axis convention and reuses this search.
+        self._last_centre_dist = float(np.sqrt(deltas[nearest_idx] @ deltas[nearest_idx]))
         track_beta = float(self._track_beta[nearest_idx])
         track_point = self._track_xy[nearest_idx]
         # Perpendicular ("right") of the track heading, in the same rotation

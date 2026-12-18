@@ -77,6 +77,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   removed in favour of `SC2_ANALYTICS.supports_*` (a minor API removal; no
   change to configs, weight files or experiment data).
 
+- **CarRacing analytics (#461):** `games/car_racing/analytics.py` defines `CAR_RACING_ANALYTICS` (episode-return headline, `supports_path`/`supports_finish_time` off), passed to the shared helpers, plus a `save_grid_summary` wrapper. `CarRacingEnv` now counts steps whose Euclidean distance to the nearest centreline point exceeds `crash_threshold_m` and reports `off_track_step_fraction` / `ever_off_track` (new `GreedySimResult.game_extras` keys; analytics only, episodes are not terminated). The report gains an off-track table and an honestly labelled termination breakdown. The framework grid summary links `greedy_weight_evolution.png` only when that file exists.
+
 ---
 
 ## [0.9.15] - 2026-07-29

@@ -14,8 +14,10 @@ from pathlib import Path
 
 from framework.analytics import ExperimentData, GreedySimResult, RunTrace
 from games.car_racing.analytics import (
+    CAR_RACING_ANALYTICS,
     SOLVED_REWARD_THRESHOLD,
     SOLVED_WINDOW_EPISODES,
+    _termination_rates_md,
     plot_action_histograms,
     plot_speed_trace,
     save_experiment_results,
@@ -160,6 +162,120 @@ class TestPlotSpeedTrace(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             plot_speed_trace(data, tmp)
             self.assertFalse(Path(tmp, "speed_trace.png").exists())
+
+
+class TestCarRacingAnalyticsDeclaration(unittest.TestCase):
+    def test_flags(self):
+        self.assertTrue(CAR_RACING_ANALYTICS.supports_throttle)
+        self.assertFalse(CAR_RACING_ANALYTICS.supports_path)
+        self.assertFalse(CAR_RACING_ANALYTICS.supports_finish_time)
+
+    def test_headline_is_best_episode_return(self):
+        data = _make_data([10.0, 250.0, 40.0])
+        self.assertEqual(CAR_RACING_ANALYTICS.headline_fn(data), 250.0)
+
+    def test_termination_rates(self):
+        md = _termination_rates_md(_make_data([1.0, 2.0, 3.0, 4.0]))
+        self.assertIn("Left playfield (env out-of-bounds) | 50.0% (2/4 sims)", md)
+        self.assertIn("Lap finished | 50.0% (2/4 sims)", md)
+        self.assertEqual(_termination_rates_md(_make_data([])), "")
+
+    def test_report_has_headline_and_rates_not_racing_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            save_experiment_results(_make_data([100.0, 200.0]), tmp)
+            report = Path(tmp, "results.md").read_text(encoding="utf-8")
+        self.assertIn("Best episode return", report)
+        self.assertIn("Left playfield (env out-of-bounds)", report)
+        self.assertNotIn("Finish Time", report)
+        self.assertNotIn("Best track progress", report)
+
+    def test_grid_summary_wrapper_drops_finish_columns(self):
+        from games.car_racing.analytics import save_grid_summary
+
+        runs = [("a", _make_data([1.0, 2.0])), ("b", _make_data([3.0, 4.0]))]
+        with tempfile.TemporaryDirectory() as tmp:
+            save_grid_summary(runs, ["x"], tmp, "gs")
+            text = "".join(p.read_text(encoding="utf-8") for p in Path(tmp).glob("*.md"))
+        self.assertTrue(text)
+        self.assertNotIn("Best Finish Time", text)
+
+    def test_off_track_stats_from_extras(self):
+        data = _make_data([1.0, 2.0])
+        data.greedy_sims[0].game_extras = {"off_track_step_fraction": 0.5, "ever_off_track": True}
+        data.greedy_sims[1].game_extras = {"off_track_step_fraction": 0.0, "ever_off_track": False}
+        md = _termination_rates_md(data)
+        self.assertIn("Episodes that went off track | 50.0% (1/2 sims)", md)
+        self.assertIn("Mean off-track step fraction | 25.0%", md)
+        self.assertIn("crash_threshold_m = 25.0", md)
+
+    def test_no_off_track_table_without_extras(self):
+        self.assertNotIn("went off track", _termination_rates_md(_make_data([1.0])))
+
+
+class TestEnvOffTrackCounters(unittest.TestCase):
+    """Real CarRacingEnv (needs gymnasium[box2d]); skipped when unavailable."""
+
+    @staticmethod
+    def _make_env(threshold, max_steps=50):
+        try:
+            from games.car_racing.env import CarRacingEnv
+            from games.car_racing.reward import CarRacingRewardConfig
+
+            return CarRacingEnv(CarRacingRewardConfig(crash_threshold_m=threshold), max_episode_steps=max_steps)
+        except Exception as exc:  # box2d / gymnasium missing
+            raise unittest.SkipTest(f"CarRacing env unavailable: {exc}")
+
+    def _run(self, env, n):
+        import numpy as np
+
+        info = {}
+        for _ in range(n):
+            _, _, _, _, info = env.step(np.array([0.0, 0.0, 0.0], dtype=np.float32))
+        return info
+
+    def test_offset_above_threshold_counts_and_reset_clears(self):
+        env = self._make_env(-1.0)  # abs(offset) > -1 is always true
+        try:
+            env.reset(seed=0)
+            info = self._run(env, 5)
+            self.assertAlmostEqual(info["episode_off_track_step_fraction"], 1.0)
+            self.assertTrue(info["episode_ever_off_track"])
+            env.reset(seed=0)
+            info = self._run(env, 2)
+            self.assertAlmostEqual(info["episode_off_track_step_fraction"], 1.0)  # not 7/2
+            self.assertEqual(env._off_track_steps, 2)
+        finally:
+            env.close()
+
+    def test_driving_off_road_is_detected(self):
+        """Full gas, no steering leaves the road; guards against a dead signal."""
+        import numpy as np
+
+        results = {}
+        for thr in (25.0, 1e9):
+            env = self._make_env(thr, 400)
+            try:
+                env.reset(seed=1)
+                info = {}
+                for _ in range(150):
+                    _, _, term, trunc, info = env.step(np.array([0.0, 1.0, 0.0], dtype=np.float32))
+                    if term or trunc:
+                        break
+                results[thr] = info["episode_off_track_step_fraction"]
+            finally:
+                env.close()
+        self.assertGreater(results[25.0], 0.0)
+        self.assertEqual(results[1e9], 0.0)
+
+    def test_offset_below_threshold_not_counted(self):
+        env = self._make_env(1e9)
+        try:
+            env.reset(seed=0)
+            info = self._run(env, 5)
+            self.assertEqual(info["episode_off_track_step_fraction"], 0.0)
+            self.assertFalse(info["episode_ever_off_track"])
+        finally:
+            env.close()
 
 
 if __name__ == "__main__":

@@ -58,6 +58,15 @@ from games.rocket_league.obs_spec import BASE_OBS_DIM, OBS_NAMES
 # Feature indices used by the per-episode stats accumulator.
 _BOOST_IDX = OBS_NAMES.index("boost_amount")
 _DIST_TO_BALL_IDX = OBS_NAMES.index("dist_to_ball")
+_CAR_X_IDX = OBS_NAMES.index("car_pos_x")
+_CAR_Y_IDX = OBS_NAMES.index("car_pos_y")
+
+# Fixed-size car-position occupancy grid (rows = field Y, cols = field X) over
+# the standard arena's half-extents (UU).  80 ints, reset every episode.
+_HEATMAP_ROWS = 10
+_HEATMAP_COLS = 8
+_FIELD_HALF_X = 4096.0
+_FIELD_HALF_Y = 5120.0
 from games.rocket_league.reward import RocketLeagueRewardCalculator, RocketLeagueRewardConfig
 
 logger = logging.getLogger(__name__)
@@ -127,6 +136,8 @@ class RocketLeagueEnv(BaseGameEnv):
         self._ep_obs_sums: dict[str, float] = {}
         self._ep_obs_steps: int = 0
         self._ep_ball_touches: int = 0
+        # Bounded (fixed shape) car-position occupancy grid; cleared on reset().
+        self._ep_xy_hist: np.ndarray = np.zeros((_HEATMAP_ROWS, _HEATMAP_COLS), dtype=np.int64)
 
     # ------------------------------------------------------------------
     # Gymnasium interface
@@ -151,6 +162,7 @@ class RocketLeagueEnv(BaseGameEnv):
         self._ep_obs_sums = {}
         self._ep_obs_steps = 0
         self._ep_ball_touches = 0
+        self._ep_xy_hist = np.zeros((_HEATMAP_ROWS, _HEATMAP_COLS), dtype=np.int64)
 
         return obs, {}
 
@@ -234,6 +246,7 @@ class RocketLeagueEnv(BaseGameEnv):
             averages = {k: v / self._ep_obs_steps for k, v in self._ep_obs_sums.items()}
             averages["ball_touches"] = float(self._ep_ball_touches)
             info["episode_obs_averages"] = averages
+            info["episode_xy_hist"] = self._ep_xy_hist.tolist()
 
         self._prev_obs = obs.copy()
         return obs, reward, terminated, truncated, info
@@ -254,6 +267,9 @@ class RocketLeagueEnv(BaseGameEnv):
             "dist_to_ball": float(obs_row[_DIST_TO_BALL_IDX]),
             "vel_towards_ball": float(vel_towards_ball),
         }
+        col = int((float(obs_row[_CAR_X_IDX]) / _FIELD_HALF_X + 1.0) * 0.5 * _HEATMAP_COLS)
+        row = int((float(obs_row[_CAR_Y_IDX]) / _FIELD_HALF_Y + 1.0) * 0.5 * _HEATMAP_ROWS)
+        self._ep_xy_hist[min(max(row, 0), _HEATMAP_ROWS - 1), min(max(col, 0), _HEATMAP_COLS - 1)] += 1
         for key, val in samples.items():
             self._ep_obs_sums[key] = self._ep_obs_sums.get(key, 0.0) + val
         self._ep_obs_steps += 1

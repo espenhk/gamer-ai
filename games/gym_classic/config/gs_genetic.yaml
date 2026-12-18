@@ -1,0 +1,32 @@
+# Grid search: GeneticPolicy on CartPole-v1
+#
+# CartPole-v1 is solved when the mean return over 100 episodes reaches 475
+# (episodes are capped at 500 steps). A linear policy is enough, so this is a
+# fast sanity sweep rather than a hard benchmark.
+#
+# Primary axes:
+#   population_size — individuals per generation. Total episodes =
+#                     n_sims * population_size.
+#   mutation_scale  — std-dev of the Gaussian mutation noise.
+#
+# Combos: 2 x 3 = 6
+
+base_name: "gs_gym_classic_genetic_v1"
+game: gym_classic
+
+training_params:
+  map_name: CartPole-v1
+  speed: 1.0
+  n_sims: 20
+  in_game_episode_s: 10.0
+  policy_type: genetic
+
+  # --- Search axes ---
+  population_size: [10, 20]
+  mutation_scale: [0.05, 0.1, 0.2]
+
+reward_params:
+  native_reward_scale: 1.0
+  step_penalty: 0.0
+  finish_bonus: 0.0
+  crash_penalty: 0.0

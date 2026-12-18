@@ -7,6 +7,8 @@ SB3 timesteps on a tiny dummy environment — no game binary required.
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -247,6 +249,29 @@ def test_continuous_policy_end_to_end(tmp_path, policy_type, params):
     resumed.build_model(_DummyEnv())
     action = resumed(np.zeros(_OBS_DIM, dtype=np.float32))
     assert action.shape == (_ACT_DIM,)
+
+
+def test_sb3_loop_records_env_termination_reason(tmp_path):
+    """``info["termination_reason"]`` from the terminal step reaches ``GreedySimResult`` (None when the env sets none)."""
+
+    class _ClassifyingEnv(_DummyEnv):
+        def step(self, action):
+            obs, reward, terminated, truncated, info = super().step(action)
+            info["termination_reason"] = "timeout" if truncated else None
+            return obs, reward, terminated, truncated, info
+
+    spec = _game_spec(tmp_path)
+    spec = dataclasses.replace(spec, make_env_fn=_ClassifyingEnv)
+    data = train_rl(spec, _run_config("ppo", n_steps=32, batch_size=16), no_interrupt=True, re_initialize=True)
+    assert data.greedy_sims
+    assert {s.termination_reason for s in data.greedy_sims} == {"timeout"}
+
+
+def test_sb3_loop_leaves_termination_reason_none_without_env_support(tmp_path):
+    spec = _game_spec(tmp_path)
+    data = train_rl(spec, _run_config("ppo", n_steps=32, batch_size=16), no_interrupt=True, re_initialize=True)
+    assert data.greedy_sims
+    assert all(s.termination_reason is None for s in data.greedy_sims)
 
 
 def test_qr_dqn_discrete_end_to_end(tmp_path):

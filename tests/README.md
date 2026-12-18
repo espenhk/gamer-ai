@@ -2,6 +2,7 @@
 
 - [Coverage at a glance](#coverage-at-a-glance)
 - [Framework / shared](#framework--shared)
+  - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
@@ -94,6 +95,19 @@
   - [test\_minerl\_adapter.py — MineRL game adapter](#test_minerl_adapterpy--minerl-game-adapter)
   - [test\_minerl\_reward.py — MineRL reward config and calculator](#test_minerl_rewardpy--minerl-reward-config-and-calculator)
   - [test\_minerl\_env.py — MineRL env wrapper (mocked minerl)](#test_minerl_envpy--minerl-env-wrapper-mocked-minerl)
+- [Gymnasium classic control](#gymnasium-classic-control)
+  - [test\_gym\_support.py — shared Gymnasium helpers (`GymActionCodec`, `GymnasiumEnv`, …)](#test_gym_supportpy--shared-gymnasium-helpers-gymactioncodec-gymnasiumenv-)
+  - [test\_gym\_classic\_obs\_spec.py — per-env observation specs + env-spec table](#test_gym_classic_obs_specpy--per-env-observation-specs--env-spec-table)
+  - [test\_gym\_classic\_reward.py — reward config + calculator](#test_gym_classic_rewardpy--reward-config--calculator)
+  - [test\_gym\_classic\_env.py — env factory (mocked `gymnasium.make` + real classic-control envs)](#test_gym_classic_envpy--env-factory-mocked-gymnasiummake--real-classic-control-envs)
+  - [test\_gym\_classic\_adapter.py — game adapter](#test_gym_classic_adapterpy--game-adapter)
+  - [test\_gym\_classic\_analytics.py — analytics plots and report](#test_gym_classic_analyticspy--analytics-plots-and-report)
+- [Gymnasium MuJoCo](#gymnasium-mujoco)
+  - [test\_gym\_mujoco\_obs\_spec.py — per-env observation specs + env-spec table](#test_gym_mujoco_obs_specpy--per-env-observation-specs--env-spec-table)
+  - [test\_gym\_mujoco\_reward.py — reward config + calculator](#test_gym_mujoco_rewardpy--reward-config--calculator)
+  - [test\_gym\_mujoco\_env.py — env factory (mocked `gymnasium.make` + real MuJoCo envs)](#test_gym_mujoco_envpy--env-factory-mocked-gymnasiummake--real-mujoco-envs)
+  - [test\_gym\_mujoco\_adapter.py — game adapter + policy-compatibility gate](#test_gym_mujoco_adapterpy--game-adapter--policy-compatibility-gate)
+  - [test\_gym\_mujoco\_analytics.py — analytics plots and report](#test_gym_mujoco_analyticspy--analytics-plots-and-report)
 - [Rocket League](#rocket-league)
   - [test\_rocket\_league\_obs\_spec.py — Rocket League observation spec (142-dim)](#test_rocket_league_obs_specpy--rocket-league-observation-spec-142-dim)
   - [test\_rocket\_league\_reward.py — Rocket League reward calc](#test_rocket_league_rewardpy--rocket-league-reward-calc)
@@ -103,6 +117,8 @@
   - [assetto\_corsa/test\_smoke.py — Assetto Corsa smoke tests (against fake client)](#assetto_corsatest_smokepy--assetto-corsa-smoke-tests-against-fake-client)
 - [Integration tests (`tests/integration/`)](#integration-tests-testsintegration)
   - [integration/test\_car\_racing.py — CarRacing real-env end-to-end tests](#integrationtest_car_racingpy--caracing-real-env-end-to-end-tests)
+  - [integration/test\_gym\_classic.py — gym\_classic real-env end-to-end tests](#integrationtest_gym_classicpy--gym_classic-real-env-end-to-end-tests)
+  - [integration/test\_gym\_mujoco.py — gym\_mujoco real-env end-to-end tests](#integrationtest_gym_mujocopy--gym_mujoco-real-env-end-to-end-tests)
   - [integration/test\_convergence\_smoke.py — convergence regression smoke test (issue #484)](#integrationtest_convergence_smokepy--convergence-regression-smoke-test-issue-484)
   - [integration/test\_sc2.py — SC2 real-binary end-to-end tests](#integrationtest_sc2py--sc2-real-binary-end-to-end-tests)
 
@@ -124,7 +140,8 @@ needs a running game or display**. Every game client is replaced by a fake or
 a `MagicMock`; no Trackmania, TORCS, SC2, BeamNG or Assetto Corsa binary is
 ever launched, no game window is grabbed, no matplotlib window is rendered, no
 keyboard/joystick output is sent. End-to-end integration is covered separately
-in `tests/integration/` for CarRacing (Box2D, no external binary) and SC2
+in `tests/integration/` for CarRacing (Box2D, no external binary), gym_classic
+(pure-Python classic control) and SC2
 (headless Blizzard binary + PySC2 minigame maps).
 
 Per-area summary below; per-file details follow.
@@ -184,6 +201,49 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 `train_rl()` loop end-to-end on a real env is now covered by
 `integration/test_convergence_smoke.py` — see the CarRacing section.)
 
+### test_ci_coverage.py — every test file is run by some CI job
+- statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
+- `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
+- `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
+- ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
+- module-level-skip files (AST-detected) must be registered exactly in `DEP_INSTALLED_BY` (job verified to run the file) or `ALWAYS_SKIPPED`; missing files ignored
+- `--collect-only`, attached `-mname`/`-kname`, and commented-out marker mentions handled
+
+#### Registering a new test file
+`test-framework` runs `pytest tests/` minus an ignore list, so a new generic
+`tests/test_*.py` (including one for `scripts/`) is picked up with no workflow
+edit, and `tests/**` in the `framework` path filter triggers it. Only if the
+file needs a game-specific job (extra deps, or it is already `--ignore`d
+there) do you add it to that job's `pytest` command **and** its path filter in
+`detect-changes`. `tests/integration/*` are run by `integration-tests.yml`
+(which lists them by path). `test_ci_coverage.py` fails if a file ends up in
+no job. `infrastructure/` (Terraform) has no tests and no CI job.
+
+The guard is static: it reads the `pytest` command lines, so it cannot see
+module-level skips (`pytest.importorskip(...)`, `pytest.skip(...,
+allow_module_level=True)`, `raise unittest.SkipTest`, found via the AST). Every
+file that skips itself at import time must be registered in **one** of two dicts
+at the top of `test_ci_coverage.py` (`test_module_level_skips_are_registered_exactly`
+fails otherwise):
+
+- `DEP_INSTALLED_BY` - a job installs the optional dependency (Box2D, mujoco,
+  ...): add one line `"tests/test_x.py": "<workflow file>:<job id>"`, e.g.
+  `"tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing"`.
+  The guard checks that job really runs the file.
+- `ALWAYS_SKIPPED` - no job installs it, so CI never runs the file (currently
+  `tests/test_sb3_policies.py`: no SB3 / sb3-contrib in CI). Prefer wiring the
+  dependency into a job.
+
+Entries for files that do not exist in the checkout are ignored, so a
+registration can land before or after the branch that adds the file.
+
+The guard treats `--deselect` as dropping the file, `--collect-only`/`--co` as
+covering nothing, counts `-m <name>` (also `-mname`) only for files carrying
+`pytest.mark.<name>` outside comments, and rejects any other `-m` / `-k`
+expression as unsupported. Out of scope for a static guard, not handled:
+a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
+`--ignore-glob='./...'`.
+
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1
 - initialize_random: mean set to zero
@@ -207,6 +267,23 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `plot_reward_component_breakdown`: renders to file / skips when no component data / skips when no sims / skips when all-zero / positive-only / negative-only / partial-None sims use zero for missing keys
 - `_reward_moving_average_md` / `plot_reward_moving_average` (issue #482 follow-up): empty-sims → empty string / no-op; rolling mean over a window smaller than history; window larger than history falls back to all sims; solved-threshold met/not-met wording; no threshold line when unset; renders `reward_moving_average.png`; zero/negative `window` clamps to 1 instead of raising `ZeroDivisionError` (both the markdown summary and the plot)
 - `_clamp_window` / `_rolling_mean` (issue #482 follow-up, review fix): clamps zero/negative window to 1, clamps an over-large window to the series length, passes through in-range values, `n=0` → `0`; `_rolling_mean` matches the naive windowed-mean computation and handles empty input / zero / negative window without raising
+
+### test_game_analytics_declaration.py — per-game `GameAnalytics` declaration (issue #443)
+- default / `RACING_ANALYTICS` greedy table is byte-identical to the pre-#443 output (with and without sims); racing task-metrics table unchanged when no headline is declared
+- custom columns: `("steps",)` drops Progress / Finish Time / Mean abs lat; `GreedyColumn` objects render; header and rows keep the same column count
+- headline metric replaces the racing task-metrics rows (custom and default formatting); `save_grid_summary(analytics=...)` takes label/format from it
+- grid-summary precedence: an explicit `task_metric_fn` borrows nothing from the declaration; Atari single-run report shows the episode-return headline and Atari `save_grid_summary` ranks by it (not `Best Task Metric`)
+- Atari, SC2 and MineRL `results.md` generated from synthetic `ExperimentData` contain no racing columns (SC2 reports its win rate)
+
+### test_analytics_capability_flags.py — `GameAnalytics` capability flags (issue #445)
+- grid summary (issue #461): the golden fixture now lays out `../<name>/results/greedy_weight_evolution.png`; the weight-evolution link is emitted only when that file exists (absent when results dirs lack it)
+- defaults: a bare `GameAnalytics()` / `RACING_ANALYTICS` supports throttle, path and finish time; Atari, MineRL and SC2 declare all three `False`
+- `supports_finish_time`: racing task-metrics table unchanged by default; `False` with no headline yields no table; a `headline_fn` still wins; `plot_task_metrics` writes no file when `False`
+- TMNF helpers: best-run figure renders for default / path-only / throttle-only declarations and writes nothing when both are off; `plot_*_action_dist` skipped without `supports_throttle`; `plot_probe_paths` skipped without `supports_path`
+- TORCS helpers (reused by BeamNG / Assetto / CarRacing): best-run and action-distribution plots skipped without `supports_throttle`, rendered by default
+- `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
+- `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
+- Not tested: each game's own `save_experiment_results` wiring beyond the SC2/Atari/MineRL reports already covered by `test_game_analytics_declaration.py`
 
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)
 - `compute_canonical_score`: full clean lap ≈1500; half-lap crash at 2m offset; `finished` flag adds a flat +500; lateral-offset penalty is quadratic; all-zero inputs → 0
@@ -235,7 +312,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - report generation: copies summary bundles, rewrites copied summary links back to original run assets, ranks discovered grid-search families, pushes missing-reward families to the bottom, ignores prior output trees on rerun, remaps moved reward-config/weights paths, and surfaces average/best reward + generation-to-best + population-size / hidden-layer / best-run param choices
 
 ### test_redo_analytics.py — `redo_analytics.py` re-generation script
-- game detection: honors explicit `training_params.game` (incl. `assetto_corsa` alias), SC2 inferred from `map_name` / `agent_race`, TMNF default, empty params → TMNF
+- game detection order: explicit `training_params.game` (incl. `assetto_corsa` alias) → the `experiments/<game>/` component of the experiment dir, then of the recorded `weights_file` path → SC2-only key sniffing (`agent_race` / `step_mul` / `screen_size`; `map_name` alone no longer means SC2 because gym_classic/atari/minerl use it) → TMNF default. Legacy layouts covered: `experiments/sc2_<map>/<name>`, `experiments/<track>/<name>` (TMNF), SC2 params with no path hint; game key beats path; track names don't masquerade as games
+- an experiment under `experiments/gym_classic/...` whose saved params lack `game` gets the gym_classic report (not SC2); the `--game` CLI choices accept every `GAME_ADAPTERS` key
 - analytics loader: tmnf returns callables; unknown game falls back gracefully; `assetto` alias resolves to `games.assetto_corsa.analytics`
 - single experiment: regenerates results.md / greedy_rewards.png; no summary without `--summary-name`; summary produced when `--summary-name` given; missing dir skipped without crash; `--no-individual` without summary raises ValueError
 - multiple experiments: summary.md written; contains experiment names; individual results regenerated; `--no-individual` skips results.md but writes summary; summary dir inferred from common parent; default summary name is 'combined'; missing experiment skipped; SC2 auto-detected and run without crash; summary varied-params include reward-config differences; duplicate experiment names no longer collide in varied-key detection; malformed/unreadable reward configs are tolerated
@@ -250,7 +328,8 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 
 ### test_distributed.py — coordinator/worker protocol + HTTP server
 - ComboSpec round-trip + JSON serialisable; ResultPayload round-trip + valid JSON
-- payload preserves greedy_sims / throttle counts / trace / none-trace / metadata / task-metric fields / SC2 analytics fields
+- payload preserves greedy_sims / throttle counts / trace / none-trace / metadata / task-metric fields / `game_extras` (SC2 analytics fields; int `action_counts` keys restored)
+- legacy `experiment_data.json` with top-level SC2 fields (pre-#444) loads into `game_extras`
 - numpy arrays serialised
 - HTTP: serves all combos / lightweight status endpoint (counts + workers) / result accepted + done event
 - mobile monitor: `/monitor` login page is public, does not prefill custom monitor usernames, `/monitor/api/status` requires session login, authenticated status includes per-run queued/in-progress/done state + selected-run details
@@ -265,7 +344,16 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded
 - Q loop: stops on patience / patience=0 runs all
 
+### test_episode_length_ramp.py — episode-length ramp vs best-reward comparison
+- `_BaselineLength`: stale only when the length changes; `None` never stale
+- fake env whose reward scales with the ramped length: hill-climb loop can improve at every ramp stage (regression for rewards from different lengths being compared), final best reward is measured at full length, exactly one extra incumbent episode per length change (plus one at sim 1 when a cold-start baseline exists)
+- mirrored-ES (`WeightedLinearPolicy`) branch: incumbent re-scored per length change, cold-start baseline re-scored at sim 1, no-ramp unchanged
+- genetic / CMA-ES loops re-score the champion at each length change (re-score episodes are not sims); a worse offspring generation leaves the champion object and weights file intact; no extra episode when no champion exists yet (checked on the gen-1 step); parallel (evaluator) CMA-ES path makes exactly one single-candidate `[champion]` call per ramp step at 50/75/100 %, before that generation's batch, with no episodes on the main env
+- Q-learning loop resets its baseline at each length change with zero extra episodes
+- no-ramp (env without adjustable limit): no re-evaluation, episode counts and `improved` flags unchanged
+
 ### test_env_termination.py — `_classify_termination()`
+- stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
 
@@ -482,6 +570,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - `NormalizeObsWrapper` (regression coverage for the SB3 loop training on raw, unnormalised observations — see `framework/sb3_support.py`): divides raw observations by `ObsSpec.scales`, matching the convention numpy-native policies apply internally; an end-to-end `train_rl()` run through a non-unit-scale `ObsSpec` completes without shape/wiring errors
 - end-to-end training on a dummy Gym env (continuous `a2c`/`ppo` and discrete `qr_dqn`): episodes recorded, `*_sb3_model.zip` saved, resume + predict
 - crash-safe resume (issue #483): off-policy (`sac`) run leaves `*_sb3_checkpoint.zip` + `*_sb3_replay_buffer.pkl`; on-policy (`ppo`) checkpoints the model but never writes a replay buffer; resuming loads the checkpoint and continues the cumulative `num_timesteps` count (with a non-empty restored replay buffer) instead of restarting; re-running once the `total_timesteps` target is already reached is a no-op that leaves the best-reward `*_sb3_model.zip` byte-identical (no clobber from the resumed checkpoint state); checkpoint/replay-buffer/best-model writes never leave a `.tmp` sibling behind (atomic save)
+- the SB3 loop copies `info["termination_reason"]` from the terminal step into `GreedySimResult.termination_reason` (`ppo` on a dummy env that classifies its terminal step records `"timeout"`) and leaves it `None` when the env sets none (added with `gym_mujoco`)
 - `--re-initialize` is ignored (with a resume instead) when a crash-safe checkpoint already exists — a checkpoint's whole purpose is being resumed after an interruption, so honoring the flag there would silently discard in-progress training on the routine relaunch that follows a crash/restart; `test_re_initialize_is_ignored_when_a_checkpoint_exists` re-runs `re_initialize=True` against an experiment dir that already has a checkpoint and asserts it still resumes (continues the cumulative timestep count, non-empty replay buffer) rather than restarting
 
 ### test_alphazero_mcts.py — AlphaZero-style model-based MCTS
@@ -653,10 +742,25 @@ files are written without crashing).
 
 ## CarRacing
 
+### test_car_racing_lateral_offset.py — CarRacing across-track lateral features (regression)
+- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
+- lookahead `lat` features are across-track with the same sign convention
+- real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
+
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
 - `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing-v2's published "solved" benchmark (900 reward / 100 episodes)
 - `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims
 - issue #461: report includes `greedy_action_dist.png` / `greedy_best_run.png` / `termination_reasons.png` (reused from `games/torcs/analytics.py`, which only touch generic `ExperimentData`/`RunTrace` fields) plus the two new CarRacing plots `action_histograms.png` (gas/brake/steer value histograms of the best run) and `speed_trace.png` (best-run speed over time); these and `greedy_best_run.png` are gated on the best sim having a populated `trace`/`speed_trace` and omitted from the report (no crash, no file, no broken link) when that data is absent
+
+- issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's playfield termination "Left playfield (env out-of-bounds)"; a real-env test checks that steps farther than `crash_threshold_m` from the centreline are counted, including a full-gas no-steer drive that leaves the road (fails on a dead signal) and that counters reset between episodes (skipped without box2d)
+- issue #461 (declaration): `CAR_RACING_ANALYTICS` declares `supports_throttle=True`, `supports_path=False`, `supports_finish_time=False` with a best-episode-return headline; the report carries a "Task Metrics" headline row and an "Off-track / Finish Rates" table (crash/finish/timeout rates from `termination_reason`) and no racing progress/finish-time rows; `save_grid_summary` wrapper forwards the declaration (no Finish Time columns)
+
+### test_game_analytics_wiring.py — GameAnalytics wiring for beamng / iracing / assetto_corsa / atari / rocket_league (issue #449)
+- per game (report level): `results.md` has no dead image links; the grid `summary.md` (laid out the way `grid_search.py` does: `<root>/<base>/<suffix>/` + `<base>__summary/`) has no dead links and shows Finish/Accel columns only where the game's flags are on
+- iracing: headline is best lap time (carried as 1/lap, shown as a lap time, `—` when no lap finished); a faster run outranks a slower one with a bigger first-to-best improvement; never-finished ranks last; improvement is a secondary row
+- rocket_league: win-rate headline over *recorded* results only; sims without `termination_reason` (e.g. SB3 runs) are listed as "Result not recorded", never as draws, and the headline shows `—`; position heatmap from `xy_hist`
+- atari: headline uses the scalar `game_extras["native_return"]`, survives `slim_for_summary()`, falls back to the shaped reward; `_game_extras_from_info` plumbing; the SB3 recorder stores `game_extras` and `termination_reason`
+- Synthetic `ExperimentData` only; none of these games is run for real here
 
 ### test_run_episode_speed_steer_trace.py — RunTrace telemetry: steer in throttle_state, speed_trace (issue #461)
 - `throttle_state` entries are now `(accel, brake, steer)` 3-tuples (previously `(accel, brake)`) — steer is read from `action_stats[0]`, same source already used for the turning-rate counter
@@ -704,7 +808,7 @@ policy loading, episode loop, lifecycle hooks and outcome handling; a
 Simple64-specific integration suite that runs every supported policy through one
 training-loop iteration against a mocked env, plus trainer-state save/load
 round-trips for cmaes and neural_dqn; and the SC2-specific analytics module
-(`SUPPORTS_THROTTLE`/`SUPPORTS_PATH` flags, action-frequency breakdown, obs
+(`SC2_ANALYTICS` capability flags, action-frequency breakdown, obs
 feature averages, spatial heatmap, outcome breakdown, and the full
 `save_experiment_results` integration including that no racing plots appear);
 and `SelfPlayManager` — all three opponent modes (`exact`, `mutated`, `top_n`),
@@ -939,9 +1043,9 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - `TestTrainRLSelfPlayModes`: verifies that all three modes (`exact`, `mutated`, `top_n`) wire a `SelfPlayManager` through `train_rl` and that the genetic greedy loop receives the correct `self_play_manager` kwarg
 
 ### test_sc2_analytics.py — SC2-specific analytics plots and flags
-- `SUPPORTS_THROTTLE=False` / `SUPPORTS_PATH=False` flags
-- `GreedySimResult` new fields: `action_counts` / `obs_averages` / `xy_hist` / `skipped_frames` — default None; stored correctly
-- `GreedySimResult` end-screen fields: `supply_capped_fraction` / `build_order` / `army_count_series` / `resource_series` — default None; stored correctly
+- `SC2_ANALYTICS.supports_throttle/supports_path/supports_finish_time` are `False`; the old module-level `SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants are gone (issue #445)
+- `GreedySimResult.game_extras` keys `action_counts` / `obs_averages` / `xy_hist` / `skipped_frames` — absent → None via `extra()`; stored correctly
+- `GreedySimResult.game_extras` end-screen keys `supply_capped_fraction` / `build_order` / `army_count_series` / `resource_series` — absent → None; stored correctly
 - `plot_action_frequency`: renders to file / skips when no data / skips when no sims / single fn_idx / no_op (fn_idx 0) excluded from all panels (issue #382) / all-no_op input → no file written (early return)
 - `plot_obs_averages`: renders to file / skips when no data / skips when all-zero / unknown feature key safe
 - `plot_spatial_heatmap`: renders to file / skips when no data / skips all-zero hist / partial None sims ignored
@@ -1151,6 +1255,117 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 ### test_minerl_env.py — MineRL env wrapper (mocked minerl)
 - reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent
 
+## Gymnasium classic control
+
+`games/gym_classic/` (issue #216) plus the shared `framework/gym_support.py`
+it is built on.
+
+**Tested.** The per-env observation specs and the hand-written env-spec table
+(dimensions, names, scales, supported-id resolution, and — against the real
+installed Gymnasium — that every table entry still matches the env's actual
+observation/action space and `reward_threshold`); `GymActionCodec`
+(Discrete equal-width binning, Box rescaling, the `discrete_actions` table, round-trips of
+every table row, NaN/out-of-range safety, multi-dim table cap); the reward
+config/calculator (knobs, component breakdown, YAML key validation, master
+YAML in sync with the dataclass); `GymnasiumEnv` and `make_env` against a
+scripted fake env (terminal-step classification per env, step-cap precedence,
+episode-length ramp off by default, per-episode counters cleared) and against
+the real pure-Python classic-control envs; the adapter (registry, dirs,
+`GameSpec` shapes per env, unsupported-id and missing-Box2D errors raised at
+spec-build time, policy-shell registration, `alphazero_mcts` gate); and the
+analytics report.
+
+**Not tested.** Learning quality beyond the CartPole integration check;
+rendering (`render_mode`); the SB3-backed policies against this game (they
+need torch, which the CI jobs do not install).
+
+### test_gym_support.py — shared Gymnasium helpers (`GymActionCodec`, `GymnasiumEnv`, …)
+- `obs_spec_from_box_space`: default names/scales from bounds; unbounded and zero-range dims get scale 1.0; explicit names/scales/descriptions win; custom prefix; length mismatches, non-positive scales and non-flat spaces raise
+- `GymActionCodec` Discrete: equal-width bin-centre table, every row round-trips to its index, continuous values fall in equal-width bins (each action owns the same share of the range, edges go to the upper bin), `0.0`/`1.0` are continuous values (not indices), out-of-range/NaN/empty inputs never raise, `Discrete(1)`, `start` offset, normalised space, table returned as a copy
+- `GymActionCodec` Box: rescale onto bounds with clipping, asymmetric bounds + float32 output, zero-padding of short actions, head-name override/validation, full N-D table vs. axis-aligned fallback and its configurable cap, infinite bounds / bad `n_levels` / unsupported spaces rejected
+- `GymRewardConfig`/`GymRewardCalculator`: native passthrough, all four knobs, components sum to total, `step_penalty` scales with `n_ticks`, `from_yaml` rejects unknown keys and accepts empty files
+- `GymnasiumEnv` with a fake inner env: `gym.make` arguments, spaces, float32 obs, action decoding, `info` fields, terminal `episode_action_counts`, counters cleared on reset, Box action pass-through, custom terminal classifier, obs-dim mismatch raises (no padding), `close()`, episode-time-limit ramp off by default / opt-in / setter updates the TimeLimit wrapper
+
+### test_gym_classic_obs_spec.py — per-env observation specs + env-spec table
+- dims 4/2/6/3/8 for CartPole/MountainCar/Acrobot/Pendulum/LunarLander; unique names, positive float32 scales, descriptions present; CartPole feature order pinned
+- every supported id resolves; other version suffixes resolve; unsupported ids (`Hopper-v5`, bare `CartPole`, wrong case, ALE ids) raise listing the supported envs
+- the table matches the real installed Gymnasium env (obs dim, action space type/size/bounds, `reward_threshold`; LunarLander skipped without Box2D)
+
+### test_gym_classic_reward.py — reward config + calculator
+- defaults are pure native reward; the shipped `reward_config.yaml` equals the defaults and covers every dataclass field; unknown YAML keys rejected
+- `native_reward_scale` / `step_penalty`; `finish_bonus` only when finished; `crash_penalty` keyed on `termination_reason`; missing `native_reward` counts as 0
+
+### test_gym_classic_env.py — env factory (mocked `gymnasium.make` + real classic-control envs)
+- mocked step: CartPole `terminated` → `crash` with action counts; MountainCar `terminated` → `finish` + bonus; truncation → `timeout` without bonus; LunarLander terminal reward sign decides `finish`/`crash`; Pendulum torque rescaled to ±2 and never finishes
+- step-cap precedence (`max_episode_steps` > `in_game_episode_s` > Gymnasium default); progressive episode-length scaling disabled; reward config read from the experiment dir; `discrete_levels` only affects Box envs; unsupported id fails before `gym.make`
+- LunarLander without Box2D raises an `ImportError` naming `gymnasium[box2d]` before building; classic-control envs never need Box2D
+- real envs (CartPole, MountainCar, Acrobot, Pendulum): reset/step shapes and finiteness, CartPole crashes under a constant push and resets, step cap honoured, seeded reset deterministic; real LunarLander when Box2D is installed
+
+### test_gym_classic_adapter.py — game adapter
+- registered as `gym_classic` with the expected `config_dir`; experiment dir layout; `--track` overrides `map_name`; probe/warmup `None`; `decorate_reward_cfg` no-op
+- `GameSpec` per env: obs dim, `discrete_actions` shape/dtype, head names, track, `game_name`; `discrete_levels` sizes the Pendulum table; default env is CartPole
+- unsupported env raises at spec-build; LunarLander without Box2D raises `ImportError` at spec-build
+- `make_env_fn` builds a working env; `max_episode_steps` reaches the env
+- episode length: the master config (`use_env_episode_length: true`) gives every env its native Gymnasium step limit instead of `in_game_episode_s`; `false` honours `in_game_episode_s` (×50 steps/s); `max_episode_steps` beats both
+- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts`, which is gated off
+
+### test_gym_classic_analytics.py — analytics plots and report
+- report contains the "Gym Classic Metrics" table, outcome counts (one episode per simulation), the solved-threshold line for CartPole, and all five plots on disk
+- threshold lookup per env (`None` for Pendulum and unknown tracks); no action histogram / threshold section for continuous envs; empty runs still write a report
+
+## Gymnasium MuJoCo
+
+`games/gym_mujoco/` (issue #216, PR 2 of 2), built on the shared
+`framework/gym_support.py` (tested under *Gymnasium classic control* above).
+
+**Tested.** The per-env observation specs and the hand-written env-spec table
+(dimensions, documented Gymnasium layout order for Hopper / Ant / Humanoid,
+deliberate scales for unbounded dims, supported-id resolution, and — against the
+real installed Gymnasium and `mujoco` — that every entry still matches the env's
+observation/action space, `reward_threshold` and step limit); the reward
+config/calculator; `GymnasiumEnv` / `make_env` against a scripted fake env
+(per-head Box rescaling incl. Humanoid's ±0.4, terminal-step classification,
+step-cap precedence, episode-length ramp off, observation-length mismatch raises)
+and against the real MuJoCo envs (reset/step shapes for all five envs, Hopper falls
+when unactuated, HalfCheetah never terminates, per-head independence, seeded reset
+determinism); the adapter (registry, dirs, `GameSpec` shapes, missing-`mujoco`
+and unsupported-id errors at spec-build, the policy-compatibility gate —
+steer/accel/brake policies rejected with a pointer to SB3, SB3 policies and other
+games unaffected, `alphazero_mcts` gated); the analytics report; and, in
+`tests/integration/test_gym_mujoco.py`, real SAC / TD3 / PPO runs through
+`train_rl` on all five envs.
+
+**Not tested.** Learning quality (the integration budgets are a few hundred env
+steps; see the game README for the longer manual runs and their results);
+rendering (`render_mode`); the SB3 policies beyond `sac`, `td3` and `ppo` against
+this game (`a2c` and `recurrent_ppo` were run manually, see the README table).
+
+### test_gym_mujoco_obs_spec.py — per-env observation specs + env-spec table
+- dims 11/17/17/105/348 for Hopper/HalfCheetah/Walker2d/Ant/Humanoid; unique names (no generic `obs_N`), positive float32 scales, descriptions present
+- Hopper feature order pinned; Ant (`qpos | qvel | cfrc_ext`) and Humanoid (`qpos | qvel | cinert | cvel | qfrc_actuator | cfrc_ext`) block boundaries pinned; unbounded velocity dims get the deliberate (non-1.0) scales
+- supported ids cover every table entry; other version suffixes resolve; unsupported ids raise listing the supported ones
+- action names match the action-space dimensionality
+- table matches the real Gymnasium spaces / `reward_threshold` / step limit (skips without `mujoco`)
+
+### test_gym_mujoco_reward.py — reward config + calculator
+- defaults are pure native reward; master YAML covers every dataclass field and matches the defaults; unknown YAML keys rejected
+- native scale + step penalty; finish bonus only when finished; crash penalty keyed on `termination_reason`; missing `native_reward` counts as 0
+
+### test_gym_mujoco_env.py — env factory (mocked `gymnasium.make` + real MuJoCo envs)
+- mocked: each action head rescaled independently; Humanoid actions land on ±0.4; head names are actuator names; fall = `crash` (+ crash penalty), truncation = `timeout` (no bonus); step-cap precedence; no episode-length ramp; reward config read from the experiment dir; wrong observation length rejected; unsupported id fails before `gym.make`
+- missing `mujoco` raises an actionable `ImportError` before any env is built; MuJoCo's C-level warnings go to `logging` and no `MUJOCO_LOG.TXT` is created in the working directory
+- real (skip without `mujoco`): reset/step shapes and finiteness for all five envs; unactuated Hopper falls (`crash`) and resets; HalfCheetah only times out; per-head independence; seeded reset determinism
+
+### test_gym_mujoco_adapter.py — game adapter + policy-compatibility gate
+- registered as `gym_mujoco` with the expected `config_dir`; experiment dir layout; `--track` overrides `map_name`; probe/warmup `None`; `decorate_reward_cfg` no-op
+- `GameSpec` per env: obs dim, head count, `discrete_actions` shape (full grid for Hopper, axis-aligned for Ant), track, `game_name`; default env is Hopper
+- unsupported env / missing `mujoco` raise at spec-build; `make_env_fn` builds a working env
+- gate: `hill_climbing`/`neural_net`/`genetic`/`cmaes`/`lstm` rejected for `gym_mujoco` with a hint naming an SB3 policy; `sac`/`td3`/`ppo`/`a2c`/`recurrent_ppo` and the table-based `neural_dqn`/`reinforce`/`qr_dqn`/`epsilon_greedy`/`ucb_q` accepted; table sizes per env match the README; the gate does not leak to other games; `train_rl`'s pre-flight check raises; `alphazero_mcts` gated off
+
+### test_gym_mujoco_analytics.py — analytics plots and report
+- report contains the "Gym MuJoCo Metrics" table, outcome counts, the fall count, the solved-threshold line (Hopper 3800), and the plots on disk; no action histogram
+- threshold lookup per env (`None` for Walker2d / Humanoid / unknown tracks); empty runs still write a report
+
 ## Rocket League
 
 `games/rocket_league/` — single-agent RL for Rocket League via RLGym.
@@ -1186,12 +1401,33 @@ real episode rollouts and goal-detection signals from the game process.
 - `episode_obs_averages` (issue #466): terminal-step info carries per-episode means (boost, dist_to_ball, vel_towards_ball) plus the `ball_touches` step count; absent on non-terminal steps; accumulators reset between episodes
 
 ### test_rocket_league_analytics.py — Rocket League match analytics plots and report (issue #466)
-- `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); unknown reasons count as draws; skipped without greedy sims
+- `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); sims with no/unknown reason are left out of the breakdown (not draws); skipped when no sim has a recorded result
 - `plot_ball_touches` / `plot_boost_usage`: per-episode touch counts / mean boost from `obs_averages`; skipped without obs_averages
 - `plot_ball_pursuit`: two-panel mean dist_to_ball + vel_towards_ball per episode; skipped without obs_averages or when the pursuit keys are absent
+- issue #449: `plot_position_heatmap` writes `rl_position_heatmap.png` from `game_extras["xy_hist"]`; env tests (`test_rocket_league_env.py`) cover the bounded 10x8 per-episode grid: centre, an off-centre cell, and out-of-range positions that must hit the clamp
 - `save_experiment_results`: report contains the "Rocket League Plots" section with all four plots when data present; match-results plot still fires without obs_averages (termination_reason is always recorded); section omitted entirely without greedy sims
 
 ## CLI / misc
+
+### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
+
+- `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.
+- `test_supervise_gives_up_after_max_restarts` — `max_restarts` bounds restarts.
+- `test_send_alert_writes_log_and_posts_json` — alert log + JSON/plain webhook bodies.
+- `test_send_alert_never_raises` — webhook/log failures are swallowed.
+- `test_deallocate_calls_arm_with_imds_identity` — IMDS lookups + ARM deallocate POST (fake HTTP).
+- `test_deallocate_outside_azure_returns_false` — fails harmlessly off-Azure.
+- `test_supervise_gives_up_on_consecutive_fast_failures` / `..._long_runs_reset_fast_failure_counter` — crash-loop guard with backoff; long runs never trip it.
+- `test_send_alert_sets_user_agent_and_does_not_log_url` — explicit User-Agent; webhook URL never logged.
+- `test_main_completion_alerts_marks_and_deallocates` — completion alert, marker, deallocate; marker short-circuits a re-boot.
+- `test_main_failed_deallocate_sends_second_alert` — failed deallocate triggers a "VM still running" alert.
+- `test_main_requires_exactly_one_target`, `test_grid_mode_runs_grid_search_with_track` — CLI target selection and `--track` passthrough.
+- `test_resolved_dirs_match_what_each_entry_point_computes` — real TMNF adapter: grid mode -> `experiments/tmnf/sac/...`, main.py mode -> master policy dir.
+- `test_same_named_dirs_do_not_collide_marker_follows_resolved_dir` — two same-named dirs; marker follows the resolved one.
+- `test_stall_watcher_alerts_once_and_rearms`, `test_stall_watcher_without_any_file_counts_from_start` — opt-in checkpoint-staleness alert (alert only).
+- `test_main_failure_alerts_and_returns_exit_code` — give-up alert + exit code.
+
+Not tested: the real subprocess/`main.py` loop, real Azure/webhook endpoints, the PowerShell wrapper and the Terraform (no `terraform` available to validate).
 
 The entry point in `main.py` and the Assetto Corsa adapter, which is recent
 enough to only have a smoke test.
@@ -1250,9 +1486,13 @@ that changed in the PR:
   trigger only the **sc2** job.
 - Changes confined to ``games/car_racing/`` (or
   ``tests/integration/test_car_racing.py``) trigger only the **car-racing** job.
+- Changes confined to ``games/gym_classic/`` (or
+  ``tests/integration/test_gym_classic.py``) trigger only the **gym-classic** job.
+- Changes confined to ``games/gym_mujoco/`` (or
+  ``tests/integration/test_gym_mujoco.py``) trigger only the **gym-mujoco** job.
 - Changes to shared code (``framework/``, ``main.py``, ``grid_search.py``,
   ``policies.py``, ``analytics.py``, ``config/``, ``pyproject.toml``) trigger
-  **both** jobs because they could affect either game.
+  **all** jobs because they could affect any game.
 - A manual ``workflow_dispatch`` run always executes **all** suites regardless
   of path changes.
 
@@ -1302,6 +1542,29 @@ nonzero and the `gas` feature must echo the commanded action.
 - basics: reset obs shape; seed repeatability; step 5-tuple; reward finite; obs shape consistent; obs reflects real car state (not a constant-zero stub); termination reason set; native_reward present; close idempotent; speed_ms present and finite; out-of-bounds termination reports crash (not finish) and doesn't grant finish_bonus
 - full episode: terminates within step limit; total reward finite; multiple resets safe
 - training loop: hill_climbing 1 sim; genetic 1 generation (pop=2); epsilon_greedy 1 episode
+
+### integration/test_gym_classic.py — gym_classic real-env end-to-end tests
+
+Real Gymnasium envs through the real adapter and `train_rl()` — no mocking. The
+classic-control envs are pure Python; the LunarLander case skips without
+`gymnasium[box2d]`.
+
+- CartPole + `cmaes` (15 generations × 10 individuals): best episode return ≥ 100 (a random linear policy averages ~20; CMA-ES reached the 500 cap in 30 of 30 repeat runs of this config)
+- CartPole + `genetic` with an explicit 100-step cap: the first quarter of the run already gets full-length episodes (no 25 % → 100 % ramp) and the cap is honoured
+- every classic-control env runs end-to-end with `hill_climbing` and `epsilon_greedy`, with finite rewards and episodes inside the step cap
+- Pendulum: the +max and -max actions push `theta_dot` in opposite directions from the same seeded start (Box rescaling reaches the real env)
+- LunarLander runs end-to-end with `hill_climbing` (Box2D only)
+
+### integration/test_gym_mujoco.py — gym_mujoco real-env end-to-end tests
+
+Real MuJoCo envs through the real adapter, the SB3 policies and `train_rl()` — no
+mocking. Skips without `mujoco` or `stable-baselines3` / `sb3-contrib`.
+
+- Hopper + `sac` (600 steps): several episodes recorded, outcomes are `crash` / `timeout` with at least one `crash`, weights + `*_sb3_model.zip` written
+- HalfCheetah / Walker2d / Ant / Humanoid × (`ppo`, `td3`) run end-to-end with finite rewards and the explicit step cap honoured
+- HalfCheetah never falls: every episode is a `timeout`
+- gated policies (`genetic`, `hill_climbing`, `cmaes`, `neural_net`) fail fast with a message pointing at `sac` / `ppo`
+- each of HalfCheetah's six action heads, driven alone at an intermediate value, produces a distinct state (no head is thresholded or dropped)
 
 ### integration/test_convergence_smoke.py — convergence regression smoke test (issue #484)
 

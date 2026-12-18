@@ -31,6 +31,7 @@ from matplotlib.figure import Figure
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
@@ -82,7 +83,9 @@ def _plot_throttle_trace(ax: "Axes", throttle_state: list, title: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def plot_cold_start_best_run(data: ExperimentData, results_dir: str) -> None:
+def plot_cold_start_best_run(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
+    if analytics is not None and not analytics.supports_throttle:
+        return
     best_sim = None
     best_r = float("-inf")
     for restart in data.cold_start_restarts:
@@ -104,7 +107,9 @@ def plot_cold_start_best_run(data: ExperimentData, results_dir: str) -> None:
     _save(fig, os.path.join(results_dir, "cold_start_best_run.png"))
 
 
-def plot_cold_start_action_dist(data: ExperimentData, results_dir: str) -> None:
+def plot_cold_start_action_dist(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
+    if analytics is not None and not analytics.supports_throttle:
+        return
     restarts = data.cold_start_restarts
     xs = [r.restart for r in restarts]
     accel_pcts, brake_pcts = [], []
@@ -137,7 +142,9 @@ def plot_cold_start_action_dist(data: ExperimentData, results_dir: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def plot_greedy_best_run(data: ExperimentData, results_dir: str) -> None:
+def plot_greedy_best_run(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
+    if analytics is not None and not analytics.supports_throttle:
+        return
     if not data.greedy_sims:
         return
     best = max(data.greedy_sims, key=lambda s: s.reward)
@@ -152,7 +159,9 @@ def plot_greedy_best_run(data: ExperimentData, results_dir: str) -> None:
     _save(fig, os.path.join(results_dir, "greedy_best_run.png"))
 
 
-def plot_greedy_action_dist(data: ExperimentData, results_dir: str) -> None:
+def plot_greedy_action_dist(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
+    if analytics is not None and not analytics.supports_throttle:
+        return
     sims = data.greedy_sims
     xs = [s.sim for s in sims]
     accel_pcts, brake_pcts = [], []

@@ -135,7 +135,7 @@ def plot_action_histogram(data: ExperimentData, results_dir: str) -> bool:
     """Aggregate action choices over the greedy phase (Discrete-action envs only)."""
     if not _HAS_MPL:
         return False
-    per_sim = [c for c in (_normalized_action_counts(s.action_counts) for s in data.greedy_sims) if c]
+    per_sim = [c for c in (_normalized_action_counts(s.extra("action_counts")) for s in data.greedy_sims) if c]
     if not per_sim:
         return False
     action_ids = sorted({a for c in per_sim for a in c})

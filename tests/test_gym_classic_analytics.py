@@ -24,7 +24,7 @@ def _data(track="CartPole-v1", sims=None):
                 throttle_counts=[0, 0, 0],
                 total_steps=20,
                 termination_reason="crash",
-                action_counts={0: 8, 1: 12},
+                game_extras={"action_counts": {0: 8, 1: 12}},
             ),
             GreedySimResult(
                 sim=2,
@@ -33,7 +33,7 @@ def _data(track="CartPole-v1", sims=None):
                 throttle_counts=[0, 0, 0],
                 total_steps=500,
                 termination_reason="timeout",
-                action_counts={0: 250, 1: 250},
+                game_extras={"action_counts": {0: 250, 1: 250}},
             ),
         ]
     )

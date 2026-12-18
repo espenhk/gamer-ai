@@ -359,6 +359,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Q-learning loop resets its baseline at each length change with zero extra episodes
 - no-ramp (env without adjustable limit): no re-evaluation, episode counts and `improved` flags unchanged
 
+### test_probe_cold_start_length.py — probe floor vs cold-start episode length
+- fake env whose reward scales with the episode limit: best probe action is re-measured once at full length (limit restored), `floor_reward` is that value
+- no adjustable limit (`get_episode_time_limit()` is `None`) or probe length == full length: no extra episode, floor unchanged
+- cold-start vs the old probe-length floor stops early after restart 1 (bug repro); against the new floor all restarts run (positive and negative reward shapes)
+- `ProbePhaseResult` still constructs without the new field
+
 ### test_env_termination.py — `_classify_termination()`
 - stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present

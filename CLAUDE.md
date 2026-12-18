@@ -472,7 +472,8 @@ make it `copy.deepcopy`-able) and drop it from
   exists; the ES variant on linear policies spends the same). Q-learning
   loops reset their baseline instead and cost nothing extra. A
   fresh run can additionally spend up to `6 + cold_restarts × cold_sims`
-  episodes in probe + cold-start.
+  episodes in probe + cold-start, plus 1 episode to re-measure the best probe
+  action at full length (envs with an adjustable limit).
 - **Tabular + episodic gradient (`epsilon_greedy`, `ucb_q`, `reinforce`)**:
   roughly `n_sims` full episodes. The tuning knobs change how much signal you
   extract from each episode, not the raw episode count.
@@ -934,7 +935,7 @@ ranges.
 Only `hill_climbing` runs probe and cold-start. All others go straight to greedy.
 
 **1. Probe** (no weights file, or `--re-initialize`)
-Runs 6 fixed-action episodes (brake/accel × left/straight/right, `probe_s` seconds each). Establishes reward floor for cold-start comparison.
+Runs 6 fixed-action episodes (brake/accel × left/straight/right, `probe_s` seconds each). Establishes reward floor for cold-start comparison; when the env has an adjustable episode limit and `probe_s` differs from the full length, the best probe action is re-run once at full length so the floor is measured at the same length as cold-start.
 
 **2. Cold-start search**
 Up to `cold_restarts` rounds of random-init hill-climbing, `cold_sims` simulations each. Stops early if any restart beats probe floor. Best policy saved, used as greedy starting point.

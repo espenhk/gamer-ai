@@ -17,6 +17,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+
+- Cold-start probe floor: `_run_probes` measured the probe floor at `probe_s`
+  while `_cold_start_search` ran at the full episode length, so the
+  "beats the probe floor" early stop compared rewards from different lengths.
+  The best probe action is now re-measured once at full length (one extra
+  episode, only for `hill_climbing` runs on envs with an adjustable episode
+  limit) and that value is the floor (`ExperimentData.probe_floor`, plots).
+  Per-action probe results are unchanged; envs without an adjustable limit are
+  unaffected.
+
 ### Changed
 
 - Docs: `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` no longer state a

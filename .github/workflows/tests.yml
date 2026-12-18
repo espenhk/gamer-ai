@@ -237,7 +237,7 @@ jobs:
               - 'tests/helpers.py'
               - 'pyproject.toml'
               - 'poetry.lock'
-              - '.github/actions/setup-poetry/**'
+              - '.github/workflows/tests.yml'
               - '.github/actions/setup-poetry/**'
 
   # -----------------------------------------------------------------

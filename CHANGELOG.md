@@ -23,6 +23,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   number of supported games (the counts disagreed and went stale with every
   new game); they list the games instead.
 
+- Docs: the `README.md` and `CONTRIBUTING.md` introductions now list Gymnasium
+  MuJoCo (`gym_mujoco`), which was missing from both game lists.
+
 ---
 
 ## [0.10.0] - 2026-12-18

@@ -17,6 +17,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+
+---
+
+## [0.10.0] - 2026-12-18
+
 ### Fixed
 
 - CarRacing no longer claims an adjustable episode length. `CarRacingEnv`

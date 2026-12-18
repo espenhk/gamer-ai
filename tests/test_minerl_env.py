@@ -132,3 +132,64 @@ class TestMineRLEnvImportError:
                 sys.modules["games.minerl.env"] = saved
             if saved_minerl is not None:
                 sys.modules["minerl"] = saved_minerl
+
+
+class TestLegacyGymFallback:
+    """minerl 0.4.x registers in legacy gym (reset()->obs, step()->4-tuple)."""
+
+    def test_adapter_normalises_reset_and_step(self):
+        from games.minerl.env import _LegacyGymAdapter
+
+        legacy = MagicMock()
+        legacy.action_space = SimpleNamespace()
+        legacy.reset.return_value = _OBS_DICT
+        legacy.step.return_value = (_OBS_DICT, 2.0, True, {})
+        ad = _LegacyGymAdapter(legacy)
+        obs, info = ad.reset(seed=3, options=None)
+        assert obs is _OBS_DICT and info == {}
+        legacy.seed.assert_called_once_with(3)
+        _, reward, terminated, truncated, _ = ad.step({})
+        assert (reward, terminated, truncated) == (2.0, True, False)
+
+    def test_make_falls_back_when_not_in_gymnasium(self):
+        import gymnasium
+
+        legacy = MagicMock()
+        legacy.action_space = SimpleNamespace()
+        legacy_mod = MagicMock()
+        legacy_mod.make.return_value = legacy
+        with (
+            patch("games.minerl.env.gym.make", side_effect=gymnasium.error.NameNotFound("x")),
+            patch.dict(sys.modules, {"gym": legacy_mod}),
+        ):
+            e = MineRLEnv(max_episode_steps=10)
+        legacy_mod.make.assert_called_once_with("MineRLNavigateDense-v0")
+        assert e.action_space.n == N_ACTIONS
+
+    def test_adapter_maps_timelimit_to_truncated(self):
+        from games.minerl.env import _LegacyGymAdapter
+
+        legacy = MagicMock()
+        legacy.action_space = SimpleNamespace()
+        legacy.step.return_value = (_OBS_DICT, 0.0, True, {"TimeLimit.truncated": True})
+        _, _, terminated, truncated, _ = _LegacyGymAdapter(legacy).step({})
+        assert (terminated, truncated) == (False, True)
+
+    def test_timelimit_timeout_pays_no_finish_bonus(self):
+        legacy = MagicMock()
+        legacy.action_space = SimpleNamespace()
+        legacy.reset.return_value = _OBS_DICT
+        legacy.step.return_value = (_OBS_DICT, 0.0, True, {"TimeLimit.truncated": True})
+        legacy_mod = MagicMock()
+        legacy_mod.make.return_value = legacy
+        import gymnasium
+
+        with (
+            patch("games.minerl.env.gym.make", side_effect=gymnasium.error.NameNotFound("x")),
+            patch.dict(sys.modules, {"gym": legacy_mod}),
+        ):
+            e = MineRLEnv(max_episode_steps=10000)
+        e.reset()
+        _, _, terminated, truncated, info = e.step(np.array([0.0]))
+        assert (terminated, truncated) == (False, True)
+        assert info["termination_reason"] == "timeout"

@@ -36,6 +36,9 @@ class TestGameFlagChoices(unittest.TestCase):
                 "rocket_league",
                 "iracing",
                 "atari",
+                "minerl",
+                "gym_classic",
+                "gym_mujoco",
             ],
         )
         parser.add_argument("--track", default=None)
@@ -44,6 +47,14 @@ class TestGameFlagChoices(unittest.TestCase):
         parser.add_argument("--live-gui", action="store_true")
         parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
         return parser
+
+    def test_main_game_choices_match_registry(self):
+        """main.py's real --game choices must equal the adapter registry."""
+        import main
+        from framework.game_adapter import GAME_ADAPTERS
+
+        action = next(a for a in main._build_arg_parser()._actions if a.dest == "game")
+        self.assertEqual(set(action.choices), set(GAME_ADAPTERS))
 
     def test_default_game_is_tmnf(self):
         parser = self._build_parser()
@@ -62,6 +73,8 @@ class TestGameFlagChoices(unittest.TestCase):
             "rocket_league",
             "iracing",
             "atari",
+            "gym_classic",
+            "gym_mujoco",
         ):
             with self.subTest(game=game):
                 args = parser.parse_args(["my_exp", "--game", game])
@@ -116,6 +129,8 @@ class TestMainGameFlagChoices(unittest.TestCase):
                 "rocket_league",
                 "iracing",
                 "atari",
+                "gym_classic",
+                "gym_mujoco",
             ):
                 sys.argv = ["main.py", "test_exp", "--game", game]
                 with patch.object(main, "_run_one", MagicMock()):
@@ -185,6 +200,14 @@ class TestGameRouting(unittest.TestCase):
         mock_run_one = self._run_main_with_game("atari")
         mock_run_one.assert_called_once()
 
+    def test_game_gym_classic_calls_run_one(self):
+        mock_run_one = self._run_main_with_game("gym_classic")
+        mock_run_one.assert_called_once()
+
+    def test_game_gym_mujoco_calls_run_one(self):
+        mock_run_one = self._run_main_with_game("gym_mujoco")
+        mock_run_one.assert_called_once()
+
 
 class TestImportErrorConversion(unittest.TestCase):
     """Missing optional deps are handled gracefully via the adapter."""
@@ -213,6 +236,8 @@ class TestExperimentDirectoryNaming(unittest.TestCase):
             "rocket_league": ("myrun", {}, "rocket_league"),
             "iracing": ("myrun", {}, "iracing"),
             "atari": ("myrun", {"map_name": "Pong-v5"}, "atari"),
+            "gym_classic": ("myrun", {"map_name": "CartPole-v1"}, "gym_classic"),
+            "gym_mujoco": ("myrun", {"map_name": "Hopper-v5"}, "gym_mujoco"),
         }
 
         for game_name, (exp_name, tp, expected_substr) in test_cases.items():

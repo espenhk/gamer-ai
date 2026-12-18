@@ -1,0 +1,21 @@
+# Gymnasium classic-control training parameters. See games/gym_classic/README.md for full documentation.
+
+game: gym_classic             # game module to use
+map_name: CartPole-v1         # CartPole-v1 | MountainCar-v0 | Acrobot-v1 | Pendulum-v1 | LunarLander-v3
+speed: 1.0
+use_env_episode_length: true  # true: each env runs at its native Gymnasium step limit (CartPole 500, MountainCar 200, ...)
+in_game_episode_s: 10.0       # required by the framework; sets the cap (50 steps/s) only when use_env_episode_length is false
+n_sims: 20
+mutation_scale: 0.05
+mutation_share: 1.0
+adaptive_mutation: true
+patience: 0
+
+policy_type: genetic
+
+policy_params:
+  population_size: 10
+  elite_k: 3
+
+# max_episode_steps: 500      # optional: exact step cap, overrides in_game_episode_s
+# discrete_levels: 5          # optional: torque levels in the discrete_actions table (Pendulum only)

@@ -14,6 +14,7 @@ Supports multiple games via the ``--game`` flag:
     python main.py <experiment> --game rocket_league
     python main.py <experiment> --game iracing
     python main.py <experiment> --game atari
+    python main.py <experiment> --game gym_classic
 
 All algorithm logic lives in framework/training.py.
 Game-specific logic lives in games/<name>/.
@@ -55,24 +56,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--game",
         default="tmnf",
-        choices=[
-            "tmnf",
-            "beamng",
-            "assetto",
-            "car_racing",
-            "torcs",
-            "sc2",
-            "rocket_league",
-            "iracing",
-            "atari",
-            "vizdoom",
-        ],
+        choices=sorted(GAME_ADAPTERS),
         help=(
             "Select which simulator to use. "
             "Choices: tmnf (default), beamng, assetto, car_racing, torcs, sc2, "
-            "rocket_league, iracing, atari, vizdoom. "
+            "rocket_league, iracing, atari, minerl, gym_classic, gym_mujoco, vizdoom. "
             "beamng, assetto, rocket_league and iracing require optional simulator "
-            "dependencies; atari requires ale-py; vizdoom requires vizdoom."
+            "dependencies; atari requires ale-py; gym_classic needs only gymnasium "
+            "(LunarLander additionally needs gymnasium[box2d]); gym_mujoco needs "
+            "gymnasium[mujoco] and SB3 policies (poetry install --with gym_mujoco,deep_rl); "
+            "vizdoom requires vizdoom."
         ),
     )
     parser.add_argument(

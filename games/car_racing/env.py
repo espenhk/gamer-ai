@@ -85,6 +85,8 @@ class CarRacingEnv(BaseGameEnv):
         self._reward_config = reward_config or CarRacingRewardConfig()
         self._reward_calc = CarRacingRewardCalculator(self._reward_config)
         self._max_episode_steps = max_episode_steps
+        self._off_track_steps = 0
+        self._last_centre_dist = 0.0
 
         # Resolve the lookahead schedule once so obs_dim and the observation
         # space agree (mirrors games/tmnf/env.py, issue #493).
@@ -127,6 +129,7 @@ class CarRacingEnv(BaseGameEnv):
 
         _raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
+        self._off_track_steps = 0
         self._prev_info = info
         self._last_action = np.zeros(3, dtype=np.float32)
         self._reward_calc.reset()
@@ -176,6 +179,14 @@ class CarRacingEnv(BaseGameEnv):
         )
 
         obs = self._build_obs()
+
+        # Analytics-only off-track bookkeeping: two scalars per episode, no
+        # per-step storage, reset in reset().  Does not change episode dynamics.
+        if self._last_centre_dist > self._reward_config.crash_threshold_m:
+            self._off_track_steps += 1
+        info["centreline_dist_m"] = self._last_centre_dist
+        info["episode_off_track_step_fraction"] = self._off_track_steps / self._step_count
+        info["episode_ever_off_track"] = self._off_track_steps > 0
         return obs, reward, terminated, truncated, info
 
     def close(self) -> None:
@@ -211,6 +222,7 @@ class CarRacingEnv(BaseGameEnv):
         fraction, and (lateral offset, heading change) for each configured
         lookahead checkpoint. Mirrors games/tmnf's centreline projection."""
         n_lookahead = len(self._lookahead_steps)
+        self._last_centre_dist = 0.0
         if self._track_xy is None or len(self._track_xy) == 0:
             return 0.0, 0.0, 0.0, [(0.0, 0.0)] * n_lookahead
 
@@ -218,13 +230,19 @@ class CarRacingEnv(BaseGameEnv):
         nearest_idx = int(np.argmin(np.einsum("ij,ij->i", deltas, deltas)))
         n = len(self._track_xy)
 
+        # Off-track analytics distance: Euclidean distance to the nearest centreline
+        # point.  Deliberately NOT ``lateral_offset`` below: that projects onto
+        # (sin b, -cos b), the along-track axis, so it stays ~0 off the road.
+        # Euclidean distance needs no axis convention and reuses this search.
+        self._last_centre_dist = float(np.sqrt(deltas[nearest_idx] @ deltas[nearest_idx]))
         track_beta = float(self._track_beta[nearest_idx])
         track_point = self._track_xy[nearest_idx]
-        # Perpendicular ("right") of the track heading, in the same rotation
-        # convention as track_beta (CarRacing spawns the car with
-        # hull.angle == track[0].beta, so this frame is consistent with the
-        # car's own angle without needing to know Box2D's forward-axis choice).
-        track_right = np.array([np.sin(track_beta), -np.cos(track_beta)])
+        # Across-track unit vector pointing to the car's right.  CarRacing lays
+        # the road edges out along (cos b, sin b) (see gymnasium's
+        # ``_create_track``: road_r = centre + TRACK_WIDTH * (cos b, sin b)) while
+        # the direction of travel is (-sin b, cos b), so (cos b, sin b) is the
+        # right-hand side (positive = right, matching the documented convention).
+        track_right = np.array([np.cos(track_beta), np.sin(track_beta)])
 
         lateral_offset = float(np.dot(car_pos - track_point, track_right))
         yaw_error = _wrap_to_pi(track_beta - car_angle)
@@ -241,11 +259,18 @@ class CarRacingEnv(BaseGameEnv):
 
         return lateral_offset, yaw_error, track_progress, lookahead
 
-    def get_episode_time_limit(self) -> float:
-        return float(self._max_episode_steps) / 50.0
+    def get_episode_time_limit(self) -> None:
+        """Episode length is fixed at construction, so report no adjustable limit.
 
-    def set_episode_time_limit(self, seconds: float) -> None:
-        self._max_episode_steps = int(seconds * 50)
+        The step cap lives in the ``TimeLimit`` wrapper that ``gym.make`` installs
+        from ``max_episode_steps``; nothing here changes it afterwards.  Returning
+        ``None`` (the ``BaseGameEnv`` default) tells the training loops not to
+        run their 25% -> 100% episode-length ramp.  This env used to return a
+        number while its setter left the real cap untouched, so the loops
+        believed the length was changing and re-baselined their best reward at
+        every "ramp step" even though each episode ran the same number of steps.
+        """
+        return None
 
 
 def make_env(

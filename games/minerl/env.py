@@ -42,6 +42,56 @@ from games.minerl.reward import MineRLRewardCalculator, MineRLRewardConfig
 
 logger = logging.getLogger(__name__)
 
+
+class _LegacyGymAdapter:
+    """Present a legacy ``gym`` (<0.26) env through the Gymnasium API.
+
+    ``minerl`` 0.4.x depends on ``gym<0.20`` and registers its environments in
+    that legacy registry: ``reset()`` takes no arguments and returns only the
+    observation, and ``step()`` returns a 4-tuple.  ``MineRLEnv`` speaks the
+    Gymnasium API, so this shim normalises both calls.
+    """
+
+    def __init__(self, env: Any) -> None:
+        self._env = env
+        self.action_space = env.action_space
+        self.observation_space = getattr(env, "observation_space", None)
+
+    def reset(self, *, seed: int | None = None, options: dict | None = None) -> tuple[Any, dict]:
+        if seed is not None and hasattr(self._env, "seed"):
+            self._env.seed(seed)
+        result = self._env.reset()
+        if isinstance(result, tuple) and len(result) == 2:
+            return result
+        return result, {}
+
+    def step(self, action: Any) -> tuple[Any, float, bool, bool, dict]:
+        obs, reward, done, info = self._env.step(action)
+        # gym's TimeLimit wrapper (minerl registers Navigate with
+        # max_episode_steps=6000) reports a timeout as done=True plus this flag.
+        truncated = bool(info.get("TimeLimit.truncated", False))
+        return obs, reward, bool(done) and not truncated, truncated, info
+
+    def close(self) -> None:
+        self._env.close()
+
+
+def _make_inner_env(map_name: str, max_episode_steps: int) -> Any:
+    """Create the underlying MineRL env, trying Gymnasium then legacy ``gym``."""
+    try:
+        return gym.make(map_name, max_episode_steps=max_episode_steps)
+    except gym.error.Error as exc:
+        # Not registered with Gymnasium (e.g. minerl 0.4.x registers in legacy
+        # gym).  Fall back; MineRLEnv enforces its own max_episode_steps, but the inner
+        # env keeps minerl's registered limit (e.g. 6000 steps for Navigate).
+        try:
+            import gym as legacy_gym  # noqa: PLC0415
+        except ImportError:
+            raise exc from None
+        logger.info("%s not in Gymnasium registry; using legacy gym adapter", map_name)
+        return _LegacyGymAdapter(legacy_gym.make(map_name))
+
+
 #: Default frames per second for MineRL envs (used for time limit conversion).
 _MINERL_FPS: float = 20.0
 
@@ -77,7 +127,7 @@ class MineRLEnv(BaseGameEnv):
         self._reward_calc = MineRLRewardCalculator(self._reward_config)
         self._max_episode_steps = max_episode_steps
 
-        self._env = gym.make(map_name, max_episode_steps=max_episode_steps)
+        self._env = _make_inner_env(map_name, max_episode_steps)
         self._noop_action: dict = self._build_noop()
 
         self.observation_space = spaces.Box(

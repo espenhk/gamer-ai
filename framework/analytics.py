@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,25 @@ class ColdStartRestartResult:
     beat_probe_floor: bool
 
 
+# Keys games store in ``GreedySimResult.game_extras``; also the legacy top-level
+# field names that ``from_dict`` folds into it when loading old files.
+GAME_EXTRAS_KEYS = (
+    "action_counts",
+    "obs_averages",
+    "xy_hist",
+    "skipped_frames",
+    "supply_capped_fraction",
+    "off_track_step_fraction",
+    "ever_off_track",
+    "native_return",
+    "build_order",
+    "army_count_series",
+    "resource_series",
+)
+# Large nested values dropped by ``slim()``; scalar extras survive.
+_GAME_EXTRAS_BULK_KEYS = frozenset({"army_count_series", "resource_series", "build_order", "obs_averages", "xy_hist"})
+
+
 @dataclass
 class GreedySimResult:
     sim: int
@@ -131,28 +151,31 @@ class GreedySimResult:
     mean_abs_lateral_offset: float | None = None  # mean |lateral_offset| for episode
     # --- Option C: per-component reward totals ---
     reward_components: dict | None = None  # {component_name: total_contribution}
-    # --- SC2 / discrete-action game analytics ---
-    action_counts: dict | None = None  # {fn_idx: step_count} for the episode
-    obs_averages: dict | None = None  # {feature_name: mean_value} for the episode
-    xy_hist: list | None = None  # 2-D list[list[int]] — 8×8 action-target histogram
-    # --- SC2 end-screen analytics (issue: build-order plots) ---
-    skipped_frames: int | None = None  # SC2 realtime missed frames for this episode/sim
-    supply_capped_fraction: float | None = None  # fraction of steps where food_used >= food_cap
-    build_order: list | None = None  # [[game_time_s, unit_name], ...] — unit-build events
-    army_count_series: list | None = None  # [[game_time_s, army_count], ...] — sampled per step
-    resource_series: list | None = None  # [[game_time_s, minerals+vespene], ...] — sampled per step
+    # --- Per-game telemetry (issue #444) ---
+    # Namespaced bag for game-specific per-episode data so the shared contract
+    # stays game-agnostic.  Known keys: see GAME_EXTRAS_KEYS.  None when the
+    # game supplies nothing.
+    game_extras: dict | None = None
     # --- Canonical score (config-independent; see compute_canonical_score) ---
     canonical_score: float | None = None
 
     def __post_init__(self):
-        if self.action_counts is not None:
+        # JSON turns int dict keys into strings; restore them for action_counts.
+        ac = (self.game_extras or {}).get("action_counts")
+        if ac is not None:
             normalized_action_counts = {}
-            for key, value in self.action_counts.items():
+            for key, value in ac.items():
                 try:
                     normalized_action_counts[int(key)] = value
                 except (TypeError, ValueError):
                     normalized_action_counts[key] = value
-            self.action_counts = normalized_action_counts
+            self.game_extras = {**self.game_extras, "action_counts": normalized_action_counts}
+
+    def extra(self, key: str, default=None):
+        """Return ``game_extras[key]``, or *default* when absent or unset."""
+        if not self.game_extras:
+            return default
+        return self.game_extras.get(key, default)
 
     def slim(self) -> "GreedySimResult":
         """Return a copy with large nested fields stripped (for summary use)."""
@@ -162,11 +185,11 @@ class GreedySimResult:
             self,
             trace=None,
             weights=None,
-            army_count_series=None,
-            resource_series=None,
-            build_order=None,
-            obs_averages=None,
-            xy_hist=None,
+            game_extras=(
+                {k: v for k, v in self.game_extras.items() if k not in _GAME_EXTRAS_BULK_KEYS}
+                if self.game_extras is not None
+                else None
+            ),
         )
 
     @classmethod
@@ -176,6 +199,13 @@ class GreedySimResult:
         trace = data.get("trace")
         if isinstance(trace, dict):
             data["trace"] = RunTrace(**trace)
+
+        # New shape is a nested ``game_extras`` dict; files written before
+        # issue #444 carry the eight SC2 fields at the top level.
+        extras = dict(data.get("game_extras") or {})
+        for key in GAME_EXTRAS_KEYS:
+            if key not in extras and data.get(key) is not None:
+                extras[key] = data[key]
 
         return cls(
             sim=data["sim"],
@@ -192,14 +222,7 @@ class GreedySimResult:
             finish_time_s=data.get("finish_time_s"),
             mean_abs_lateral_offset=data.get("mean_abs_lateral_offset"),
             reward_components=data.get("reward_components"),
-            action_counts=data.get("action_counts"),
-            obs_averages=data.get("obs_averages"),
-            xy_hist=data.get("xy_hist"),
-            skipped_frames=data.get("skipped_frames"),
-            supply_capped_fraction=data.get("supply_capped_fraction"),
-            build_order=data.get("build_order"),
-            army_count_series=data.get("army_count_series"),
-            resource_series=data.get("resource_series"),
+            game_extras=extras or None,
             canonical_score=data.get("canonical_score"),
         )
 
@@ -484,13 +507,16 @@ def plot_reward_trajectory(data: ExperimentData, results_dir: str) -> None:
     _save(fig, os.path.join(results_dir, "reward_trajectory.png"))
 
 
-def plot_task_metrics(data: ExperimentData, results_dir: str) -> None:
+def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: "GameAnalytics | None" = None) -> None:
     """Plot config-independent task metrics for the greedy phase.
 
     Shows finish-time evolution and finish rate in a two-panel figure.
-    Runs with no finish data produce only the finish-rate panel.
+    Runs with no finish data produce only the finish-rate panel.  Skipped when
+    *analytics* declares ``supports_finish_time=False``.
     """
     if not _HAS_MPL:
+        return
+    if analytics is not None and not analytics.supports_finish_time:
         return
     sims = data.greedy_sims
     if not sims:
@@ -705,21 +731,126 @@ def _cold_start_table_md(data: ExperimentData) -> str:
     return "".join(lines)
 
 
-def _greedy_table_md(data: ExperimentData) -> str:
+DEFAULT_TASK_METRIC_LABEL = "Best Task Metric"
+
+
+@dataclass(frozen=True)
+class GreedyColumn:
+    """One extra column of the single-run greedy-phase table.
+
+    *header* is the display name; *fn* maps a ``GreedySimResult`` to the cell
+    text; *width* is the minimum cell width (cosmetic padding only).
+    """
+
+    header: str
+    fn: Callable[["GreedySimResult"], str]
+    width: int = 8
+
+
+def _col_progress(s: "GreedySimResult") -> str:
+    return f"{s.final_track_progress:.3f}"
+
+
+def _col_finish_time(s: "GreedySimResult") -> str:
+    return f"{s.finish_time_s:.1f}s" if s.finish_time_s is not None else "—"
+
+
+def _col_lateral(s: "GreedySimResult") -> str:
+    return f"{s.mean_abs_lateral_offset:.2f}m" if s.mean_abs_lateral_offset is not None else "—"
+
+
+def _col_steps(s: "GreedySimResult") -> str:
+    return str(s.total_steps)
+
+
+# Built-in columns selectable by name from ``GameAnalytics.greedy_columns``.
+GREEDY_COLUMNS: dict[str, GreedyColumn] = {
+    "progress": GreedyColumn("Progress", _col_progress, 8),
+    "finish_time": GreedyColumn("Finish Time", _col_finish_time, 11),
+    "lateral": GreedyColumn("Mean abs lat", _col_lateral, 7),
+    "steps": GreedyColumn("Steps", _col_steps, 6),
+}
+
+# Racing columns: what every game rendered before issue #443.
+RACING_GREEDY_COLUMNS: tuple = ("progress", "finish_time", "lateral")
+
+
+@dataclass(frozen=True)
+class GameAnalytics:
+    """Per-game declaration of what the shared single-run report shows.
+
+    A game defines one module-level instance in its ``analytics.py`` and passes
+    it to ``_greedy_table_md`` / ``_task_metrics_table_md`` (and, for grid
+    summaries, ``save_grid_summary``).  The default instance reproduces the
+    racing report exactly, so games that declare nothing are unchanged.
+
+    Attributes:
+        greedy_columns: Columns between *Reward* and *Reason* in the greedy
+            table; each entry is a key of ``GREEDY_COLUMNS`` or a
+            ``GreedyColumn``.  Use ``()`` for none.
+        headline_fn: Optional ``callable(ExperimentData) -> float``: the game's
+            headline task metric (e.g. SC2 win rate).  When set, the single-run
+            "Task Metrics" table reports it instead of the racing
+            progress/finish-time rows, and grid summaries rank by it.
+        headline_label: Display name of the headline metric.
+        headline_fmt: Optional ``callable(float) -> str`` used to format it.
+        supports_throttle: The game has an accel/brake action pair, so
+            throttle-trace panels and accel/brake distribution plots are
+            meaningful.  Gates ``plot_*_best_run`` / ``plot_*_action_dist``
+            in ``games/tmnf`` and ``games/torcs`` (the helpers the other
+            racing games reuse).
+        supports_path: The game's ``RunTrace`` carries 2D world positions
+            (``pos_x`` / ``pos_z``), so bird's-eye path panels and probe-path
+            plots are meaningful.  Gates the path panel / ``plot_probe_paths``
+            in ``games/tmnf``.
+        supports_finish_time: Episodes can end by finishing a course/lap, so
+            finish-time and finish-rate metrics are meaningful.  Gates
+            ``plot_task_metrics`` and the racing rows of
+            ``_task_metrics_table_md`` (a ``headline_fn`` replaces those rows
+            regardless of this flag).
+
+    The capability flags default to ``True`` (the racing assumption), so a game
+    that declares nothing renders exactly what it did before.  A game that
+    lacks a capability declares ``GameAnalytics(supports_throttle=False, ...)``
+    once in its ``analytics.py``; shared helpers then skip the matching
+    plots/tables.  Games still own their ``save_experiment_results``; the
+    flags only gate plots reached through shared helpers.
+    """
+
+    greedy_columns: tuple[str | GreedyColumn, ...] = RACING_GREEDY_COLUMNS
+    headline_fn: Callable[["ExperimentData"], float] | None = None
+    headline_label: str = DEFAULT_TASK_METRIC_LABEL
+    headline_fmt: Callable[[float], str] | None = None
+    supports_throttle: bool = True
+    supports_path: bool = True
+    supports_finish_time: bool = True
+
+
+RACING_ANALYTICS = GameAnalytics()
+
+
+def _resolve_columns(analytics: "GameAnalytics | None") -> list[GreedyColumn]:
+    spec = analytics or RACING_ANALYTICS
+    return [GREEDY_COLUMNS[c] if isinstance(c, str) else c for c in spec.greedy_columns]
+
+
+def _greedy_table_md(data: ExperimentData, analytics: "GameAnalytics | None" = None) -> str:
+    cols = _resolve_columns(analytics)
     best_r = max((s.reward for s in data.greedy_sims), default=float("-inf"))
-    lines = [
-        "## Greedy Phase\n\n",
-        f"Best reward: **{best_r:+.1f}**\n\n",
-        "| Sim  | Reward   | Progress | Finish Time | Mean abs lat | Reason       | Result       |\n",
-        "|------|----------|----------|-------------|--------------|--------------|-------------|\n",
-    ]
+    head = "| Sim  | Reward   |"
+    sep = "|------|----------|"
+    for c in cols:
+        w = max(c.width, len(c.header)) + 2
+        head += f"{(' ' + c.header + ' ').ljust(w)}|"
+        sep += "-" * w + "|"
+    head += " Reason       | Result       |\n"
+    sep += "--------------|-------------|\n"
+    lines = ["## Greedy Phase\n\n", f"Best reward: **{best_r:+.1f}**\n\n", head, sep]
     for s in data.greedy_sims:
         tag = "**NEW BEST**" if s.improved else ""
         reason = s.termination_reason or ""
-        prog = f"{s.final_track_progress:.3f}"
-        ft = f"{s.finish_time_s:.1f}s" if s.finish_time_s is not None else "—"
-        lat = f"{s.mean_abs_lateral_offset:.2f}m" if s.mean_abs_lateral_offset is not None else "—"
-        lines.append(f"| {s.sim:4d} | {s.reward:+8.1f} | {prog:8s} | {ft:11s} | {lat:7s} | {reason:12s} | {tag} |\n")
+        cells = "".join(f" {c.fn(s):{c.width}s} |" for c in cols)
+        lines.append(f"| {s.sim:4d} | {s.reward:+8.1f} |{cells} {reason:12s} | {tag} |\n")
     return "".join(lines)
 
 
@@ -745,10 +876,29 @@ def _reward_moving_average_md(
     return "".join(lines)
 
 
-def _task_metrics_table_md(data: ExperimentData) -> str:
-    """Markdown table of config-independent task metrics for the greedy phase."""
+def _headline_metric_md(data: ExperimentData, analytics: GameAnalytics) -> str:
+    fmt = analytics.headline_fmt or "{:.4f}".format
+    return (
+        "## Task Metrics\n\n"
+        "| Metric | Value |\n"
+        "|--------|-------|\n"
+        f"| {analytics.headline_label} | {fmt(analytics.headline_fn(data))} |\n\n"
+    )
+
+
+def _task_metrics_table_md(data: ExperimentData, analytics: GameAnalytics | None = None) -> str:
+    """Markdown table of config-independent task metrics for the greedy phase.
+
+    With a ``GameAnalytics`` that declares a ``headline_fn`` the table reports
+    that metric instead of the racing progress / finish-time rows; one with
+    ``supports_finish_time=False`` and no headline yields no table.
+    """
     sims = data.greedy_sims
     if not sims:
+        return ""
+    if analytics is not None and analytics.headline_fn is not None:
+        return _headline_metric_md(data, analytics)
+    if analytics is not None and not analytics.supports_finish_time:
         return ""
     finished_sims = [s for s in sims if s.finish_time_s is not None]
     finish_rate = len(finished_sims) / len(sims)
@@ -961,12 +1111,39 @@ def plot_gs_reward_trajectories(runs: list[tuple[str, ExperimentData]], summary_
     _save(fig, os.path.join(summary_dir, "comparison_reward_trajectories.png"))
 
 
+def _experiment_results_rel(data: "ExperimentData", name: str, summary_dir: str) -> str:
+    """Path of an experiment's ``results/`` dir relative to *summary_dir*.
+
+    ``grid_search.py`` writes experiments to ``<experiment root>/<base>/<suffix>/``
+    and the summary to ``<experiment root>/<base>__summary/``, so the experiment
+    folder is located from the run's recorded ``weights_file`` /
+    ``reward_config_file`` when that folder exists on this machine.  Falls back
+    to the sibling layout ``../<name>/results`` (consolidated / distributed
+    runs whose recorded paths are not local).
+    """
+    for recorded in (data.weights_file, data.reward_config_file):
+        if not recorded:
+            continue
+        results_dir = os.path.join(os.path.dirname(recorded), "results")
+        if os.path.isdir(results_dir):
+            try:
+                return os.path.relpath(results_dir, summary_dir).replace(os.sep, "/")
+            except ValueError:  # different drives on Windows
+                continue
+    return f"../{name}/results"
+
+
 def plot_gs_comparison_task_metrics(
     runs: list[tuple[str, dict]],
     summary_dir: str,
     metric_label: str = "Best Track Progress",
+    fmt: Callable[[float], str] | None = None,
 ) -> None:
-    """Horizontal bar chart of the primary task metric per experiment (config-independent)."""
+    """Horizontal bar chart of the primary task metric per experiment (config-independent).
+
+    *fmt* formats the bar labels; supplying it also autoscales the
+    x-axis instead of the fraction-scaled limit so non-fraction metrics are not squashed.
+    """
     if not _HAS_MPL:
         return
     runs_sorted = sorted(runs, key=lambda x: x[1]["task_metric"])
@@ -977,10 +1154,15 @@ def plot_gs_comparison_task_metrics(
     fig, ax = plt.subplots(figsize=(10, max(4, n * 0.45)))
     bars = ax.barh(names, progress, color=colors, edgecolor="white", linewidth=0.5)
     for bar, p in zip(bars, progress):
-        ax.text(p, bar.get_y() + bar.get_height() / 2, f"  {p:.3f}", va="center", fontsize=8)
-    ax.set_xlabel(f"{metric_label} (fraction, config-independent)")
+        ax.text(p, bar.get_y() + bar.get_height() / 2, "  " + (fmt(p) if fmt else f"{p:.3f}"), va="center", fontsize=8)
+    ax.set_xlabel(
+        f"{metric_label} (fraction, config-independent)" if fmt is None else f"{metric_label} (config-independent)"
+    )
     ax.set_title(f"Grid Search — {metric_label} per Experiment")
-    ax.set_xlim(0, max(max(progress) * 1.1, 1.05))
+    if fmt is None:
+        ax.set_xlim(0, max(max(progress) * 1.1, 1.05))
+    else:
+        ax.margins(x=0.15)  # autoscale: custom metrics may be negative or unbounded
     ax.tick_params(axis="y", labelsize=7)
     fig.tight_layout()
     _save(fig, os.path.join(summary_dir, "comparison_task_metrics.png"))
@@ -1026,8 +1208,9 @@ def save_grid_summary(
     base_name: str,
     extra_plots_fn=None,
     task_metric_fn=None,
-    task_metric_label: str = "Best Task Metric",
+    task_metric_label: str = DEFAULT_TASK_METRIC_LABEL,
     task_metric_fmt=None,
+    analytics: GameAnalytics | None = None,
 ) -> None:
     """Generate a cross-experiment summary report and plots in *summary_dir*.
 
@@ -1040,7 +1223,26 @@ def save_grid_summary(
     task_metric_fmt: optional callable(float) -> str for formatting the metric
         value.  When None, defaults to "{:.4f}".format.
         Pass e.g. "{:.1%}".format for rate/percentage metrics.
+    analytics: optional ``GameAnalytics``.  When ``task_metric_fn`` is not
+        given, its headline metric supplies the fn, and the label / format
+        unless those are passed explicitly.  An explicit ``task_metric_fn``
+        wins outright: nothing is borrowed from *analytics*.
+    The capability flags on *analytics* gate the racing-only output: with
+    ``supports_finish_time=False`` the Finish Rate / Best Finish Time columns
+    and rows and the per-experiment task-metrics image link are omitted; with
+    ``supports_throttle=False`` the Accel % column and row are omitted (and the
+    best-run image link too when ``supports_path`` is also ``False``).  With
+    ``analytics=None`` or default flags the output is unchanged.
     """
+    spec = analytics or RACING_ANALYTICS
+    show_finish = spec.supports_finish_time
+    show_accel = spec.supports_throttle
+    if analytics is not None and analytics.headline_fn is not None and task_metric_fn is None:
+        task_metric_fn = analytics.headline_fn
+        if task_metric_label == DEFAULT_TASK_METRIC_LABEL:
+            task_metric_label = analytics.headline_label
+        if task_metric_fmt is None:
+            task_metric_fmt = analytics.headline_fmt
     os.makedirs(summary_dir, exist_ok=True)
     stats = [(name, _gs_stats(data)) for name, data in runs]
 
@@ -1063,6 +1265,7 @@ def save_grid_summary(
         [(name, s) for name, s in ranked_by_progress],
         summary_dir,
         metric_label=task_metric_label,
+        fmt=task_metric_fmt,
     )
     plot_gs_reward_trajectories(runs, summary_dir)
     if extra_plots_fn is not None:
@@ -1089,14 +1292,19 @@ def save_grid_summary(
         "## Rankings by Task Metrics (config-independent)\n\n",
         f"Ranked by {task_metric_label}, then by best reward.\n\n",
         "![Task metrics comparison](comparison_task_metrics.png)\n\n",
-        f"| Rank | Experiment | {task_metric_label} | Finish Rate | Best Finish Time | Best Reward |\n",
-        "|------|-----------|---------------|-------------|-----------------|-------------|\n",
+        f"| Rank | Experiment | {task_metric_label}"
+        + (" | Finish Rate | Best Finish Time" if show_finish else "")
+        + " | Best Reward |\n",
+        "|------|-----------|---------------"
+        + ("|-------------|-----------------" if show_finish else "")
+        + "|-------------|\n",
     ]
     for rank, (name, s) in enumerate(ranked_by_progress, 1):
         prog = _fmt_task(s["task_metric"])
         fr = f"{s['finish_rate']:.1%}"
         bft = f"{s['best_finish_time_s']:.1f}s" if s["best_finish_time_s"] is not None else "—"
-        lines.append(f"| {rank} | {name} | {prog} | {fr} | {bft} | {s['best_reward']:+.1f} |\n")
+        fin_cells = f" {fr} | {bft} |" if show_finish else ""
+        lines.append(f"| {rank} | {name} | {prog} |{fin_cells} {s['best_reward']:+.1f} |\n")
     lines.append("\n")
 
     has_canonical = any(s.get("best_canonical_score") is not None for _, s in stats)
@@ -1108,16 +1316,21 @@ def save_grid_summary(
     if has_canonical:
         lines.append("![Canonical score comparison](comparison_canonical.png)\n\n")
     lines += [
-        "| Rank | Experiment | Best Reward | Best Canonical | Improvements | First Improv. Sim | Accel % | Greedy Time |\n",
-        "|------|-----------|-------------|-----------------|--------------|-------------------|---------|-------------|\n",
+        "| Rank | Experiment | Best Reward | Best Canonical | Improvements | First Improv. Sim |"
+        + (" Accel % |" if show_accel else "")
+        + " Greedy Time |\n",
+        "|------|-----------|-------------|-----------------|--------------|-------------------|"
+        + ("---------|" if show_accel else "")
+        + "-------------|\n",
     ]
     for rank, (name, s) in enumerate(ranked_by_reward, 1):
         fi = str(s["first_improvement_sim"]) if s["first_improvement_sim"] is not None else "—"
         acc = f"{s['accel_pct']:.0f}%" if s["accel_pct"] is not None else "—"
         rt = _fmt_duration(s["greedy_runtime_s"]) if s["greedy_runtime_s"] else "—"
         bcs = f"{s['best_canonical_score']:+.1f}" if s["best_canonical_score"] is not None else "—"
+        acc_cell = f" {acc} |" if show_accel else ""
         lines.append(
-            f"| {rank} | {name} | {s['best_reward']:+.1f} | {bcs} | {s['n_improvements']} | {fi} | {acc} | {rt} |\n"
+            f"| {rank} | {name} | {s['best_reward']:+.1f} | {bcs} | {s['n_improvements']} | {fi} |{acc_cell} {rt} |\n"
         )
     lines.append("\n")
 
@@ -1125,12 +1338,13 @@ def save_grid_summary(
     for rank, (name, _) in enumerate(ranked_by_progress, 1):
         data = runs_by_name[name]
         s = stats_by_name[name]
-        results_rel = f"../{name}/results"
+        results_rel = _experiment_results_rel(data, name, summary_dir)
         lines.append(
             f"---\n\n## {rank}. {name}\n\n"
             f"**Best reward: {s['best_reward']:+.1f}** | "
-            f"**{task_metric_label}: {_fmt_task(s['task_metric'])}** | "
-            f"**Finish rate: {s['finish_rate']:.1%}**\n\n"
+            f"**{task_metric_label}: {_fmt_task(s['task_metric'])}**"
+            + (f" | **Finish rate: {s['finish_rate']:.1%}**" if show_finish else "")
+            + "\n\n"
         )
         if varied_keys and data.training_params:
             reward_cfg = {}
@@ -1156,21 +1370,33 @@ def save_grid_summary(
             f"| Code version | `{data.code_version or 'unknown'}` |\n",
             f"| {task_metric_label} | {_fmt_task(s['task_metric'])} |\n",
             f"| Best canonical score | {bcs} |\n",
-            f"| Finish rate | {s['finish_rate']:.1%} |\n",
-            f"| Best finish time | {bft} |\n",
+        ]
+        if show_finish:
+            lines += [
+                f"| Finish rate | {s['finish_rate']:.1%} |\n",
+                f"| Best finish time | {bft} |\n",
+            ]
+        lines += [
             f"| Greedy improvements | {s['n_improvements']} |\n",
             f"| First improvement (sim) | {fi} |\n",
-            f"| Accel % of best run | {acc} |\n",
         ]
+        if show_accel:
+            lines.append(f"| Accel % of best run | {acc} |\n")
         if s["greedy_runtime_s"]:
             lines.append(f"| Greedy runtime | {_fmt_duration(s['greedy_runtime_s'])} |\n")
         lines.append("\n")
-        lines += [
-            f"![Best run path + throttle]({results_rel}/greedy_best_run.png)\n\n",
-            f"![Weight evolution]({results_rel}/greedy_weight_evolution.png)\n\n",
-            f"![Reward trajectory]({results_rel}/reward_trajectory.png)\n\n",
-            f"![Task metrics]({results_rel}/task_metrics.png)\n\n",
-        ]
+        # Every per-experiment image link is guarded on file existence: a game
+        # that suppresses a plot (or never writes it) must not leave a dead link.
+        per_exp_images = []
+        if spec.supports_path or spec.supports_throttle:
+            per_exp_images.append(("Best run path + throttle", "greedy_best_run.png"))
+        per_exp_images.append(("Weight evolution", "greedy_weight_evolution.png"))
+        per_exp_images.append(("Reward trajectory", "reward_trajectory.png"))
+        if show_finish:
+            per_exp_images.append(("Task metrics", "task_metrics.png"))
+        for label, fname in per_exp_images:
+            if os.path.exists(os.path.join(summary_dir, results_rel, fname)):
+                lines.append(f"![{label}]({results_rel}/{fname})\n\n")
 
     report_path = os.path.join(summary_dir, "summary.md")
     with open(report_path, "w", encoding="utf-8") as f:

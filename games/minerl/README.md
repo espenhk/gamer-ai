@@ -25,10 +25,20 @@ Minecraft RL integration via [MineRL](https://minerl.readthedocs.io/) — a Gymn
    export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
    ```
 
-2. **MineRL Python package:**
+2. **MineRL Python package.** Plain `pip install minerl` fails: minerl 0.4.4 is sdist-only, pins `gym<0.20`, and its Gradle build depends on a `MixinGradle` commit that no repository serves any more. Use the recipe below. The source of truth is the "Install dependencies" step of the `minerl-smoke` job in [`.github/workflows/integration-tests.yml`](../../.github/workflows/integration-tests.yml); if the two differ, follow the workflow. It is verified only on `ubuntu-latest` in CI; nobody has run it on Windows or macOS.
    ```bash
-   pip install minerl
+   pip install "pip<24.1" "setuptools<66" "wheel<0.40"
+   pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
+   echo "8cdaefade9eac20177044cb87c009fe5b539ef7dd74c59f4103a8b161ae19580  /tmp/minerl-src/minerl-0.4.4.tar.gz" | sha256sum -c -
+   mkdir /tmp/minerl-x && tar xzf /tmp/minerl-src/minerl-0.4.4.tar.gz -C /tmp/minerl-x
+   G=/tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
+   sed -i "s#com.github.SpongePowered:MixinGradle:dcfaf61#org.spongepowered:mixingradle:0.6-SNAPSHOT#" "$G"
+   sed -i "0,/maven { url 'https:\/\/jitpack.io' }/s##maven { url 'https://jitpack.io' }\n        maven { url 'https://repo.spongepowered.org/maven' }#" "$G"
+   pip install /tmp/minerl-x/minerl-0.4.4
    ```
+   **Supply-chain note:** the patch makes the build fetch `org.spongepowered:mixingradle:0.6-SNAPSHOT` from `repo.spongepowered.org`, a third-party repository. A `-SNAPSHOT` coordinate is mutable and cannot be pinned by hash through Gradle, so that plugin is unpinned (the sdist itself is hash-checked). The build also downloads Minecraft artifacts from other third-party hosts.
+
+3. **Linux, headless use:** `sudo apt-get install xvfb x11-xserver-utils` (see below).
 
 No Minecraft account is required. MineRL ships a bundled Minecraft client under Microsoft's research license.
 
@@ -40,7 +50,7 @@ Set the `MINERL_HEADLESS` environment variable so MineRL skips the display requi
 export MINERL_HEADLESS=1
 ```
 
-MineRL also requires a virtual display or the `Xvfb` server when `MINERL_HEADLESS` is not set:
+On Linux install `xvfb` and `x11-xserver-utils` (for `xrandr`; without it the client crashes in LWJGL display init). `MINERL_HEADLESS=1` makes MineRL start Xvfb itself; if it is not set you need a virtual display:
 ```bash
 sudo apt-get install xvfb
 Xvfb :1 -screen 0 1024x768x24 &
@@ -178,3 +188,5 @@ All framework policies that work with a `Discrete(9)` action space and a 3-dim c
 - **Java 8 required.** MineRL's bundled Minecraft server does not run under Java 9+.
 - **Slow startup.** The first `env.reset()` in an episode takes several seconds as the Java server launches; subsequent steps are much faster.
 - **No Gymnasium render support.** `render_mode="human"` / `render_mode="rgb_array"` are not forwarded to the inner MineRL env in Phase 1.
+- **Legacy `gym` dependency.** `minerl` 0.4.x is sdist-only, pins `gym<0.20`, and builds its Malmo/Minecraft client with Gradle on install. On modern pip you may need `pip install "pip<24.1" "setuptools<66" "wheel<0.40"` first. Its environments register in legacy `gym`, not Gymnasium; `MineRLEnv` falls back to it automatically. The `minerl-smoke` CI job (`.github/workflows/integration-tests.yml`) builds minerl from its sdist (pinned by version and sha256) after patching the Gradle build: the pinned `MixinGradle` commit is no longer served, so CI points it at `org.spongepowered:mixingradle:0.6-SNAPSHOT` from `repo.spongepowered.org`. That is a mutable third-party `-SNAPSHOT` that Gradle cannot pin by hash, which is why the job runs with read-only permissions, no persisted checkout credentials and no secrets. With `MINERL_HEADLESS=1` MineRL wraps the client in `xvfb-run` itself, but the client needs `xrandr` (`x11-xserver-utils`) as well: without it LWJGL's display initialisation fails with `ExceptionInInitializerError` / `ArrayIndexOutOfBoundsException: 0`.
+- **Inner step ceiling.** minerl registers Navigate with `max_episode_steps=6000`; a legacy `TimeLimit` timeout is reported as `truncated` (no finish bonus), and `in_game_episode_s` above 300 s (6000 steps at 20 fps) is therefore cut short by the inner env.

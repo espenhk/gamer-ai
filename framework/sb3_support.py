@@ -110,6 +110,7 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
 
     from framework.analytics import GreedySimResult
     from framework.sb3_policies import _model_zip_path
+    from framework.training import _game_extras_from_info
 
     best_path = _model_zip_path(weights_file)
 
@@ -157,6 +158,10 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                         improved=improved,
                         throttle_counts=[0, 0, 0],
                         total_steps=total_steps,
+                        termination_reason=info.get("termination_reason"),
+                        # Terminal-step info carries the env's episode_* scalars
+                        # (Monitor passes it through); bulk series only when improved.
+                        game_extras=_game_extras_from_info(info, improved),
                     )
                 )
                 logger.info("ep %d  r=%+.1f  steps=%d%s", sim_idx, reward, total_steps, "  *best*" if improved else "")

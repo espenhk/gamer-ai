@@ -206,8 +206,9 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-# Claude files
-.claude/
+# Claude files (shared subagent definitions under .claude/agents/ are tracked)
+.claude/*
+!.claude/agents/
 
 # Terraform vars
 terraform.tfvars
@@ -238,3 +239,6 @@ graphify-out/cypher.txt
 # ViZDoom creates an (empty) _vizdoom/ dir in the working directory at engine start
 # (its _vizdoom.ini is redirected to a temp dir by VizDoomEnv)
 _vizdoom/
+
+# MuJoCo C-library log (gym_mujoco routes warnings to logging; belt and braces)
+MUJOCO_LOG.TXT

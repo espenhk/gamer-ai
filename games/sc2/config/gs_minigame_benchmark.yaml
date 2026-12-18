@@ -1,0 +1,104 @@
+# Grid search: sc2_genetic minigame benchmark vs. published scores (issue #486).
+#
+# Benchmark: sc2_genetic on MoveToBeacon + CollectMineralShards vs. published
+# DeepMind / Reaver reference scores (issue #486).
+#
+# NOT YET RUN. This needs the Blizzard SC2 binary and ~10^5 episodes, which
+# this repo's automation does not have. Run it with:
+#
+#   python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --no-interrupt
+#
+# Reading the result: see games/sc2/README.md. With the reward overrides below
+# only `score_weight` is non-zero, so `reward` in the analytics / grid summary
+# is the raw PySC2 episode score (sum of per-step cumulative-score deltas),
+# directly comparable to published numbers.
+#
+# Sweep (outer axis = map, run sequentially; inner axes = Cartesian product):
+#   map_name        2 maps
+#   population_size [20, 40]
+#   elite_k         [4, 8]       always < population_size (min pop is 20)
+#   mutation_scale  [0.05, 0.15] initial value; adaptive_mutation (1/5 rule) is left on
+#   eval_episodes   [1, 2]
+#   => 16 combos per map, 32 runs total.
+#
+# Episode budget (total episodes per run = n_sims x population_size x eval_episodes,
+# n_sims = generations = 100):
+#   pop 20, eval 1 ->  2,000     pop 20, eval 2 ->  4,000
+#   pop 40, eval 1 ->  4,000     pop 40, eval 2 ->  8,000
+#   per (elite_k, mutation_scale) pair: 100 x (20+40+40+80) = 18,000
+#   x 4 pairs = 72,000 per map; x 2 maps = 144,000 episodes for the whole sweep.
+# The 3,000-8,000 episode figure is only cited for the simplest minigame; the
+# 2,000-episode pop-20/eval-1 cells are the cheap end of the sweep.
+# To run a single map, delete the other from the map_name list. For wall-clock,
+# add `n_workers: N` (intra-run parallel SC2 binaries; see CLAUDE.md).
+#
+# NOTE: in_game_episode_s is a WALL-CLOCK cap in SC2 (SC2Env.step truncates on
+# time.monotonic), not game time; the minigame ends on the map's own 120
+# game-second timer. framework/training.py _scaled_episode_time scales that cap
+# to 25/50/75% over the first three quarters of the generations, so it is set
+# to 600 s here to keep even the 25% cap (150 s) from binding before the map
+# timer on any realistic machine. Every generation then plays full episodes.
+
+base_name: "gs_sc2_minigame_bench"
+game: sc2
+
+training_params:
+  # --- Search axes ---
+  map_name: [MoveToBeacon, CollectMineralShards]
+  population_size: [20, 40]
+  elite_k: [4, 8]
+  mutation_scale: [0.05, 0.15]
+  eval_episodes: [1, 2]
+
+  # --- Fixed ---
+  policy_type: sc2_genetic
+  obs_spec_preset: minigame
+  n_sims: 100
+  mutation_share: 0.3
+  agent_race: terran
+  step_mul: 8                   # DeepMind SC2LE / Reaver use step_mul 8
+  in_game_episode_s: 600.0      # wall-clock safety cap, not game time (see NOTE above)
+  screen_size: 64
+  minimap_size: 64
+  enable_belief: false
+  self_play: false
+  initial_extreme_random_fraction: 0.0   # forced-random episodes would distort the benchmark
+  log_stats_every_n_sims: 10
+
+# Raw-score reward: everything except score_weight is zeroed so the merged
+# reward_config.yaml (master + these overrides) shapes nothing. These overrides
+# are layered on top of games/sc2/config/reward_config.yaml (ladder-tuned), so
+# every non-zero master key must be listed here.
+reward_params:
+  score_weight: 1.0
+  win_bonus: 0.0
+  loss_penalty: 0.0
+  step_penalty: 0.0
+  economy_weight: 0.0
+  resource_banking_penalty: 0.0
+  idle_worker_penalty: 0.0
+  new_action_unlock_bonus: 0.0
+  new_action_usage_bonus: 0.0
+  attack_bonus: 0.0
+  attack_move_bonus: 0.0
+  click_attack_bonus: 0.0
+  attack_friendly_penalty: 0.0
+  unit_loss_penalty: 0.0
+  damage_taken_penalty: 0.0
+  move_exploration_bonus: 0.0
+  move_repeat_penalty: 0.0
+  move_self_penalty: 0.0
+  idle_bonus: 0.0
+  idle_penalty: 0.0
+  small_selection_bonus: 0.0
+  supply_block_penalty: 0.0
+  supply_growth_bonus: 0.0
+  worker_growth_bonus: 0.0
+  army_growth_bonus: 0.0
+  tech_building_bonus: 0.0
+  expansion_bonus: 0.0
+  scout_bonus: 0.0
+  build_bonus: 0.0
+  build_repeat_penalty: 0.0
+  train_bonus: 0.0
+  train_repeat_penalty: 0.0

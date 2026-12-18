@@ -17,15 +17,202 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
-### Added
-
-- **ViZDoom pixel-observation game** (`--game vizdoom`, issue #454): new `games/vizdoom/` package wrapping the headless MIT-licensed `vizdoom` engine (bundled freedoom-based scenarios such as `basic`; `poetry install --with vizdoom`). Observation is a `{"flat", "spatial"}` dict — a bounded stack (`frame_stack`, default 4) of downsampled grayscale frames plus the scenario's game variables; actions are a `Discrete(N)` table of button combinations (`action_mode: combinations | single`); reward knobs `native_reward_scale`, `clip_sign`, `step_penalty`, `terminal_bonus`, `death_penalty`. Includes README (`## Rewards` table), master configs, a `cnn_discrete` grid-search template, analytics, unit tests (mocked engine), a real-engine integration test + `vizdoom` job in `integration-tests.yml`, and a `test-vizdoom` job in `tests.yml`.
-- **`cnn_discrete` policy** (`framework/cnn_policy.py`): the framework CNN/ES policy with an argmax head over the game's `discrete_actions`, for `Discrete(N)` games with pixel observations. The existing Box-action `cnn` policy emits `tanh` outputs and cannot drive a Discrete game.
-
 ### Fixed
+
+- CarRacing no longer claims an adjustable episode length. `CarRacingEnv`
+  returned a number from `get_episode_time_limit()` while its setter never
+  touched the real step cap (the `TimeLimit` wrapper from `gym.make`), so the
+  training loops "ramped" a length that never changed. Since the ramp fix
+  re-baselines the best reward at every length change, CarRacing runs were
+  throwing away their best reward three times per run for nothing, which made
+  `tests/integration/test_convergence_smoke.py` fail about 2 runs in 5. The
+  env now inherits the `BaseGameEnv` default (`None`): every episode runs the
+  configured length, as it always did in practice, and no re-baselining
+  happens.
+
+- `tests/test_beamng_env.py` no longer breaks under pytest 9.2: the stubbed
+  `beamng_gym` is now swapped in as a plain namespace instead of patching
+  `make` on a `MagicMock` (whose `delattr` on teardown poisoned later tests).
+  Unblocks the `test-framework` CI job.
+
+- CI: the `framework` path filter in `.github/workflows/tests.yml` now also
+  covers `games/{beamng,car_racing,minerl,_template}/**` and their test files
+  (`test_beamng_*`, `test_car_racing_*`, `test_minerl_*`, `test_iracing_*`,
+  `test_template_skeleton`), which only run inside `test-framework` and
+  previously triggered no test job when changed.
+
+- CI: `tests/test_grid_search.py` and `tests/test_env_termination.py` were run
+  by no job (the framework job ignored them as "needs tminterface"). Both now
+  run in `test-framework`; `test_env_termination.py` stubs `tminterface`,
+  `cv2`, `win32` and `mss` when absent. The `framework` path filter now also
+  triggers on `scripts/**`, `games/**`, `tests/**` and the workflow file, so
+  script tests (e.g. the supervisor tests in #511) run and any test edit
+  triggers a job. `infrastructure/**` (Terraform) stays uncovered.
+
+- New guard `tests/test_ci_coverage.py` fails when a `tests/**/test_*.py` file
+  is run by no CI job; see "Registering a new test file" in `tests/README.md`.
+
+- **Grid summary links (#449):** `save_grid_summary` now guards every per-experiment image link (`greedy_best_run`, `weight_evolution`, `reward_trajectory`, `task_metrics`) on file existence, and locates each experiment's `results/` from its recorded `weights_file` directory (`<base>/<suffix>/`, what `grid_search.py` writes) instead of the nonexistent `../<base>__<suffix>/`. `plot_gs_comparison_task_metrics` accepts a `fmt` for custom headline metrics.
+
+- **CarRacing: `lateral_offset_m` and the `lookahead_*_lat` features now measure across-track distance (behaviour-changing).** Since #508 they were projected onto the along-track axis, so `lateral_offset_m` was ~0 anywhere on the road regardless of sideways position and the lookahead `lat` values were forward distances. They are now projected onto the across-track axis `(cos b, sin b)` (positive = right, as documented). The observation layout is unchanged, but its meaning is not: **CarRacing weights, checkpoints and experiments trained since #508 learned from the wrong feature and should be retrained** (no compatibility switch). `yaw_error` and the other features were already correct.
+
+- Greedy training loops no longer compare rewards measured at different
+  episode lengths. The 25%/50%/75%/100% episode-length ramp used to leave an
+  early short-episode best reward (or champion) as the bar for later, longer
+  episodes, so the best-reward bookkeeping, saved weights and patience counters
+  could be wrong for any reward shape that scales with length. Hill-climbing /
+  neural-net loops now re-score the incumbent for one episode whenever the
+  length changes (one extra episode per ramp step, plus one at sim 1 when a
+  cold-start baseline exists); genetic, CMA-ES and LSTM / CNN loops re-score
+  the champion (`eval_episodes` episodes, one evaluator call on the parallel
+  path) at each ramp step, so a worse offspring cannot replace it; Q-learning
+  loops reset their best-reward baseline (no extra episodes). Probe /
+  cold-start phases still compare mixed lengths (known follow-up).
+  No change when the env has no adjustable episode limit.
+
+- `main.py --game minerl` was rejected by argparse (`minerl` was missing from the
+  `--game` choices) even though the adapter is registered. `--game` choices are now
+  derived from `GAME_ADAPTERS` so they cannot drift.
+
+- `MineRLEnv` now falls back to the legacy `gym` registry (and normalises its
+  `reset()` / 4-tuple `step()`), because `minerl` 0.4.x registers its
+  environments there rather than in Gymnasium.
 
 - **`policy_type: cnn` was only registered after `games.sc2` had been imported**, so it could not be resolved for any non-SC2 game even though `CNNEvolutionPolicy.compatible_with` allows them. `framework.policies` now imports `framework.cnn_policy` at load time (like `alphazero` / `sb3_policies`).
 
+### Changed
+
+- **Breaking (Python API, #444):** the eight game-specific fields on
+  `GreedySimResult` (`action_counts`, `obs_averages`, `xy_hist`,
+  `skipped_frames`, `supply_capped_fraction`, `build_order`,
+  `army_count_series`, `resource_series`) moved into a single
+  `GreedySimResult.game_extras` dict (read with `result.extra("<key>")`).
+  `slim()` still drops the bulky entries. Saved `experiment_data.json` files
+  that carry the old top-level fields still load — they are folded into
+  `game_extras` on read; newly written files use the nested shape.
+
+- **Single-run report no longer hardcodes racing columns (#443):** new
+  `framework.analytics.GameAnalytics` declaration (greedy-table columns +
+  headline task metric/label/formatter) passed to `_greedy_table_md`,
+  `_task_metrics_table_md` and `save_grid_summary(analytics=...)`. Games that
+  declare nothing render exactly the previous racing report (Progress /
+  Finish Time / Mean abs lat). SC2 (win rate), Atari (episode return) and
+  MineRL now show a `Steps` column (Atari also gets a `save_grid_summary` ranked by episode return) instead of the always-empty racing ones.
+
+- **Per-game analytics capability flags (#445):** `GameAnalytics` gained
+  `supports_throttle`, `supports_path` and `supports_finish_time` (all default
+  `True`; games that declare nothing and `analytics=None` callers produce
+  byte-identical output). Gated outputs: `save_grid_summary` drops the Finish
+  Rate / Best Finish Time columns and rows (finish time) and the Accel %
+  column and row (throttle) from `summary.md`; `plot_task_metrics` and the
+  racing rows of `_task_metrics_table_md` honour finish time; the TMNF
+  probe-path / best-run path panel honour path; the TMNF/TORCS throttle trace
+  and accel/brake distribution plots honour throttle (helpers take an optional
+  `analytics` argument). SC2, Atari and MineRL declare all three `False`, so
+  their grid `summary.md` no longer shows racing finish/accel columns;
+  MineRL gained a `save_grid_summary` wrapper to forward its declaration.
+  `supports_path` is only consumed by TMNF helpers for now. The unused
+  `games.sc2.analytics.SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants were
+  removed in favour of `SC2_ANALYTICS.supports_*` (a minor API removal; no
+  change to configs, weight files or experiment data).
+
+- **CarRacing analytics (#461):** `games/car_racing/analytics.py` defines `CAR_RACING_ANALYTICS` (episode-return headline, `supports_path`/`supports_finish_time` off), passed to the shared helpers, plus a `save_grid_summary` wrapper. `CarRacingEnv` now counts steps whose Euclidean distance to the nearest centreline point exceeds `crash_threshold_m` and reports `off_track_step_fraction` / `ever_off_track` (new `GreedySimResult.game_extras` keys; analytics only, episodes are not terminated). The report gains an off-track table and an honestly labelled termination breakdown. The framework grid summary links `greedy_weight_evolution.png` only when that file exists.
+
+- **Analytics declarations for beamng, iracing, assetto_corsa, atari, rocket_league (#449):** each game defines a module-level `*_ANALYTICS` (`GameAnalytics`) passed to every shared table/plot helper, has a `save_grid_summary` wrapper forwarding it, and guards `results.md` image links on file existence. iRacing ranks by best lap time (improvement is a secondary row), Rocket League by win rate over recorded results (sims without a `termination_reason` are "not recorded", not draws) (throttle/path/finish-time off) with a goals table and a new `rl_position_heatmap.png`; BeamNG/iRacing turn path panels off (no world position), Assetto Corsa keeps all. Atari episode returns now use the un-clipped native score (scalar `game_extras["native_return"]` via `episode_native_return`, kept by `slim()`; falls back to shaped reward when absent). The SB3 loop now records `game_extras` and `termination_reason` per episode. Rocket League env reports a fixed 10x8 `episode_xy_hist` grid on terminal steps (reset each episode).
+
+- The SB3 training loop (`framework/sb3_support.py`) now copies
+  `info["termination_reason"]` from each episode's terminal step into
+  `GreedySimResult.termination_reason` (previously always `None`), so games
+  that classify terminal steps (gym_mujoco: crash = fell / timeout) get
+  outcome plots under SB3 policies. No effect on games that do not set it.
+
+- `infrastructure/environment/run_supervised.ps1` is now a thin wrapper over
+  `scripts/run_supervised.py` (supervises the SAC grid config by default) and
+  gains `-AlertWebhookUrl` and `-DeallocateOnComplete`.
+
+### Added
+
+- **New game: `gym_classic`** (issue #216, PR 1 of 2) — Gymnasium classic
+  control: `CartPole-v1`, `MountainCar-v0`, `Acrobot-v1`, `Pendulum-v1` and
+  `LunarLander-v3`, selected with `map_name` in
+  `games/gym_classic/config/training_params.yaml`. Pure Python, no game
+  binary (LunarLander additionally needs `gymnasium[box2d]`). Smoke test:
+  `python main.py smoke --game gym_classic --no-interrupt`. New reward keys
+  `native_reward_scale`, `step_penalty`, `finish_bonus`, `crash_penalty`;
+  new training keys `map_name`, `max_episode_steps`, `discrete_levels`,
+  `render_mode`; grid templates `gs_genetic.yaml`, `gs_cmaes.yaml`,
+  `gs_neural_dqn.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices
+  of `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
+  `gym-classic` job) and the new optional Poetry group `gym_classic`
+  (`gymnasium[classic-control]`, render-only). `alphazero_mcts` is gated off
+  (no `clone()` on the wrapper).
+
+- Fixed `redo_analytics.py`: `--game` choices now come from the adapter
+  registry (so `gym_classic`, `atari`, `minerl`, `iracing`, `rocket_league`
+  are accepted), and game auto-detection now uses the `experiments/<game>/`
+  path component (or the recorded weights path) before key sniffing; a
+  `map_name` key alone no longer routes an experiment to the SC2 report.
+  `distributed/worker.py --game` choices likewise follow the registry.
+
+- `framework/gym_support.py` — shared plumbing for Gymnasium-backed games
+  (`obs_spec_from_box_space`, `GymActionCodec`, `GymRewardConfig` /
+  `GymRewardCalculator`, `GymnasiumEnv`), documented in
+  `docs/framework/gym_support.md`, so a second Gymnasium family (the planned
+  `gym_mujoco`) can reuse it instead of copying `games/gym_classic/`.
+
+- **New game: `gym_mujoco`** (issue #216, PR 2 of 2; stacked on the `gym_classic`
+  PR) — Gymnasium MuJoCo locomotion: `Hopper-v5`, `HalfCheetah-v5`,
+  `Walker2d-v5`, `Ant-v5` and `Humanoid-v5`, selected with `map_name` in
+  `games/gym_mujoco/config/training_params.yaml`. Needs `gymnasium[mujoco]`
+  (new optional Poetry group `gym_mujoco`; the `mujoco` wheel is on PyPI, no
+  licence) and, for the policies, `deep_rl`. Per-env observation tables with
+  documented dimension names and hand-chosen scales for the unbounded
+  features. Only the SB3 continuous-control policies (`sac`, `td3`, `ppo`,
+  `a2c`, `recurrent_ppo`) can drive the 3-17 continuous action dims; the
+  policies that threshold every head after the first to {0, 1}
+  (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`) are gated off
+  with a clear error, and `alphazero_mcts` is gated off (no `clone()`). The
+  table-based policies (`neural_dqn`, `reinforce`, `qr_dqn`, `epsilon_greedy`,
+  `ucb_q`) are not gated but run on a coarse `discrete_actions` table and are
+  not recommended. `register_continuous_action_incompatible` gained an
+  optional `only=` set so a game can gate just some policy types. The master
+  config bounds the off-policy `buffer_size` (100 000), and MuJoCo's C-level
+  warnings are routed to `logging` instead of `MUJOCO_LOG.TXT`. Smoke test:
+  `python main.py smoke --game gym_mujoco --no-interrupt`. Reward keys
+  `native_reward_scale`, `step_penalty`, `finish_bonus`, `crash_penalty`
+  (`crash_penalty` fires when the robot falls); grid templates `gs_sac.yaml`,
+  `gs_ppo.yaml`. Registered in `GAME_ADAPTERS`, the `--game` choices of
+  `main.py`, CI (`tests.yml` change filter + job, `integration-tests.yml`
+  `gym-mujoco` job).
+
+- `scripts/run_supervised.py` (#489): cross-platform crash-restart supervisor
+  for long single runs (`--grid-config <single-combo yaml>` or a `main.py`
+  experiment name) — runs locally with no VM, optional webhook/log alert on
+  completion, give-up and deallocate failure, crash-loop guard (gives up after
+  consecutive fast failures, exponential backoff), `RUN_COMPLETE` marker, opt-in
+  `--stall-timeout-s` stale-checkpoint alert, and
+  optional `--deallocate-azure-vm` self-stop to end cloud billing. Env var
+  `GAMER_AI_ALERT_WEBHOOK` sets the default webhook.
+
+- Terraform: opt-in `enable_self_deallocate` variable (default `false`) with one
+  resource-group custom role (read + deallocate only) assigned per VM so a
+  worker VM can deallocate itself. Nothing is provisioned
+  by this change.
+
+- `games/sc2/config/gs_minigame_benchmark.yaml` (issue #486): ready-to-run `sc2_genetic` grid search over `MoveToBeacon` and `CollectMineralShards` (16 combos per map, 144,000 episodes total) with a raw-PySC2-score reward (`score_weight: 1.0`, all shaping zeroed) for comparison against the published DeepMind / Reaver minigame scores. Documented in `games/sc2/README.md` ("Minigame benchmark"); `tests/test_sc2_minigame_benchmark_config.py` checks the expansion. Not yet run — needs the SC2 binary; the results table in the README is left unfilled.
+
+- `.claude/agents/issue-coder.md` and `.claude/agents/pr-reviewer.md`: Claude Code subagent definitions for the issue-to-PR workflow (one coder per issue that audits the issue against `main`, implements the gaps, opens a draft PR and addresses review threads; one reviewer per PR that posts an explicit APPROVED / CHANGES REQUESTED verdict with inline threads). `.gitignore` now tracks `.claude/agents/` while still ignoring the rest of `.claude/`.
+
+- CI: `minerl-smoke` job in `integration-tests.yml` (Java 8 via `actions/setup-java`,
+  `MINERL_HEADLESS=1`, Linux only, path-filtered on `games/minerl/**`, `framework/**`, `main.py` and the workflow file, so the ~5 minute job runs on most framework PRs; it also runs on pushes to `main` with the same filter, the other jobs do not). Runs a 5 s
+  smoke episode green. The minerl 0.4.4 sdist is pinned by sha256 and patched to
+  resolve MixinGradle from `repo.spongepowered.org` (an unpinnable `-SNAPSHOT`;
+  the job has read-only permissions and no persisted credentials). Needs
+  `xvfb` and `x11-xserver-utils` (xrandr).
+
+- **ViZDoom pixel-observation game** (`--game vizdoom`, issue #454): new `games/vizdoom/` package wrapping the headless MIT-licensed `vizdoom` engine (bundled freedoom-based scenarios such as `basic`; `poetry install --with vizdoom`). Observation is a `{"flat", "spatial"}` dict — a bounded stack (`frame_stack`, default 4) of downsampled grayscale frames plus the scenario's game variables; actions are a `Discrete(N)` table of button combinations (`action_mode: combinations | single`); reward knobs `native_reward_scale`, `clip_sign`, `step_penalty`, `terminal_bonus`, `death_penalty`. Includes README (`## Rewards` table), master configs, a `cnn_discrete` grid-search template, analytics, unit tests (mocked engine), a real-engine integration test + `vizdoom` job in `integration-tests.yml`, and a `test-vizdoom` job in `tests.yml`.
+
+- **`cnn_discrete` policy** (`framework/cnn_policy.py`): the framework CNN/ES policy with an argmax head over the game's `discrete_actions`, for `Discrete(N)` games with pixel observations. The existing Box-action `cnn` policy emits `tanh` outputs and cannot drive a Discrete game.
 
 ---
 

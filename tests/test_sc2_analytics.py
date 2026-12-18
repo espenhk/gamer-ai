@@ -1,7 +1,7 @@
 """Tests for the SC2-specific analytics module (issue improvements 2a-2i).
 
 Covers:
-- SUPPORTS_THROTTLE / SUPPORTS_PATH flags
+- SC2_ANALYTICS capability flags (supports_throttle / supports_path / supports_finish_time)
 - plot_action_frequency: renders without error; skips when no data
 - plot_obs_averages: renders without error; skips when no data
 - plot_spatial_heatmap: renders without error; skips when no data
@@ -11,7 +11,7 @@ Covers:
 - plot_resource_series: renders without error; skips when no data
 - plot_army_count: renders without error; skips when no data
 - plot_build_order: renders without error; skips when no data
-- GreedySimResult new optional fields: action_counts, obs_averages, xy_hist,
+- GreedySimResult.game_extras keys: action_counts, obs_averages, xy_hist,
   supply_capped_fraction, build_order, army_count_series, resource_series
 - save_experiment_results: completes without error; writes results.md
 """
@@ -19,6 +19,7 @@ Covers:
 from __future__ import annotations
 
 import os
+import pathlib
 import tempfile
 import unittest
 from unittest import mock
@@ -26,8 +27,7 @@ from unittest import mock
 import games.sc2.analytics as sc2_analytics
 from framework.analytics import ExperimentData, GreedySimResult
 from games.sc2.analytics import (
-    SUPPORTS_PATH,
-    SUPPORTS_THROTTLE,
+    SC2_ANALYTICS,
     plot_action_frequency,
     plot_army_count,
     plot_build_order,
@@ -62,22 +62,25 @@ def _make_sim(
     army_count_series: list | None = None,
     resource_series: list | None = None,
 ) -> GreedySimResult:
+    extras = {
+        "action_counts": action_counts,
+        "obs_averages": obs_averages,
+        "xy_hist": xy_hist,
+        "skipped_frames": skipped_frames,
+        "supply_capped_fraction": supply_capped_fraction,
+        "build_order": build_order,
+        "army_count_series": army_count_series,
+        "resource_series": resource_series,
+    }
     return GreedySimResult(
         sim=sim,
         reward=reward,
         improved=improved,
         throttle_counts=[0, 0, 0],
         total_steps=100,
-        action_counts=action_counts,
-        obs_averages=obs_averages,
-        xy_hist=xy_hist,
         termination_reason=termination_reason,
         reward_components=reward_components,
-        skipped_frames=skipped_frames,
-        supply_capped_fraction=supply_capped_fraction,
-        build_order=build_order,
-        army_count_series=army_count_series,
-        resource_series=resource_series,
+        game_extras={k: v for k, v in extras.items() if v is not None} or None,
     )
 
 
@@ -112,10 +115,17 @@ def _xy_hist(val: int = 1) -> list:
 
 class TestSC2AnalyticsFlags(unittest.TestCase):
     def test_supports_throttle_is_false(self):
-        self.assertFalse(SUPPORTS_THROTTLE)
+        self.assertFalse(SC2_ANALYTICS.supports_throttle)
 
     def test_supports_path_is_false(self):
-        self.assertFalse(SUPPORTS_PATH)
+        self.assertFalse(SC2_ANALYTICS.supports_path)
+
+    def test_supports_finish_time_is_false(self):
+        self.assertFalse(SC2_ANALYTICS.supports_finish_time)
+
+    def test_legacy_module_constants_removed(self):
+        self.assertFalse(hasattr(sc2_analytics, "SUPPORTS_THROTTLE"))
+        self.assertFalse(hasattr(sc2_analytics, "SUPPORTS_PATH"))
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +142,7 @@ class TestGreedySimResultNewFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.action_counts)
+        self.assertIsNone(s.extra("action_counts"))
 
     def test_obs_averages_default_none(self):
         s = GreedySimResult(
@@ -142,7 +152,7 @@ class TestGreedySimResultNewFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.obs_averages)
+        self.assertIsNone(s.extra("obs_averages"))
 
     def test_xy_hist_default_none(self):
         s = GreedySimResult(
@@ -152,22 +162,22 @@ class TestGreedySimResultNewFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.xy_hist)
+        self.assertIsNone(s.extra("xy_hist"))
 
     def test_action_counts_stored(self):
         counts = {0: 10, 1: 5, 2: 85}
         s = _make_sim(action_counts=counts)
-        self.assertEqual(s.action_counts, counts)
+        self.assertEqual(s.extra("action_counts"), counts)
 
     def test_obs_averages_stored(self):
         avgs = {"army_count": 3.5, "minerals": 200.0}
         s = _make_sim(obs_averages=avgs)
-        self.assertEqual(s.obs_averages, avgs)
+        self.assertEqual(s.extra("obs_averages"), avgs)
 
     def test_xy_hist_stored(self):
         hist = _xy_hist(3)
         s = _make_sim(xy_hist=hist)
-        self.assertEqual(s.xy_hist, hist)
+        self.assertEqual(s.extra("xy_hist"), hist)
 
     def test_skipped_frames_default_none(self):
         s = GreedySimResult(
@@ -177,11 +187,11 @@ class TestGreedySimResultNewFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.skipped_frames)
+        self.assertIsNone(s.extra("skipped_frames"))
 
     def test_skipped_frames_stored(self):
         s = _make_sim(skipped_frames=7)
-        self.assertEqual(s.skipped_frames, 7)
+        self.assertEqual(s.extra("skipped_frames"), 7)
 
 
 # ---------------------------------------------------------------------------
@@ -885,7 +895,7 @@ class TestGreedySimResultEndScreenFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.supply_capped_fraction)
+        self.assertIsNone(s.extra("supply_capped_fraction"))
 
     def test_build_order_default_none(self):
         s = GreedySimResult(
@@ -895,7 +905,7 @@ class TestGreedySimResultEndScreenFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.build_order)
+        self.assertIsNone(s.extra("build_order"))
 
     def test_army_count_series_default_none(self):
         s = GreedySimResult(
@@ -905,7 +915,7 @@ class TestGreedySimResultEndScreenFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.army_count_series)
+        self.assertIsNone(s.extra("army_count_series"))
 
     def test_resource_series_default_none(self):
         s = GreedySimResult(
@@ -915,7 +925,7 @@ class TestGreedySimResultEndScreenFields(unittest.TestCase):
             throttle_counts=[0, 0, 0],
             total_steps=1,
         )
-        self.assertIsNone(s.resource_series)
+        self.assertIsNone(s.extra("resource_series"))
 
     def test_fields_stored_correctly(self):
         bo = [[1.0, "Marine"], [5.0, "SCV"]]
@@ -927,10 +937,10 @@ class TestGreedySimResultEndScreenFields(unittest.TestCase):
             army_count_series=army,
             resource_series=res,
         )
-        self.assertAlmostEqual(s.supply_capped_fraction, 0.25)
-        self.assertEqual(s.build_order, bo)
-        self.assertEqual(s.army_count_series, army)
-        self.assertEqual(s.resource_series, res)
+        self.assertAlmostEqual(s.extra("supply_capped_fraction"), 0.25)
+        self.assertEqual(s.extra("build_order"), bo)
+        self.assertEqual(s.extra("army_count_series"), army)
+        self.assertEqual(s.extra("resource_series"), res)
 
 
 # ---------------------------------------------------------------------------
@@ -1207,33 +1217,25 @@ class TestPlotGsRewardComponentBreakdown(unittest.TestCase):
 
 
 class TestSaveGridSummaryTaskMetricPassthrough(unittest.TestCase):
-    """SC2 save_grid_summary passes task_metric_fn and task_metric_fmt to framework."""
+    """SC2 save_grid_summary hands its GameAnalytics declaration to the framework."""
 
-    def test_passes_task_metric_fn_to_framework(self):
+    def test_passes_sc2_analytics_to_framework(self):
         with tempfile.TemporaryDirectory() as d:
             data = _make_experiment([_make_sim(sim=1, reward=1.0)], name="exp")
             with mock.patch.object(sc2_analytics, "_framework_save_grid_summary") as m:
                 save_grid_summary([("exp", data)], [], d, "gs")
-            kwargs = m.call_args.kwargs
-            self.assertIn("task_metric_fn", kwargs)
-            self.assertTrue(callable(kwargs["task_metric_fn"]))
+            self.assertIs(m.call_args.kwargs["analytics"], sc2_analytics.SC2_ANALYTICS)
 
-    def test_passes_task_metric_fmt_to_framework(self):
+    def test_declaration_formats_as_percentage(self):
+        self.assertEqual(sc2_analytics.SC2_ANALYTICS.headline_fmt(0.75), "75.0%")
+        self.assertTrue(callable(sc2_analytics.SC2_ANALYTICS.headline_fn))
+
+    def test_rendered_summary_uses_win_rate(self):
         with tempfile.TemporaryDirectory() as d:
             data = _make_experiment([_make_sim(sim=1, reward=1.0)], name="exp")
-            with mock.patch.object(sc2_analytics, "_framework_save_grid_summary") as m:
-                save_grid_summary([("exp", data)], [], d, "gs")
-            kwargs = m.call_args.kwargs
-            self.assertIn("task_metric_fmt", kwargs)
-            self.assertTrue(callable(kwargs["task_metric_fmt"]))
-
-    def test_task_metric_fmt_formats_as_percentage(self):
-        with tempfile.TemporaryDirectory() as d:
-            data = _make_experiment([_make_sim(sim=1, reward=1.0)], name="exp")
-            with mock.patch.object(sc2_analytics, "_framework_save_grid_summary") as m:
-                save_grid_summary([("exp", data)], [], d, "gs")
-            fmt = m.call_args.kwargs["task_metric_fmt"]
-            self.assertEqual(fmt(0.75), "75.0%")
+            save_grid_summary([("exp", data)], [], d, "gs")
+            text = (pathlib.Path(d) / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("Win/Success Rate", text)
 
 
 if __name__ == "__main__":

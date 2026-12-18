@@ -164,11 +164,15 @@ def trainer_state_path(weights_file: str) -> str:
 # encoding is incompatible with the continuous steer/accel/brake policies.
 # Populated at adapter import time via register_continuous_action_incompatible().
 _CONTINUOUS_ACTION_INCOMPATIBLE_GAMES: dict[str, dict[str, str]] = {}
+# Optional per-game restriction of the above to specific policy types (absent = all).
+_CONTINUOUS_ACTION_ONLY: dict[str, frozenset[str]] = {}
 
 
 def register_continuous_action_incompatible(
     game_name: str,
     alternatives: dict[str, str] | None = None,
+    *,
+    only: "frozenset[str] | set[str] | None" = None,
 ) -> None:
     """Register a game incompatible with continuous steer/accel/brake policies.
 
@@ -176,8 +180,17 @@ def register_continuous_action_incompatible(
     any compatibility checks run).  ``alternatives`` maps policy_type strings
     to their game-specific replacement so the error hint can name the right
     alternative (e.g. ``{"hill_climbing": "sc2_genetic"}``).
+
+    By default every policy that calls :func:`check_continuous_action_compatible`
+    is rejected for *game_name*.  Pass ``only`` (a set of policy_type strings) to
+    reject just those, leaving the others (e.g. table-based policies that pick
+    rows of ``discrete_actions``) allowed.
     """
     _CONTINUOUS_ACTION_INCOMPATIBLE_GAMES[game_name] = alternatives or {}
+    if only is None:
+        _CONTINUOUS_ACTION_ONLY.pop(game_name, None)
+    else:
+        _CONTINUOUS_ACTION_ONLY[game_name] = frozenset(only)
 
 
 def _incompatible_continuous_action(game_name: str, alternative: str | None) -> tuple[bool, str]:
@@ -201,6 +214,9 @@ def check_continuous_action_compatible(game_name: str, policy_type: str) -> tupl
     """
     alts = _CONTINUOUS_ACTION_INCOMPATIBLE_GAMES.get(game_name)
     if alts is not None:
+        only = _CONTINUOUS_ACTION_ONLY.get(game_name)
+        if only is not None and policy_type not in only:
+            return True, None
         return _incompatible_continuous_action(game_name, alts.get(policy_type))
     return True, None
 

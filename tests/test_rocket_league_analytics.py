@@ -78,12 +78,13 @@ class TestPlotMatchResults(unittest.TestCase):
             self.assertFalse(plot_match_results(_make_data(n_sims=0), tmp))
             self.assertFalse(Path(tmp, "rl_match_results.png").exists())
 
-    def test_unknown_reason_counts_as_draw(self):
+    def test_unrecorded_reason_is_not_a_draw(self):
         data = _make_data()
         for s in data.greedy_sims:
             s.termination_reason = "something_else"
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertTrue(plot_match_results(data, tmp))
+            self.assertFalse(plot_match_results(data, tmp))
+            self.assertFalse(Path(tmp, "rl_match_results.png").exists())
 
 
 class TestPlotBallTouches(unittest.TestCase):

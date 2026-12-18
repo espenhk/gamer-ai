@@ -41,6 +41,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - New guard `tests/test_ci_coverage.py` fails when a `tests/**/test_*.py` file
   is run by no CI job; see "Registering a new test file" in `tests/README.md`.
 
+- **Grid summary links (#449):** `save_grid_summary` now guards every per-experiment image link (`greedy_best_run`, `weight_evolution`, `reward_trajectory`, `task_metrics`) on file existence, and locates each experiment's `results/` from its recorded `weights_file` directory (`<base>/<suffix>/`, what `grid_search.py` writes) instead of the nonexistent `../<base>__<suffix>/`. `plot_gs_comparison_task_metrics` accepts a `fmt` for custom headline metrics.
+
 ### Changed
 
 - **Breaking (Python API, #444):** the eight game-specific fields on
@@ -78,6 +80,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   change to configs, weight files or experiment data).
 
 - **CarRacing analytics (#461):** `games/car_racing/analytics.py` defines `CAR_RACING_ANALYTICS` (episode-return headline, `supports_path`/`supports_finish_time` off), passed to the shared helpers, plus a `save_grid_summary` wrapper. `CarRacingEnv` now counts steps whose Euclidean distance to the nearest centreline point exceeds `crash_threshold_m` and reports `off_track_step_fraction` / `ever_off_track` (new `GreedySimResult.game_extras` keys; analytics only, episodes are not terminated). The report gains an off-track table and an honestly labelled termination breakdown. The framework grid summary links `greedy_weight_evolution.png` only when that file exists.
+
+- **Analytics declarations for beamng, iracing, assetto_corsa, atari, rocket_league (#449):** each game defines a module-level `*_ANALYTICS` (`GameAnalytics`) passed to every shared table/plot helper, has a `save_grid_summary` wrapper forwarding it, and guards `results.md` image links on file existence. iRacing ranks by best lap time (improvement is a secondary row), Rocket League by win rate over recorded results (sims without a `termination_reason` are "not recorded", not draws) (throttle/path/finish-time off) with a goals table and a new `rl_position_heatmap.png`; BeamNG/iRacing turn path panels off (no world position), Assetto Corsa keeps all. Atari episode returns now use the un-clipped native score (scalar `game_extras["native_return"]` via `episode_native_return`, kept by `slim()`; falls back to shaped reward when absent). The SB3 loop now records `game_extras` and `termination_reason` per episode. Rocket League env reports a fixed 10x8 `episode_xy_hist` grid on terminal steps (reset each episode).
 
 ---
 

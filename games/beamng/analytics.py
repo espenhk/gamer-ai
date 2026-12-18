@@ -32,16 +32,19 @@ from matplotlib.figure import Figure
 
 from framework.analytics import (
     ExperimentData,
+    GameAnalytics,
     _cold_start_table_md,
     _greedy_table_md,
     _probe_table_md,
     _summary_md,
+    _task_metrics_table_md,
     _timings_md,
     plot_cold_start_rewards,
     plot_greedy_rewards,
     plot_probe_rewards,
     plot_reward_trajectory,
 )
+from framework.analytics import save_grid_summary as _framework_save_grid_summary
 from games.torcs.analytics import (
     plot_cold_start_action_dist,
     plot_cold_start_best_run,
@@ -55,6 +58,16 @@ logger = logging.getLogger(__name__)
 
 _CORNER_COLORS = ["#3498db", "#e67e22", "#27ae60", "#9b59b6"]
 _CORNER_LABELS = ["FL", "FR", "RL", "RR"]
+# BeamNG reports ``track_progress``, ``finished`` and ``elapsed_s`` and has
+# throttle/brake actions, but its env info carries no world position
+# (``pos_x``/``pos_z``), so path panels are off.  Headline stays the racing
+# default (track progress / finish time).
+BEAMNG_ANALYTICS = GameAnalytics(
+    supports_throttle=True,
+    supports_path=False,
+    supports_finish_time=True,
+)
+
 _WHEEL_CONTACT_KEYS = ["wheel_0_contact", "wheel_1_contact", "wheel_2_contact", "wheel_3_contact"]
 
 
@@ -253,24 +266,28 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     if data.cold_start_restarts:
         plot_cold_start_rewards(data, results_dir)
-        plot_cold_start_action_dist(data, results_dir)
-        plot_cold_start_best_run(data, results_dir)
+        plot_cold_start_action_dist(data, results_dir, BEAMNG_ANALYTICS)
+        plot_cold_start_best_run(data, results_dir, BEAMNG_ANALYTICS)
         sections.append(_cold_start_table_md(data))
         sections.append("\n![Cold-start best rewards](cold_start_best_rewards.png)\n\n")
-        sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "cold_start_action_dist.png")):
+            sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "cold_start_best_run.png")):
             sections.append("![Cold-start best run](cold_start_best_run.png)\n\n")
 
     if data.greedy_sims:
         plot_greedy_rewards(data, results_dir)
         plot_greedy_progress(data, results_dir)
-        plot_greedy_action_dist(data, results_dir)
-        plot_greedy_best_run(data, results_dir)
+        plot_greedy_action_dist(data, results_dir, BEAMNG_ANALYTICS)
+        plot_greedy_best_run(data, results_dir, BEAMNG_ANALYTICS)
         plot_termination_reasons(data, results_dir)
-        sections.append(_greedy_table_md(data))
+        sections.append(_greedy_table_md(data, BEAMNG_ANALYTICS))
+        sections.append(_task_metrics_table_md(data, BEAMNG_ANALYTICS))
         sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
-        sections.append("![Greedy progress](greedy_progress.png)\n\n")
-        sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_progress.png")):
+            sections.append("![Greedy progress](greedy_progress.png)\n\n")
+        if os.path.exists(os.path.join(results_dir, "greedy_action_dist.png")):
+            sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
         if os.path.exists(os.path.join(results_dir, "greedy_best_run.png")):
             sections.append("![Greedy best run](greedy_best_run.png)\n\n")
         sections.append("![Termination reasons](termination_reasons.png)\n\n")
@@ -299,3 +316,13 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
 
     n = len(os.listdir(results_dir))
     logger.info("Saved %d file(s) to %s/ (report: results.md)", n, results_dir)
+
+
+def save_grid_summary(
+    runs: list[tuple[str, ExperimentData]],
+    varied_keys: list[str],
+    summary_dir: str,
+    base_name: str,
+) -> None:
+    """Grid summary honouring ``BEAMNG_ANALYTICS`` flags."""
+    _framework_save_grid_summary(runs, varied_keys, summary_dir, base_name, analytics=BEAMNG_ANALYTICS)

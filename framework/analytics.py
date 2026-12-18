@@ -124,6 +124,7 @@ GAME_EXTRAS_KEYS = (
     "supply_capped_fraction",
     "off_track_step_fraction",
     "ever_off_track",
+    "native_return",
     "build_order",
     "army_count_series",
     "resource_series",
@@ -1110,12 +1111,39 @@ def plot_gs_reward_trajectories(runs: list[tuple[str, ExperimentData]], summary_
     _save(fig, os.path.join(summary_dir, "comparison_reward_trajectories.png"))
 
 
+def _experiment_results_rel(data: "ExperimentData", name: str, summary_dir: str) -> str:
+    """Path of an experiment's ``results/`` dir relative to *summary_dir*.
+
+    ``grid_search.py`` writes experiments to ``<experiment root>/<base>/<suffix>/``
+    and the summary to ``<experiment root>/<base>__summary/``, so the experiment
+    folder is located from the run's recorded ``weights_file`` /
+    ``reward_config_file`` when that folder exists on this machine.  Falls back
+    to the sibling layout ``../<name>/results`` (consolidated / distributed
+    runs whose recorded paths are not local).
+    """
+    for recorded in (data.weights_file, data.reward_config_file):
+        if not recorded:
+            continue
+        results_dir = os.path.join(os.path.dirname(recorded), "results")
+        if os.path.isdir(results_dir):
+            try:
+                return os.path.relpath(results_dir, summary_dir).replace(os.sep, "/")
+            except ValueError:  # different drives on Windows
+                continue
+    return f"../{name}/results"
+
+
 def plot_gs_comparison_task_metrics(
     runs: list[tuple[str, dict]],
     summary_dir: str,
     metric_label: str = "Best Track Progress",
+    fmt: Callable[[float], str] | None = None,
 ) -> None:
-    """Horizontal bar chart of the primary task metric per experiment (config-independent)."""
+    """Horizontal bar chart of the primary task metric per experiment (config-independent).
+
+    *fmt* formats the bar labels; supplying it also autoscales the
+    x-axis instead of the fraction-scaled limit so non-fraction metrics are not squashed.
+    """
     if not _HAS_MPL:
         return
     runs_sorted = sorted(runs, key=lambda x: x[1]["task_metric"])
@@ -1126,10 +1154,15 @@ def plot_gs_comparison_task_metrics(
     fig, ax = plt.subplots(figsize=(10, max(4, n * 0.45)))
     bars = ax.barh(names, progress, color=colors, edgecolor="white", linewidth=0.5)
     for bar, p in zip(bars, progress):
-        ax.text(p, bar.get_y() + bar.get_height() / 2, f"  {p:.3f}", va="center", fontsize=8)
-    ax.set_xlabel(f"{metric_label} (fraction, config-independent)")
+        ax.text(p, bar.get_y() + bar.get_height() / 2, "  " + (fmt(p) if fmt else f"{p:.3f}"), va="center", fontsize=8)
+    ax.set_xlabel(
+        f"{metric_label} (fraction, config-independent)" if fmt is None else f"{metric_label} (config-independent)"
+    )
     ax.set_title(f"Grid Search — {metric_label} per Experiment")
-    ax.set_xlim(0, max(max(progress) * 1.1, 1.05))
+    if fmt is None:
+        ax.set_xlim(0, max(max(progress) * 1.1, 1.05))
+    else:
+        ax.margins(x=0.15)  # autoscale: custom metrics may be negative or unbounded
     ax.tick_params(axis="y", labelsize=7)
     fig.tight_layout()
     _save(fig, os.path.join(summary_dir, "comparison_task_metrics.png"))
@@ -1232,6 +1265,7 @@ def save_grid_summary(
         [(name, s) for name, s in ranked_by_progress],
         summary_dir,
         metric_label=task_metric_label,
+        fmt=task_metric_fmt,
     )
     plot_gs_reward_trajectories(runs, summary_dir)
     if extra_plots_fn is not None:
@@ -1304,7 +1338,7 @@ def save_grid_summary(
     for rank, (name, _) in enumerate(ranked_by_progress, 1):
         data = runs_by_name[name]
         s = stats_by_name[name]
-        results_rel = f"../{name}/results"
+        results_rel = _experiment_results_rel(data, name, summary_dir)
         lines.append(
             f"---\n\n## {rank}. {name}\n\n"
             f"**Best reward: {s['best_reward']:+.1f}** | "
@@ -1351,14 +1385,18 @@ def save_grid_summary(
         if s["greedy_runtime_s"]:
             lines.append(f"| Greedy runtime | {_fmt_duration(s['greedy_runtime_s'])} |\n")
         lines.append("\n")
+        # Every per-experiment image link is guarded on file existence: a game
+        # that suppresses a plot (or never writes it) must not leave a dead link.
+        per_exp_images = []
         if spec.supports_path or spec.supports_throttle:
-            lines.append(f"![Best run path + throttle]({results_rel}/greedy_best_run.png)\n\n")
-        weight_png = os.path.join(summary_dir, results_rel, "greedy_weight_evolution.png")
-        if os.path.exists(weight_png):
-            lines.append(f"![Weight evolution]({results_rel}/greedy_weight_evolution.png)\n\n")
-        lines.append(f"![Reward trajectory]({results_rel}/reward_trajectory.png)\n\n")
+            per_exp_images.append(("Best run path + throttle", "greedy_best_run.png"))
+        per_exp_images.append(("Weight evolution", "greedy_weight_evolution.png"))
+        per_exp_images.append(("Reward trajectory", "reward_trajectory.png"))
         if show_finish:
-            lines.append(f"![Task metrics]({results_rel}/task_metrics.png)\n\n")
+            per_exp_images.append(("Task metrics", "task_metrics.png"))
+        for label, fname in per_exp_images:
+            if os.path.exists(os.path.join(summary_dir, results_rel, fname)):
+                lines.append(f"![{label}]({results_rel}/{fname})\n\n")
 
     report_path = os.path.join(summary_dir, "summary.md")
     with open(report_path, "w", encoding="utf-8") as f:

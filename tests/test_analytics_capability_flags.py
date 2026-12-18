@@ -252,8 +252,13 @@ def _grid_md(analytics=None, save=None, weight_evolution=True):
         for name, _ in _grid_runs():
             results = os.path.join(root, name, "results")
             os.makedirs(results)
+            # Every per-experiment image link is guarded on file existence, so
+            # the fixture creates the files the golden summary links.
+            images = ["greedy_best_run.png", "reward_trajectory.png", "task_metrics.png"]
             if weight_evolution:
-                open(os.path.join(results, "greedy_weight_evolution.png"), "wb").close()
+                images.append("greedy_weight_evolution.png")
+            for fname in images:
+                open(os.path.join(results, fname), "wb").close()
         tmp = os.path.join(root, "summary")
         os.makedirs(tmp)
         if save is None:
@@ -274,6 +279,44 @@ class TestGridSummaryGate(unittest.TestCase):
         self.assertNotIn("greedy_weight_evolution.png", md)
         self.assertIn("reward_trajectory.png", md)
         self.assertIn("greedy_weight_evolution.png", _grid_md(None))
+
+    def test_links_guarded_for_every_per_experiment_image(self):
+        import re
+
+        from framework.analytics import save_grid_summary
+
+        with tempfile.TemporaryDirectory() as root:
+            for name, _ in _grid_runs():
+                results = os.path.join(root, name, "results")
+                os.makedirs(results)
+                open(os.path.join(results, "reward_trajectory.png"), "wb").close()
+            tmp = os.path.join(root, "summary")
+            os.makedirs(tmp)
+            save_grid_summary(_grid_runs(), [], tmp, "gs")
+            md = open(os.path.join(tmp, "summary.md"), encoding="utf-8").read()
+            for link in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", md):
+                self.assertTrue(os.path.exists(os.path.join(tmp, link)), link)
+        self.assertNotIn("task_metrics.png)", md.replace("comparison_task_metrics.png", ""))
+        self.assertNotIn("greedy_best_run.png", md)
+
+    def test_links_follow_grid_search_directory_layout(self):
+        """grid_search.py writes ``<root>/<base>/<suffix>/`` and ``<root>/<base>__summary/``."""
+        from framework.analytics import save_grid_summary
+
+        runs = _grid_runs()
+        with tempfile.TemporaryDirectory() as root:
+            for i, (name, data) in enumerate(runs):
+                exp_dir = os.path.join(root, "gs", f"suffix{i}")
+                os.makedirs(os.path.join(exp_dir, "results"))
+                open(os.path.join(exp_dir, "results", "reward_trajectory.png"), "wb").close()
+                data.weights_file = os.path.join(exp_dir, "policy_weights.yaml")
+                data.reward_config_file = os.path.join(exp_dir, "reward_config.yaml")
+            tmp = os.path.join(root, "gs__summary")
+            os.makedirs(tmp)
+            save_grid_summary(runs, [], tmp, "gs")
+            md = open(os.path.join(tmp, "summary.md"), encoding="utf-8").read()
+        self.assertIn("![Reward trajectory](../gs/suffix0/results/reward_trajectory.png)", md)
+        self.assertIn("![Reward trajectory](../gs/suffix1/results/reward_trajectory.png)", md)
 
     def _assert_no_racing(self, md):
         for needle in (

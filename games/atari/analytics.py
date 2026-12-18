@@ -47,6 +47,16 @@ from framework.analytics import save_grid_summary as _framework_save_grid_summar
 logger = logging.getLogger(__name__)
 
 
+def _native_return(sim) -> float:
+    """Un-clipped native game score of a greedy episode.
+
+    Read from the scalar ``game_extras["native_return"]`` (recorded by the env
+    and kept by ``slim()``); falls back to the shaped reward when absent.
+    """
+    value = sim.extra("native_return")
+    return float(value) if value is not None else float(sim.reward)
+
+
 def _save(fig: "Figure", path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -58,7 +68,7 @@ def plot_episode_returns(data: ExperimentData, results_dir: str) -> bool:
         return False
 
     sims = [s.sim for s in data.greedy_sims]
-    returns = [s.reward for s in data.greedy_sims]
+    returns = [_native_return(s) for s in data.greedy_sims]
     best_so_far: list[float] = []
     running_best = float("-inf")
     for score in returns:
@@ -69,7 +79,7 @@ def plot_episode_returns(data: ExperimentData, results_dir: str) -> bool:
     ax.plot(sims, returns, color="#3498db", linewidth=1.2, marker="o", markersize=3, label="episode return")
     ax.step(sims, best_so_far, where="post", color="#e67e22", linewidth=2.0, label="best so far")
     improved_xs = [s.sim for s in data.greedy_sims if s.improved]
-    improved_ys = [s.reward for s in data.greedy_sims if s.improved]
+    improved_ys = [_native_return(s) for s in data.greedy_sims if s.improved]
     if improved_xs:
         ax.scatter(improved_xs, improved_ys, color="#27ae60", s=50, marker="^", zorder=4, label="improved")
     ax.set_title(f"{data.experiment_name} — Atari Episode Return")
@@ -140,7 +150,7 @@ def plot_action_histogram(data: ExperimentData, results_dir: str) -> bool:
 
 def _atari_task_metric(data: ExperimentData) -> float:
     """Best greedy-phase episode return."""
-    return max((s.reward for s in data.greedy_sims), default=0.0)
+    return max((_native_return(s) for s in data.greedy_sims), default=0.0)
 
 
 ATARI_ANALYTICS = GameAnalytics(
@@ -159,7 +169,7 @@ def _atari_summary_md(data: ExperimentData) -> str:
     if not sims:
         return ""
 
-    returns = [s.reward for s in sims]
+    returns = [_native_return(s) for s in sims]
     lengths = [s.total_steps for s in sims]
     lines = [
         "## Atari Metrics\n\n",

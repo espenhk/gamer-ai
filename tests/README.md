@@ -2,6 +2,7 @@
 
 - [Coverage at a glance](#coverage-at-a-glance)
 - [Framework / shared](#framework--shared)
+  - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
@@ -184,6 +185,49 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 `train_rl()` loop end-to-end on a real env is now covered by
 `integration/test_convergence_smoke.py` — see the CarRacing section.)
 
+### test_ci_coverage.py — every test file is run by some CI job
+- statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
+- `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
+- `scripts/**`, `tests/**` and `games/**` changes trigger the framework job
+- ignore/glob expansion helper (`_expand`) honours `--ignore` / `--ignore-glob` (paths normalised, `./` ok), `--deselect`, bare `-m <marker>`; other `-m`/`-k` expressions raise
+- module-level-skip files (AST-detected) must be registered exactly in `DEP_INSTALLED_BY` (job verified to run the file) or `ALWAYS_SKIPPED`; missing files ignored
+- `--collect-only`, attached `-mname`/`-kname`, and commented-out marker mentions handled
+
+#### Registering a new test file
+`test-framework` runs `pytest tests/` minus an ignore list, so a new generic
+`tests/test_*.py` (including one for `scripts/`) is picked up with no workflow
+edit, and `tests/**` in the `framework` path filter triggers it. Only if the
+file needs a game-specific job (extra deps, or it is already `--ignore`d
+there) do you add it to that job's `pytest` command **and** its path filter in
+`detect-changes`. `tests/integration/*` are run by `integration-tests.yml`
+(which lists them by path). `test_ci_coverage.py` fails if a file ends up in
+no job. `infrastructure/` (Terraform) has no tests and no CI job.
+
+The guard is static: it reads the `pytest` command lines, so it cannot see
+module-level skips (`pytest.importorskip(...)`, `pytest.skip(...,
+allow_module_level=True)`, `raise unittest.SkipTest`, found via the AST). Every
+file that skips itself at import time must be registered in **one** of two dicts
+at the top of `test_ci_coverage.py` (`test_module_level_skips_are_registered_exactly`
+fails otherwise):
+
+- `DEP_INSTALLED_BY` - a job installs the optional dependency (Box2D, mujoco,
+  ...): add one line `"tests/test_x.py": "<workflow file>:<job id>"`, e.g.
+  `"tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing"`.
+  The guard checks that job really runs the file.
+- `ALWAYS_SKIPPED` - no job installs it, so CI never runs the file (currently
+  `tests/test_sb3_policies.py`: no SB3 / sb3-contrib in CI). Prefer wiring the
+  dependency into a job.
+
+Entries for files that do not exist in the checkout are ignored, so a
+registration can land before or after the branch that adds the file.
+
+The guard treats `--deselect` as dropping the file, `--collect-only`/`--co` as
+covering nothing, counts `-m <name>` (also `-mname`) only for files carrying
+`pytest.mark.<name>` outside comments, and rejects any other `-m` / `-k`
+expression as unsupported. Out of scope for a static guard, not handled:
+a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
+`--ignore-glob='./...'`.
+
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1
 - initialize_random: mean set to zero
@@ -283,6 +327,7 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 - Q loop: stops on patience / patience=0 runs all
 
 ### test_env_termination.py — `_classify_termination()`
+- stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
 

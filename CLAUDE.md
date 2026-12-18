@@ -462,15 +462,22 @@ make it `copy.deepcopy`-able) and drop it from
 ### Sizing a run
 
 - **Mutate-and-keep (`hill_climbing`, `neural_net`)**: greedy cost is `n_sims`
-  full episodes. A fresh run can additionally spend up to
-  `6 + cold_restarts × cold_sims` episodes in probe + cold-start.
+  full episodes, plus one incumbent re-evaluation episode each time the ramped
+  episode length changes (3 ramp steps, +1 at sim 1 when a cold-start baseline
+  exists; the ES variant on linear policies spends the same). Q-learning
+  loops reset their baseline instead and cost nothing extra. A
+  fresh run can additionally spend up to `6 + cold_restarts × cold_sims`
+  episodes in probe + cold-start.
 - **Tabular + episodic gradient (`epsilon_greedy`, `ucb_q`, `reinforce`)**:
   roughly `n_sims` full episodes. The tuning knobs change how much signal you
   extract from each episode, not the raw episode count.
 - **Population methods (`genetic`, `cmaes`)**:
-  `total_episodes = n_sims × population_size × eval_episodes`.
+  `total_episodes = n_sims × population_size × eval_episodes`, plus
+  `eval_episodes` champion re-score episodes at each of the 3 episode-length
+  ramp steps (none until a champion exists).
 - **LSTM evolution (`lstm`)**:
-  `total_episodes = n_sims × population_size`.
+  `total_episodes = n_sims × population_size`, plus `eval_episodes` (1) champion
+  re-score episodes at each of the 3 ramp steps.
 - **DQN-family (`neural_dqn`, `qr_dqn`)**: real episode count is still about
   `n_sims`, but the important budget is **environment steps**. Keep
   `epsilon_decay_steps`, `min_replay_size`, and `target_update_freq` in the same

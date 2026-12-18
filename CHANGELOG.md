@@ -45,6 +45,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - **CarRacing: `lateral_offset_m` and the `lookahead_*_lat` features now measure across-track distance (behaviour-changing).** Since #508 they were projected onto the along-track axis, so `lateral_offset_m` was ~0 anywhere on the road regardless of sideways position and the lookahead `lat` values were forward distances. They are now projected onto the across-track axis `(cos b, sin b)` (positive = right, as documented). The observation layout is unchanged, but its meaning is not: **CarRacing weights, checkpoints and experiments trained since #508 learned from the wrong feature and should be retrained** (no compatibility switch). `yaw_error` and the other features were already correct.
 
+- Greedy training loops no longer compare rewards measured at different
+  episode lengths. The 25%/50%/75%/100% episode-length ramp used to leave an
+  early short-episode best reward (or champion) as the bar for later, longer
+  episodes, so the best-reward bookkeeping, saved weights and patience counters
+  could be wrong for any reward shape that scales with length. Hill-climbing /
+  neural-net loops now re-score the incumbent for one episode whenever the
+  length changes (one extra episode per ramp step, plus one at sim 1 when a
+  cold-start baseline exists); genetic, CMA-ES and LSTM / CNN loops re-score
+  the champion (`eval_episodes` episodes, one evaluator call on the parallel
+  path) at each ramp step, so a worse offspring cannot replace it; Q-learning
+  loops reset their best-reward baseline (no extra episodes). Probe /
+  cold-start phases still compare mixed lengths (known follow-up).
+  No change when the env has no adjustable episode limit.
+
 ### Changed
 
 - **Breaking (Python API, #444):** the eight game-specific fields on

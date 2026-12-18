@@ -37,6 +37,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Docs: the `README.md` and `CONTRIBUTING.md` introductions now list Gymnasium
   MuJoCo (`gym_mujoco`), which was missing from both game lists.
 
+### Fixed
+
+- Cold-start probe floor: `_run_probes` measured the probe floor at `probe_s`
+  while `_cold_start_search` ran at the full episode length, so the
+  "beats the probe floor" early stop compared rewards from different lengths.
+  The best probe action is now re-measured once at full length (one extra
+  episode, only for `hill_climbing` runs on envs with an adjustable episode
+  limit) and that value is the floor (`ExperimentData.probe_floor`, plots).
+  The probe-rewards plot now draws its line at the best probe-length bar
+  (labelled as the best probe action); the cold-start plot and table label the
+  full-length value as the cold-start floor. Runs saved before this change keep a
+  probe-length `probe_floor`. Per-action probe results are unchanged; envs without an adjustable limit are
+  unaffected.
+
 ---
 
 ## [0.10.0] - 2026-12-18

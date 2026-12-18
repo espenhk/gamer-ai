@@ -562,7 +562,7 @@ A cloud-init / custom-script extension that fully automates per-VM setup (includ
 | `n_sims` | Best reward plateaus in first 30% of sims → wasted budget; reduce and run more experiments. Large variance in final reward across independent runs → increase. |
 | `in_game_episode_s` | Most episodes truncate (not crash/finish) → too short; car never reaches the finish. Most episodes crash very early → may be too long; reduce or tighten `crash_threshold_m`. |
 | `crash_threshold_m` | Too many mid-episode crashes introducing noise → lower threshold to terminate faster. Too many truncated episodes when car is actually driving okay → threshold may be fine; check `in_game_episode_s`. |
-| `cold_restarts` / `cold_sims` | Cold-start never beats probe floor → increase restarts or sims per restart. Cold-start always wins on restart 1 → too many restarts; reduce. |
+| `cold_restarts` / `cold_sims` | Cold-start never beats probe floor → increase restarts or sims per restart. Cold-start always wins on restart 1 → floor is easy to beat (the best constant action is weak); reduce restarts. |
 | `speed` | Car shows oscillation or instability at 10× but not at 5× → reduce game speed. |
 | `probe_s` | Probe rewards are all near-zero (car barely moves) → too short; increase so each action produces a meaningful episode. |
 

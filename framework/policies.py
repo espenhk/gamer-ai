@@ -958,7 +958,7 @@ class GeneticPolicy(BasePolicy):
     @staticmethod
     def _crossover(cfg1: dict, cfg2: dict) -> dict:
         """Uniform weight crossover: each weight is randomly drawn from parent 1 or 2."""
-        result = {}
+        result: dict = {}
         for key in cfg1:
             if not key.endswith("_weights"):
                 continue

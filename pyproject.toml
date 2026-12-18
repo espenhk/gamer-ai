@@ -162,6 +162,49 @@ ignore = [
     "RUF007",  # zip() over successive pairs in tests
 ]
 
+[tool.mypy]
+# Basic mode (no --strict) on framework/ and distributed/ only; runs from
+# pre-commit with pinned numpy/types-PyYAML so results do not depend on the
+# local environment (#540).
+python_version = "3.11"
+files = ["framework", "distributed"]
+ignore_missing_imports = true
+follow_imports = "silent"
+
+# Baseline: errors present when mypy was introduced, silenced per module and
+# per error code so new kinds of error still fail.  Burn this list down.
+[[tool.mypy.overrides]]
+module = ["framework.alphazero"]
+disable_error_code = ["index", "operator", "union-attr"]
+
+[[tool.mypy.overrides]]
+module = ["framework.analytics"]
+disable_error_code = ["misc"]
+
+[[tool.mypy.overrides]]
+module = ["framework.bc", "framework.belief", "framework.reinforce", "framework.sb3_policies"]
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+module = ["framework.dqn"]
+disable_error_code = ["call-arg", "operator"]
+
+[[tool.mypy.overrides]]
+module = ["framework.live_monitor"]
+disable_error_code = ["assignment", "attr-defined"]
+
+[[tool.mypy.overrides]]
+module = ["framework.policies"]
+disable_error_code = ["arg-type", "assignment"]
+
+[[tool.mypy.overrides]]
+module = ["framework.training"]
+disable_error_code = ["arg-type", "assignment", "attr-defined", "index", "var-annotated"]
+
+[[tool.mypy.overrides]]
+module = ["distributed.worker"]
+disable_error_code = ["assignment"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 markers = [

@@ -17,3 +17,13 @@ repos:
       - id: ruff-format
         # Python only: newer ruff also formats code blocks in Markdown.
         types_or: [python, pyi]
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.5.0
+    hooks:
+      - id: mypy
+        # Whole-package check (cross-module types); config is in pyproject.toml.
+        files: ^(framework|distributed)/.*\.py$
+        pass_filenames: false
+        args: [--config-file=pyproject.toml]
+        additional_dependencies: ["numpy==2.4.4", "types-PyYAML==6.0.12.20261217"]

@@ -27,6 +27,7 @@ import multiprocessing as mp
 import queue as queue_mod
 import time
 from collections.abc import Callable
+from multiprocessing.process import BaseProcess
 from typing import Any
 
 import numpy as np
@@ -119,7 +120,7 @@ class ParallelEvaluator:
         self._ctx = ctx
         self.job_queue: mp.Queue = ctx.Queue()
         self.result_queue: mp.Queue = ctx.Queue()
-        self.workers: list[mp.Process] = []
+        self.workers: list[BaseProcess] = []
         self._closed = False
 
         logger.info(

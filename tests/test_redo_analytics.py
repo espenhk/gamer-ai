@@ -101,10 +101,61 @@ class TestDetectGame(unittest.TestCase):
 
         self.assertEqual(_detect_game({"game": "assetto_corsa"}), "assetto")
 
-    def test_sc2_detected_by_map_name(self):
+    def test_map_name_alone_no_longer_means_sc2(self):
+        # gym_classic, atari and minerl all use map_name; it cannot identify SC2 by itself.
         from redo_analytics import _detect_game
 
-        self.assertEqual(_detect_game({"map_name": "MoveToBeacon", "n_sims": 50}), "sc2")
+        self.assertEqual(_detect_game({"map_name": "CartPole-v1", "n_sims": 50}), "tmnf")
+
+    def test_sc2_detected_by_map_name_plus_sc2_keys(self):
+        from redo_analytics import _detect_game
+
+        self.assertEqual(_detect_game({"map_name": "MoveToBeacon", "step_mul": 8}), "sc2")
+
+    def test_path_component_wins_over_key_sniffing(self):
+        from redo_analytics import _detect_game
+
+        d = "/x/experiments/gym_classic/cmaes/CartPole-v1/run"
+        self.assertEqual(_detect_game({"map_name": "CartPole-v1"}, d), "gym_classic")
+        # even when SC2-looking keys are present (grid search drops the `game` key)
+        self.assertEqual(_detect_game({"map_name": "x", "step_mul": 8}, "/x/experiments/atari/g/Pong/run"), "atari")
+
+    def test_game_key_wins_over_path(self):
+        from redo_analytics import _detect_game
+
+        self.assertEqual(_detect_game({"game": "torcs"}, "/x/experiments/sc2/g/m/r"), "torcs")
+
+    def test_weights_file_path_used_when_dir_has_no_game_component(self):
+        from redo_analytics import _detect_game
+
+        self.assertEqual(
+            _detect_game({"map_name": "CartPole-v1"}, "/moved/run", "experiments/gym_classic/g/CartPole-v1/run/w.yaml"),
+            "gym_classic",
+        )
+
+    def test_assetto_corsa_dir_component_normalised(self):
+        from redo_analytics import _detect_game
+
+        self.assertEqual(_detect_game({}, "/x/experiments/assetto_corsa/g/t/r"), "assetto")
+
+    def test_legacy_layouts_still_detected(self):
+        from redo_analytics import _detect_game
+
+        # old SC2: experiments/sc2_<map>/<name>, params carry agent_race etc.
+        sc2 = {"map_name": "MoveToBeacon", "agent_race": "terran", "step_mul": 8}
+        self.assertEqual(_detect_game(sc2, "/x/experiments/sc2_MoveToBeacon/run"), "sc2")
+        self.assertEqual(_detect_game(sc2, "/x/elsewhere/run"), "sc2")
+        # old TMNF: experiments/<track>/<name>, no game key
+        tm = {"speed": 10.0, "n_sims": 100}
+        self.assertEqual(
+            _detect_game(tm, "/x/experiments/a03_centerline/run", "experiments/a03_centerline/run/w.yaml"), "tmnf"
+        )
+        self.assertEqual(_detect_game(tm, "/x/experiments"), "tmnf")
+
+    def test_game_dir_name_is_not_confused_with_track_names(self):
+        from redo_analytics import _detect_game
+
+        self.assertEqual(_detect_game({}, "/x/experiments/a03_centerline/torcs_like/run"), "tmnf")
 
     def test_sc2_detected_by_agent_race(self):
         from redo_analytics import _detect_game
@@ -299,6 +350,35 @@ class TestRedoAnalyticsMultiple(unittest.TestCase):
             with open(os.path.join(summary_dir, "summary.md")) as f:
                 content = f.read()
             self.assertIn("1 experiments", content)
+
+    def test_gym_classic_experiment_gets_gym_classic_report(self):
+        from redo_analytics import redo_analytics
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = os.path.join(tmpdir, "experiments")
+            d = _write_experiment(
+                base,
+                "gym_classic/cmaes/CartPole-v1/exp",
+                experiment_name="exp",
+                track="CartPole-v1",
+                training_params={"map_name": "CartPole-v1", "n_sims": 5, "in_game_episode_s": 10.0},
+            )
+            redo_analytics([d])
+            with open(os.path.join(d, "results", "results.md")) as f:
+                self.assertIn("Gymnasium classic control", f.read())
+
+    def test_cli_accepts_every_registered_game(self):
+        import sys
+        from unittest.mock import patch
+
+        import redo_analytics as ra
+        from framework.game_adapter import GAME_ADAPTERS
+
+        for game in sorted(GAME_ADAPTERS):
+            with patch.object(sys, "argv", ["redo_analytics.py", "somedir", "--game", game]):
+                with patch.object(ra, "redo_analytics") as m:
+                    ra.main()
+                self.assertEqual(m.call_args.kwargs["game"], game)
 
     def test_auto_detect_sc2_game(self):
         from redo_analytics import redo_analytics

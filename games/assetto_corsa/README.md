@@ -152,3 +152,7 @@ All policies in the framework work with Assetto Corsa. Set `policy_type` in `gam
 | `lstm` | LSTM + isotropic Gaussian ES | Useful when temporal memory matters |
 
 Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`. See the root `README.md` or `games/tmnf/README.md` for full param reference.
+
+## Analytics
+
+`games/assetto_corsa/analytics.py` declares `ASSETTO_CORSA_ANALYTICS` (all racing panels on: the env reports `pos_x`/`pos_z`, finish state and accel/brake) and passes it to every shared helper and the `save_grid_summary` wrapper. Game-specific plots: `ac_wheel_slip.png`, `ac_rpm_gear.png`, `ac_centerline_dist.png`, `ac_lap_times.png` (vs `par_time_s`).

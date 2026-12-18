@@ -844,7 +844,7 @@ replays and continues.
 
 ## Analytics output
 
-Every training run automatically calls `games/sc2/analytics.py::save_experiment_results` at the end of the experiment. The module exposes `SUPPORTS_THROTTLE = False` and `SUPPORTS_PATH = False` flags confirming that racing-specific plots (throttle/brake timelines, bird's-eye path traces, weight heatmaps) are intentionally excluded for SC2.
+Every training run automatically calls `games/sc2/analytics.py::save_experiment_results` at the end of the experiment. The module declares `SC2_ANALYTICS = GameAnalytics(supports_throttle=False, supports_path=False, supports_finish_time=False, ...)` (the old `SUPPORTS_THROTTLE` / `SUPPORTS_PATH` module constants were replaced by these fields), confirming that racing-specific plots (throttle/brake timelines, bird's-eye path traces, weight heatmaps) are intentionally excluded for SC2.
 
 ### Files written per experiment
 

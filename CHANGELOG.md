@@ -17,6 +17,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- CI: new `test-sb3` job in `tests.yml` installs CPU-only torch plus
+  `stable-baselines3` / `sb3-contrib` (versions from `poetry.lock`) and runs
+  `tests/test_sb3_policies.py` and `tests/test_game_analytics_wiring.py`, so
+  the SB3-backed policies are exercised in CI for the first time (previously
+  skipped by `importorskip`). Gated by a narrow `sb3` path filter in
+  `detect-changes`; `tests/test_ci_coverage.py` now registers the file under
+  `DEP_INSTALLED_BY` (`ALWAYS_SKIPPED` is empty).
+
 ### Changed
 
 - Docs: `README.md`, `CONTRIBUTING.md` and `CLAUDE.md` no longer state a

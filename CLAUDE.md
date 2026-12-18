@@ -62,7 +62,7 @@ set (`framework/`) drive per-game integrations (`games/<game>/`) through a
 common adapter interface (`framework/game_adapter.py`), training autonomous
 agents via hill-climbing / evolutionary / CMA-ES / Q-learning /
 policy-gradient methods. The project began as a Trackmania Nations Forever
-(TMNF) agent and now spans thirteen games.
+(TMNF) agent and now spans the games listed below.
 
 **Runtime per game** (select with `--game`; default `tmnf`):
 - TMNF: Windows-only (`pywin32`, `mss` window grab, `tminterface` bind to live game process).

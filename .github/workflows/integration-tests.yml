@@ -60,6 +60,7 @@ jobs:
               - 'games/car_racing/**'
               - 'tests/integration/test_car_racing.py'
               - 'tests/test_car_racing_lateral_offset.py'
+              - 'tests/test_car_racing_analytics.py'
               - 'tests/integration/test_convergence_smoke.py'
               - 'framework/**'
               - 'main.py'
@@ -170,6 +171,13 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/test_car_racing_lateral_offset.py -v
+
+      # test-framework also runs this file, but without Box2D, where
+      # TestEnvOffTrackCounters (real env) is skipped; run it here with Box2D.
+      - name: Run CarRacing analytics tests (real-env off-track counters)
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_car_racing_analytics.py -v
 
   # -----------------------------------------------------------------
   # Gymnasium classic control — pure Python, no external binary.  The

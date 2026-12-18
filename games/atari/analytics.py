@@ -148,6 +148,9 @@ ATARI_ANALYTICS = GameAnalytics(
     headline_fn=_atari_task_metric,
     headline_label="Best episode return",
     headline_fmt="{:+.1f}".format,
+    supports_throttle=False,
+    supports_path=False,
+    supports_finish_time=False,
 )
 
 

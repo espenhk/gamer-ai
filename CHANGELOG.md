@@ -60,6 +60,23 @@ formatting, internal refactors with no behaviour change — can be skipped.
   Finish Time / Mean abs lat). SC2 (win rate), Atari (episode return) and
   MineRL now show a `Steps` column (Atari also gets a `save_grid_summary` ranked by episode return) instead of the always-empty racing ones.
 
+- **Per-game analytics capability flags (#445):** `GameAnalytics` gained
+  `supports_throttle`, `supports_path` and `supports_finish_time` (all default
+  `True`; games that declare nothing and `analytics=None` callers produce
+  byte-identical output). Gated outputs: `save_grid_summary` drops the Finish
+  Rate / Best Finish Time columns and rows (finish time) and the Accel %
+  column and row (throttle) from `summary.md`; `plot_task_metrics` and the
+  racing rows of `_task_metrics_table_md` honour finish time; the TMNF
+  probe-path / best-run path panel honour path; the TMNF/TORCS throttle trace
+  and accel/brake distribution plots honour throttle (helpers take an optional
+  `analytics` argument). SC2, Atari and MineRL declare all three `False`, so
+  their grid `summary.md` no longer shows racing finish/accel columns;
+  MineRL gained a `save_grid_summary` wrapper to forward its declaration.
+  `supports_path` is only consumed by TMNF helpers for now. The unused
+  `games.sc2.analytics.SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants were
+  removed in favour of `SC2_ANALYTICS.supports_*` (a minor API removal; no
+  change to configs, weight files or experiment data).
+
 ---
 
 ## [0.9.15] - 2026-07-29

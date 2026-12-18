@@ -1125,6 +1125,15 @@ it to `_greedy_table_md(data, analytics)`, `_task_metrics_table_md(data,
 analytics)` and `save_grid_summary(..., analytics=)`. Omitting it renders the
 racing report (Progress / Finish Time / Mean abs lat).
 
+**Capability flags (#445).** `GameAnalytics` also carries `supports_throttle`,
+`supports_path` and `supports_finish_time` (default `True`). A game lacking a
+capability declares it `False` once in its `analytics.py`; shared helpers
+(`plot_task_metrics`, `_task_metrics_table_md`, and the TMNF/TORCS
+`plot_*_best_run` / `plot_*_action_dist` / `plot_probe_paths`, via their
+optional `analytics` argument) then skip the matching plots/tables. Games
+still own their `save_experiment_results`; pass your `*_ANALYTICS` instance
+to the shared helpers you call.
+
 ---
 
 ## Threading Model

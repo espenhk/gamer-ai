@@ -304,7 +304,9 @@ Useful flags:
 | `--heartbeat-interval S` | `15` | Seconds between heartbeat POSTs |
 | `--no-interrupt` | off | Skip all "Press Enter" prompts |
 | `--re-initialize` | off | Ignore existing weights files |
+| `--post-retries N` | `5` | Attempts (exponential backoff) for `POST /result` before the result is kept on disk and re-posted later |
 | `--log-level LEVEL` | `INFO` | `DEBUG`/`INFO`/`WARNING`/`ERROR` |
+| `--max-attempts N` *(coordinator flag)* | `3` | Dispatches allowed per combo before it is recorded as failed (or `distribute.max_attempts`) |
 | `--local-workers N` *(coordinator flag)* | `1` | Auto-launch `N` local worker subprocesses in distributed mode (driver node participates by default) |
 | `--local-worker-stagger S` *(coordinator flag)* | `5.0` | Seconds between consecutive local-worker launches (cascading delay); also `distribute.local_worker_stagger` in the config. Set to `0` to disable. Prevents PySC2 binaries from racing on the same `.SC2Map` file (issue #254). |
 | `--bind-host HOST` *(coordinator flag)* | `0.0.0.0` | Bind coordinator to a specific interface/IP (or `distribute.bind_host`) |
@@ -328,9 +330,15 @@ Workers have no auto-generated fallback: they must receive the token via `--toke
 
 While a worker is running an experiment, it POSTs `/heartbeat` every `--heartbeat-interval` seconds. The coordinator re-queues any item whose worker has been silent for `--heartbeat-timeout` seconds (default `60`, overridable via `distribute.heartbeat_timeout` in the config). A crashed or disconnected worker therefore loses at most one partial run before the combo is retried on another machine.
 
+### Failures, retries and lost results
+
+- **Failing combos.** When `train_rl()` raises, the worker reports it with `POST /fail`. The coordinator re-queues the combo until it has been dispatched `--max-attempts` times (default `3`), then records it as failed so `wait_for_all()` returns; failed combos are logged by the driver and are absent from the results. A combo that keeps timing out on heartbeats counts the same way.
+- **Result delivery.** The worker saves each finished result to `experiments/_distributed_pending/` (one file per combo, tagged with the coordinator's run id; at most 50 kept), then retries `POST /result` with exponential backoff (`--post-retries`). If every attempt fails, the file stays and is re-posted at the top of the worker's next loop (or on the next worker start) instead of retraining. The file is deleted once the coordinator acknowledges it or answers `400`; any other status (403, 404, 5xx) keeps it. Files from a different coordinator run are discarded instead of re-posted. `POST /fail` carries the dispatch's attempt number, so a late failure from a worker whose dispatch already timed out is ignored.
+- **Wrong token / refused client.** A `401` or `403` from the coordinator stops the worker with a non-zero exit instead of retrying forever.
+
 ### Status endpoint
 
-`GET /status` returns a JSON summary with queue depth, completed count, and active workers — handy for monitoring from `curl` or a dashboard without tailing logs.
+`GET /status` returns a JSON summary with queue depth, completed count (failed combos count as done and are also reported under `failed`), and active workers — handy for monitoring from `curl` or a dashboard without tailing logs.
 
 ### Mobile run monitor
 

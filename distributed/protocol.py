@@ -33,6 +33,9 @@ class ComboSpec:
     training_params: dict[str, Any]
     reward_params: dict[str, Any]
     game: str = DEFAULT_GAME
+    # Filled in by the coordinator on dispatch; 0 / "" when not dispatched.
+    attempt: int = 0
+    run_id: str = ""
 
 
 @dataclasses.dataclass

@@ -28,6 +28,21 @@ explicitly want public/non-LAN clients. The coordinator also defaults to
 `--local-workers 1`, so the driver node contributes one local worker while
 remote workers run on other machines.
 
+**Failures, retries and lost results.** A worker whose `train_rl()` raises
+reports it with `POST /fail` (carrying the dispatch's attempt number, so a late
+report from a timed-out dispatch is ignored). The coordinator re-queues the
+combo until it has been dispatched `--max-attempts` times (default `3`, or
+`distribute.max_attempts`; heartbeat timeouts count too), then records it as
+failed so the grid finishes without it; failed combos are logged and shown as
+`failed` in `/status` and the monitor. Finished results are saved to
+`experiments/_distributed_pending/` (tagged with the coordinator's `run_id`,
+at most 50 files) and `POST /result` is retried with backoff
+(`--post-retries`, default `5`); an undelivered result is re-posted later
+instead of retraining, kept on any status but `400`, and discarded if it
+belongs to a different coordinator run. A `401` or `403` stops the worker with
+a non-zero exit. See the "Failures, retries and lost results" section of the
+README for the same details.
+
 **SC2 map-access gate.** When several PySC2 binaries boot on one host,
 `SC2Env` construction is serialised through a cross-process gate enforcing
 a minimum gap between map loads. Tunable via env vars:

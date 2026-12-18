@@ -783,6 +783,7 @@ def _run_distributed(
     no_interrupt: bool = False,
     re_initialize: bool = False,
     bc_warmstart_dir: str | None = None,
+    max_attempts: int = 3,
 ) -> list[tuple[str, Any]]:
     """Start coordinator, write local config files, block until all results arrive."""
 
@@ -815,6 +816,7 @@ def _run_distributed(
         allow_non_lan=allow_non_lan,
         monitor_username=monitor_username,
         monitor_password=monitor_password,
+        max_attempts=max_attempts,
     )
     worker_procs: list[subprocess.Popen] = []
     try:
@@ -839,6 +841,13 @@ def _run_distributed(
             coord.port,
         )
         raw_runs = coord.wait_for_all()
+        for failed_name, reason in coord.failed_runs().items():
+            logger.error(
+                "Combo %s gave up after %d attempts and is missing from the results: %s",
+                failed_name,
+                max_attempts,
+                reason,
+            )
     finally:
         _stop_local_workers(worker_procs)
         coord.stop()
@@ -1201,6 +1210,14 @@ def main() -> None:
         "(default: 60, or value from config distribute.heartbeat_timeout)",
     )
     parser.add_argument(
+        "--max-attempts",
+        type=int,
+        default=None,
+        help="Times a combo may be dispatched (failure or heartbeat timeout) before it is "
+        "recorded as failed and the grid finishes without it "
+        "(default: 3, or value from config distribute.max_attempts)",
+    )
+    parser.add_argument(
         "--local-workers",
         type=int,
         default=None,
@@ -1414,6 +1431,13 @@ def main() -> None:
                 parser.error(f"distribute.local_worker_stagger must be a non-negative number, got {raw_stagger!r}")
         if local_worker_stagger < 0:
             parser.error("--local-worker-stagger must be >= 0")
+        raw_attempts = args.max_attempts if args.max_attempts is not None else distribute_cfg.get("max_attempts", 3)
+        try:
+            max_attempts = int(raw_attempts)
+        except (TypeError, ValueError):
+            parser.error(f"distribute.max_attempts must be an integer >= 1, got {raw_attempts!r}")
+        if max_attempts < 1:
+            parser.error("--max-attempts must be >= 1")
         token = args.token or os.environ.get("TMNF_GRID_TOKEN") or str(_uuid.uuid4())
         if not (args.token or os.environ.get("TMNF_GRID_TOKEN")):
             token_preview = f"{token[:8]}..." if len(token) > 8 else "[redacted]"
@@ -1427,6 +1451,7 @@ def main() -> None:
             token=token,
             port=port,
             heartbeat_timeout=hb_timeout,
+            max_attempts=max_attempts,
             bind_host=bind_host,
             allow_non_lan=allow_non_lan,
             game_name=game_name,

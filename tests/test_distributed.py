@@ -7,6 +7,7 @@ These tests do NOT require a live TMInterface session; they use synthetic data.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 
@@ -321,6 +322,14 @@ class TestExperimentDataSerialization:
 # ---------------------------------------------------------------------------
 
 _TEST_TOKEN = "test-secret"
+
+
+def _wait_until(pred, timeout: float = 10.0) -> None:
+    """Poll ``pred`` instead of sleeping a fixed time (slow CI safe)."""
+    deadline = time.monotonic() + timeout
+    while not pred():
+        assert time.monotonic() < deadline, "condition not reached in time"
+        time.sleep(0.02)
 
 
 class TestCoordinator:
@@ -856,6 +865,172 @@ class TestCoordinator:
 
         coord.stop()
 
+    # ---- failure reporting / attempt limit (issue #535) ----
+
+    def _fail(self, coord, name: str, error: str = "boom"):
+        return self._post(coord, "/fail", json.dumps({"name": name, "error": error}).encode())
+
+    def _status(self, coord) -> dict:
+        with self._get(coord, "/status") as r:
+            return json.loads(r.read())
+
+    def test_fail_requeues_until_max_attempts_then_gives_up(self):
+        coord = Coordinator([_make_combo("flaky")], token=_TEST_TOKEN, port=0, max_attempts=2)
+        coord.start()
+        time.sleep(0.05)
+
+        with self._get(coord, "/work"):
+            pass
+        with self._fail(coord, "flaky") as r:
+            assert "re-queued" in json.loads(r.read())["outcome"]
+        assert self._status(coord)["queued"] == 1
+        assert not coord._done_event.is_set()
+
+        with self._get(coord, "/work"):
+            pass
+        with self._fail(coord, "flaky", "second failure") as r:
+            assert "failed after 2 attempts" in json.loads(r.read())["outcome"]
+
+        assert coord._done_event.wait(timeout=2)
+        assert coord.wait_for_all() == []
+        assert coord.failed_runs() == {"flaky": "second failure"}
+        status = self._status(coord)
+        assert (status["done"], status["failed"], status["total"], status["queued"]) == (1, 1, 1, 0)
+        coord.stop()
+
+    def test_fail_for_item_not_in_progress_is_no_op(self):
+        coord = self._start_coord([_make_combo("idle")])
+        with self._fail(coord, "idle") as r:
+            assert "note" in json.loads(r.read())
+        assert self._status(coord)["queued"] == 1
+        coord.stop()
+
+    def test_fail_malformed_body_rejected(self):
+        import urllib.error
+
+        coord = self._start_coord([_make_combo("x")])
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            self._post(coord, "/fail", b"not json")
+        assert exc_info.value.code == 400
+        coord.stop()
+
+    def test_fail_error_text_is_truncated(self):
+        coord = Coordinator([_make_combo("long")], token=_TEST_TOKEN, port=0, max_attempts=1)
+        coord.start()
+        with self._get(coord, "/work"):
+            pass
+        with self._fail(coord, "long", "x" * 5000):
+            pass
+        assert len(coord.failed_runs()["long"]) == 500
+        coord.stop()
+
+    def test_one_failed_combo_does_not_block_the_others(self):
+        combos = [_make_combo("good"), _make_combo("bad")]
+        coord = Coordinator(combos, token=_TEST_TOKEN, port=0, max_attempts=1)
+        coord.start()
+        for _ in combos:
+            with self._get(coord, "/work"):
+                pass
+        with self._fail(coord, "bad"):
+            pass
+        assert not coord._done_event.is_set()
+        payload = ResultPayload(name="good", data_json=experiment_to_json(_make_experiment_data_dict("good")))
+        with self._post(coord, "/result", json.dumps(result_to_dict(payload)).encode()):
+            pass
+        assert coord._done_event.wait(timeout=2)
+        assert [name for name, _ in coord.wait_for_all()] == ["good"]
+        assert list(coord.failed_runs()) == ["bad"]
+        coord.stop()
+
+    def test_monitor_api_reports_failed_state(self):
+        coord = Coordinator([_make_combo("bad")], token=_TEST_TOKEN, port=0, max_attempts=1)
+        coord.start()
+        with self._get(coord, "/work"):
+            pass
+        with self._fail(coord, "bad"):
+            pass
+        payload = coord._build_monitor_status_payload()
+        assert payload["failed"] == 1
+        assert payload["runs"][0]["state"] == "failed"
+        coord.stop()
+
+    def test_stale_item_gives_up_after_max_attempts(self):
+        """A combo that keeps timing out (e.g. hangs) must not re-queue forever."""
+        coord = Coordinator([_make_combo("hang")], token=_TEST_TOKEN, port=0, heartbeat_timeout=0.3, max_attempts=2)
+        coord.start()
+        for _ in range(2):
+            with self._get(coord, "/work"):
+                pass
+            # Wait for the monitor to drop the silent item rather than sleeping a fixed time.
+            _wait_until(lambda: not coord._in_progress)
+        assert coord._done_event.wait(timeout=5)
+        assert "hang" in coord.failed_runs()
+        coord.stop()
+
+    def test_skip_does_not_consume_an_attempt(self):
+        coord = Coordinator([_make_combo("skipped")], token=_TEST_TOKEN, port=0, max_attempts=1)
+        coord.start()
+        for _ in range(3):
+            with self._get(coord, "/work"):
+                pass
+            with self._post(coord, "/skip", json.dumps({"name": "skipped"}).encode()):
+                pass
+        assert coord.failed_runs() == {}
+        assert coord._attempts["skipped"] == 0
+        coord.stop()
+
+    def test_late_result_replaces_failure_and_clears_queued_copy(self):
+        coord = Coordinator([_make_combo("late")], token=_TEST_TOKEN, port=0, max_attempts=2)
+        coord.start()
+        with self._get(coord, "/work"):
+            pass
+        with self._fail(coord, "late"):
+            pass  # re-queued
+        assert self._status(coord)["queued"] == 1
+        payload = ResultPayload(name="late", data_json=experiment_to_json(_make_experiment_data_dict("late")))
+        with self._post(coord, "/result", json.dumps(result_to_dict(payload)).encode()):
+            pass
+        status = self._status(coord)
+        assert status["queued"] == 0  # must not be handed out again
+        assert coord.failed_runs() == {}
+        assert coord._done_event.is_set()
+        coord.stop()
+
+    def test_stale_fail_from_previous_owner_is_ignored(self):
+        """Worker A times out, B takes over; A's late /fail must not evict B's live dispatch."""
+        coord = Coordinator([_make_combo("c")], token=_TEST_TOKEN, port=0, heartbeat_timeout=0.3, max_attempts=5)
+        coord.start()
+        with self._get(coord, "/work") as r:
+            first = combo_from_dict(json.loads(r.read()))
+        assert first.attempt == 1
+        _wait_until(lambda: not coord._in_progress)  # A timed out, combo re-queued
+        with self._get(coord, "/work") as r:
+            second = combo_from_dict(json.loads(r.read()))
+        assert second.attempt == 2
+        body = json.dumps({"name": "c", "error": "late", "attempt": first.attempt}).encode()
+        with self._post(coord, "/fail", body) as r:
+            assert json.loads(r.read())["note"] == "stale attempt"
+        assert "c" in coord._in_progress
+        assert coord._attempts["c"] == 2
+        # The live owner can still report its own failure.
+        body = json.dumps({"name": "c", "error": "real", "attempt": second.attempt}).encode()
+        with self._post(coord, "/fail", body):
+            pass
+        assert "c" not in coord._in_progress
+        coord.stop()
+
+    def test_dispatch_carries_run_id_and_status_exposes_it(self):
+        coord = self._start_coord([_make_combo("r")])
+        with self._get(coord, "/work") as r:
+            spec = combo_from_dict(json.loads(r.read()))
+        assert spec.run_id == coord._run_id != ""
+        assert self._status(coord)["run_id"] == coord._run_id
+        coord.stop()
+
+    def test_max_attempts_must_be_positive(self):
+        with pytest.raises(ValueError):
+            Coordinator([_make_combo("x")], token=_TEST_TOKEN, max_attempts=0)
+
 
 # ---------------------------------------------------------------------------
 # Worker game filter (unit tests — no real coordinator needed)
@@ -882,3 +1057,207 @@ class TestWorkerGameFilter:
             spec = ComboSpec(name="n", track="t", training_params={}, reward_params={}, game=game)
             recovered = combo_from_dict(combo_to_dict(spec))
             assert recovered.game == game
+
+
+# ---------------------------------------------------------------------------
+# Worker robustness (issue #535): auth failure, failure reports, result retry
+# ---------------------------------------------------------------------------
+
+
+class TestWorkerRobustness:
+    @pytest.fixture
+    def coord_factory(self):
+        started: list[Coordinator] = []
+
+        def make(combos, **kw):
+            coord = Coordinator(combos, token=_TEST_TOKEN, port=0, **kw)
+            coord.start()
+            time.sleep(0.05)
+            started.append(coord)
+            return coord
+
+        yield make
+        for c in started:
+            c.stop()
+
+    @pytest.fixture
+    def fake_training(self, monkeypatch, tmp_path):
+        """Replace everything run_worker needs from a live game; returns a state dict."""
+        import framework.game_adapter as game_adapter
+        import framework.training as training
+        import grid_search
+
+        class _FakeAdapter:
+            def build_game_spec(self, *a, **k):
+                return None
+
+            def build_probe(self, *a, **k):
+                return None
+
+            def build_warmup(self, *a, **k):
+                return None
+
+        state = {"calls": 0, "raise": None}
+
+        def fake_train_rl(**kwargs):
+            state["calls"] += 1
+            if state["raise"] is not None:
+                raise state["raise"]
+            return _make_experiment_data_dict("ignored")
+
+        monkeypatch.setitem(game_adapter.GAME_ADAPTERS, "tmnf", _FakeAdapter)
+        monkeypatch.setattr(training, "train_rl", fake_train_rl)
+        monkeypatch.setattr(grid_search, "_setup_experiment_dir", lambda *a, **k: (str(tmp_path), "w.yaml", "r.yaml"))
+        monkeypatch.setattr(grid_search, "_build_policy_params", lambda t: {})
+        import distributed.worker as worker
+
+        monkeypatch.setattr(worker, "_RETRY_BACKOFF_S", 0.0)
+        return state
+
+    def _run(self, coord, tmp_path, token=_TEST_TOKEN, **kw):
+        from distributed.worker import run_worker
+
+        run_worker(
+            coordinator_url=f"http://localhost:{coord.port}",
+            token=token,
+            worker_id="w1",
+            heartbeat_interval=60.0,
+            no_interrupt=True,
+            re_initialize=False,
+            pending_dir=str(tmp_path / "pending"),
+            **kw,
+        )
+
+    def test_wrong_token_stops_worker(self, coord_factory, fake_training, tmp_path):
+        coord = coord_factory([_make_combo("a")])
+        with pytest.raises(PermissionError):
+            self._run(coord, tmp_path, token="wrong")
+        assert fake_training["calls"] == 0
+
+    def test_failing_combo_is_reported_and_grid_finishes(self, coord_factory, fake_training, tmp_path):
+        fake_training["raise"] = RuntimeError("game crashed")
+        coord = coord_factory([_make_combo("a")], max_attempts=2)
+        self._run(coord, tmp_path)
+        assert fake_training["calls"] == 2
+        assert coord._done_event.is_set()
+        assert "RuntimeError: game crashed" in coord.failed_runs()["a"]
+
+    def test_result_post_is_retried_with_backoff(self, coord_factory, fake_training, tmp_path, monkeypatch):
+        import urllib.error
+
+        import distributed.worker as worker
+
+        real_post = worker._http_post
+        failures = {"left": 2}
+
+        def flaky_post(url, body, headers=None):
+            if url.endswith("/result") and failures["left"] > 0:
+                failures["left"] -= 1
+                raise urllib.error.URLError("connection reset")
+            return real_post(url, body, headers)
+
+        monkeypatch.setattr(worker, "_http_post", flaky_post)
+        coord = coord_factory([_make_combo("a")])
+        self._run(coord, tmp_path)
+        assert fake_training["calls"] == 1  # trained once, not re-queued
+        assert [n for n, _ in coord.wait_for_all()] == ["a"]
+        assert not (tmp_path / "pending" / "a.json").exists()
+
+    def test_undeliverable_result_stays_on_disk_and_is_reposted(self, coord_factory, tmp_path):
+        from distributed.worker import _flush_pending, _post_with_retry, _save_pending
+
+        coord = coord_factory([_make_combo("a")])
+        base = f"http://localhost:{coord.port}"
+        headers = {"Authorization": f"Bearer {_TEST_TOKEN}", "X-Worker-Id": "w1"}
+        pending = str(tmp_path / "pending")
+        payload = ResultPayload(name="a", data_json=experiment_to_json(_make_experiment_data_dict("a")))
+        path = _save_pending(pending, "a", json.dumps(result_to_dict(payload)), run_id=coord._run_id)
+
+        # Unreachable coordinator: file is kept, nothing raised.
+        _flush_pending("http://localhost:1", headers, pending)
+        assert os.path.exists(path)
+
+        _flush_pending(base, headers, pending)
+        assert not os.path.exists(path)
+        assert coord._done_event.is_set()
+        assert _post_with_retry("http://localhost:1/x", {}, headers, attempts=2, backoff_s=0.0) is None
+
+    def test_rejected_pending_result_is_discarded(self, coord_factory, tmp_path):
+        from distributed.worker import _flush_pending, _save_pending
+
+        coord = coord_factory([_make_combo("a")])
+        headers = {"Authorization": f"Bearer {_TEST_TOKEN}"}
+        pending = str(tmp_path / "pending")
+        payload = ResultPayload(name="other_grid", data_json=experiment_to_json(_make_experiment_data_dict("x")))
+        path = _save_pending(pending, "other_grid", json.dumps(result_to_dict(payload)), run_id=coord._run_id)
+        _flush_pending(f"http://localhost:{coord.port}", headers, pending)
+        assert not os.path.exists(path)  # 400 unknown combo can never succeed
+
+    def test_non_400_rejection_keeps_saved_result(self, monkeypatch, tmp_path):
+        """403 / 404 are configuration errors; the finished run must survive them."""
+        import distributed.worker as worker
+
+        for code in (403, 404):
+            monkeypatch.setattr(worker, "_http_post", lambda url, body, headers=None, c=code: (c, b""))
+            monkeypatch.setattr(
+                worker, "_http_get", lambda url, headers=None: (200, json.dumps({"run_id": "R"}).encode())
+            )
+            pending = str(tmp_path / f"p{code}")
+            path = worker._save_pending(pending, "a", "{}", run_id="R")
+            worker._flush_pending("http://x", {}, pending)
+            assert os.path.exists(path), code
+
+    def test_pending_result_from_other_run_is_discarded_not_posted(self, monkeypatch, tmp_path):
+        import distributed.worker as worker
+
+        posted = []
+        monkeypatch.setattr(worker, "_http_post", lambda url, body, headers=None: posted.append(url) or (200, b""))
+        monkeypatch.setattr(
+            worker, "_http_get", lambda url, headers=None: (200, json.dumps({"run_id": "NEW"}).encode())
+        )
+        pending = str(tmp_path / "p")
+        path = worker._save_pending(pending, "a", "{}", run_id="OLD")
+        worker._flush_pending("http://x", {}, pending)
+        assert posted == []
+        assert not os.path.exists(path)
+
+    def test_pending_names_do_not_collide_and_dir_is_bounded(self, tmp_path):
+        import distributed.worker as worker
+
+        assert worker._pending_path("d", "a/b") != worker._pending_path("d", "a_b")
+        pending = str(tmp_path / "p")
+        for i in range(worker._MAX_PENDING_FILES + 5):
+            worker._save_pending(pending, f"combo{i}", "{}", run_id="R")
+        assert len(os.listdir(pending)) == worker._MAX_PENDING_FILES
+
+    def test_403_stops_worker(self, monkeypatch):
+        import io
+        import urllib.error
+
+        import distributed.worker as worker
+
+        def raise_403(*a, **k):
+            raise urllib.error.HTTPError("u", 403, "Forbidden", {}, io.BytesIO(b""))
+
+        monkeypatch.setattr(worker.urllib.request, "urlopen", raise_403)
+        with pytest.raises(PermissionError, match="403"):
+            worker._http_get("http://x/work")
+        with pytest.raises(PermissionError, match="403"):
+            worker._http_post("http://x/result", {})
+
+    def test_post_with_retry_stops_on_client_error(self):
+        import distributed.worker as worker
+
+        calls = []
+
+        def fake_post(url, body, headers=None):
+            calls.append(url)
+            return 400, b""
+
+        orig = worker._http_post
+        worker._http_post = fake_post
+        try:
+            assert worker._post_with_retry("u", {}, {}, attempts=5, backoff_s=0.0) == 400
+        finally:
+            worker._http_post = orig
+        assert len(calls) == 1

@@ -324,6 +324,14 @@ class TestExperimentDataSerialization:
 _TEST_TOKEN = "test-secret"
 
 
+def _wait_until(pred, timeout: float = 10.0) -> None:
+    """Poll ``pred`` instead of sleeping a fixed time (slow CI safe)."""
+    deadline = time.monotonic() + timeout
+    while not pred():
+        assert time.monotonic() < deadline, "condition not reached in time"
+        time.sleep(0.02)
+
+
 class TestCoordinator:
     def _start_coord(self, combos, hb_timeout=30.0):
         """Start a coordinator on an OS-assigned free port (port=0)."""
@@ -920,7 +928,6 @@ class TestCoordinator:
         combos = [_make_combo("good"), _make_combo("bad")]
         coord = Coordinator(combos, token=_TEST_TOKEN, port=0, max_attempts=1)
         coord.start()
-        time.sleep(0.05)
         for _ in combos:
             with self._get(coord, "/work"):
                 pass
@@ -938,7 +945,6 @@ class TestCoordinator:
     def test_monitor_api_reports_failed_state(self):
         coord = Coordinator([_make_combo("bad")], token=_TEST_TOKEN, port=0, max_attempts=1)
         coord.start()
-        time.sleep(0.05)
         with self._get(coord, "/work"):
             pass
         with self._fail(coord, "bad"):
@@ -952,12 +958,12 @@ class TestCoordinator:
         """A combo that keeps timing out (e.g. hangs) must not re-queue forever."""
         coord = Coordinator([_make_combo("hang")], token=_TEST_TOKEN, port=0, heartbeat_timeout=0.3, max_attempts=2)
         coord.start()
-        time.sleep(0.05)
         for _ in range(2):
             with self._get(coord, "/work"):
                 pass
-            time.sleep(1.2)  # > 2 x timeout: monitor re-queues or gives up
-        assert coord._done_event.wait(timeout=3)
+            # Wait for the monitor to drop the silent item rather than sleeping a fixed time.
+            _wait_until(lambda: not coord._in_progress)
+        assert coord._done_event.wait(timeout=5)
         assert "hang" in coord.failed_runs()
         coord.stop()
 
@@ -976,7 +982,6 @@ class TestCoordinator:
     def test_late_result_replaces_failure_and_clears_queued_copy(self):
         coord = Coordinator([_make_combo("late")], token=_TEST_TOKEN, port=0, max_attempts=2)
         coord.start()
-        time.sleep(0.05)
         with self._get(coord, "/work"):
             pass
         with self._fail(coord, "late"):
@@ -989,6 +994,37 @@ class TestCoordinator:
         assert status["queued"] == 0  # must not be handed out again
         assert coord.failed_runs() == {}
         assert coord._done_event.is_set()
+        coord.stop()
+
+    def test_stale_fail_from_previous_owner_is_ignored(self):
+        """Worker A times out, B takes over; A's late /fail must not evict B's live dispatch."""
+        coord = Coordinator([_make_combo("c")], token=_TEST_TOKEN, port=0, heartbeat_timeout=0.3, max_attempts=5)
+        coord.start()
+        with self._get(coord, "/work") as r:
+            first = combo_from_dict(json.loads(r.read()))
+        assert first.attempt == 1
+        _wait_until(lambda: not coord._in_progress)  # A timed out, combo re-queued
+        with self._get(coord, "/work") as r:
+            second = combo_from_dict(json.loads(r.read()))
+        assert second.attempt == 2
+        body = json.dumps({"name": "c", "error": "late", "attempt": first.attempt}).encode()
+        with self._post(coord, "/fail", body) as r:
+            assert json.loads(r.read())["note"] == "stale attempt"
+        assert "c" in coord._in_progress
+        assert coord._attempts["c"] == 2
+        # The live owner can still report its own failure.
+        body = json.dumps({"name": "c", "error": "real", "attempt": second.attempt}).encode()
+        with self._post(coord, "/fail", body):
+            pass
+        assert "c" not in coord._in_progress
+        coord.stop()
+
+    def test_dispatch_carries_run_id_and_status_exposes_it(self):
+        coord = self._start_coord([_make_combo("r")])
+        with self._get(coord, "/work") as r:
+            spec = combo_from_dict(json.loads(r.read()))
+        assert spec.run_id == coord._run_id != ""
+        assert self._status(coord)["run_id"] == coord._run_id
         coord.stop()
 
     def test_max_attempts_must_be_positive(self):
@@ -1135,7 +1171,7 @@ class TestWorkerRobustness:
         headers = {"Authorization": f"Bearer {_TEST_TOKEN}", "X-Worker-Id": "w1"}
         pending = str(tmp_path / "pending")
         payload = ResultPayload(name="a", data_json=experiment_to_json(_make_experiment_data_dict("a")))
-        path = _save_pending(pending, "a", json.dumps(result_to_dict(payload)))
+        path = _save_pending(pending, "a", json.dumps(result_to_dict(payload)), run_id=coord._run_id)
 
         # Unreachable coordinator: file is kept, nothing raised.
         _flush_pending("http://localhost:1", headers, pending)
@@ -1153,9 +1189,61 @@ class TestWorkerRobustness:
         headers = {"Authorization": f"Bearer {_TEST_TOKEN}"}
         pending = str(tmp_path / "pending")
         payload = ResultPayload(name="other_grid", data_json=experiment_to_json(_make_experiment_data_dict("x")))
-        path = _save_pending(pending, "other_grid", json.dumps(result_to_dict(payload)))
+        path = _save_pending(pending, "other_grid", json.dumps(result_to_dict(payload)), run_id=coord._run_id)
         _flush_pending(f"http://localhost:{coord.port}", headers, pending)
         assert not os.path.exists(path)  # 400 unknown combo can never succeed
+
+    def test_non_400_rejection_keeps_saved_result(self, monkeypatch, tmp_path):
+        """403 / 404 are configuration errors; the finished run must survive them."""
+        import distributed.worker as worker
+
+        for code in (403, 404):
+            monkeypatch.setattr(worker, "_http_post", lambda url, body, headers=None, c=code: (c, b""))
+            monkeypatch.setattr(
+                worker, "_http_get", lambda url, headers=None: (200, json.dumps({"run_id": "R"}).encode())
+            )
+            pending = str(tmp_path / f"p{code}")
+            path = worker._save_pending(pending, "a", "{}", run_id="R")
+            worker._flush_pending("http://x", {}, pending)
+            assert os.path.exists(path), code
+
+    def test_pending_result_from_other_run_is_discarded_not_posted(self, monkeypatch, tmp_path):
+        import distributed.worker as worker
+
+        posted = []
+        monkeypatch.setattr(worker, "_http_post", lambda url, body, headers=None: posted.append(url) or (200, b""))
+        monkeypatch.setattr(
+            worker, "_http_get", lambda url, headers=None: (200, json.dumps({"run_id": "NEW"}).encode())
+        )
+        pending = str(tmp_path / "p")
+        path = worker._save_pending(pending, "a", "{}", run_id="OLD")
+        worker._flush_pending("http://x", {}, pending)
+        assert posted == []
+        assert not os.path.exists(path)
+
+    def test_pending_names_do_not_collide_and_dir_is_bounded(self, tmp_path):
+        import distributed.worker as worker
+
+        assert worker._pending_path("d", "a/b") != worker._pending_path("d", "a_b")
+        pending = str(tmp_path / "p")
+        for i in range(worker._MAX_PENDING_FILES + 5):
+            worker._save_pending(pending, f"combo{i}", "{}", run_id="R")
+        assert len(os.listdir(pending)) == worker._MAX_PENDING_FILES
+
+    def test_403_stops_worker(self, monkeypatch):
+        import io
+        import urllib.error
+
+        import distributed.worker as worker
+
+        def raise_403(*a, **k):
+            raise urllib.error.HTTPError("u", 403, "Forbidden", {}, io.BytesIO(b""))
+
+        monkeypatch.setattr(worker.urllib.request, "urlopen", raise_403)
+        with pytest.raises(PermissionError, match="403"):
+            worker._http_get("http://x/work")
+        with pytest.raises(PermissionError, match="403"):
+            worker._http_post("http://x/result", {})
 
     def test_post_with_retry_stops_on_client_error(self):
         import distributed.worker as worker

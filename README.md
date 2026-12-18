@@ -331,8 +331,8 @@ While a worker is running an experiment, it POSTs `/heartbeat` every `--heartbea
 ### Failures, retries and lost results
 
 - **Failing combos.** When `train_rl()` raises, the worker reports it with `POST /fail`. The coordinator re-queues the combo until it has been dispatched `--max-attempts` times (default `3`), then records it as failed so `wait_for_all()` returns; failed combos are logged by the driver and are absent from the results. A combo that keeps timing out on heartbeats counts the same way.
-- **Result delivery.** The worker saves each finished result to `experiments/_distributed_pending/<name>.json`, then retries `POST /result` with exponential backoff (`--post-retries`). If every attempt fails, the file stays and is re-posted at the top of the worker's next loop (or on the next worker start) instead of retraining. The file is deleted once the coordinator acknowledges it or rejects it permanently (4xx).
-- **Wrong token.** A `401` from the coordinator stops the worker with a non-zero exit instead of retrying forever.
+- **Result delivery.** The worker saves each finished result to `experiments/_distributed_pending/` (one file per combo, tagged with the coordinator's run id; at most 50 kept), then retries `POST /result` with exponential backoff (`--post-retries`). If every attempt fails, the file stays and is re-posted at the top of the worker's next loop (or on the next worker start) instead of retraining. The file is deleted once the coordinator acknowledges it or answers `400`; any other status (403, 404, 5xx) keeps it. Files from a different coordinator run are discarded instead of re-posted. `POST /fail` carries the dispatch's attempt number, so a late failure from a worker whose dispatch already timed out is ignored.
+- **Wrong token / refused client.** A `401` or `403` from the coordinator stops the worker with a non-zero exit instead of retrying forever.
 
 ### Status endpoint
 

@@ -18,8 +18,9 @@ Endpoints:
                      receive only work items matching that game.
   POST /result     → 200 ack; stores ExperimentData from worker
   POST /skip       → 200 ack; returns a work item to the front of the queue
-  POST /fail       → 200 ack; worker reports a failed attempt (re-queue, or give up after max_attempts)
                      (used by game-filtered workers that receive an incompatible item)
+  POST /fail       → 200 ack; worker reports a failed attempt (re-queue, or give up after
+                     max_attempts). Ignored unless the body's "attempt" matches the live dispatch.
   GET  /status     → 200 + JSON summary (queue depth, done, active workers)
   POST /heartbeat  → 200 ack; updates last-seen timestamp for a worker
   GET  /monitor    → mobile-friendly web UI with username/password login
@@ -46,6 +47,7 @@ Usage (called automatically by grid_search.py --distribute):
 
 from __future__ import annotations
 
+import dataclasses
 import hmac
 import html
 import ipaddress
@@ -54,6 +56,7 @@ import logging
 import secrets
 import threading
 import time
+import uuid
 from collections import deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -109,6 +112,8 @@ class Coordinator:
         self._total = len(combos)
         # One entry per combo at most, so both stay bounded by the grid size.
         self._max_attempts = max_attempts
+        # Identifies this coordinator run so workers never re-post a stale saved result to a later grid.
+        self._run_id = uuid.uuid4().hex
         self._attempts: dict[str, int] = {}  # name → dispatches so far
         self._failed: dict[str, str] = {}  # name → last failure reason
         self._port = port
@@ -343,6 +348,7 @@ class Coordinator:
             "failed": failed,
             "total": total,
             "workers": workers,
+            "run_id": self._run_id,
         }
 
     def _build_monitor_status_payload(self) -> dict[str, Any]:
@@ -885,9 +891,10 @@ class Coordinator:
                 spec = self._work_queue.popleft()
 
             worker_id = handler.headers.get("X-Worker-Id", "unknown")
-            self._attempts[spec.name] = self._attempts.get(spec.name, 0) + 1
+            attempt = self._attempts[spec.name] = self._attempts.get(spec.name, 0) + 1
             self._in_progress[spec.name] = {
                 "spec": spec,
+                "attempt": self._attempts[spec.name],
                 "worker_id": worker_id,
                 # Offset last_hb into the future by one timeout so the worker
                 # has 2×timeout to send its first heartbeat without being
@@ -897,8 +904,9 @@ class Coordinator:
                 "last_hb": time.monotonic() + self._heartbeat_timeout,
             }
 
-        logger.info("Dispatched %s → worker %s", spec.name, worker_id)
-        handler._send_json(200, combo_to_dict(spec))
+        logger.info("Dispatched %s → worker %s (attempt %d)", spec.name, worker_id, attempt)
+        # attempt lets /fail tell the live dispatch from a stale one after a re-queue.
+        handler._send_json(200, combo_to_dict(dataclasses.replace(spec, attempt=attempt, run_id=self._run_id)))
 
     def _handle_post_result(self, handler: Any, body: bytes) -> None:
         worker_id = handler.headers.get("X-Worker-Id", "unknown")
@@ -998,15 +1006,28 @@ class Coordinator:
             d = json.loads(body.decode())
             name = d["name"]
             error = str(d.get("error", ""))[:_MAX_ERROR_CHARS]
+            attempt = d.get("attempt")
         except Exception as exc:
             handler._send_json(400, {"error": str(exc)})
             return
 
         with self._lock:
-            info = self._in_progress.pop(name, None)
+            info = self._in_progress.get(name)
             if info is None:
                 handler._send_json(200, {"status": "ok", "note": "not in progress"})
                 return
+            if attempt is not None and attempt != info["attempt"]:
+                # A worker whose dispatch already timed out must not evict the current owner's entry.
+                logger.info(
+                    "Ignoring stale /fail for %s from worker %s (attempt %s, live %d)",
+                    name,
+                    worker_id,
+                    attempt,
+                    info["attempt"],
+                )
+                handler._send_json(200, {"status": "ok", "note": "stale attempt"})
+                return
+            del self._in_progress[name]
             outcome = self._requeue_or_fail(info["spec"], error or "worker reported failure")
 
         logger.warning("Worker %s reported failure for %s (%s): %s", worker_id, name, outcome, error)

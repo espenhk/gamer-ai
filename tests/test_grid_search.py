@@ -769,15 +769,15 @@ class TestCopyBcWeights:
         _copy_bc_weights(str(src_dir), str(dst_dir))
         assert (dst_dir / "trainer_state.npz").exists()
 
-    def test_copies_qtable_pkl_when_present(self, tmp_path):
+    def test_copies_qtable_npz_when_present(self, tmp_path):
         src_dir = tmp_path / "bc"
         dst_dir = tmp_path / "combo"
         src_dir.mkdir()
         dst_dir.mkdir()
         (src_dir / "policy_weights.yaml").write_text("weights: {}")
-        (src_dir / "policy_weights_qtable.pkl").write_bytes(b"PK")
+        (src_dir / "policy_weights_qtable.npz").write_bytes(b"PK")
         _copy_bc_weights(str(src_dir), str(dst_dir))
-        assert (dst_dir / "policy_weights_qtable.pkl").exists()
+        assert (dst_dir / "policy_weights_qtable.npz").exists()
 
     def test_skips_missing_optional_files(self, tmp_path):
         src_dir = tmp_path / "bc"
@@ -787,7 +787,7 @@ class TestCopyBcWeights:
         (src_dir / "policy_weights.yaml").write_text("weights: {}")
         _copy_bc_weights(str(src_dir), str(dst_dir))
         assert not (dst_dir / "trainer_state.npz").exists()
-        assert not (dst_dir / "policy_weights_qtable.pkl").exists()
+        assert not (dst_dir / "policy_weights_qtable.npz").exists()
 
     def test_copies_weights_npz_for_cnn(self, tmp_path):
         src_dir = tmp_path / "bc"

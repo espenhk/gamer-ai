@@ -44,8 +44,8 @@ the env's `action_space`.
 ### `to_cfg()` — **abstract**
 
 Return a YAML-serialisable dict fully representing the policy's state. The
-default `save()` dumps this to YAML. Tabular policies additionally pickle
-their Q-table alongside (see below).
+default `save()` dumps this to YAML. Tabular policies additionally write
+their Q-table to a sibling `.npz` (see below).
 
 ### `update(obs, action, reward, next_obs, done, **kwargs)` — optional
 
@@ -120,8 +120,8 @@ brake_weights:
   are byte-compatible with this scheme.
 - Other policy types serialise differently: `NeuralNetPolicy` dumps nested
   weight/bias lists; tabular policies (`epsilon_greedy`, `ucb_q`) write
-  hyperparameters to YAML **and** pickle the Q-table to a sibling
-  `*_qtable.pkl`; `GeneticPolicy.save()` writes its champion in the
+  hyperparameters to YAML **and** store the Q-table in a sibling
+  pickle-free `*_qtable.npz` (legacy `.pkl` files: `scripts/migrate_qtable_pkl.py`); `GeneticPolicy.save()` writes its champion in the
   `WeightedLinearPolicy` YAML format so analytics and inference work
   unchanged.
 

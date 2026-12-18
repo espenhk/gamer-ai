@@ -586,7 +586,7 @@ version = "3.1.2"
 description = "Pickler class to extend the standard pickle.Pickler functionality"
 optional = false
 python-versions = ">=3.8"
-groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf"]
+groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf", "vizdoom"]
 files = [
     {file = "cloudpickle-3.1.2-py3-none-any.whl", hash = "sha256:9acb47f6afd73f60dc1df93bb801b472f05ff42fa6c84167d25cb206be1fbf4a"},
     {file = "cloudpickle-3.1.2.tar.gz", hash = "sha256:7fda9eb655c9c230dab534f1983763de5835249750e85fbcef43aaa30a9a2414"},
@@ -969,7 +969,7 @@ version = "0.0.6"
 description = "Notifications for all Farama Foundation maintained libraries."
 optional = false
 python-versions = "*"
-groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf"]
+groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf", "vizdoom"]
 files = [
     {file = "farama_notifications-0.0.6-py3-none-any.whl", hash = "sha256:f84839188efa1ce5bb361c2a84881b2dc2c0d0d7fb661ff00421820170930935"},
     {file = "farama_notifications-0.0.6.tar.gz", hash = "sha256:b19acac4bb41d76e59e03394b5dd165f4761c86fa327f56307a35cbee3b60158"},
@@ -1463,7 +1463,7 @@ version = "1.2.3"
 description = "A standard API for reinforcement learning and a diverse set of reference environments (formerly Gym)."
 optional = false
 python-versions = ">=3.10"
-groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf"]
+groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf", "vizdoom"]
 files = [
     {file = "gymnasium-1.2.3-py3-none-any.whl", hash = "sha256:e6314bba8f549c7fdcc8677f7cd786b64908af6e79b57ddaa5ce1825bffb5373"},
     {file = "gymnasium-1.2.3.tar.gz", hash = "sha256:2b2cb5b5fbbbdf3afb9f38ca952cc48aa6aa3e26561400d940747fda3ad42509"},
@@ -2430,7 +2430,7 @@ version = "2.4.4"
 description = "Fundamental package for array computing in Python"
 optional = false
 python-versions = ">=3.11"
-groups = ["main", "assetto-corsa", "atari", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf", "tmnf-test"]
+groups = ["main", "assetto-corsa", "atari", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf", "tmnf-test", "vizdoom"]
 files = [
     {file = "numpy-2.4.4-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:f983334aea213c99992053ede6168500e5f086ce74fbc4acc3f2b00f5762e9db"},
     {file = "numpy-2.4.4-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:72944b19f2324114e9dc86a159787333b77874143efcf89a5167ef83cfee8af0"},
@@ -3704,7 +3704,7 @@ version = "2.6.1"
 description = "Python Game Development"
 optional = false
 python-versions = ">=3.6"
-groups = ["car-racing", "gym-classic", "sc2"]
+groups = ["car-racing", "gym-classic", "sc2", "vizdoom"]
 files = [
     {file = "pygame-2.6.1-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:9beeb647e555afb5657111fa83acb74b99ad88761108eaea66472e8b8547b55b"},
     {file = "pygame-2.6.1-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:10e3d2a55f001f6c0a6eb44aa79ea7607091c9352b946692acedb2ac1482f1c9"},
@@ -3766,6 +3766,65 @@ files = [
     {file = "pygame-2.6.1-pp39-pypy39_pp73-manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:17498a2b043bc0e795faedef1b081199c688890200aef34991c1941caa2d2c89"},
     {file = "pygame-2.6.1-pp39-pypy39_pp73-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7103c60939bbc1e05cfc7ba3f1d2ad3bbf103b7828b82a7166a9ab6f51950146"},
     {file = "pygame-2.6.1.tar.gz", hash = "sha256:56fb02ead529cee00d415c3e007f75e0780c655909aaa8e8bf616ee09c9feb1f"},
+]
+markers = {vizdoom = "python_version >= \"3.14\""}
+
+[[package]]
+name = "pygame-ce"
+version = "2.5.8"
+description = "Python Game Development"
+optional = false
+python-versions = ">=3.10"
+groups = ["vizdoom"]
+markers = "python_version < \"3.14\""
+files = [
+    {file = "pygame_ce-2.5.8-cp310-cp310-macosx_10_11_universal2.whl", hash = "sha256:e43021583000ff05657517f1455b6183d69796a39781ef91f82b5b2b869d4156"},
+    {file = "pygame_ce-2.5.8-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:514f2c13e008af13cbc45ef93e897af1d192bec35f07f8894212926286e89ef0"},
+    {file = "pygame_ce-2.5.8-cp310-cp310-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:49aca63362d075c6efbf0571380b759c7a87341ae474acd23d897f3307bb9506"},
+    {file = "pygame_ce-2.5.8-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6de2f738e0a6130f70ae47cf8da8845b2f228014f2c71b37477f10fb1febec5a"},
+    {file = "pygame_ce-2.5.8-cp310-cp310-win32.whl", hash = "sha256:ceabf943fb485dbcdc497d504bf267463e1d8ec62973a637635a03be312eb215"},
+    {file = "pygame_ce-2.5.8-cp310-cp310-win_amd64.whl", hash = "sha256:15a408aa324c7d3f465a80595a0cf2525c74ef147479a7b37322dbc1d99b8edf"},
+    {file = "pygame_ce-2.5.8-cp311-cp311-macosx_10_11_universal2.whl", hash = "sha256:9e98223c8874177c8441923a8f60da76b1de9d7f2450602a4c7ef24c15e84f1a"},
+    {file = "pygame_ce-2.5.8-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a7b2a54548926eaf535ac574cfa6528f96bd1e2f524a20fea514b2922dd68bcc"},
+    {file = "pygame_ce-2.5.8-cp311-cp311-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:ff283d1bee65e208cf2f0da7f2f4e3d0993d1787938898de2872fbefab1f786b"},
+    {file = "pygame_ce-2.5.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:33e1b5a78cd6d25c2c8f00c09cdc0ba8000eec81b53dc7d8d7323d8319691d69"},
+    {file = "pygame_ce-2.5.8-cp311-cp311-win32.whl", hash = "sha256:b919b49b8a41564f7d0ad43f6dc97a66f29d3956fb592581f4abd62442644c9c"},
+    {file = "pygame_ce-2.5.8-cp311-cp311-win_amd64.whl", hash = "sha256:0f75f6cf17607e380687aa5551c46aa830c8037b2950c71e48be8891ddc737da"},
+    {file = "pygame_ce-2.5.8-cp311-cp311-win_arm64.whl", hash = "sha256:8e7931bd6b8ffc1474e7b3d5717e18bf8ff3eed95ab9042f1b9a0907e9ff6519"},
+    {file = "pygame_ce-2.5.8-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:0ae2141c81595b4b13b780d325b9ea0016c6647f8b3a6004278b00765a96664d"},
+    {file = "pygame_ce-2.5.8-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e401643af9455cb69f8cb77050c325f290314da0051e9ab82c5ccaf8017c314a"},
+    {file = "pygame_ce-2.5.8-cp312-cp312-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:6d4839f127b1b66f1dfe7e0dca3d2233b6f3a63077690081d1996e24087c6055"},
+    {file = "pygame_ce-2.5.8-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:bf9c8b4376077efec6ae31443172ae98545f278d0e4426852e81c28ab1f5d7c2"},
+    {file = "pygame_ce-2.5.8-cp312-cp312-win32.whl", hash = "sha256:91d2434d8cbdb7cd04c9b37e76a8154641da25f4e274265806407f495fe6e889"},
+    {file = "pygame_ce-2.5.8-cp312-cp312-win_amd64.whl", hash = "sha256:2cfe8afe1e7955780f0bd4f01d65f1b4903f561407052081cfcec31e80957c3c"},
+    {file = "pygame_ce-2.5.8-cp312-cp312-win_arm64.whl", hash = "sha256:6c48a3ad5f7102e076055a3c817c12e932ee5c9b831080db2ea9754236b0490d"},
+    {file = "pygame_ce-2.5.8-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:56441a9bb75c2461750dc0e6e4a46e3833b3cf6339bfbaf16f93ecac037510f3"},
+    {file = "pygame_ce-2.5.8-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e3183bc0d808e739ca2400df45a5bfae10704ccbcacab0f04f9adc9027e86427"},
+    {file = "pygame_ce-2.5.8-cp313-cp313-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:841aecccb498419367936bea0b1b0c6e9d635dc81c41ef26ec1769158f1ab871"},
+    {file = "pygame_ce-2.5.8-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5bb966b610e161a8f6d908b4c62ef3a1f3e922bc7bed73bd70a3e15dc780b90e"},
+    {file = "pygame_ce-2.5.8-cp313-cp313-win32.whl", hash = "sha256:cab944d76af71e707803856b4db984ca90d9d6453e470e89771ed963c11ed912"},
+    {file = "pygame_ce-2.5.8-cp313-cp313-win_amd64.whl", hash = "sha256:f495b0eb7a5c54c59da58e964bc7f68073c3f43cf307729fd48309104a04c190"},
+    {file = "pygame_ce-2.5.8-cp313-cp313-win_arm64.whl", hash = "sha256:dea22b4d4c418bbd0bd9853ae797ecfa882436d2684ceb6063ba8b520adc8500"},
+    {file = "pygame_ce-2.5.8-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:7ec4efa6b57a194f5ad51b92211cc74b485320df951b0cc870235b2b889b9b6d"},
+    {file = "pygame_ce-2.5.8-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:bb91d0bb0b5e2a4da61910d752769d4580cacffb4b7338cee57c932351c67e7b"},
+    {file = "pygame_ce-2.5.8-cp314-cp314-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:68bd9c4ac42bb2549c034d56399404f16c87c56714db721ed975a759798a3d16"},
+    {file = "pygame_ce-2.5.8-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:0027bd2255cbb39789d9c7ff95a5f040f56d1cfeb09504497447c0ee06169a24"},
+    {file = "pygame_ce-2.5.8-cp314-cp314-win32.whl", hash = "sha256:c5285d444e4b789ef95522bbd2b90433163ad2b89e0ae4891236fde88a027fbd"},
+    {file = "pygame_ce-2.5.8-cp314-cp314-win_amd64.whl", hash = "sha256:b4c2e28c201240199356952e6bd0221969d2eb8a1a15c3454d77db209bad7891"},
+    {file = "pygame_ce-2.5.8-cp314-cp314-win_arm64.whl", hash = "sha256:b23034594412456504822d3088cf5f292f63bbe415eac29735340a59999e4116"},
+    {file = "pygame_ce-2.5.8-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:0a4e0804d53bae8d9aa5192fc2259b40dd084b48ea273dd7dd6e1c12b73303c4"},
+    {file = "pygame_ce-2.5.8-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d7f03d38b3693c014dd47d4e281620b6756669129e545af1cd608a9484582846"},
+    {file = "pygame_ce-2.5.8-cp315-cp315-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:d084b79535f3529aa157edd9401f4f33e5082f318d287029291d6596bb225105"},
+    {file = "pygame_ce-2.5.8-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d9cbf6e2648ae6d76aa8ece82187d240300cfd9f4c90860e1e466f78cf0ab14a"},
+    {file = "pygame_ce-2.5.8-cp315-cp315-win32.whl", hash = "sha256:312a01ff5439a0bd2e55b56683518454da4cbe4cad493d0580e9c49f6aacc2d8"},
+    {file = "pygame_ce-2.5.8-cp315-cp315-win_amd64.whl", hash = "sha256:5b789aa7e4239be025c9de8428c2c422f0811f0e3dd702b574d836fd9ae040eb"},
+    {file = "pygame_ce-2.5.8-cp315-cp315-win_arm64.whl", hash = "sha256:28c4fed3870e3edf72ea7ea359bb5f64c55db0fb9cb3bdb26b4b674b4b4bcff4"},
+    {file = "pygame_ce-2.5.8-pp311-pypy311_pp73-macosx_10_15_universal2.whl", hash = "sha256:0aa908c9fce4d508205e0b9cdc0f7338066da63322f6bcaa9a9c8aff9155a87e"},
+    {file = "pygame_ce-2.5.8-pp311-pypy311_pp73-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:894faf17699ea7f14eabd9161ef532c1d248e40f568dab9240fc68b4c1ea85dc"},
+    {file = "pygame_ce-2.5.8-pp311-pypy311_pp73-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:0d0c4b2b38e1946ea7a7c625ea317e237573e8731e4a56055eb4361b3c2daa0f"},
+    {file = "pygame_ce-2.5.8-pp311-pypy311_pp73-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:9ea02f653f76d496870766e1fb8419b6a6aebd81d40265057672f1f6d63d3509"},
+    {file = "pygame_ce-2.5.8-pp311-pypy311_pp73-win_amd64.whl", hash = "sha256:f2f2f1c03dc8d4460779f9e55f959a7c7e523101b3530f60f3208e5ca65a6216"},
+    {file = "pygame_ce-2.5.8.tar.gz", hash = "sha256:3c8e69088ead310037972c391306ea58e74d7296b35d1890067749235fd554ba"},
 ]
 
 [[package]]
@@ -5654,7 +5713,7 @@ version = "4.15.0"
 description = "Backported and Experimental Type Hints for Python 3.9+"
 optional = false
 python-versions = ">=3.9"
-groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf"]
+groups = ["main", "assetto-corsa", "car-racing", "deep-rl", "gym-classic", "gym-mujoco", "sc2", "tmnf", "vizdoom"]
 files = [
     {file = "typing_extensions-4.15.0-py3-none-any.whl", hash = "sha256:f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548"},
     {file = "typing_extensions-4.15.0.tar.gz", hash = "sha256:0cea48d173cc12fa28ecabc3b837ea3cf6f38c6d1136f85cbaaf598984861466"},
@@ -5719,6 +5778,84 @@ files = [
 
 [package.dependencies]
 libevdev = ">=0.11,<1.0"
+
+[[package]]
+name = "vizdoom"
+version = "1.2.2"
+description = "ViZDoom is Doom-based AI Research Platform for Reinforcement Learning from Raw Visual Information."
+optional = false
+python-versions = "*"
+groups = ["vizdoom"]
+markers = "python_version >= \"3.14\""
+files = [
+    {file = "vizdoom-1.2.2-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:3e2f478e1728702f17b828de0e7ee6bf0e2809c1786ce21f69ce00e4a4da82e0"},
+    {file = "vizdoom-1.2.2-cp310-cp310-manylinux_2_28_aarch64.whl", hash = "sha256:49180ed13d30109bcd99b38e6b923c5bd74e6bb364add8d46beb5cdf7405fe10"},
+    {file = "vizdoom-1.2.2-cp310-cp310-manylinux_2_28_x86_64.whl", hash = "sha256:62b9c3e7f43f0234bf1803994fdbfb1626f320925b645e0257aadc6ef270b984"},
+    {file = "vizdoom-1.2.2-cp310-cp310-win_amd64.whl", hash = "sha256:a07167af16a7ee04f52a82e1a22b621a3f24c0a2162c0519bfcc43ab96b389a2"},
+    {file = "vizdoom-1.2.2-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:f57631e2784e8481c8e3dc4931fe13da5a1f50700bc969178c1d5c0659f91ac0"},
+    {file = "vizdoom-1.2.2-cp311-cp311-manylinux_2_28_aarch64.whl", hash = "sha256:122c4d7256adfd1b44dcdb1757331fded85a5ffcb1d988d5dc65a2899ca8d1b4"},
+    {file = "vizdoom-1.2.2-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:0a6124e4002d4651905fd3545a0106b13a71d36edfcd46e6cf7060840cda40ac"},
+    {file = "vizdoom-1.2.2-cp311-cp311-win_amd64.whl", hash = "sha256:6a262ac659d7c8749e9f1507e81aadc1a4f01cefb91465b04546df201f04ccae"},
+    {file = "vizdoom-1.2.2-cp38-cp38-macosx_10_9_x86_64.whl", hash = "sha256:b96c234a5dc0e97588011750dcebbd6c0710725629713db1905ac02bf702ca72"},
+    {file = "vizdoom-1.2.2-cp38-cp38-manylinux_2_28_aarch64.whl", hash = "sha256:c2db4bb64025227e64a176462c75571201f79e862d0eda0f8b58c91b5e7b62fc"},
+    {file = "vizdoom-1.2.2-cp38-cp38-manylinux_2_28_x86_64.whl", hash = "sha256:cb9f5d15f89cdb054b663af5847866c6763a2502376a1960227ca0c0f4cfff0e"},
+    {file = "vizdoom-1.2.2-cp38-cp38-win_amd64.whl", hash = "sha256:7dd9d3498517e6fd3b8966e28c3e272084eadbafb0e3bd85934471425c0838b8"},
+    {file = "vizdoom-1.2.2-cp39-cp39-macosx_10_9_x86_64.whl", hash = "sha256:ef6f0420c8bdf8b5521a219723127ab86e4e7fa242cb5e7779d1c6c9819fea88"},
+    {file = "vizdoom-1.2.2-cp39-cp39-manylinux_2_28_aarch64.whl", hash = "sha256:d32766326a5e5d13c79bfa8146e4be580f3efc83a75be086c197dba40b701e6e"},
+    {file = "vizdoom-1.2.2-cp39-cp39-manylinux_2_28_x86_64.whl", hash = "sha256:3c8b9a853c46425dc12b45de639a0a55bd55804b4967127e26b08651caf3cc3f"},
+    {file = "vizdoom-1.2.2-cp39-cp39-win_amd64.whl", hash = "sha256:96d0f6eb046acf1e725adf29f7e83cfb1aea7fb6dd871c18acbb8d327911166d"},
+    {file = "vizdoom-1.2.2.tar.gz", hash = "sha256:21a69bef1131c5d94dea09bc5c96b5a2779775c1f42ade0b57c740eb9d19915b"},
+]
+
+[package.dependencies]
+gymnasium = ">=0.28.0"
+numpy = "*"
+pygame = ">=2.1.3"
+
+[package.extras]
+gym = ["gym (>=0.26.0)", "pygame (>=2.1.3)"]
+test = ["psutil", "pytest"]
+
+[[package]]
+name = "vizdoom"
+version = "1.3.3"
+description = "ViZDoom is Doom-based AI Research Platform for Reinforcement Learning from Raw Visual Information."
+optional = false
+python-versions = "<3.16,>=3.10.0"
+groups = ["vizdoom"]
+markers = "python_version < \"3.14\""
+files = [
+    {file = "vizdoom-1.3.3-cp311-cp311-macosx_15_0_arm64.whl", hash = "sha256:9d06633ce56a3cbe9d93a673e90d99aaded6f5bb04fdac327a566961056a9d5f"},
+    {file = "vizdoom-1.3.3-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:86be46a9ee9fb5feebe57b3c1939f591e202a038b3d10ef7841974bd0fc8a97b"},
+    {file = "vizdoom-1.3.3-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f1a98192d45fde1f352bc21e284a97fc4459610b1b3d3cdfcbc658d90feedfb8"},
+    {file = "vizdoom-1.3.3-cp311-cp311-win_amd64.whl", hash = "sha256:04ef793c6d1c81bb8d1ca381af4a29248aff297d1bfe6c9d053519aaa6b59fb6"},
+    {file = "vizdoom-1.3.3-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:c3dc7fb584c3ee4b6dad673115f4f1700a4e919cbaea26c9d92f07a4ce40ea57"},
+    {file = "vizdoom-1.3.3-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e4dc51af8d02acaef0d2c3c97fd5eefafdeb221bff6380140bfafc4c238170d8"},
+    {file = "vizdoom-1.3.3-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:07464d43cfbdc94def18e99460f1f7b5587f08565b761a2ed8dffb5096246c4a"},
+    {file = "vizdoom-1.3.3-cp312-cp312-win_amd64.whl", hash = "sha256:a43b4f5d441c20f5b3e49e9665d539eb213650bbc08bd7b4597bf10aa61b0e74"},
+    {file = "vizdoom-1.3.3-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:0a407fb116e11a7cadf26d6b2bb832b602a788b0954452b3db99d1582e1a95f3"},
+    {file = "vizdoom-1.3.3-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e7f800d4c99dd8497e96e46d5308f341b652a6eea67030c11fa8dfae4c4bfdb2"},
+    {file = "vizdoom-1.3.3-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8b0acf34feb827a7d41f6e104a2d808d18500ad42698f0082c0e9c936fe604e9"},
+    {file = "vizdoom-1.3.3-cp313-cp313-win_amd64.whl", hash = "sha256:0428c581a5dd1034a918a597b0fa907026b167ffe28e049f925fa202ebb6e225"},
+    {file = "vizdoom-1.3.3-cp314-cp314-macosx_15_0_arm64.whl", hash = "sha256:774018130f5442479af97ed295f8a5f5dd2904e39fb3bfa4f306a114009a802d"},
+    {file = "vizdoom-1.3.3-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4bbc48298328c72aa1aa6f72fe8f57212d0e87539f6287c6a825333268492f93"},
+    {file = "vizdoom-1.3.3-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:390549856d80528d369f1c68a3132fedad22ac6a452afe72f021c4685e91f730"},
+    {file = "vizdoom-1.3.3-cp314-cp314-win_amd64.whl", hash = "sha256:4398858cc1856728e889af5ad538886adb5869a5466c269cc49c0a06555cf5dd"},
+    {file = "vizdoom-1.3.3-cp315-cp315-macosx_15_0_arm64.whl", hash = "sha256:9ca0cda519b4db735b2af058dba7560f94b930513b9be49464f0f23cec341be1"},
+    {file = "vizdoom-1.3.3-cp315-cp315-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2aa61ca850126e0d523f4e88804deae4a2ecbba7dd6c0fcbccfcc6d8d91a84c5"},
+    {file = "vizdoom-1.3.3-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a4e436eb4a6981725d788cebb5cd9ec713e7d393d1fc2524990cacb3f8244a9e"},
+    {file = "vizdoom-1.3.3-cp315-cp315-win_amd64.whl", hash = "sha256:a2a70e0582bda958e1f2ea09c2f31680aa6a82200c67ea9cf6599922b262342f"},
+    {file = "vizdoom-1.3.3.tar.gz", hash = "sha256:4b83843ec34112b058e266fb7744d4321186d7e9451c72810dbbba72e2ff4730"},
+]
+
+[package.dependencies]
+gymnasium = ">=0.28.0"
+numpy = "*"
+pygame-ce = ">=2.1.3"
+
+[package.extras]
+dev = ["black", "isort", "psutil", "pybind11-stubgen", "pytest", "pytest-timeout", "pytest-xdist"]
+test = ["psutil", "pytest", "pytest-timeout", "pytest-xdist"]
 
 [[package]]
 name = "wandb"
@@ -6233,4 +6370,4 @@ type = ["pytest-mypy"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "7623fea86a97220afad8100816bb5c8359646cc79bee85f650c36fa231361a60"
+content-hash = "71fb330b4001786fea0e1d369ba8884f70eb66d4fbf074713a66385b5aeda931"

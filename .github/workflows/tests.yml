@@ -42,6 +42,7 @@ jobs:
       tmnf: ${{ steps.filter.outputs.tmnf }}
       sc2: ${{ steps.filter.outputs.sc2 }}
       atari: ${{ steps.filter.outputs.atari }}
+      vizdoom: ${{ steps.filter.outputs.vizdoom }}
       gym_classic: ${{ steps.filter.outputs.gym_classic }}
       gym_mujoco: ${{ steps.filter.outputs.gym_mujoco }}
       torcs: ${{ steps.filter.outputs.torcs }}
@@ -103,6 +104,16 @@ jobs:
               - 'tests/helpers.py'
               - 'tests/_parallel_eval_helpers.py'
               - 'tests/test_atari_*.py'
+            vizdoom:
+              - 'games/vizdoom/**'
+              - 'framework/**'
+              - 'main.py'
+              - 'pyproject.toml'
+              - 'tests/conftest.py'
+              - 'tests/helpers.py'
+              - 'tests/_parallel_eval_helpers.py'
+              - 'tests/test_vizdoom_*.py'
+              - 'tests/test_cnn_discrete_policy.py'
             gym_classic:
               - 'games/gym_classic/**'
               - 'framework/**'
@@ -199,6 +210,7 @@ jobs:
             --ignore=tests/assetto_corsa/ \
             --ignore-glob='tests/test_sc2_*.py' \
             --ignore-glob='tests/test_atari_*.py' \
+            --ignore-glob='tests/test_vizdoom_*.py' \
             --ignore-glob='tests/test_gym_classic_*.py' \
             --ignore-glob='tests/test_gym_mujoco_*.py' \
             --ignore-glob='tests/test_torcs_*.py' \
@@ -291,6 +303,32 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/test_atari_*.py
+
+  # -----------------------------------------------------------------
+  # ViZDoom (unit tests mock the engine; real engine runs in integration-tests.yml)
+  # -----------------------------------------------------------------
+  test-vizdoom:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.vizdoom == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install pytest numpy scipy pyyaml gymnasium matplotlib
+
+      - name: Run ViZDoom tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_vizdoom_*.py
 
   # -----------------------------------------------------------------
   # Gymnasium classic control (pure Python — gymnasium only, no extras)

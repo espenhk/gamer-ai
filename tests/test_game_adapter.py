@@ -34,6 +34,7 @@ class TestGameAdapterRegistry:
             "atari",
             "gym_classic",
             "gym_mujoco",
+            "vizdoom",
             "minerl",
         }
 

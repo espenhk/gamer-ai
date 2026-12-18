@@ -1,0 +1,7 @@
+# Reward configuration for ViZDoom. See games/vizdoom/README.md for full documentation.
+
+native_reward_scale: 1.0
+clip_sign: false
+step_penalty: 0.0
+terminal_bonus: 0.0
+death_penalty: 0.0

@@ -60,11 +60,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help=(
             "Select which simulator to use. "
             "Choices: tmnf (default), beamng, assetto, car_racing, torcs, sc2, "
-            "rocket_league, iracing, atari, minerl, gym_classic, gym_mujoco. "
+            "rocket_league, iracing, atari, minerl, gym_classic, gym_mujoco, vizdoom. "
             "beamng, assetto, rocket_league and iracing require optional simulator "
             "dependencies; atari requires ale-py; gym_classic needs only gymnasium "
             "(LunarLander additionally needs gymnasium[box2d]); gym_mujoco needs "
-            "gymnasium[mujoco] and SB3 policies (poetry install --with gym_mujoco,deep_rl)."
+            "gymnasium[mujoco] and SB3 policies (poetry install --with gym_mujoco,deep_rl); "
+            "vizdoom requires vizdoom."
         ),
     )
     parser.add_argument(

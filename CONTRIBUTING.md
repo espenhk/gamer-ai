@@ -3,8 +3,8 @@
 Thanks for thinking about contributing! `gamer-ai` started as a Trackmania
 Nations Forever experiment and has grown into a small multi-game RL
 framework — TMNF, TORCS, StarCraft 2, BeamNG, Assetto Corsa, Gymnasium's
-CarRacing, Rocket League, iRacing, Atari, MineRL, and Gymnasium's classic-control
-suite (eleven games) all share
+CarRacing, Rocket League, iRacing, Atari, ViZDoom, MineRL, and Gymnasium's classic-control
+suite (twelve games) all share
 the same training loop today, and the explicit goal is to keep adding games.
 
 This document covers:

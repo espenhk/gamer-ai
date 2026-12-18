@@ -40,6 +40,12 @@
   - [test\_sb3\_policies.py — Stable-Baselines3-backed deep-RL policies](#test_sb3_policiespy--stable-baselines3-backed-deep-rl-policies)
   - [test\_alphazero\_mcts.py — AlphaZero-style model-based MCTS](#test_alphazero_mctspy--alphazero-style-model-based-mcts)
   - [test\_sc2\_legacy\_names\_rejected.py — SC2 bare legacy policy names rejected](#test_sc2_legacy_names_rejectedpy--sc2-bare-legacy-policy-names-rejected)
+  - [test\_cnn\_discrete\_policy.py — `DiscreteCNNModel`, `CNNDiscreteEvolutionPolicy` (framework)](#test_cnn_discrete_policypy--discretecnnmodel-cnndiscreteevolutionpolicy-framework)
+  - [test\_vizdoom\_obs\_spec.py — ViZDoom observation spec + action table](#test_vizdoom_obs_specpy--vizdoom-observation-spec--action-table)
+  - [test\_vizdoom\_env.py — `VizDoomEnv` wrapper (fake `vizdoom` module)](#test_vizdoom_envpy--vizdoomenv-wrapper-fake-vizdoom-module)
+  - [test\_vizdoom\_reward.py — ViZDoom reward calculator](#test_vizdoom_rewardpy--vizdoom-reward-calculator)
+  - [test\_vizdoom\_adapter.py — ViZDoom game adapter](#test_vizdoom_adapterpy--vizdoom-game-adapter)
+  - [test\_vizdoom\_analytics.py — ViZDoom analytics](#test_vizdoom_analyticspy--vizdoom-analytics)
   - [test\_cnn\_policy.py — `CNNBackbone`, `CNNModel`, `CNNEvolutionPolicy` (framework)](#test_cnn_policypy--cnnbackbone-cnnmodel-cnnevolutionpolicy-framework)
 - [TMNF policies](#tmnf-policies)
   - [test\_weighted\_linear\_policy.py — linear `WeightedLinearPolicy`](#test_weighted_linear_policypy--linear-weightedlinearpolicy)
@@ -121,6 +127,7 @@
   - [integration/test\_gym\_mujoco.py — gym\_mujoco real-env end-to-end tests](#integrationtest_gym_mujocopy--gym_mujoco-real-env-end-to-end-tests)
   - [integration/test\_convergence\_smoke.py — convergence regression smoke test (issue #484)](#integrationtest_convergence_smokepy--convergence-regression-smoke-test-issue-484)
   - [integration/test\_sc2.py — SC2 real-binary end-to-end tests](#integrationtest_sc2py--sc2-real-binary-end-to-end-tests)
+  - [integration/test\_vizdoom.py — ViZDoom real-engine end-to-end tests](#integrationtest_vizdoompy--vizdoom-real-engine-end-to-end-tests)
 
 ```bash
 # CarRacing only (requires gymnasium[box2d] — poetry install --with car_racing)
@@ -406,6 +413,32 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `build_game_spec` threads `render_mode` from `training_params` into `make_env()` (patched to verify the kwarg)
 - `build_game_spec` side-effect: `neural_dqn`, `reinforce`, and `lstm` are registered in `POLICY_REGISTRY` after the call
 
+### test_vizdoom_obs_spec.py — ViZDoom observation spec + action table
+- default spec is `time_frac` + `ammo2` (2 dims); `build_obs_spec` adds one dim per game variable (scale 100.0), including the zero-variable case; scales are float32
+- action table: `combinations` enumerates all `2^n` button subsets (row 0 = no-op), `single` = no-op + one-hot rows; `discrete_actions` is an `arange(N)` index column; >8 buttons rejected for `combinations`; invalid mode / zero buttons raise; `button_name` fallback
+
+### test_vizdoom_env.py — `VizDoomEnv` wrapper (fake `vizdoom` module)
+- reset/step obs: `{"flat", "spatial"}` shapes/dtypes, `[0, 1]` range, space containment, stack pre-filled on reset and ordered oldest-first, `time_frac` + game-variable flat dims, blank frame on the terminal step
+- memory bound: the frame deque never exceeds `frame_stack` over 250 steps; `reset` clears per-episode action counters and refills the stack
+- actions: index → 0/1 button vector with `frame_skip` tics; out-of-range index = no-op; `single` mode table size; episode action counts / human-readable name map on the terminal step
+- termination: scenario finish = terminated (`native_reward` passthrough); step cap and scenario `episode_timeout` = truncated (not terminated); death reason + `death_penalty`; `terminal_bonus` on success only
+- time-limit get/set round-trip (never below one step); engine configured headless / GRAY8 / 160×120; seed forwarded; `close()`; invalid sizes rejected; `scenario_info` button/variable names; `make_env` reads `reward_config.yaml`; unknown scenario name raises
+
+### test_vizdoom_reward.py — ViZDoom reward calculator
+- defaults; `from_yaml` loads known and ignores unknown keys; master `reward_config.yaml` keys equal the dataclass fields
+- native passthrough / scale / `clip_sign` / `step_penalty`; `terminal_bonus` only on a non-timeout, non-death finish; `death_penalty`; missing `native_reward` = 0
+
+### test_vizdoom_adapter.py — ViZDoom game adapter
+- registered under `vizdoom`; experiment dir / track label (override, sanitising, default `basic`); probe and warmup are `None`
+- `build_game_spec` (with `scenario_info` patched): obs spec from game variables, action table shape for both modes, `_n_channels` injected from `frame_stack`; non-CNN `policy_type` rejected with a hint; `cnn_discrete` compatible with `vizdoom`
+
+### test_vizdoom_analytics.py — ViZDoom analytics
+- `save_experiment_results` writes `results.md` with a `## ViZDoom Metrics` section and the return / length / action-histogram plots
+
+### test_cnn_discrete_policy.py — `DiscreteCNNModel` + `CNNDiscreteEvolutionPolicy` (framework)
+- `DiscreteCNNModel`: returns a copy of a `discrete_actions` row; one logit per action; `with_flat` keeps the subclass and action table and round-trips outputs; argmax follows the head bias; non-dict obs raises `TypeError`; degenerate action table rejected
+- `CNNDiscreteEvolutionPolicy`: registered (`LOOP_TYPE="cmaes"`) and `"cnn"` is registered at framework load (regression: previously only after `games.sc2` was imported); rejects `sc2` and flat-obs games (`tmnf`/`atari`/`car_racing`; hint names `vizdoom`, also via `_make_policy`); accepts `vizdoom` once its adapter is imported; `n_outputs` not a valid param; one ES generation yields a discrete champion; `to_cfg` policy type; save + trainer-state + `make()` resume round-trip; `make()` without channels raises
+
 (SC2 policy/param validation moved to test_policy_registry.py with the
 `compatible_with` hook in Phase D — `build_extras` was deleted.)
 
@@ -555,7 +588,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `_conv2d_valid_relu` / `_adaptive_avg_pool` — output shape and ReLU/uniform-input invariants
 - `CNNBackbone` — `extract()` output shape; `param_dim` matches `to_flat()` length; varies with `n_channels`; `with_flat()` roundtrip and same forward output
 - `CNNModel` — `flat_dim` formula matches `to_flat()` length; varies with `n_outputs`; `forward()` shape; `__call__` returns tanh-squashed values in `(-1, 1)`; `with_flat()` roundtrip and same call output; non-dict obs raises `TypeError`; episode hooks run without error
-- `CNNEvolutionPolicy` — ES loop: `population_size` property; `sample_population()` count and type; individuals callable; `update_distribution()` returns bool; champion set and callable after update; sigma adapts; wrong-count / before-sample errors; champion-before-update raises; trainer-state roundtrip; save/load champion roundtrip; `compatible_with` accepts non-SC2 and rejects `sc2`; `"cnn"` registered in `POLICY_REGISTRY`
+- `CNNEvolutionPolicy` — ES loop: `population_size` property; `sample_population()` count and type; individuals callable; `update_distribution()` returns bool; champion set and callable after update; sigma adapts; wrong-count / before-sample errors; champion-before-update raises; trainer-state roundtrip; save/load champion roundtrip; `compatible_with` accepts only games registered via `register_pixel_obs_game` (a test game is registered/unregistered) and rejects flat-obs games such as `car_racing` and `sc2`; `"cnn"` registered in `POLICY_REGISTRY` (the Discrete variant is covered in `test_cnn_discrete_policy.py`)
 
 ### test_dqn_upgrades.py — Double-DQN / Huber / gradient clipping
 - `DQNPolicy` defaults are upgraded (`double_dqn`/`huber_loss` on, `max_grad_norm=10.0`)
@@ -1307,7 +1340,7 @@ need torch, which the CI jobs do not install).
 - unsupported env raises at spec-build; LunarLander without Box2D raises `ImportError` at spec-build
 - `make_env_fn` builds a working env; `max_episode_steps` reaches the env
 - episode length: the master config (`use_env_episode_length: true`) gives every env its native Gymnasium step limit instead of `in_game_episode_s`; `false` honours `in_game_episode_s` (×50 steps/s); `max_episode_steps` beats both
-- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts`, which is gated off
+- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts` (no `clone()`) and the pixel-only `cnn` / `cnn_discrete` (need dict observations), which are gated off
 
 ### test_gym_classic_analytics.py — analytics plots and report
 - report contains the "Gym Classic Metrics" table, outcome counts (one episode per simulation), the solved-threshold line for CartPole, and all five plots on disk
@@ -1484,6 +1517,8 @@ that changed in the PR:
 
 - Changes confined to ``games/sc2/`` (or ``tests/integration/test_sc2.py``)
   trigger only the **sc2** job.
+- Changes confined to ``games/vizdoom/`` (or
+  ``tests/integration/test_vizdoom.py``) trigger only the **vizdoom** job.
 - Changes confined to ``games/car_racing/`` (or
   ``tests/integration/test_car_racing.py``) trigger only the **car-racing** job.
 - Changes confined to ``games/gym_classic/`` (or
@@ -1623,6 +1658,10 @@ both execute end-to-end against the real SC2 binary.
 - SC2Env lifecycle: reset obs shape; step 5-tuple; reward finite; obs shape consistent; episode terminates; close idempotent; multiple resets
 - full episode: varied actions; info contains score
 - training loop: genetic 1 generation (pop=2); epsilon_greedy 1 episode
+
+### integration/test_vizdoom.py — ViZDoom real-engine end-to-end tests
+
+**Tested.** Against the real headless ViZDoom `basic` scenario: reset returns the `{"flat", "spatial"}` pixel dict with the configured stack/frame shape in `[0, 1]`; the scenario's three buttons yield an 8-row combination table; an episode always ends, reports per-episode action counts and never holds more than `frame_stack` frames; the native reward in `info` is a float; and one full `cnn_discrete` ES generation (sample → evaluate on the real env → `update_distribution`) produces a finite champion reward. Skipped when `vizdoom` is not installed.
 
 ## Why tests run fast
 

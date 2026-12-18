@@ -1,0 +1,38 @@
+# Grid search template: cnn_discrete — ViZDoom (basic scenario)
+#
+# Usage:
+#   python grid_search.py games/vizdoom/config/gs_cnn_discrete_template.yaml --game vizdoom
+#
+# Evolves a small pure-numpy CNN (isotropic ES, 1/5-rule sigma) over stacked
+# grayscale frames; the head is an argmax over the scenario's button
+# combinations.
+#
+# Budget: n_sims generations x population_size x eval_episodes episodes, each
+# at most ~87 env steps on `basic` (10 s at frame_skip 4).
+# Sweep axes: population_size x initial_sigma  -> 2 x 2 = 4 runs.
+
+base_name: "cnn_discrete_vizdoom_v1"
+game: vizdoom
+
+training_params:
+  map_name: basic
+  in_game_episode_s: 10.0
+  n_sims: 30
+  policy_type: cnn_discrete
+  frame_stack: 4
+  patience: 0
+
+  # --- Search axes ---
+  population_size: [10, 20]
+  initial_sigma: [0.05, 0.1]
+
+  # Fixed policy params
+  policy_params:
+    eval_episodes: 1
+    conv1_out: 8
+    conv2_out: 16
+    fc_dim: 32
+
+reward_params:
+  native_reward_scale: 1.0
+  step_penalty: 0.0

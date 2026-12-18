@@ -78,6 +78,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `reset()` / 4-tuple `step()`), because `minerl` 0.4.x registers its
   environments there rather than in Gymnasium.
 
+- **`policy_type: cnn` was only registered after `games.sc2` had been imported**, so it could not be resolved for any non-SC2 game even though `CNNEvolutionPolicy.compatible_with` allows them. `framework.policies` now imports `framework.cnn_policy` at load time (like `alphazero` / `sb3_policies`).
+
 ### Changed
 
 - **Breaking (Python API, #444):** the eight game-specific fields on
@@ -207,6 +209,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   resolve MixinGradle from `repo.spongepowered.org` (an unpinnable `-SNAPSHOT`;
   the job has read-only permissions and no persisted credentials). Needs
   `xvfb` and `x11-xserver-utils` (xrandr).
+
+- **ViZDoom pixel-observation game** (`--game vizdoom`, issue #454): new `games/vizdoom/` package wrapping the headless MIT-licensed `vizdoom` engine (bundled freedoom-based scenarios such as `basic`; `poetry install --with vizdoom`). Observation is a `{"flat", "spatial"}` dict — a bounded stack (`frame_stack`, default 4) of downsampled grayscale frames plus the scenario's game variables; actions are a `Discrete(N)` table of button combinations (`action_mode: combinations | single`); reward knobs `native_reward_scale`, `clip_sign`, `step_penalty`, `terminal_bonus`, `death_penalty`. Includes README (`## Rewards` table), master configs, a `cnn_discrete` grid-search template, analytics, unit tests (mocked engine), a real-engine integration test + `vizdoom` job in `integration-tests.yml`, and a `test-vizdoom` job in `tests.yml`.
+
+- **`cnn_discrete` policy** (`framework/cnn_policy.py`): the framework CNN/ES policy with an argmax head over the game's `discrete_actions`, for `Discrete(N)` games with pixel observations. The existing Box-action `cnn` policy emits `tanh` outputs and cannot drive a Discrete game.
 
 ---
 

@@ -7,6 +7,7 @@ name: Integration Tests
 # Only the integration-test suites relevant to the changed files are run:
 # - changes to games/car_racing/ (or shared framework code) → car-racing job
 # - changes to games/sc2/ (or shared framework code) → sc2 job
+# - changes to games/vizdoom/ (or shared framework code) → vizdoom job
 # - changes to games/minerl/ (or shared framework code) → minerl-smoke job
 # - changes to games/gym_classic/ (or shared framework code) → gym-classic job
 # - changes to games/gym_mujoco/ (or shared framework code) → gym-mujoco job
@@ -42,6 +43,7 @@ jobs:
     outputs:
       run-car-racing: ${{ steps.set-outputs.outputs.run-car-racing }}
       run-sc2: ${{ steps.set-outputs.outputs.run-sc2 }}
+      run-vizdoom: ${{ steps.set-outputs.outputs.run-vizdoom }}
       run-minerl: ${{ steps.set-outputs.outputs.run-minerl }}
       run-gym-classic: ${{ steps.set-outputs.outputs.run-gym-classic }}
       run-gym-mujoco: ${{ steps.set-outputs.outputs.run-gym-mujoco }}
@@ -86,6 +88,13 @@ jobs:
               - 'analytics.py'
               - 'config/**'
               - 'pyproject.toml'
+            vizdoom:
+              - 'games/vizdoom/**'
+              - 'tests/integration/test_vizdoom.py'
+              - 'framework/**'
+              - 'main.py'
+              - 'grid_search.py'
+              - 'pyproject.toml'
             sc2:
               - 'games/sc2/**'
               - 'tests/integration/test_sc2.py'
@@ -108,6 +117,7 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "run-car-racing=true" >> "$GITHUB_OUTPUT"
             echo "run-sc2=true" >> "$GITHUB_OUTPUT"
+            echo "run-vizdoom=true" >> "$GITHUB_OUTPUT"
             echo "run-minerl=true" >> "$GITHUB_OUTPUT"
             echo "run-gym-classic=true" >> "$GITHUB_OUTPUT"
             echo "run-gym-mujoco=true" >> "$GITHUB_OUTPUT"
@@ -115,12 +125,14 @@ jobs:
             # Pushes to main only run minerl-smoke (path-filtered like PRs).
             echo "run-car-racing=false" >> "$GITHUB_OUTPUT"
             echo "run-sc2=false" >> "$GITHUB_OUTPUT"
+            echo "run-vizdoom=false" >> "$GITHUB_OUTPUT"
             echo "run-gym-classic=false" >> "$GITHUB_OUTPUT"
             echo "run-gym-mujoco=false" >> "$GITHUB_OUTPUT"
             echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
           else
             echo "run-car-racing=${{ steps.filter.outputs.car-racing }}" >> "$GITHUB_OUTPUT"
             echo "run-sc2=${{ steps.filter.outputs.sc2 }}" >> "$GITHUB_OUTPUT"
+            echo "run-vizdoom=${{ steps.filter.outputs.vizdoom }}" >> "$GITHUB_OUTPUT"
             echo "run-minerl=${{ steps.filter.outputs.minerl }}" >> "$GITHUB_OUTPUT"
             echo "run-gym-classic=${{ steps.filter.outputs.gym-classic }}" >> "$GITHUB_OUTPUT"
             echo "run-gym-mujoco=${{ steps.filter.outputs.gym-mujoco }}" >> "$GITHUB_OUTPUT"
@@ -268,6 +280,32 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/integration/test_sc2.py -m integration -v
+
+  # -----------------------------------------------------------------
+  # ViZDoom — headless, pip-installable engine (no external binary)
+  # -----------------------------------------------------------------
+  vizdoom:
+    needs: detect-changes
+    runs-on: ubuntu-latest
+    if: needs.detect-changes.outputs.run-vizdoom == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install pytest numpy scipy pyyaml gymnasium matplotlib
+          pip install vizdoom
+
+      - name: Run ViZDoom integration tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/integration/test_vizdoom.py -m integration -v
 
   # -----------------------------------------------------------------
   # MineRL — Minecraft via a JVM (Malmo) subprocess; Linux + Java 8 only

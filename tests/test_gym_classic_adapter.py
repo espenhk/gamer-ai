@@ -164,11 +164,21 @@ def test_building_a_spec_registers_the_policy_shells(adapter):
 
 def test_policies_accept_gym_classic_game_name():
     _spec(GAME_ADAPTERS["gym_classic"](), {"map_name": "CartPole-v1"})
+    # cnn / cnn_discrete need {"flat", "spatial"} dict observations; gym_classic
+    # has vector observations only, so they are correctly gated (checked below).
+    pixel_only = ("cnn", "cnn_discrete")
     for policy_type, cls in POLICY_REGISTRY.items():
-        if policy_type in ("alphazero_mcts",):
+        if policy_type in ("alphazero_mcts", *pixel_only):
             continue
         ok, hint = cls.compatible_with("gym_classic")
         assert ok, f"{policy_type} unexpectedly incompatible with gym_classic: {hint}"
+
+
+def test_pixel_observation_policies_are_gated_off():
+    _spec(GAME_ADAPTERS["gym_classic"](), {"map_name": "CartPole-v1"})
+    for policy_type in ("cnn", "cnn_discrete"):
+        ok, hint = POLICY_REGISTRY[policy_type].compatible_with("gym_classic")
+        assert ok is False and "dict observations" in hint
 
 
 def test_alphazero_is_gated_off():

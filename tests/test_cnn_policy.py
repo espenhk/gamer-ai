@@ -331,10 +331,17 @@ class TestCNNEvolutionPolicy(unittest.TestCase):
             obs = _dict_obs()
             np.testing.assert_array_equal(policy2(obs), self.policy(obs))
 
-    def test_compatible_with_non_sc2(self):
-        ok, msg = CNNEvolutionPolicy.compatible_with("car_racing")
-        self.assertTrue(ok)
-        self.assertIsNone(msg)
+    def test_compatible_with_registered_pixel_game_only(self):
+        from framework.cnn_policy import _PIXEL_OBS_GAMES, register_pixel_obs_game  # noqa: PLC0415
+
+        self.assertFalse(CNNEvolutionPolicy.compatible_with("car_racing")[0])
+        register_pixel_obs_game("_test_pixel_game")
+        try:
+            ok, msg = CNNEvolutionPolicy.compatible_with("_test_pixel_game")
+            self.assertTrue(ok)
+            self.assertIsNone(msg)
+        finally:
+            _PIXEL_OBS_GAMES.discard("_test_pixel_game")
 
     def test_not_compatible_with_sc2(self):
         ok, _ = CNNEvolutionPolicy.compatible_with("sc2")

@@ -85,6 +85,14 @@ optional = true
 [tool.poetry.group.gym_mujoco.dependencies]
 gymnasium = { version = ">=0.29", extras = ["mujoco"] }
 
+[tool.poetry.group.vizdoom]
+optional = true
+
+[tool.poetry.group.vizdoom.dependencies]
+# ViZDoom (MIT) ships the freedoom-based scenarios and runs headless on Linux.
+# Keep it optional so non-ViZDoom setups don't pull in the native wheel.
+vizdoom = ">=1.2"
+
 [tool.poetry.group.deep_rl]
 # Optional, cross-platform. Stable-Baselines3 + SB3-Contrib back the gradient
 # deep-RL policies (ppo, sac, td3, a2c, qr_dqn, recurrent_ppo). SB3 pulls in

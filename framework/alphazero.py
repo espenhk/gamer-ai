@@ -56,6 +56,7 @@ _NON_CLONEABLE_GAMES: frozenset[str] = frozenset(
         "gym_classic",
         "gym_mujoco",
         "minerl",
+        "vizdoom",
     }
 )
 

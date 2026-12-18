@@ -918,10 +918,10 @@ Probe / cold-start / greedy phases are only run by certain policy types (only `h
 ### Plot reference
 
 #### `probe_rewards.png` — Probe phase
-Bar chart showing total episode reward for each fixed-action probe (e.g. `no_op`, `select_army`, `move_centre`, `move_top_left`, `move_bottom_right`). The best-scoring probe bar is highlighted yellow; a horizontal red dashed line marks the `probe_floor` used as the cold-start gate. Establishes a reward floor before random-restart hill-climbing kicks in.
+Bar chart showing total episode reward for each fixed-action probe (e.g. `no_op`, `select_army`, `move_centre`, `move_top_left`, `move_bottom_right`). The best-scoring probe bar is highlighted yellow; a horizontal red dashed line marks the best probe action (at probe length). The cold-start gate (that action re-run at full episode length) is drawn on the cold-start plot.
 
 #### `cold_start_best_rewards.png` — Cold-start phase
-Bar chart, one bar per random restart, showing the best episode reward in that restart's hill-climbing run. Bars are coloured **green** (beat the probe floor) or **red** (below it). The probe floor is drawn as a horizontal dashed line. Cold-start search stops as soon as one restart beats the floor.
+Bar chart, one bar per random restart, showing the best episode reward in that restart's hill-climbing run. Bars are coloured **green** (beat the probe floor) or **red** (below it). The cold-start floor (best probe action re-measured at full episode length) is drawn as a horizontal dashed line. Cold-start search stops as soon as one restart beats the floor.
 
 #### `greedy_rewards.png` — Greedy / generation phase
 Per-simulation reward over the greedy (or per-generation, for evolutionary policies) phase. For genetic / CMA-ES / LSTM-ES this is the fitness of the best individual in each generation. Improvements (sims that updated the champion) are marked, and a running-best curve is overlaid so you can see the staircase of progress.

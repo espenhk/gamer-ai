@@ -9,6 +9,7 @@ cold-start reward against a probe-length floor is wrong in either direction.
 import os
 import tempfile
 import unittest
+from unittest.mock import MagicMock
 
 import numpy as np
 
@@ -40,6 +41,9 @@ class _LengthEnv:
 
     def get_episode_time_limit(self):
         return self._limit
+
+    def close(self):
+        pass
 
     def set_episode_time_limit(self, value):
         if self._limit is not None:
@@ -110,6 +114,108 @@ class TestColdStartFloorComparison(unittest.TestCase):
         self.assertEqual(probe.floor_reward, -FULL_S)
         # Old floor (-15) could never be beaten by a -100 cold-start; the new one is level.
         self.assertEqual(len(self._cold(_LengthEnv(sign=-1.0), probe.floor_reward).restart_results), 3)
+
+
+class TestTrainRLWiring(unittest.TestCase):
+    """``train_rl`` must hand the full-length floor to cold-start and the result."""
+
+    def _run(self, env):
+        from unittest.mock import patch
+
+        from framework.run_config import GameSpec, ProbeSpec, RunConfig
+        from framework.training import GreedyLoopResult, train_rl
+        from games.tmnf.actions import DISCRETE_ACTIONS
+
+        params = {
+            "policy_type": "hill_climbing",
+            "n_sims": 1,
+            "speed": 1.0,
+            "in_game_episode_s": FULL_S,
+            "mutation_scale": 0.05,
+            "mutation_share": 1.0,
+            "adaptive_mutation": False,
+            "patience": 0,
+        }
+        with tempfile.TemporaryDirectory() as d:
+            game = GameSpec(
+                experiment_name="probe_len",
+                track="t",
+                make_env_fn=lambda: env,
+                obs_spec=TMNF_OBS_SPEC,
+                head_names=HEADS,
+                discrete_actions=DISCRETE_ACTIONS,
+                weights_file=os.path.join(d, "w.yaml"),
+                reward_config_file="",
+                save_results_fn=None,
+                game_name="tmnf",
+            )
+            probe = ProbeSpec(actions=ACTIONS, probe_in_game_s=PROBE_S, cold_start_restarts=3, cold_start_sims=2)
+            with (
+                patch("framework.training._greedy_loop") as loop,
+                patch("framework.training._maybe_build_evaluator", return_value=None),
+                patch("framework.training.make_live_monitor", return_value=None),
+                patch("framework.analytics.ExperimentData.slim_for_summary", lambda self: self),
+            ):
+                loop.return_value = GreedyLoopResult(
+                    policy=MagicMock(),
+                    best_reward=0.0,
+                    greedy_sims=[],
+                    early_stopped=False,
+                    early_stop_sim=None,
+                )
+                return train_rl(game, RunConfig.from_training_params(params), probe=probe, no_interrupt=True)
+
+    def test_floor_is_full_length_and_cold_start_runs_all_restarts(self):
+        data = self._run(_LengthEnv())
+        self.assertEqual(data.probe_floor, FULL_S)  # not PROBE_S
+        self.assertEqual(len(data.cold_start_restarts), 3)  # no false stop after restart 1
+
+    def test_no_adjustable_limit_unchanged(self):
+        data = self._run(_LengthEnv(limit=None))
+        # Both phases run at the same (unscaled) length: floor == probe reward == 1.0.
+        self.assertEqual(data.probe_floor, 1.0)
+        self.assertEqual(len(data.cold_start_restarts), 3)
+
+
+class TestProbePlotLine(unittest.TestCase):
+    def test_probe_plot_line_on_best_bar_cold_start_plot_uses_floor(self):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from unittest.mock import patch
+
+        import framework.analytics as an
+        from framework.analytics import ColdStartRestartResult, ExperimentData, ProbeResult
+
+        data = ExperimentData(
+            experiment_name="x",
+            probe_results=[
+                ProbeResult(action_idx=0, action_name="a", reward=5.0, trace=None),
+                ProbeResult(action_idx=1, action_name="b", reward=15.0, trace=None),
+            ],
+            cold_start_restarts=[ColdStartRestartResult(restart=1, sims=[], best_reward=90.0, beat_probe_floor=False)],
+            greedy_sims=[],
+            probe_floor=100.0,
+            weights_file="",
+            reward_config_file="",
+            training_params={},
+            timings={},
+        )
+        lines: list = []
+        orig = an.plt.Axes.axhline
+
+        def spy(self, y=0, *a, **k):
+            lines.append((y, k.get("label")))
+            return orig(self, y, *a, **k)
+
+        with tempfile.TemporaryDirectory() as d, patch.object(an.plt.Axes, "axhline", spy):
+            an.plot_probe_rewards(data, d)
+            an.plot_cold_start_rewards(data, d)
+        self.assertEqual(lines[0][0], 15.0)
+        self.assertIn("best probe action", lines[0][1])
+        self.assertEqual(lines[1][0], 100.0)
+        self.assertIn("full length", lines[1][1])
+        self.assertIn("full length", an._cold_start_table_md(data))
 
 
 if __name__ == "__main__":

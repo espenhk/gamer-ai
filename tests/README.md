@@ -364,6 +364,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - no adjustable limit (`get_episode_time_limit()` is `None`) or probe length == full length: no extra episode, floor unchanged
 - cold-start vs the old probe-length floor stops early after restart 1 (bug repro); against the new floor all restarts run (positive and negative reward shapes)
 - `ProbePhaseResult` still constructs without the new field
+- `train_rl` end to end (patched greedy loop): `data.probe_floor` is the full-length value and all cold-start restarts run (fails if `train_rl` passes the probe-length reward); no-limit env unchanged
+- plots: probe-rewards line sits on the best probe bar and is labelled as the best probe action; cold-start plot and table label the full-length cold-start floor
 
 ### test_env_termination.py — `_classify_termination()`
 - stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`

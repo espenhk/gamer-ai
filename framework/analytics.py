@@ -233,7 +233,10 @@ class ExperimentData:
     probe_results: list  # list[ProbeResult]; empty if weights pre-existed
     cold_start_restarts: list  # list[ColdStartRestartResult]; empty if skipped
     greedy_sims: list  # list[GreedySimResult]
-    probe_floor: float | None  # best probe reward, or None if probe was skipped
+    # Cold-start floor: the best probe action's reward re-measured at full episode
+    # length (like for like with cold-start rewards); None if the probe was skipped.
+    # Runs saved before that change hold the probe-length best reward instead.
+    probe_floor: float | None
     weights_file: str  # absolute or relative path to policy_weights.yaml
     reward_config_file: str  # path to the experiment's reward_config.yaml
     training_params: dict  # hyperparams dict
@@ -286,13 +289,15 @@ def plot_probe_rewards(data: ExperimentData, results_dir: str) -> None:
     fig, ax = plt.subplots(figsize=(9, 5))
     bars = ax.bar(names, rewards, color=colors, edgecolor="white", linewidth=0.6)
 
-    if data.probe_floor is not None:
+    # Line sits on the best bar (probe length); the full-length cold-start floor
+    # (``data.probe_floor``) is drawn on the cold-start plot instead.
+    if rewards:
         ax.axhline(
-            data.probe_floor,
+            best_r,
             color="#e74c3c",
             linestyle="--",
             linewidth=1.4,
-            label=f"probe floor ({data.probe_floor:+.1f})",
+            label=f"best probe action ({best_r:+.1f})",
         )
         ax.legend(fontsize=9)
 
@@ -329,7 +334,7 @@ def plot_cold_start_rewards(data: ExperimentData, results_dir: str) -> None:
             color="#f39c12",
             linestyle="--",
             linewidth=1.4,
-            label=f"probe floor ({data.probe_floor:+.1f})",
+            label=f"cold-start floor: best probe action at full length ({data.probe_floor:+.1f})",
         )
     ax.legend(
         handles=[
@@ -720,7 +725,9 @@ def _cold_start_table_md(data: ExperimentData) -> str:
     lines = [
         "## Cold-Start Search\n\n",
         f"Best cold-start reward: **{best_r:+.1f}**\n",
-        f"Probe floor: **{data.probe_floor:+.1f}**\n\n" if data.probe_floor is not None else "\n",
+        f"Cold-start floor (best probe action at full length): **{data.probe_floor:+.1f}**\n\n"
+        if data.probe_floor is not None
+        else "\n",
         "| Restart | Best Reward | Beat Probe Floor |          |\n",
         "|---------|-------------|------------------|----------|\n",
     ]

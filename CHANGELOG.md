@@ -25,7 +25,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   The best probe action is now re-measured once at full length (one extra
   episode, only for `hill_climbing` runs on envs with an adjustable episode
   limit) and that value is the floor (`ExperimentData.probe_floor`, plots).
-  Per-action probe results are unchanged; envs without an adjustable limit are
+  The probe-rewards plot now draws its line at the best probe-length bar
+  (labelled as the best probe action); the cold-start plot and table label the
+  full-length value as the cold-start floor. Runs saved before this change keep a
+  probe-length `probe_floor`. Per-action probe results are unchanged; envs without an adjustable limit are
   unaffected.
 
 ### Changed

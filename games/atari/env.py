@@ -135,6 +135,7 @@ class AtariEnv(BaseGameEnv):
 
         self._step_count: int = 0
         self._episode_action_counts: dict[int, int] = {}
+        self._episode_native_return: float = 0.0  # scalar, reset every episode
 
     # ------------------------------------------------------------------
     # Properties
@@ -163,6 +164,7 @@ class AtariEnv(BaseGameEnv):
         raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
         self._episode_action_counts = {}
+        self._episode_native_return = 0.0
         self._reward_calc.reset()
         return self._build_obs(raw_obs), info
 
@@ -174,7 +176,10 @@ class AtariEnv(BaseGameEnv):
         info["native_reward"] = float(native_reward)
         info["action_index"] = idx
         self._episode_action_counts[idx] = self._episode_action_counts.get(idx, 0) + 1
+        self._episode_native_return += float(native_reward)
         if terminated or truncated:
+            # Un-clipped, un-scaled game score, independent of reward shaping.
+            info["episode_native_return"] = self._episode_native_return
             info["episode_action_counts"] = dict(self._episode_action_counts)
             info["episode_action_name_map"] = {i: f"action_{i}" for i in range(self._n_legal_actions)}
         info.setdefault("termination_reason", None)

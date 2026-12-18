@@ -60,6 +60,31 @@ optional = true
 # don't pull in the C++ ALE wheel.
 ale-py = ">=0.10"
 
+[tool.poetry.group.gym_classic]
+# Optional, cross-platform. gymnasium's classic-control extra (pygame, used only
+# for rendering) for the CartPole / MountainCar / Acrobot / Pendulum integration.
+# Training itself needs only the core gymnasium dependency; this group is just
+# for ``render_mode``.  LunarLander additionally needs the box2d extra, which the
+# car_racing group already provides:
+#   poetry install --with gym_classic,car_racing
+optional = true
+
+[tool.poetry.group.gym_classic.dependencies]
+gymnasium = { version = ">=0.29", extras = ["classic-control"] }
+
+[tool.poetry.group.gym_mujoco]
+# Optional, cross-platform. gymnasium's mujoco extra (the `mujoco` wheel from
+# PyPI, no licence needed, plus imageio for rendering) for the Hopper /
+# HalfCheetah / Walker2d / Ant / Humanoid integration.  The framework's own
+# evolutionary policies cannot drive these multi-joint continuous action
+# spaces, so add deep_rl for the SB3 policies (sac, td3, ppo, a2c,
+# recurrent_ppo):
+#   poetry install --with gym_mujoco,deep_rl
+optional = true
+
+[tool.poetry.group.gym_mujoco.dependencies]
+gymnasium = { version = ">=0.29", extras = ["mujoco"] }
+
 [tool.poetry.group.deep_rl]
 # Optional, cross-platform. Stable-Baselines3 + SB3-Contrib back the gradient
 # deep-RL policies (ppo, sac, td3, a2c, qr_dqn, recurrent_ppo). SB3 pulls in

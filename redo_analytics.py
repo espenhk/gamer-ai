@@ -48,7 +48,9 @@ if TYPE_CHECKING:
 # Game detection
 # ---------------------------------------------------------------------------
 
-_SC2_KEYS = {"map_name", "agent_race", "step_mul", "screen_size"}
+# ``map_name`` is deliberately NOT here: several games (gym_classic, atari, minerl)
+# use it, so it cannot identify SC2 on its own.
+_SC2_KEYS = {"agent_race", "step_mul", "screen_size"}
 _GAME_ALIASES = {
     "assetto_corsa": "assetto",
     "assetto-corsa": "assetto",
@@ -66,11 +68,45 @@ def _normalize_game_name(game: str | None) -> str:
     return game
 
 
-def _detect_game(training_params: dict) -> str:
-    """Infer game from training-param keys; defaults to 'tmnf'."""
+def _game_from_path(path: str | None) -> str:
+    """Return the game named by the ``experiments/<game>/...`` path component, or ``""``.
+
+    Current adapters all write ``experiments/<game_dir>/<policy>/<track>/<name>``.
+    Older TMNF layouts (``experiments/<track>/<name>``) have no game component and
+    return ``""``; older SC2 layouts used ``experiments/sc2_<map>/<name>``.
+    """
+    if not path:
+        return ""
+    from framework.game_adapter import GAME_ADAPTERS
+
+    parts = [p for p in os.path.normpath(os.path.abspath(path)).split(os.sep) if p]
+    if "experiments" not in parts:
+        return ""
+    idx = len(parts) - 1 - parts[::-1].index("experiments")  # innermost "experiments"
+    if idx + 1 >= len(parts):
+        return ""
+    comp = _normalize_game_name(parts[idx + 1])
+    if comp in GAME_ADAPTERS:
+        return comp
+    if comp.startswith("sc2_"):
+        return "sc2"
+    return ""
+
+
+def _detect_game(training_params: dict, experiment_dir: str | None = None, weights_file: str | None = None) -> str:
+    """Infer the game; defaults to 'tmnf'.
+
+    Order: explicit ``game`` key in the saved params → the ``experiments/<game>/``
+    component of the experiment dir (or of the recorded weights path, which
+    survives the dir being moved) → SC2-only key sniffing → ``tmnf``.
+    """
     game = _normalize_game_name(training_params.get("game", ""))
     if game:
         return game
+    for path in (experiment_dir, weights_file):
+        game = _game_from_path(path)
+        if game:
+            return game
     if _SC2_KEYS & set(training_params):
         return "sc2"
     return "tmnf"
@@ -187,7 +223,7 @@ def redo_analytics(
             continue
 
         if effective_game is None:
-            effective_game = _detect_game(data.training_params)
+            effective_game = _detect_game(data.training_params, d, getattr(data, "weights_file", None))
             logger.info("Auto-detected game: %s", effective_game)
 
         if save_experiment_results is None:
@@ -244,6 +280,8 @@ def redo_analytics(
 
 
 def main() -> None:
+    from framework.game_adapter import GAME_ADAPTERS
+
     parser = argparse.ArgumentParser(
         description="Re-generate analytics for one or more completed experiments.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -258,12 +296,12 @@ def main() -> None:
     parser.add_argument(
         "--game",
         default=None,
-        choices=["tmnf", "sc2", "torcs", "beamng", "car_racing", "assetto"],
+        choices=sorted(GAME_ADAPTERS),
         help=(
             "Game analytics module to use. "
             "Auto-detected from training_params when not given "
             "(uses training_params['game'] when available, "
-            "otherwise SC2 is inferred from 'map_name'/'agent_race' keys)."
+            "otherwise the experiments/<game>/ path component, then SC2 keys such as 'agent_race')."
         ),
     )
     parser.add_argument(

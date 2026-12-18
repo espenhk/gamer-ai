@@ -232,3 +232,7 @@ All framework policies work with iRacing.  Set `policy_type` in
 | `neural_dqn` | Deep Q-network | Gradient-based neural training |
 | `reinforce` | Monte Carlo policy gradient | Stochastic policy |
 | `lstm` | LSTM + isotropic ES | Temporal memory |
+
+## Analytics
+
+`games/iracing/analytics.py` declares `IRACING_ANALYTICS`: headline **lap-time improvement** (first finished lap minus best lap, seconds, higher is better; grid summaries rank by it), throttle and finish-time panels on, path panels off (no world position in env info). Plots: `iracing_lap_time_improvement.png`, `iracing_action_dist.png`, tyre temp/load, fuel, RPM/gear and brake-bias per-sim means, termination reasons.

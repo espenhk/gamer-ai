@@ -62,7 +62,7 @@ set (`framework/`) drive per-game integrations (`games/<game>/`) through a
 common adapter interface (`framework/game_adapter.py`), training autonomous
 agents via hill-climbing / evolutionary / CMA-ES / Q-learning /
 policy-gradient methods. The project began as a Trackmania Nations Forever
-(TMNF) agent and now spans ten games.
+(TMNF) agent and now spans eleven games.
 
 **Runtime per game** (select with `--game`; default `tmnf`):
 - TMNF: Windows-only (`pywin32`, `mss` window grab, `tminterface` bind to live game process).
@@ -74,6 +74,8 @@ policy-gradient methods. The project began as a Trackmania Nations Forever
 - Rocket League: Rocket League (commercial, Windows) via the `rlgym` API + Bakkesmod (`--game rocket_league`).
 - iRacing: iRacing (commercial, Windows) telemetry via `pyirsdk`, with optional vJoy live action injection (`--game iracing`).
 - Atari: cross-platform, headless; Atari 2600 via `ale-py` (MIT-licensed ROMs bundled). 128-byte RAM observation, `Discrete(N)` action space. `poetry install --with atari` (`--game atari`).
+- Gymnasium classic control (`gym_classic`): cross-platform, headless, pure-Python; CartPole / MountainCar / Acrobot / Pendulum (core `gymnasium` only) and LunarLander (needs `gymnasium[box2d]`), selected via `map_name`. Fast no-binary smoke test: `python main.py smoke --game gym_classic --no-interrupt` (`--game gym_classic`).
+- Gymnasium MuJoCo (`gym_mujoco`): cross-platform, headless; Hopper / HalfCheetah / Walker2d / Ant / Humanoid (`-v5`), selected via `map_name` (needs `gymnasium[mujoco]`; the `mujoco` wheel is on PyPI, no licence). 3-17 continuous action dims, so only the SB3 continuous-control policies (`sac`, `td3`, `ppo`, `a2c`, `recurrent_ppo`; `poetry install --with gym_mujoco,deep_rl`) can drive it — the steer/accel/brake framework policies are gated off (see the game README). Smoke test: `python main.py smoke --game gym_mujoco --no-interrupt` (`--game gym_mujoco`).
 - MineRL: cross-platform; Minecraft via `minerl` (requires Java 8 + `pip install minerl`). Phase 1 uses 3-dim vector obs (compass + inventory); no pixel obs yet (`--game minerl`).
 
 Each game ships a `games/<game>/README.md` documenting its install,
@@ -123,7 +125,7 @@ gamer-ai/
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml
 ├── framework/              # Game-agnostic training loop, obs spec, analytics, base policies,
-│                           #   game_adapter registry, parallel_eval, version
+│                           #   game_adapter registry, parallel_eval, version, gym_support (shared Gymnasium-family helpers)
 ├── games/                  # Per-game integrations; each holds its own config/ master files
 │   ├── tmnf/               # TMNF-specific env, reward, lidar, steering, policies, clients, tools
 │   ├── torcs/              # TORCS racing simulator integration
@@ -134,6 +136,8 @@ gamer-ai/
 │   ├── rocket_league/      # Rocket League via rlgym + Bakkesmod
 │   ├── iracing/            # iRacing telemetry via pyirsdk (+ optional vJoy injection)
 │   ├── atari/              # Atari 2600 via ale-py (RAM observation, Discrete actions)
+│   ├── gym_classic/        # Gymnasium classic control + LunarLander (pure-Python, no game binary)
+│   ├── gym_mujoco/         # Gymnasium MuJoCo locomotion (Hopper/HalfCheetah/Walker2d/Ant/Humanoid; SB3 policies only)
 │   └── minerl/             # Minecraft via MineRL (Phase 1: vector obs, pip install minerl)
 ├── clients/                # Backward-compat shim → games/tmnf/clients
 ├── rl/                     # Backward-compat shim (legacy; BC now lives in framework/bc.py)
@@ -157,7 +161,7 @@ Master configs and grid-search templates live **per game** under
 # Single experiment (TMNF — default)
 python main.py <experiment_name> [--no-interrupt] [--re-initialize]
 
-# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | minerl)
+# Run on a different game (--game: tmnf | torcs | sc2 | car_racing | beamng | assetto | rocket_league | iracing | atari | gym_classic | gym_mujoco | minerl)
 python main.py <experiment_name> --game torcs
 python main.py <experiment_name> --game sc2
 python main.py <experiment_name> --game car_racing
@@ -431,7 +435,7 @@ delete `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` (or the whole
 experiment directory) rather than relying on `--re-initialize`.
 
 `alphazero_mcts` is gated off every current game (`compatible_with` returns
-`False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing)
+`False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing/Atari/gym_classic/gym_mujoco/MineRL)
 because their envs bind to live processes/sockets and cannot be cloned for tree
 expansion.  To enable it on a game, give that game's env a `clone()` method (or
 make it `copy.deepcopy`-able) and drop it from
@@ -458,15 +462,22 @@ make it `copy.deepcopy`-able) and drop it from
 ### Sizing a run
 
 - **Mutate-and-keep (`hill_climbing`, `neural_net`)**: greedy cost is `n_sims`
-  full episodes. A fresh run can additionally spend up to
-  `6 + cold_restarts × cold_sims` episodes in probe + cold-start.
+  full episodes, plus one incumbent re-evaluation episode each time the ramped
+  episode length changes (3 ramp steps, +1 at sim 1 when a cold-start baseline
+  exists; the ES variant on linear policies spends the same). Q-learning
+  loops reset their baseline instead and cost nothing extra. A
+  fresh run can additionally spend up to `6 + cold_restarts × cold_sims`
+  episodes in probe + cold-start.
 - **Tabular + episodic gradient (`epsilon_greedy`, `ucb_q`, `reinforce`)**:
   roughly `n_sims` full episodes. The tuning knobs change how much signal you
   extract from each episode, not the raw episode count.
 - **Population methods (`genetic`, `cmaes`)**:
-  `total_episodes = n_sims × population_size × eval_episodes`.
+  `total_episodes = n_sims × population_size × eval_episodes`, plus
+  `eval_episodes` champion re-score episodes at each of the 3 episode-length
+  ramp steps (none until a champion exists).
 - **LSTM evolution (`lstm`)**:
-  `total_episodes = n_sims × population_size`.
+  `total_episodes = n_sims × population_size`, plus `eval_episodes` (1) champion
+  re-score episodes at each of the 3 ramp steps.
 - **DQN-family (`neural_dqn`, `qr_dqn`)**: real episode count is still about
   `n_sims`, but the important budget is **environment steps**. Keep
   `epsilon_decay_steps`, `min_replay_size`, and `target_update_freq` in the same
@@ -1051,7 +1062,7 @@ Ready-made templates ship per game (e.g.
 `games/sc2/config/grid_search_template.yaml`,
 `games/torcs/config/gs_genetic.yaml`). Pick the target game with `--game`
 (choices: `tmnf`, `beamng`, `car_racing`, `torcs`, `sc2`, `rocket_league`,
-`iracing`, `atari`, `assetto`, `minerl`).
+`iracing`, `atari`, `gym_classic`, `gym_mujoco`, `assetto`, `minerl`).
 
 Set any param to list to sweep it:
 
@@ -1117,6 +1128,22 @@ See `infrastructure/README.md` for operational commands (plan/apply, start/stop/
 ## Analytics (`analytics.py`)
 
 Called automatically at end of each experiment/grid-search run. Writes plots and summary JSON to `experiments/<track>/<name>/results/`. Skipped phases produce no output files.
+
+**Per-game report declaration (#443).** A game's `analytics.py` may define a
+`framework.analytics.GameAnalytics` (greedy-table columns from `GREEDY_COLUMNS`
+or custom `GreedyColumn`s, plus a headline metric fn/label/formatter) and pass
+it to `_greedy_table_md(data, analytics)`, `_task_metrics_table_md(data,
+analytics)` and `save_grid_summary(..., analytics=)`. Omitting it renders the
+racing report (Progress / Finish Time / Mean abs lat).
+
+**Capability flags (#445).** `GameAnalytics` also carries `supports_throttle`,
+`supports_path` and `supports_finish_time` (default `True`). A game lacking a
+capability declares it `False` once in its `analytics.py`; shared helpers
+(`plot_task_metrics`, `_task_metrics_table_md`, and the TMNF/TORCS
+`plot_*_best_run` / `plot_*_action_dist` / `plot_probe_paths`, via their
+optional `analytics` argument) then skip the matching plots/tables. Games
+still own their `save_experiment_results`; pass your `*_ANALYTICS` instance
+to the shared helpers you call.
 
 ---
 
@@ -1389,6 +1416,8 @@ Game- and tooling-specific deps live in Poetry groups:
 | `assetto_corsa` *(optional)* | `assetto-corsa-rl` | Assetto Corsa — `poetry install --with assetto_corsa` |
 | `atari` *(optional)* | `ale-py` (MIT-licensed Atari 2600 ROMs bundled) | Atari — `poetry install --with atari` |
 | `deep_rl` *(optional)* | `stable-baselines3`, `sb3-contrib` (pulls `torch`) | Gradient deep-RL policies (`ppo`, `a2c`, `sac`, `td3`, `qr_dqn`, `recurrent_ppo`) — `poetry install --with deep_rl`. Cross-platform. |
+| `gym_classic` *(optional)* | `gymnasium[classic-control]` (`pygame`) | Gymnasium classic control — training needs only core `gymnasium`; this group just adds pygame for `render_mode`. LunarLander also needs the box2d extra: `poetry install --with gym_classic,car_racing`. |
+| `gym_mujoco` *(optional)* | `gymnasium[mujoco]` (`mujoco`, `imageio`) | Gymnasium MuJoCo locomotion. Add `deep_rl` for the SB3 policies, the only ones that can drive these multi-joint continuous action spaces: `poetry install --with gym_mujoco,deep_rl`. |
 | `car_racing` *(optional)* | `gymnasium[box2d]` (`box2d`, `swig`, `pygame`) | CarRacing — `poetry install --with car_racing`. Cross-platform; add `deep_rl` too for SAC/PPO/etc. (`--with car_racing,deep_rl`). |
 
 BeamNG needs `beamng-gym` (`pip install beamng-gym`), pulled in outside the

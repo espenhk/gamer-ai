@@ -441,6 +441,50 @@ class TestRocketLeagueEpisodeObsAverages(unittest.TestCase):
         self.assertEqual(self.env._ep_obs_sums, {})
         self.assertEqual(self.env._ep_ball_touches, 0)
 
+    def test_terminal_info_carries_bounded_position_heatmap(self):
+        self.env.reset()
+        action = np.zeros(8, dtype=np.float32)
+        self.env.step(action)
+        _mock_rlgym_env.step.return_value = (self._raw_obs, 0.0, True, {"goal_scored": True})
+        _, _, _, _, info = self.env.step(action)
+        hist = np.array(info["episode_xy_hist"])
+        self.assertEqual(hist.shape, (10, 8))
+        # Car at the field centre (x=0, y=0): row 5, col 4; two steps recorded.
+        self.assertEqual(hist[5, 4], 2)
+        self.assertEqual(int(hist.sum()), 2)
+        self.env.reset()
+        self.assertEqual(int(self.env._ep_xy_hist.sum()), 0)
+
+    def _heatmap_cell(self, x: float, y: float) -> tuple[int, int]:
+        """Run one terminal step with the car at (x, y) UU; return its (row, col)."""
+        from games.rocket_league.env import _CAR_X_IDX, _CAR_Y_IDX
+
+        raw = self._raw_obs.copy()
+        raw[_CAR_X_IDX] = x
+        raw[_CAR_Y_IDX] = y
+        _mock_rlgym_env.reset.return_value = raw
+        _mock_rlgym_env.step.return_value = (raw, 0.0, True, {"goal_scored": True})
+        self.env.reset()
+        _, _, _, _, info = self.env.step(np.zeros(8, dtype=np.float32))
+        hist = np.array(info["episode_xy_hist"])
+        self.assertEqual(int(hist.sum()), 1)
+        row, col = np.argwhere(hist == 1)[0]
+        return int(row), int(col)
+
+    def test_heatmap_off_centre_cell(self):
+        # col = int((x/4096 + 1) / 2 * 8), row = int((y/5120 + 1) / 2 * 10)
+        # x=+3000 -> 6.93 -> col 6; y=-4000 -> 1.09 -> row 1.
+        self.assertEqual(self._heatmap_cell(3000.0, -4000.0), (1, 6))
+
+    def test_heatmap_clamps_out_of_range_positions(self):
+        # A car inside a goal mouth has |y| > 5120 UU; positions beyond the
+        # walls must land in the edge cells instead of raising / wrapping.
+        # y=+6000 -> row 10 unclamped (IndexError) -> clamped to 9.
+        self.assertEqual(self._heatmap_cell(0.0, 6000.0), (9, 4))
+        # x=-9000 -> int(-4.79) = -4 unclamped (wraps to col 4) -> clamped to 0.
+        self.assertEqual(self._heatmap_cell(-9000.0, 0.0), (5, 0))
+        self.assertEqual(self._heatmap_cell(9000.0, -9000.0), (0, 7))
+
 
 if __name__ == "__main__":
     unittest.main()

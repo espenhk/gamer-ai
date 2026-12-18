@@ -213,10 +213,12 @@ class TestExperimentDataSerialization:
                     improved=True,
                     throttle_counts=[0, 0, 0],
                     total_steps=50,
-                    action_counts={0: 10, 1: 5, 2: 85},
-                    obs_averages={"army_count": 3.0, "minerals": 150.0},
-                    xy_hist=hist,
-                    skipped_frames=12,
+                    game_extras={
+                        "action_counts": {0: 10, 1: 5, 2: 85},
+                        "obs_averages": {"army_count": 3.0, "minerals": 150.0},
+                        "xy_hist": hist,
+                        "skipped_frames": 12,
+                    },
                 ),
                 GreedySimResult(
                     sim=2,
@@ -235,16 +237,45 @@ class TestExperimentDataSerialization:
         recovered = experiment_from_dict(json.loads(experiment_to_json(data)))
         s0 = recovered.greedy_sims[0]
         # action_counts keys must come back as int, not str.
-        assert s0.action_counts == {0: 10, 1: 5, 2: 85}
-        assert all(isinstance(k, int) for k in s0.action_counts)
-        assert s0.obs_averages == {"army_count": 3.0, "minerals": 150.0}
-        assert s0.xy_hist == hist
-        assert s0.skipped_frames == 12
+        assert s0.extra("action_counts") == {0: 10, 1: 5, 2: 85}
+        assert all(isinstance(k, int) for k in s0.extra("action_counts"))
+        assert s0.extra("obs_averages") == {"army_count": 3.0, "minerals": 150.0}
+        assert s0.extra("xy_hist") == hist
+        assert s0.extra("skipped_frames") == 12
         s1 = recovered.greedy_sims[1]
-        assert s1.action_counts is None
-        assert s1.obs_averages is None
-        assert s1.xy_hist is None
-        assert s1.skipped_frames is None
+        assert s1.game_extras is None
+
+    def test_legacy_top_level_sc2_fields_load_into_game_extras(self):
+        """experiment_data.json written before #444 (top-level SC2 fields) still loads."""
+        from framework.analytics import ExperimentData, GreedySimResult
+
+        data = ExperimentData(
+            experiment_name="legacy",
+            probe_results=[],
+            cold_start_restarts=[],
+            greedy_sims=[GreedySimResult(sim=1, reward=1.0, improved=True, throttle_counts=[0, 0, 0], total_steps=5)],
+            probe_floor=None,
+            weights_file="",
+            reward_config_file="",
+            training_params={},
+            timings={},
+        )
+        d = json.loads(experiment_to_json(data))
+        sim = d["greedy_sims"][0]
+        sim.pop("game_extras")
+        sim.update(
+            action_counts={"0": 4, "2": 6},
+            obs_averages={"minerals": 50.0},
+            supply_capped_fraction=0.25,
+            build_order=[[1.0, "SCV"]],
+        )
+        s0 = experiment_from_dict(d).greedy_sims[0]
+        assert s0.extra("action_counts") == {0: 4, 2: 6}
+        assert s0.extra("obs_averages") == {"minerals": 50.0}
+        assert s0.extra("supply_capped_fraction") == 0.25
+        assert s0.extra("build_order") == [[1.0, "SCV"]]
+        assert s0.extra("xy_hist") is None
+        assert "action_counts" not in vars(s0)
 
     def test_numpy_arrays_serialised(self):
         """Numpy arrays in RunTrace should be serialised to lists without error."""

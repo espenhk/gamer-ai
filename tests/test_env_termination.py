@@ -1,14 +1,35 @@
 """Unit tests for per-episode termination reason tracking in TMNFEnv.step()."""
 
+import sys
 import time
+import types
 import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from games.tmnf.env import TMNFEnv
-from games.tmnf.reward import RewardConfig
-from games.tmnf.state import Vec3
+# tminterface, pywin32, mss and opencv are Windows-only / heavy TMNF deps that
+# games.tmnf.env imports at module level.  Stub whichever are missing (only
+# then) so this file runs on a plain Linux CI runner; the tests below mock the
+# client and never touch the real libraries.
+for _name in ("tminterface", "tminterface.client", "tminterface.interface", "tminterface.structs"):
+    try:
+        __import__(_name)
+    except ImportError:
+        sys.modules[_name] = types.ModuleType(_name)
+if not hasattr(sys.modules["tminterface.client"], "Client"):
+    sys.modules["tminterface.client"].Client = type("Client", (), {})
+if not hasattr(sys.modules["tminterface.interface"], "TMInterface"):
+    sys.modules["tminterface.interface"].TMInterface = MagicMock
+for _name in ("cv2", "win32", "win32.win32gui", "mss"):
+    try:
+        __import__(_name)
+    except ImportError:
+        sys.modules[_name] = MagicMock()
+
+from games.tmnf.env import TMNFEnv  # noqa: E402
+from games.tmnf.reward import RewardConfig  # noqa: E402
+from games.tmnf.state import Vec3  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helpers

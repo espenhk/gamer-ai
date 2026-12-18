@@ -112,6 +112,21 @@ class TestAtariEnvBasics(unittest.TestCase):
             self.assertEqual(info["episode_action_counts"], {1: 1, 3: 2})
             self.assertEqual(info["episode_action_name_map"][3], "action_3")
 
+    def test_terminal_step_reports_unclipped_native_return(self):
+        fake = _FakeGymEnv(n_actions=6)
+        with _patched_env_module(fake):
+            from games.atari.env import AtariEnv  # noqa: PLC0415
+
+            env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
+            env.reset(seed=0)
+            _, _, _, _, mid = env.step(np.array([1.0], dtype=np.float32))
+            self.assertNotIn("episode_native_return", mid)
+            env.step(np.array([1.0], dtype=np.float32))
+            _, _, _, _, info = env.step(np.array([1.0], dtype=np.float32))
+            self.assertEqual(info["episode_native_return"], 3.0)
+            env.reset(seed=0)
+            self.assertEqual(env._episode_native_return, 0.0)
+
     def test_episode_terminates_at_step_limit_of_fake_env(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):

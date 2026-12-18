@@ -17,6 +17,72 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+
+- `tests/test_beamng_env.py` no longer breaks under pytest 9.2: the stubbed
+  `beamng_gym` is now swapped in as a plain namespace instead of patching
+  `make` on a `MagicMock` (whose `delattr` on teardown poisoned later tests).
+  Unblocks the `test-framework` CI job.
+
+- CI: the `framework` path filter in `.github/workflows/tests.yml` now also
+  covers `games/{beamng,car_racing,minerl,_template}/**` and their test files
+  (`test_beamng_*`, `test_car_racing_*`, `test_minerl_*`, `test_iracing_*`,
+  `test_template_skeleton`), which only run inside `test-framework` and
+  previously triggered no test job when changed.
+
+- CI: `tests/test_grid_search.py` and `tests/test_env_termination.py` were run
+  by no job (the framework job ignored them as "needs tminterface"). Both now
+  run in `test-framework`; `test_env_termination.py` stubs `tminterface`,
+  `cv2`, `win32` and `mss` when absent. The `framework` path filter now also
+  triggers on `scripts/**`, `games/**`, `tests/**` and the workflow file, so
+  script tests (e.g. the supervisor tests in #511) run and any test edit
+  triggers a job. `infrastructure/**` (Terraform) stays uncovered.
+
+- New guard `tests/test_ci_coverage.py` fails when a `tests/**/test_*.py` file
+  is run by no CI job; see "Registering a new test file" in `tests/README.md`.
+
+- **Grid summary links (#449):** `save_grid_summary` now guards every per-experiment image link (`greedy_best_run`, `weight_evolution`, `reward_trajectory`, `task_metrics`) on file existence, and locates each experiment's `results/` from its recorded `weights_file` directory (`<base>/<suffix>/`, what `grid_search.py` writes) instead of the nonexistent `../<base>__<suffix>/`. `plot_gs_comparison_task_metrics` accepts a `fmt` for custom headline metrics.
+
+### Changed
+
+- **Breaking (Python API, #444):** the eight game-specific fields on
+  `GreedySimResult` (`action_counts`, `obs_averages`, `xy_hist`,
+  `skipped_frames`, `supply_capped_fraction`, `build_order`,
+  `army_count_series`, `resource_series`) moved into a single
+  `GreedySimResult.game_extras` dict (read with `result.extra("<key>")`).
+  `slim()` still drops the bulky entries. Saved `experiment_data.json` files
+  that carry the old top-level fields still load — they are folded into
+  `game_extras` on read; newly written files use the nested shape.
+
+- **Single-run report no longer hardcodes racing columns (#443):** new
+  `framework.analytics.GameAnalytics` declaration (greedy-table columns +
+  headline task metric/label/formatter) passed to `_greedy_table_md`,
+  `_task_metrics_table_md` and `save_grid_summary(analytics=...)`. Games that
+  declare nothing render exactly the previous racing report (Progress /
+  Finish Time / Mean abs lat). SC2 (win rate), Atari (episode return) and
+  MineRL now show a `Steps` column (Atari also gets a `save_grid_summary` ranked by episode return) instead of the always-empty racing ones.
+
+- **Per-game analytics capability flags (#445):** `GameAnalytics` gained
+  `supports_throttle`, `supports_path` and `supports_finish_time` (all default
+  `True`; games that declare nothing and `analytics=None` callers produce
+  byte-identical output). Gated outputs: `save_grid_summary` drops the Finish
+  Rate / Best Finish Time columns and rows (finish time) and the Accel %
+  column and row (throttle) from `summary.md`; `plot_task_metrics` and the
+  racing rows of `_task_metrics_table_md` honour finish time; the TMNF
+  probe-path / best-run path panel honour path; the TMNF/TORCS throttle trace
+  and accel/brake distribution plots honour throttle (helpers take an optional
+  `analytics` argument). SC2, Atari and MineRL declare all three `False`, so
+  their grid `summary.md` no longer shows racing finish/accel columns;
+  MineRL gained a `save_grid_summary` wrapper to forward its declaration.
+  `supports_path` is only consumed by TMNF helpers for now. The unused
+  `games.sc2.analytics.SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants were
+  removed in favour of `SC2_ANALYTICS.supports_*` (a minor API removal; no
+  change to configs, weight files or experiment data).
+
+- **CarRacing analytics (#461):** `games/car_racing/analytics.py` defines `CAR_RACING_ANALYTICS` (episode-return headline, `supports_path`/`supports_finish_time` off), passed to the shared helpers, plus a `save_grid_summary` wrapper. `CarRacingEnv` now counts steps whose Euclidean distance to the nearest centreline point exceeds `crash_threshold_m` and reports `off_track_step_fraction` / `ever_off_track` (new `GreedySimResult.game_extras` keys; analytics only, episodes are not terminated). The report gains an off-track table and an honestly labelled termination breakdown. The framework grid summary links `greedy_weight_evolution.png` only when that file exists.
+
+- **Analytics declarations for beamng, iracing, assetto_corsa, atari, rocket_league (#449):** each game defines a module-level `*_ANALYTICS` (`GameAnalytics`) passed to every shared table/plot helper, has a `save_grid_summary` wrapper forwarding it, and guards `results.md` image links on file existence. iRacing ranks by best lap time (improvement is a secondary row), Rocket League by win rate over recorded results (sims without a `termination_reason` are "not recorded", not draws) (throttle/path/finish-time off) with a goals table and a new `rl_position_heatmap.png`; BeamNG/iRacing turn path panels off (no world position), Assetto Corsa keeps all. Atari episode returns now use the un-clipped native score (scalar `game_extras["native_return"]` via `episode_native_return`, kept by `slim()`; falls back to shaped reward when absent). The SB3 loop now records `game_extras` and `termination_reason` per episode. Rocket League env reports a fixed 10x8 `episode_xy_hist` grid on terminal steps (reset each episode).
+
 ### Added
 
 - **New game: `gym_classic`** (issue #216, PR 1 of 2) — Gymnasium classic
@@ -33,18 +99,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `gym-classic` job) and the new optional Poetry group `gym_classic`
   (`gymnasium[classic-control]`, render-only). `alphazero_mcts` is gated off
   (no `clone()` on the wrapper).
+
 - Fixed `redo_analytics.py`: `--game` choices now come from the adapter
   registry (so `gym_classic`, `atari`, `minerl`, `iracing`, `rocket_league`
   are accepted), and game auto-detection now uses the `experiments/<game>/`
   path component (or the recorded weights path) before key sniffing; a
   `map_name` key alone no longer routes an experiment to the SC2 report.
   `distributed/worker.py --game` choices likewise follow the registry.
+
 - `framework/gym_support.py` — shared plumbing for Gymnasium-backed games
   (`obs_spec_from_box_space`, `GymActionCodec`, `GymRewardConfig` /
   `GymRewardCalculator`, `GymnasiumEnv`), documented in
   `docs/framework/gym_support.md`, so a second Gymnasium family (the planned
   `gym_mujoco`) can reuse it instead of copying `games/gym_classic/`.
-
 
 ---
 

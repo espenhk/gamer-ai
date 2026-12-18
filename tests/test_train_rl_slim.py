@@ -23,11 +23,14 @@ def _make_full_sim(sim: int = 1) -> GreedySimResult:
         total_steps=50,
         trace=object(),
         weights={"a": 1.0},
-        army_count_series=[[0.0, 5], [1.0, 6]],
-        resource_series=[[0.0, 100], [1.0, 120]],
-        build_order=[["0.5", "Marine"]],
-        obs_averages={"speed_ms": 0.5},
-        xy_hist=[[0] * 8 for _ in range(8)],
+        game_extras={
+            "army_count_series": [[0.0, 5], [1.0, 6]],
+            "resource_series": [[0.0, 100], [1.0, 120]],
+            "build_order": [["0.5", "Marine"]],
+            "obs_averages": {"speed_ms": 0.5},
+            "xy_hist": [[0] * 8 for _ in range(8)],
+            "skipped_frames": 3,
+        },
     )
 
 
@@ -66,13 +69,22 @@ class TestSlimForSummaryUnit(unittest.TestCase):
         data = self._make_data()
         slim = data.slim_for_summary()
         for s in slim.greedy_sims:
-            self.assertIsNone(s.army_count_series)
+            self.assertIsNone(s.extra("army_count_series"))
 
     def test_resource_series_stripped(self):
         data = self._make_data()
         slim = data.slim_for_summary()
         for s in slim.greedy_sims:
-            self.assertIsNone(s.resource_series)
+            self.assertIsNone(s.extra("resource_series"))
+
+    def test_scalar_game_extras_survive_slim(self):
+        data = self._make_data()
+        slim = data.slim_for_summary()
+        for s in slim.greedy_sims:
+            self.assertEqual(s.extra("skipped_frames"), 3)
+            self.assertIsNone(s.extra("obs_averages"))
+            self.assertIsNone(s.extra("xy_hist"))
+            self.assertIsNone(s.extra("build_order"))
 
     def test_trace_stripped(self):
         data = self._make_data()
@@ -99,7 +111,7 @@ class TestSlimForSummaryUnit(unittest.TestCase):
         _ = data.slim_for_summary()
         # slim_for_summary must not mutate the original
         for s in data.greedy_sims:
-            self.assertIsNotNone(s.army_count_series)
+            self.assertIsNotNone(s.extra("army_count_series"))
             self.assertIsNotNone(s.trace)
 
 
@@ -161,7 +173,7 @@ class TestTrainRLReturnIsSlim(unittest.TestCase):
         self.assertEqual(result.probe_results, [])
         self.assertEqual(result.cold_start_restarts, [])
         for s in result.greedy_sims:
-            self.assertIsNone(s.army_count_series)
+            self.assertIsNone(s.extra("army_count_series"))
             self.assertIsNone(s.trace)
             self.assertIsNone(s.weights)
 

@@ -171,7 +171,8 @@ class CarRacingEnv(BaseGameEnv):
         # Off-track bookkeeping.  Per-episode scalars only (no per-step storage),
         # all reset in reset().  ``_off_track_steps`` feeds the analytics fraction;
         # ``_off_track_run`` counts *consecutive* off-track steps for termination.
-        if self._last_centre_dist > self._reward_config.crash_threshold_m:
+        tracking = self._reward_config.crash_threshold_m > 0  # <= 0 switches the feature off
+        if tracking and self._last_centre_dist > self._reward_config.crash_threshold_m:
             self._off_track_steps += 1
             self._off_track_run += 1
         else:
@@ -187,10 +188,11 @@ class CarRacingEnv(BaseGameEnv):
         elif self._reward_config.crash_threshold_m > 0 and self._off_track_run >= max(
             1, int(self._reward_config.off_track_patience_steps)
         ):
-            # Far from the road for `off_track_patience_steps` steps in a row.  An
-            # ordinary terminal step (no reward shaping beyond the native signal).
+            # Far from the road for `off_track_patience_steps` steps in a row.
             terminated = True
             info["termination_reason"] = "crash"
+            # Time cost of the steps that will not run; applied by the reward calculator.
+            info["off_track_remaining_steps"] = max(0, self._max_episode_steps - self._step_count)
 
         reward = self._reward_calc.compute(
             prev_state=None,

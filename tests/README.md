@@ -1560,10 +1560,10 @@ lap finish and an out-of-bounds crash, distinguished only by
 (`terminated=True`, `termination_reason="crash"`) after exactly
 `off_track_patience_steps` consecutive steps beyond `crash_threshold_m` (the car
 is teleported far from the centreline on a real env; default patience 25),
-with no reward term beyond native reward + `step_penalty`; two excursions each
+with the remaining-time charge on the terminal reward (and a parked car scores the same total with termination on or off); two excursions each
 shorter than the window do not terminate and the consecutive counter resets on
 return while the analytics counter keeps counting; `crash_threshold_m` of `0`
-or negative disables termination; the counter resets between episodes; a
+or negative disables termination and the off-track counters (fraction 0); the counter resets between episodes; a
 lane-keeping controller never terminates over 500 steps on four seeds at the
 default threshold.
 `TestCarRacingEpisodeLengthIsFixed`: the env reports no adjustable episode

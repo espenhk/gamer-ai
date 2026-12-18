@@ -234,7 +234,7 @@ class TestEnvOffTrackCounters(unittest.TestCase):
         return info
 
     def test_offset_above_threshold_counts_and_reset_clears(self):
-        env = self._make_env(-1.0)  # abs(offset) > -1 is always true
+        env = self._make_env(1e-9)  # any real distance exceeds this
         try:
             env.reset(seed=0)
             info = self._run(env, 5)

@@ -361,7 +361,7 @@ class TestCarRacingOffTrackTermination(unittest.TestCase):
         return n, out
 
     def test_terminates_after_exactly_the_patience_window(self):
-        env = _make_off_track_env(patience=7)
+        env = _make_off_track_env(patience=7, max_steps=50)
         try:
             steps, (_, reward, terminated, truncated, info) = self._hold_off_track(env, 50)
             self.assertEqual(steps, 7)
@@ -369,9 +369,13 @@ class TestCarRacingOffTrackTermination(unittest.TestCase):
             self.assertFalse(truncated)
             self.assertEqual(info["termination_reason"], "crash")
             self.assertGreater(info["centreline_dist_m"], 25.0)
-            # No extra crash penalty: native reward + step_penalty only.
+            # Terminal reward = this step's reward + the time cost of the steps not run.
             cfg = env._reward_config
-            self.assertAlmostEqual(reward, cfg.native_reward_scale * info["native_reward"] + cfg.step_penalty)
+            grass = cfg.native_reward_scale * -0.1 + cfg.step_penalty  # gymnasium: -0.1 per step
+            self.assertAlmostEqual(env._reward_calc.grass_step_reward(), grass)
+            self.assertEqual(info["off_track_remaining_steps"], 50 - 7)
+            self.assertAlmostEqual(info["native_reward"], -0.1)
+            self.assertAlmostEqual(reward, grass + (50 - 7) * grass)
         finally:
             env.close()
 
@@ -416,8 +420,35 @@ class TestCarRacingOffTrackTermination(unittest.TestCase):
                 self.assertEqual(steps, 40)
                 self.assertFalse(terminated or truncated)
                 self.assertIsNone(info["termination_reason"])
+                # The whole feature is off: nothing is counted as off-track either.
+                self.assertEqual(env._off_track_steps, 0)
+                self.assertEqual(info["episode_off_track_step_fraction"], 0.0)
+                self.assertFalse(info["episode_ever_off_track"])
             finally:
                 env.close()
+
+    def test_parked_off_track_scores_same_total_with_termination_on_or_off(self):
+        """An off-track crash scores exactly what idling on the grass to the step cap would."""
+        totals = {}
+        for thr in (25.0, 0.0):
+            env = _make_off_track_env(threshold=thr, patience=5, max_steps=60)
+            try:
+                env.reset(seed=3)
+                far = _far_point(env)
+                total, n = 0.0, 0
+                while True:
+                    _teleport(env, far)
+                    _, r, terminated, truncated, info = env.step(_IDLE)
+                    total += r
+                    n += 1
+                    if terminated or truncated:
+                        break
+                totals[thr] = (total, n, info["termination_reason"])
+            finally:
+                env.close()
+        self.assertEqual(totals[25.0][1:], (5, "crash"))
+        self.assertEqual(totals[0.0][1:], (60, "timeout"))
+        self.assertAlmostEqual(totals[25.0][0], totals[0.0][0], places=6)
 
     def test_counter_resets_between_episodes(self):
         env = _make_off_track_env(patience=5)

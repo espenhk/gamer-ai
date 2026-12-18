@@ -24,8 +24,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
   from the nearest centreline point for `off_track_patience_steps` (new key,
   default `25`) consecutive steps. Previously `crash_threshold_m` only fed the
   off-track analytics and a car that left the road kept driving on grass
-  until the step cap. `info["termination_reason"]` is `"crash"`; the reward
-  gains no new term. Set `crash_threshold_m: 0` to restore the old behaviour.
+  until the step cap. `info["termination_reason"]` is `"crash"`. The terminal
+  step is charged `remaining_steps x (native_reward_scale * -0.1 +
+  step_penalty)` (what idling on the grass to the step cap would cost), so
+  crashing early is never the better-scoring choice. Set
+  `crash_threshold_m: 0` to switch the feature off entirely (no termination
+  and the off-track analytics count nothing; previously a non-positive value
+  counted every step as off-track).
   The off-track fraction in the CarRacing report is now bounded by the
   patience window, and its termination row is labelled "Crash (off track /
   left playfield)". New grid-search abbreviation `otps`.

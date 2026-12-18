@@ -17,10 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+
+---
+
+## [0.10.2] - 2026-12-18
+
 ### Changed
 
 - Untracked the ~1.7 GB of experiment artefacts that were committed under `experiments/` despite being git-ignored. Files stay on disk for anyone with a local copy; existing history is unchanged (reclaiming its space needs a history rewrite, tracked separately).
-
 
 ---
 

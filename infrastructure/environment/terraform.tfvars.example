@@ -1,5 +1,7 @@
 # terraform.tfvars
 
+# The resource group rg-<project_name> must already exist: it is created by
+# infrastructure/auth (resource_group_name there must be identical).
 project_name   = "tmnf-ai"
 location       = "centralindia"
 

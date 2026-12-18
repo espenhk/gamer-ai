@@ -214,9 +214,8 @@ exits cleanly. To verify which directory it will use without training:
   role (VM read + deallocate only) and assigns it to each VM's identity at that
   VM's scope. Role definitions/assignments
   need Owner or User Access Administrator; the repo's own service principal
-  (`infrastructure/auth`, Contributor on the resource group only — the User Access Administrator
-  assignment there is commented out) cannot create them, so either apply with a
-  principal that can, or enable that assignment in `infrastructure/auth`. With
+  (`infrastructure/auth`, Contributor on the resource group only, no User Access
+  Administrator) cannot create them, so apply with a principal that can. With
   the variable off, the deallocate call fails: the supervisor then sends a
   **second alert, "deallocate FAILED ... VM is STILL RUNNING"**, and you must
   stop it yourself: `az vm deallocate -g rg-<project_name> -n vm-<project_name>-0`.

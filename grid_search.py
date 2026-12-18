@@ -391,7 +391,7 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     Copies ``policy_weights.yaml`` (evolutionary/gradient targets),
     ``policy_weights.npz`` (``sc2_cnn``), ``trainer_state.npz`` (MLP
     gradient targets such as ``sc2_reinforce``), and
-    ``policy_weights_qtable.pkl`` (tabular targets ``epsilon_greedy`` /
+    ``policy_weights_qtable.npz`` (tabular targets ``epsilon_greedy`` /
     ``ucb_q``) when they exist in *bc_warmstart_dir*.
     """
     copied = []
@@ -399,7 +399,7 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
         "policy_weights.yaml",
         "policy_weights.npz",
         "trainer_state.npz",
-        "policy_weights_qtable.pkl",
+        "policy_weights_qtable.npz",
     ):
         src = os.path.join(bc_warmstart_dir, fname)
         if os.path.exists(src):

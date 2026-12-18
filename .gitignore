@@ -242,3 +242,6 @@ _vizdoom/
 
 # MuJoCo C-library log (gym_mujoco routes warnings to logging; belt and braces)
 MUJOCO_LOG.TXT
+
+# Pickles are never committed (Q-tables are .npz; see #532)
+*.pkl

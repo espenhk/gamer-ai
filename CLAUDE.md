@@ -426,7 +426,7 @@ resume, `_SB3Policy.build_model()` loads the checkpoint (falling back to the
 best-reward snapshot if no checkpoint exists yet) and the replay buffer if
 present, and `run_sb3_loop` computes `remaining = target_total_timesteps -
 model.num_timesteps` so training stops at the same absolute target regardless
-of how many times the process crashed and resumed. **`--re-initialize` is
+of how many times the process crashed and resumed. SB3 checkpoints and replay buffers use SB3's own (pickle-based) format: only resume from a trusted source. **`--re-initialize` is
 ignored when a `*_sb3_checkpoint.zip` exists** — a checkpoint exists
 specifically to be resumed after an interruption, so honoring the flag there
 would silently discard in-progress training on the routine relaunch that

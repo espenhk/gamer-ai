@@ -19,6 +19,8 @@ Endpoints:
   POST /result     → 200 ack; stores ExperimentData from worker
   POST /skip       → 200 ack; returns a work item to the front of the queue
                      (used by game-filtered workers that receive an incompatible item)
+  POST /fail       → 200 ack; worker reports a failed attempt (re-queue, or give up after
+                     max_attempts). Ignored unless the body's "attempt" matches the live dispatch.
   GET  /status     → 200 + JSON summary (queue depth, done, active workers)
   POST /heartbeat  → 200 ack; updates last-seen timestamp for a worker
   GET  /monitor    → mobile-friendly web UI with username/password login
@@ -45,6 +47,7 @@ Usage (called automatically by grid_search.py --distribute):
 
 from __future__ import annotations
 
+import dataclasses
 import hmac
 import html
 import ipaddress
@@ -53,6 +56,7 @@ import logging
 import secrets
 import threading
 import time
+import uuid
 from collections import deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -69,6 +73,9 @@ from distributed.protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Failure reasons are stored per failed combo; cap them so a huge traceback cannot bloat state.
+_MAX_ERROR_CHARS = 500
 
 
 class _ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
@@ -91,7 +98,10 @@ class Coordinator:
         allow_non_lan: bool = False,
         monitor_username: str = "monitor",
         monitor_password: str | None = None,
+        max_attempts: int = 3,
     ) -> None:
+        if max_attempts < 1:
+            raise ValueError(f"max_attempts must be >= 1, got {max_attempts}")
         self._token = token
         self._work_queue: deque[ComboSpec] = deque(combos)
         self._specs_by_name: dict[str, ComboSpec] = {spec.name: spec for spec in combos}
@@ -100,6 +110,12 @@ class Coordinator:
         self._in_progress: dict[str, dict[str, Any]] = {}  # name → info
         self._results: dict[str, Any] = {}  # name → ExperimentData
         self._total = len(combos)
+        # One entry per combo at most, so both stay bounded by the grid size.
+        self._max_attempts = max_attempts
+        # Identifies this coordinator run so workers never re-post a stale saved result to a later grid.
+        self._run_id = uuid.uuid4().hex
+        self._attempts: dict[str, int] = {}  # name → dispatches so far
+        self._failed: dict[str, str] = {}  # name → last failure reason
         self._port = port
         self._heartbeat_timeout = heartbeat_timeout
         self._bind_host = bind_host
@@ -158,6 +174,8 @@ class Coordinator:
                     coord._handle_post_heartbeat(self, body)
                 elif path == "/skip":
                     coord._handle_post_skip(self, body)
+                elif path == "/fail":
+                    coord._handle_post_fail(self, body)
                 else:
                     self._send_json(404, {"error": "not found"})
 
@@ -233,12 +251,21 @@ class Coordinator:
         return self._port
 
     def wait_for_all(self) -> list[tuple[str, Any]]:
-        """Block until every combo has a result. Returns list of (name, ExperimentData)."""
+        """Block until every combo has a result or has exhausted its attempts.
+
+        Returns list of (name, ExperimentData) for the combos that succeeded;
+        combos that gave up are listed by :meth:`failed_runs`.
+        """
         if self._total == 0:
             return []
         self._done_event.wait()
         with self._lock:
             return list(self._results.items())
+
+    def failed_runs(self) -> dict[str, str]:
+        """Combos that exhausted ``max_attempts``, mapped to their last failure reason."""
+        with self._lock:
+            return dict(self._failed)
 
     def stop(self) -> None:
         """Shut down the HTTP server and background threads."""
@@ -302,7 +329,8 @@ class Coordinator:
             in_progress_items = list(self._in_progress.items())
             queued = len(self._work_queue)
             in_progress = len(in_progress_items)
-            done = len(self._results)
+            done = len(self._results) + len(self._failed)
+            failed = len(self._failed)
             total = self._total
 
         workers = [
@@ -317,8 +345,10 @@ class Coordinator:
             "queued": queued,
             "in_progress": in_progress,
             "done": done,
+            "failed": failed,
             "total": total,
             "workers": workers,
+            "run_id": self._run_id,
         }
 
     def _build_monitor_status_payload(self) -> dict[str, Any]:
@@ -331,12 +361,14 @@ class Coordinator:
                 for name, info in self._in_progress.items()
             }
             done_names = set(self._results.keys())
+            failed_names = set(self._failed)
             best_rewards = dict(self._best_rewards)
             combo_order = list(self._combo_order)
             specs_by_name = dict(self._specs_by_name)
             queued = len(self._work_queue)
             in_progress = len(in_progress_by_name)
-            done = len(done_names)
+            done = len(done_names) + len(failed_names)
+            failed = len(failed_names)
             total = self._total
 
         now = time.monotonic()
@@ -362,6 +394,20 @@ class Coordinator:
                         "track": spec.track,
                         "policy_type": spec.training_params.get("policy_type"),
                         "best_reward": best_rewards.get(name),
+                    }
+                )
+                continue
+            if name in failed_names:
+                runs.append(
+                    {
+                        "name": name,
+                        "state": "failed",
+                        "worker_id": None,
+                        "idle_s": None,
+                        "game": spec.game,
+                        "track": spec.track,
+                        "policy_type": spec.training_params.get("policy_type"),
+                        "best_reward": None,
                     }
                 )
                 continue
@@ -397,6 +443,7 @@ class Coordinator:
             "queued": queued,
             "in_progress": in_progress,
             "done": done,
+            "failed": failed,
             "total": total,
             "workers": workers,
             "runs": runs,
@@ -604,6 +651,7 @@ class Coordinator:
     .queued { background: #e5e7eb; color: #374151; }
     .in_progress { background: #dbeafe; color: #1d4ed8; }
     .done { background: #dcfce7; color: #15803d; }
+    .failed { background: #fee2e2; color: #b91c1c; }
     dl {
       display: grid;
       grid-template-columns: minmax(110px, auto) 1fr;
@@ -843,8 +891,10 @@ class Coordinator:
                 spec = self._work_queue.popleft()
 
             worker_id = handler.headers.get("X-Worker-Id", "unknown")
+            attempt = self._attempts[spec.name] = self._attempts.get(spec.name, 0) + 1
             self._in_progress[spec.name] = {
                 "spec": spec,
+                "attempt": self._attempts[spec.name],
                 "worker_id": worker_id,
                 # Offset last_hb into the future by one timeout so the worker
                 # has 2×timeout to send its first heartbeat without being
@@ -854,8 +904,9 @@ class Coordinator:
                 "last_hb": time.monotonic() + self._heartbeat_timeout,
             }
 
-        logger.info("Dispatched %s → worker %s", spec.name, worker_id)
-        handler._send_json(200, combo_to_dict(spec))
+        logger.info("Dispatched %s → worker %s (attempt %d)", spec.name, worker_id, attempt)
+        # attempt lets /fail tell the live dispatch from a stale one after a re-queue.
+        handler._send_json(200, combo_to_dict(dataclasses.replace(spec, attempt=attempt, run_id=self._run_id)))
 
     def _handle_post_result(self, handler: Any, body: bytes) -> None:
         worker_id = handler.headers.get("X-Worker-Id", "unknown")
@@ -880,10 +931,15 @@ class Coordinator:
                 return
 
             self._in_progress.pop(payload.name, None)
+            # A late result (re-posted after a requeue or after giving up) wins
+            # over the pending retry / failure record.
+            self._failed.pop(payload.name, None)
+            if any(spec.name == payload.name for spec in self._work_queue):
+                self._work_queue = deque(spec for spec in self._work_queue if spec.name != payload.name)
             self._results[payload.name] = data
             self._best_rewards[payload.name] = best_reward
-            progress = len(self._results)
-            if progress == self._total:
+            progress = len(self._results) + len(self._failed)
+            if progress >= self._total:
                 self._done_event.set()
 
         logger.info(
@@ -932,10 +988,61 @@ class Coordinator:
                 # Already re-queued or completed — ignore silently.
                 handler._send_json(200, {"status": "ok", "note": "not in progress"})
                 return
+            # A skip never ran the combo, so it does not count as an attempt.
+            self._attempts[name] = max(0, self._attempts.get(name, 1) - 1)
             self._work_queue.appendleft(info["spec"])
 
         logger.info("Returned %s to queue (skipped by worker %s)", name, worker_id)
         handler._send_json(200, {"status": "ok"})
+
+    def _handle_post_fail(self, handler: Any, body: bytes) -> None:
+        """Record a failed attempt reported by a worker.
+
+        The combo is re-queued until it has been dispatched ``max_attempts``
+        times, then marked failed so the grid can still finish.
+        """
+        worker_id = handler.headers.get("X-Worker-Id", "unknown")
+        try:
+            d = json.loads(body.decode())
+            name = d["name"]
+            error = str(d.get("error", ""))[:_MAX_ERROR_CHARS]
+            attempt = d.get("attempt")
+        except Exception as exc:
+            handler._send_json(400, {"error": str(exc)})
+            return
+
+        with self._lock:
+            info = self._in_progress.get(name)
+            if info is None:
+                handler._send_json(200, {"status": "ok", "note": "not in progress"})
+                return
+            if attempt is not None and attempt != info["attempt"]:
+                # A worker whose dispatch already timed out must not evict the current owner's entry.
+                logger.info(
+                    "Ignoring stale /fail for %s from worker %s (attempt %s, live %d)",
+                    name,
+                    worker_id,
+                    attempt,
+                    info["attempt"],
+                )
+                handler._send_json(200, {"status": "ok", "note": "stale attempt"})
+                return
+            del self._in_progress[name]
+            outcome = self._requeue_or_fail(info["spec"], error or "worker reported failure")
+
+        logger.warning("Worker %s reported failure for %s (%s): %s", worker_id, name, outcome, error)
+        handler._send_json(200, {"status": "ok", "outcome": outcome})
+
+    def _requeue_or_fail(self, spec: ComboSpec, reason: str) -> str:
+        """Re-queue ``spec`` or give up on it. Caller holds ``self._lock``."""
+        attempts = self._attempts.get(spec.name, 0)
+        if attempts >= self._max_attempts:
+            self._failed[spec.name] = reason
+            if len(self._results) + len(self._failed) >= self._total:
+                self._done_event.set()
+            return f"failed after {attempts} attempts"
+        self._work_queue.appendleft(spec)
+        return f"re-queued, attempt {attempts}/{self._max_attempts} used"
 
     def _handle_get_status(self, handler: Any) -> None:
         handler._send_json(200, self._build_status_payload())
@@ -954,10 +1061,11 @@ class Coordinator:
                 ]
                 for name in stale:
                     info = self._in_progress.pop(name)
-                    self._work_queue.appendleft(info["spec"])
+                    outcome = self._requeue_or_fail(info["spec"], "worker stopped sending heartbeats")
                     logger.warning(
-                        "Re-queued stale item %s (worker %s, idle %.0fs)",
+                        "Stale item %s (worker %s, idle %.0fs): %s",
                         name,
                         info["worker_id"],
                         now - info["last_hb"],
+                        outcome,
                     )

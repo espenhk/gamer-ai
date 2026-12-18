@@ -19,15 +19,18 @@ Options:
     --heartbeat-interval Seconds between heartbeat POSTs during a run (default: 15)
     --no-interrupt       Pass --no-interrupt to each train_rl call
     --re-initialize      Re-initialize weights for every experiment
+    --post-retries N     Attempts for POST /result before keeping the result on disk (default: 5)
     --log-level LEVEL    DEBUG/INFO/WARNING/ERROR (default: INFO)
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -49,10 +52,31 @@ from distributed.protocol import (
 
 logger = logging.getLogger(__name__)
 
+#: Finished results the coordinator has not acknowledged yet are written here
+#: (one JSON file per combo, deleted on ack) so a flaky network never costs a
+#: finished training run.
+DEFAULT_PENDING_DIR = os.path.join("experiments", "_distributed_pending")
+
+#: Cap on saved-but-undelivered results kept on disk.
+_MAX_PENDING_FILES = 50
+
+_RETRY_BACKOFF_S = 2.0
+_RETRY_BACKOFF_MAX_S = 30.0
+
 
 # ---------------------------------------------------------------------------
 # HTTP helpers (stdlib only — no requests dependency)
 # ---------------------------------------------------------------------------
+
+
+def _raise_if_auth_error(exc: urllib.error.HTTPError) -> None:
+    """401/403 are configuration errors that retrying cannot fix, so they stop the worker."""
+    if exc.code == 401:
+        raise PermissionError("401 Unauthorized — check your --token") from exc
+    if exc.code == 403:
+        raise PermissionError(
+            "403 Forbidden — coordinator refuses this client (LAN-only filter? see --allow-non-lan)"
+        ) from exc
 
 
 def _http_get(url: str, headers: dict | None = None) -> tuple[int, bytes]:
@@ -61,8 +85,7 @@ def _http_get(url: str, headers: dict | None = None) -> tuple[int, bytes]:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
-        if exc.code == 401:
-            raise PermissionError("401 Unauthorized — check your --token") from exc
+        _raise_if_auth_error(exc)
         return exc.code, exc.read()
 
 
@@ -79,9 +102,148 @@ def _http_post(url: str, body: dict | str, headers: dict | None = None) -> tuple
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
-        if exc.code == 401:
-            raise PermissionError("401 Unauthorized — check your --token") from exc
+        _raise_if_auth_error(exc)
         return exc.code, exc.read()
+
+
+def _is_retryable(status: int) -> bool:
+    """5xx, request timeout and rate limiting are transient; other 4xx are not."""
+    return status >= 500 or status in (408, 429)
+
+
+def _post_with_retry(
+    url: str,
+    body: dict | str,
+    headers: dict,
+    attempts: int,
+    backoff_s: float | None = None,
+    sleep=None,
+) -> int | None:
+    """POST with exponential backoff. Returns the final HTTP status, or ``None`` if unreachable.
+
+    Stops early on a non-retryable status. ``PermissionError`` (401) propagates.
+    """
+    sleep = sleep or time.sleep
+    status: int | None = None
+    delay = _RETRY_BACKOFF_S if backoff_s is None else backoff_s
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            status, _ = _http_post(url, body, headers=headers)
+            if status == 200 or not _is_retryable(status):
+                return status
+            logger.warning("POST %s returned %d (attempt %d/%d)", url, status, attempt, attempts)
+        except PermissionError:
+            raise
+        except Exception as exc:
+            status = None
+            logger.warning("POST %s failed: %s (attempt %d/%d)", url, exc, attempt, attempts)
+        if attempt < attempts:
+            sleep(delay)
+            delay = min(delay * 2, _RETRY_BACKOFF_MAX_S)
+    return status
+
+
+def _pending_path(pending_dir: str, name: str) -> str:
+    # The hash keeps names that sanitise to the same string (a/b vs a_b) apart.
+    digest = hashlib.sha1(name.encode()).hexdigest()[:10]
+    return os.path.join(pending_dir, f"{re.sub(r'[^A-Za-z0-9._-]', '_', name)[:80]}-{digest}.json")
+
+
+def _prune_pending(pending_dir: str, keep: int = _MAX_PENDING_FILES) -> None:
+    """Drop the oldest saved results beyond ``keep`` so the directory cannot grow without bound."""
+    try:
+        files = [os.path.join(pending_dir, f) for f in os.listdir(pending_dir) if f.endswith(".json")]
+    except OSError:
+        return
+    files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    for stale in files[keep:]:
+        logger.warning("Pruning old pending result %s", stale)
+        _remove_quietly(stale)
+
+
+def _save_pending(pending_dir: str, name: str, payload_json: str, run_id: str = "") -> str:
+    """Write the result atomically, tagged with the coordinator run it belongs to."""
+    os.makedirs(pending_dir, exist_ok=True)
+    path = _pending_path(pending_dir, name)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"run_id": run_id, "name": name, "payload": payload_json}, fh)
+    os.replace(tmp, path)  # atomic: a crash never leaves a half-written payload
+    _prune_pending(pending_dir)
+    return path
+
+
+def _flush_pending(base: str, headers: dict, pending_dir: str, attempts: int = 1) -> None:
+    """Re-post results saved by an earlier failed POST /result (single pass, files stay on failure).
+
+    A file is only posted to the coordinator run it was produced for; files from another run are
+    deleted, since a deterministic combo name would otherwise let a stale result mask real training.
+    """
+    if not os.path.isdir(pending_dir):
+        return
+    files = sorted(f for f in os.listdir(pending_dir) if f.endswith(".json"))
+    if not files:
+        return
+    try:
+        s_status, s_body = _http_get(f"{base}/status", headers=headers)
+        live_run_id = json.loads(s_body.decode()).get("run_id") if s_status == 200 else None
+    except PermissionError:
+        raise
+    except Exception as exc:
+        logger.debug("Cannot reach coordinator to flush pending results: %s", exc)
+        return
+    if not live_run_id:
+        return  # coordinator too old to identify its run; never guess
+    for fname in files:
+        path = os.path.join(pending_dir, fname)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            payload_json = saved["payload"]
+        except (OSError, ValueError, KeyError) as exc:
+            logger.warning("Cannot read pending result %s: %s — discarding", path, exc)
+            _remove_quietly(path)
+            continue
+        if saved.get("run_id") != live_run_id:
+            logger.warning("Pending result %s belongs to another coordinator run — discarding", fname)
+            _remove_quietly(path)
+            continue
+        status = _post_with_retry(f"{base}/result", payload_json, headers, attempts)
+        if status == 200:
+            logger.info("Re-posted saved result %s", fname)
+            _remove_quietly(path)
+        elif status == 400:
+            # Malformed or unknown combo: the coordinator will never accept this payload.
+            logger.error("Coordinator rejected saved result %s with 400 — discarding", fname)
+            _remove_quietly(path)
+        else:
+            logger.warning("Saved result %s not accepted (status %s) — keeping it", fname, status)
+            return
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError as exc:
+        logger.debug("Could not remove %s: %s", path, exc)
+
+
+def _report_failure(
+    base: str, headers: dict, name: str, exc: BaseException, attempts: int = 3, attempt: int | None = None
+) -> None:
+    """Tell the coordinator this attempt failed so it can count it (best effort)."""
+    try:
+        _post_with_retry(
+            f"{base}/fail",
+            {"name": name, "error": f"{type(exc).__name__}: {exc}", "attempt": attempt},
+            headers,
+            attempts,
+            backoff_s=1.0,
+        )
+    except PermissionError:
+        raise
+    except Exception as err:  # never let reporting mask the original failure
+        logger.warning("POST /fail failed for %s: %s", name, err)
 
 
 # ---------------------------------------------------------------------------
@@ -127,6 +289,8 @@ def run_worker(
     no_interrupt: bool,
     re_initialize: bool,
     game_filter: str | None = None,
+    post_retries: int = 5,
+    pending_dir: str = DEFAULT_PENDING_DIR,
 ) -> None:
     """Poll for work, run experiments, post results. Returns when queue is empty.
 
@@ -142,6 +306,14 @@ def run_worker(
             skipped (released back to the coordinator via POST /skip so they
             can be reassigned to a compatible worker).  Pass ``None`` to
             accept jobs for any game.
+        post_retries: Attempts (with exponential backoff) for ``POST /result``
+            before the result is left on disk in ``pending_dir`` and re-posted
+            on the next loop iteration instead of retraining.
+        pending_dir: Where unacknowledged results are saved.
+
+    Raises:
+        PermissionError: the coordinator rejected the token (401); retrying
+            cannot help, so the worker stops.
     """
     base = coordinator_url.rstrip("/")
     auth_headers = {
@@ -159,9 +331,15 @@ def run_worker(
     logger.info("Worker %s connecting to %s", worker_id, base)
 
     while True:
+        # --- re-post results a previous POST /result could not deliver ---
+        _flush_pending(base, auth_headers, pending_dir)
+
         # --- fetch work item ---
         try:
             status, body = _http_get(f"{base}/work", headers=auth_headers)
+        except PermissionError:
+            logger.error("Coordinator refused this worker (401/403) — worker %s exiting", worker_id)
+            raise
         except Exception as exc:
             logger.error("GET /work failed: %s — retrying in 5 s", exc)
             time.sleep(5)
@@ -185,6 +363,8 @@ def run_worker(
                     )
                     time.sleep(5)
                     continue
+            except PermissionError:
+                raise
             except Exception as exc:
                 logger.debug("GET /status failed: %s", exc)
             logger.info("Queue empty — worker %s exiting", worker_id)
@@ -210,6 +390,8 @@ def run_worker(
             # Return the item to the coordinator so another worker can take it.
             try:
                 _http_post(f"{base}/skip", {"name": spec.name}, headers=auth_headers)
+            except PermissionError:
+                raise
             except Exception as exc:
                 logger.debug("POST /skip failed (coordinator may not support it): %s", exc)
             time.sleep(1)
@@ -253,6 +435,7 @@ def run_worker(
             logger.error("train_rl failed for %s: %s", spec.name, exc, exc_info=True)
             hb.stop()
             hb.join(timeout=2)
+            _report_failure(base, auth_headers, spec.name, exc, attempt=spec.attempt or None)
             continue
         finally:
             hb.stop()
@@ -262,14 +445,22 @@ def run_worker(
         best = max((s.reward for s in data.greedy_sims), default=float("-inf"))
         logger.info("Finished %s  best_reward=%+.1f", spec.name, best)
 
-        # --- post result to coordinator ---
-        payload = ResultPayload(name=spec.name, data_json=experiment_to_json(data))
-        try:
-            status, _ = _http_post(f"{base}/result", json.dumps(result_to_dict(payload)), headers=auth_headers)
-            if status != 200:
-                logger.error("POST /result returned %d for %s", status, spec.name)
-        except Exception as exc:
-            logger.error("POST /result failed for %s: %s", spec.name, exc)
+        # --- post result to coordinator (saved first so a failed POST never costs the run) ---
+        payload_json = json.dumps(result_to_dict(ResultPayload(name=spec.name, data_json=experiment_to_json(data))))
+        pending_file = _save_pending(pending_dir, spec.name, payload_json, run_id=spec.run_id)
+        status = _post_with_retry(f"{base}/result", payload_json, auth_headers, post_retries)
+        if status == 200:
+            _remove_quietly(pending_file)
+        elif status == 400:
+            logger.error("Coordinator rejected result for %s with 400 — discarding saved copy", spec.name)
+            _remove_quietly(pending_file)
+        else:
+            logger.error(
+                "Could not deliver result for %s (last status %s) — kept at %s, will retry",
+                spec.name,
+                status,
+                pending_file,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +502,13 @@ def main() -> None:
     parser.add_argument(
         "--re-initialize", action="store_true", help="Ignore existing weights files and restart from scratch"
     )
+    parser.add_argument(
+        "--post-retries",
+        type=int,
+        default=5,
+        metavar="N",
+        help="Attempts (exponential backoff) for POST /result before keeping the result on disk (default: 5)",
+    )
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = parser.parse_args()
 
@@ -327,6 +525,14 @@ def main() -> None:
     if args.game:
         logger.info("Worker %s will only accept jobs for game: %s", args.worker_id, args.game)
 
+    try:
+        _run_worker_cli(args, token)
+    except PermissionError as exc:
+        logger.error("%s", exc)
+        raise SystemExit(1) from exc
+
+
+def _run_worker_cli(args: argparse.Namespace, token: str) -> None:
     run_worker(
         coordinator_url=args.coordinator,
         token=token,
@@ -335,6 +541,7 @@ def main() -> None:
         no_interrupt=args.no_interrupt,
         re_initialize=args.re_initialize,
         game_filter=args.game,
+        post_retries=max(1, args.post_retries),
     )
 
 

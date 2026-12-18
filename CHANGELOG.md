@@ -19,6 +19,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- CarRacing no longer claims an adjustable episode length. `CarRacingEnv`
+  returned a number from `get_episode_time_limit()` while its setter never
+  touched the real step cap (the `TimeLimit` wrapper from `gym.make`), so the
+  training loops "ramped" a length that never changed. Since the ramp fix
+  re-baselines the best reward at every length change, CarRacing runs were
+  throwing away their best reward three times per run for nothing, which made
+  `tests/integration/test_convergence_smoke.py` fail about 2 runs in 5. The
+  env now inherits the `BaseGameEnv` default (`None`): every episode runs the
+  configured length, as it always did in practice, and no re-baselining
+  happens.
+
 - `tests/test_beamng_env.py` no longer breaks under pytest 9.2: the stubbed
   `beamng_gym` is now swapped in as a plain namespace instead of patching
   `make` on a `MagicMock` (whose `delattr` on teardown poisoned later tests).

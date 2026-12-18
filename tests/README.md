@@ -1491,6 +1491,10 @@ is present and finite; forcing the car out of the playfield reports
 config's `finish_bonus` — CarRacing-v3 sets `terminated=True` on both a real
 lap finish and an out-of-bounds crash, distinguished only by
 `info['lap_finished']`.
+`TestCarRacingEpisodeLengthIsFixed`: the env reports no adjustable episode
+length (`get_episode_time_limit()` is `None`), setting one does not change
+how many steps an episode runs, and a Q-learning run's `best_reward` is the
+maximum over all its episodes (no re-baselining at fake ramp steps).
 
 Regression coverage: `CarRacingEnv._build_obs()` previously returned a
 constant all-zero vector from both `reset()` and `step()` — the documented

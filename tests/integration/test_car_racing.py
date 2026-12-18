@@ -200,6 +200,60 @@ class TestCarRacingEnvBasics(unittest.TestCase):
 
 
 @_skip_no_box2d
+class TestCarRacingEpisodeLengthIsFixed(unittest.TestCase):
+    """The env has no adjustable episode length, and must say so."""
+
+    def test_reports_no_adjustable_time_limit(self):
+        env = _make_env()
+        try:
+            self.assertIsNone(env.get_episode_time_limit())
+        finally:
+            env.close()
+
+    def test_setting_a_time_limit_does_not_change_episode_length(self):
+        # The base-class setter is a no-op; the TimeLimit cap from construction stays.
+        env = _make_env(max_episode_steps=20)
+        try:
+            env.set_episode_time_limit(0.1)  # would be 5 steps if it applied
+            env.reset(seed=0)
+            steps = 0
+            done = False
+            while not done:
+                _, _, terminated, truncated, _ = env.step(np.array([0.0, 0.0, 0.0], dtype=np.float32))
+                steps += 1
+                done = terminated or truncated
+            self.assertEqual(steps, 20)
+        finally:
+            env.close()
+
+    def test_q_learning_best_reward_is_the_run_maximum(self):
+        # With no ramp, the loop never re-baselines, so its best reward is the
+        # maximum over every episode of the run (not just the final stretch).
+        from framework.policies import EpsilonGreedyPolicy
+        from framework.training import _greedy_loop_q_learning
+        from games.car_racing.actions import DISCRETE_ACTIONS
+        from games.car_racing.env import CarRacingEnv
+        from games.car_racing.obs_spec import build_car_racing_obs_spec_from_steps
+
+        env = CarRacingEnv(max_episode_steps=30, lookahead_steps=[])
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                policy = EpsilonGreedyPolicy(
+                    obs_spec=build_car_racing_obs_spec_from_steps([]),
+                    discrete_actions=DISCRETE_ACTIONS,
+                    n_bins=2,
+                )
+                loop = _greedy_loop_q_learning(
+                    env, policy, n_episodes=8, weights_file=os.path.join(tmpdir, "policy_weights.yaml")
+                )
+        finally:
+            env.close()
+        self.assertEqual(len(loop.greedy_sims), 8)
+        self.assertTrue(all(s.total_steps == loop.greedy_sims[0].total_steps for s in loop.greedy_sims))
+        self.assertAlmostEqual(loop.best_reward, max(s.reward for s in loop.greedy_sims))
+
+
+@_skip_no_box2d
 class TestCarRacingFullEpisode(unittest.TestCase):
     """Run complete episodes to verify that game physics terminates them."""
 

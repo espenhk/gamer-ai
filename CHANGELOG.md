@@ -18,6 +18,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ## [Unreleased]
 
 
+
+---
+
+## [0.10.11] - 2026-12-19
+
 ---
 
 ## [0.10.10] - 2026-12-18

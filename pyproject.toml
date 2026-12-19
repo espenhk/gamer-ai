@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "gamer-ai"
-version = "0.10.12"
+version = "0.0.0"  # placeholder: the version comes from git tags (framework/version.py)
 description = "Multi-game RL agent framework (Trackmania, StarCraft 2, TORCS, Gymnasium and more)"
 authors = []
 package-mode = false

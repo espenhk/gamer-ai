@@ -10,21 +10,24 @@ Format follows PEP 440 local version identifiers:
     <package_version>+g<sha7>.dirty      # uncommitted changes
     <package_version>                    # not in a git repo
 
-`PACKAGE_VERSION` is the single in-tree source of truth for the
-human-readable version number.  `scripts/release.py` keeps it in sync
-with `pyproject.toml` on every release.
+The package version is the highest `vX.Y.Z` git tag reachable from HEAD (without the
+`v`).  Tags are created by `.github/workflows/auto-version-bump.yml` on every
+merge to `main`, so nothing commits a version bump.  When there is no git
+repo, no tag, or the tag is outside a shallow clone's history, it falls back
+to `FALLBACK_VERSION`, which `scripts/release.py` refreshes in the release PR.
 """
 
 from __future__ import annotations
 
 import functools
+import re
 import subprocess
 from pathlib import Path
 
-# Source of truth for the package version.  Bumped by scripts/release.py
-# at release time; pyproject.toml is updated to the same value in the
-# same commit.  Keep both in sync.
-PACKAGE_VERSION: str = "0.10.12"
+# Used when no release tag can be read (source archive, shallow clone, no git).
+FALLBACK_VERSION: str = "0.10.12"
+
+_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -62,13 +65,24 @@ def git_revision() -> tuple[str | None, bool]:
     return sha, dirty
 
 
+def package_version() -> str:
+    """Return the latest reachable release tag as `X.Y.Z`, else `FALLBACK_VERSION`."""
+    tags = _run_git("tag", "--merged", "HEAD", "--list", "v[0-9]*", "--sort=-v:refname")
+    for tag in (tags or "").splitlines():
+        match = _TAG_RE.match(tag)
+        if match:  # skips pre-releases such as v1.0.0-rc1
+            return match.group(1)
+    return FALLBACK_VERSION
+
+
 @functools.lru_cache(maxsize=1)
 def code_version() -> str:
     """Return a single string identifying the running code version."""
+    version = package_version()
     sha, dirty = git_revision()
     if sha is None:
-        return PACKAGE_VERSION
+        return version
     suffix = f"+g{sha}"
     if dirty:
         suffix += ".dirty"
-    return f"{PACKAGE_VERSION}{suffix}"
+    return f"{version}{suffix}"

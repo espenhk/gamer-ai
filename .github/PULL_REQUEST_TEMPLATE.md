@@ -47,6 +47,8 @@ PYTHONPATH=. poetry run python -m pytest tests/ \
 ## Checklist
 ### Release bump type
 
+<!-- Picks the version tag pushed when this PR merges (the latest tag plus this bump). -->
+
 - [x] Patch (default)
 - [ ] Minor
 - [ ] Major

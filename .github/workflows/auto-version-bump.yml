@@ -1,9 +1,9 @@
 name: Auto Version Bump
 
-# Runs on the push that a PR merge makes to main. It used to run on
-# `pull_request_target`, which GitHub now blocks by default on public
-# repositories. Pushes made with GITHUB_TOKEN (this workflow's own release
-# commit) do not trigger workflows, so there is no loop.
+# Runs on the push that a PR merge makes to main and pushes an annotated
+# `vX.Y.Z` tag on that merge commit. The version is read from the latest tag
+# (framework/version.py), so nothing is committed to main and the branch can be
+# protected. Needs a starting tag to count from; without one this does nothing.
 on:
   push:
     branches: [main]
@@ -13,7 +13,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: auto-version-bump-main
+  # One group per merge commit: a shared group would drop all but the newest
+  # pending run. Races are handled by the retry loop in the tag step.
+  group: auto-version-bump-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -25,8 +27,9 @@ jobs:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Find the merged pull request for this push
         id: pr
@@ -35,9 +38,14 @@ jobs:
         run: |
           # Direct pushes (e.g. a manual `scripts/release.py` commit) have no
           # merged PR whose merge commit is this push; skip the bump for them.
-          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
-            --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"${GITHUB_SHA}\")][0] // {}" \
-            > "${RUNNER_TEMP}/pr.json"
+          # The association can lag the push by a few seconds, so retry briefly.
+          for attempt in 1 2 3 4 5 6; do
+            gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+              --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"${GITHUB_SHA}\")][0] // {}" \
+              > "${RUNNER_TEMP}/pr.json"
+            [ -n "$(jq -r '.number // empty' "${RUNNER_TEMP}/pr.json")" ] && break
+            sleep 5
+          done
           number="$(jq -r '.number // empty' "${RUNNER_TEMP}/pr.json")"
           if [ -z "${number}" ]; then
             echo "No merged pull request for ${GITHUB_SHA}; skipping version bump."
@@ -47,82 +55,34 @@ jobs:
             echo "found=true" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Select bump type and next version
-        id: bump
-        if: steps.pr.outputs.found == 'true'
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          import pathlib
-          import re
-          import tomllib
-
-          pr = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "pr.json").read_text())
-          body = pr.get("body") or ""
-
-          def checked(label: str) -> bool:
-              pattern = rf"- \[(x|X)\]\s+{re.escape(label)}\b"
-              return re.search(pattern, body, flags=re.IGNORECASE) is not None
-
-          bump = "patch"
-          if checked("Major"):
-              bump = "major"
-          elif checked("Minor"):
-              bump = "minor"
-
-          pyproject = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
-          current = pyproject["tool"]["poetry"]["version"]
-          match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", current)
-          if match is None:
-              raise SystemExit(f"Unexpected version in pyproject.toml: {current!r}")
-          major, minor, patch = map(int, match.groups())
-
-          if bump == "major":
-              next_version = f"{major + 1}.0.0"
-          elif bump == "minor":
-              next_version = f"{major}.{minor + 1}.0"
-          else:
-              next_version = f"{major}.{minor}.{patch + 1}"
-
-          out = pathlib.Path(os.environ["GITHUB_OUTPUT"])
-          with out.open("a") as fh:
-              fh.write(f"bump={bump}\n")
-              fh.write(f"current={current}\n")
-              fh.write(f"next={next_version}\n")
-          PY
-
-      - name: Configure git identity
+      - name: Tag the merge commit
         if: steps.pr.outputs.found == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-      - name: Create release commit
-        if: steps.pr.outputs.found == 'true'
-        run: |
-          python scripts/release.py "${{ steps.bump.outputs.next }}" --no-tag
-
-      - name: Push release commit
-        if: steps.pr.outputs.found == 'true'
-        run: |
-          git push origin HEAD:main
-
-      - name: Install graphify (minor/major only)
-        if: steps.pr.outputs.found == 'true' && steps.bump.outputs.bump != 'patch'
-        run: pip install graphifyy -q
-
-      - name: Update knowledge graph (minor/major only)
-        if: steps.pr.outputs.found == 'true' && steps.bump.outputs.bump != 'patch'
-        run: python .github/scripts/update_graph.py
-
-      - name: Commit and push updated graph
-        if: steps.pr.outputs.found == 'true' && steps.bump.outputs.bump != 'patch'
-        run: |
-          git add graphify-out/graph.json graphify-out/GRAPH_REPORT.md graphify-out/manifest.json graphify-out/cost.json
-          if git diff --cached --quiet; then
-            echo "No graph changes — nothing to commit."
-          else
-            git commit -m "chore: update knowledge graph [skip ci]"
-            git push origin HEAD:main
-          fi
+          jq -r '.body // ""' "${RUNNER_TEMP}/pr.json" > "${RUNNER_TEMP}/pr_body.md"
+          for attempt in 1 2 3 4 5; do
+            # Recompute from the then-highest tag: a concurrent run may have tagged first.
+            git fetch --tags --force -q origin
+            python .github/scripts/next_version.py "${RUNNER_TEMP}/pr_body.md" > "${RUNNER_TEMP}/next.txt"
+            cat "${RUNNER_TEMP}/next.txt"
+            next="$(sed -n 's/^next=//p' "${RUNNER_TEMP}/next.txt")"
+            bump="$(sed -n 's/^bump=//p' "${RUNNER_TEMP}/next.txt")"
+            if [ -z "${next}" ]; then
+              exit 0
+            fi
+            tag="v${next}"
+            if git tag --points-at "${GITHUB_SHA}" | grep -q '^v[0-9]'; then
+              echo "${GITHUB_SHA} is already tagged; nothing to do."
+              exit 0
+            fi
+            git tag -f -a "${tag}" -m "Release ${tag} (${bump})" "${GITHUB_SHA}"
+            if git push origin "refs/tags/${tag}"; then
+              exit 0
+            fi
+            echo "Push of ${tag} rejected (attempt ${attempt}); retrying."
+            git tag -d "${tag}"
+            sleep $((attempt * 3))
+          done
+          echo "::error::Could not push a release tag after 5 attempts."
+          exit 1

@@ -17,11 +17,25 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+
+---
+
+## [0.10.10] - 2026-12-18
+
+### Fixed
+- Tabular policies (`epsilon_greedy`, `ucb_q`) now bound their Q-table at insert
+  time: new `policy_params.max_states` (default 500000) evicts the least-recently-used state
+  (from `_q_table`, `_n_sa` and `_n_s`) and logs a WARNING once when the cap is
+  first hit. The table is always saved; the old "warn and skip the save" path is
+  gone (SC2 behaviour-cloning seeding uses the same capped insert), and a loaded table larger than the cap is trimmed with a warning (#536).
+
+---
+
+## [0.10.9] - 2026-12-18
+
 ### Changed
 
 - CI (#540): jobs install from `poetry.lock` (new composite action `.github/actions/setup-poetry`, Poetry cache keyed on the lockfile) instead of unpinned `pip install`; the SB3 jobs still install CPU torch and SB3 with pip, pinned to the versions the lock resolves on Python 3.11 (torch 2.11.0, SB3 2.8.0), to avoid the CUDA wheels. Actions are pinned to commit SHAs, `tests.yml` and `integration-tests.yml` get top-level `permissions: contents: read`, per-job `timeout-minutes`, and PR-only cancel-in-progress concurrency (runs on `main` are never cancelled). Added `.github/dependabot.yml` (`github-actions` and `pip`) and bumped the pre-commit ruff to v0.17.8 (Python files only). SC2 and MineRL integration jobs keep their pip installs (Python 3.10 / legacy gym chain).
-
-
 
 ---
 

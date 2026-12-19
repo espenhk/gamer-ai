@@ -121,7 +121,9 @@ brake_weights:
 - Other policy types serialise differently: `NeuralNetPolicy` dumps nested
   weight/bias lists; tabular policies (`epsilon_greedy`, `ucb_q`) write
   hyperparameters to YAML **and** store the Q-table in a sibling
-  pickle-free `*_qtable.npz` (legacy `.pkl` files: `scripts/migrate_qtable_pkl.py`); `GeneticPolicy.save()` writes its champion in the
+  pickle-free `*_qtable.npz` (legacy `.pkl` files: `scripts/migrate_qtable_pkl.py`); the table is capped at `max_states` (default 500,000) with
+  least-recently-used eviction, so what is saved is always the bounded table;
+  `GeneticPolicy.save()` writes its champion in the
   `WeightedLinearPolicy` YAML format so analytics and inference work
   unchanged.
 

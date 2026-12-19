@@ -163,6 +163,7 @@ policy_params:
 # epsilon_greedy
 policy_params:
   n_bins: 3
+  max_states: 500000   # LRU cap on the Q-table
   epsilon: 1.0
   epsilon_decay: 0.995
   epsilon_min: 0.05
@@ -172,6 +173,7 @@ policy_params:
 # ucb_q  (formerly "mcts")
 policy_params:
   n_bins: 3
+  max_states: 500000   # LRU cap on the Q-table
   c: 1.41        # UCB1 exploration constant
   alpha: 0.1
   gamma: 0.99

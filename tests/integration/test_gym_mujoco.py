@@ -21,9 +21,9 @@ pytest.importorskip("mujoco")
 pytest.importorskip("stable_baselines3")
 pytest.importorskip("sb3_contrib")
 
-from framework.game_adapter import GAME_ADAPTERS  # noqa: E402
-from framework.run_config import RunConfig  # noqa: E402
-from framework.training import train_rl  # noqa: E402
+from framework.game_adapter import GAME_ADAPTERS
+from framework.run_config import RunConfig
+from framework.training import train_rl
 
 pytestmark = pytest.mark.integration
 

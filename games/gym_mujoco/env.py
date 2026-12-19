@@ -27,7 +27,7 @@ def _route_mujoco_warnings() -> None:
     MuJoCo otherwise appends e.g. the ``settotalmass`` deprecation warning of HalfCheetah to a file in
     the working directory on every run.  Each distinct message is logged once (bounded set).
     """
-    import mujoco  # noqa: PLC0415 — only reached after check_dependencies
+    import mujoco
 
     def _on_warning(msg: str) -> None:
         if msg not in _logged_warnings and len(_logged_warnings) < _MAX_LOGGED_WARNINGS:

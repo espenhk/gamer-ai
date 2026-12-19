@@ -29,7 +29,7 @@ class AtariRewardConfig:
     step_penalty: float = 0.0
 
     @classmethod
-    def from_yaml(cls, path: str) -> "AtariRewardConfig":
+    def from_yaml(cls, path: str) -> AtariRewardConfig:
         with open(path) as f:
             d = yaml.safe_load(f) or {}
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})

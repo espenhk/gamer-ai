@@ -115,7 +115,7 @@ class TestMainGameFlagChoices(unittest.TestCase):
 
     def test_main_parser_has_all_choices(self):
         """Import main and verify --game choices include all required values."""
-        import main  # noqa: PLC0415
+        import main
 
         original_argv = sys.argv[:]
         try:
@@ -142,7 +142,7 @@ class TestMainGameFlagChoices(unittest.TestCase):
             sys.argv = original_argv
 
     def test_main_parser_accepts_live_gui_flag(self):
-        import main  # noqa: PLC0415
+        import main
 
         original_argv = sys.argv[:]
         try:
@@ -158,7 +158,7 @@ class TestGameRouting(unittest.TestCase):
 
     def _run_main_with_game(self, game: str):
         """Call main.main() with --game <game> and check routing."""
-        import main  # noqa: PLC0415
+        import main
 
         mock_run_one = MagicMock()
 

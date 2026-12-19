@@ -50,7 +50,8 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import gymnasium as gym
 import numpy as np

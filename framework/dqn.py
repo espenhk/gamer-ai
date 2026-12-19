@@ -11,7 +11,7 @@ DQNPolicy — MLP Q-network (pure numpy) with experience replay, target network,
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 
@@ -146,7 +146,7 @@ class DQNPolicy(BasePolicy):
         obs_spec: ObsSpec,
         discrete_actions: np.ndarray,
         available_actions_fn: Callable[[dict], np.ndarray] | None = None,
-    ) -> "DQNPolicy":
+    ) -> DQNPolicy:
         obj = cls(
             obs_spec=obs_spec,
             discrete_actions=discrete_actions,
@@ -166,7 +166,7 @@ class DQNPolicy(BasePolicy):
             huber_kappa=cfg.get("huber_kappa", 1.0),
             max_grad_norm=cfg.get("max_grad_norm", 10.0),
             available_actions_fn=available_actions_fn,
-            seed=cfg.get("seed", None),
+            seed=cfg.get("seed"),
         )
         if "online_weights" in cfg:
             required = ["online_weights", "online_biases", "target_weights", "target_biases"]

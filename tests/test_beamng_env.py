@@ -18,8 +18,8 @@ import pytest
 if "beamng_gym" not in sys.modules:
     sys.modules["beamng_gym"] = MagicMock()
 
-from games.beamng.env import BeamNGEnv  # noqa: E402
-from games.beamng.obs_spec import BASE_OBS_DIM  # noqa: E402
+from games.beamng.env import BeamNGEnv
+from games.beamng.obs_spec import BASE_OBS_DIM
 
 
 class _StubBeamNGGym:

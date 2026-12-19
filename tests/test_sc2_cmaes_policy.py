@@ -273,8 +273,8 @@ class TestSC2CMAESPolicyRaceForwarding(unittest.TestCase):
             policy_params={"_agent_race": "terran"},
             re_initialize=True,
         )
-        self.assertEqual(policy._race, "terran")  # noqa: SLF001
-        self.assertEqual(policy._race_fn_ids, fn_ids_for_race("terran"))  # noqa: SLF001
+        self.assertEqual(policy._race, "terran")
+        self.assertEqual(policy._race_fn_ids, fn_ids_for_race("terran"))
 
     def test_construct_or_resume_defaults_to_random(self):
         from games.sc2.actions import fn_ids_for_race
@@ -287,8 +287,8 @@ class TestSC2CMAESPolicyRaceForwarding(unittest.TestCase):
             policy_params={},
             re_initialize=True,
         )
-        self.assertEqual(policy._race, "random")  # noqa: SLF001
-        self.assertEqual(policy._race_fn_ids, fn_ids_for_race("random"))  # noqa: SLF001
+        self.assertEqual(policy._race, "random")
+        self.assertEqual(policy._race_fn_ids, fn_ids_for_race("random"))
 
     def test_terran_race_blocks_zerg_in_fn_mask(self):
         """With race='terran', _build_fn_mask must return False for Zerg-only fn_ids."""
@@ -302,7 +302,7 @@ class TestSC2CMAESPolicyRaceForwarding(unittest.TestCase):
             policy_params={"_agent_race": "terran"},
             re_initialize=True,
         )
-        mask = policy._build_fn_mask(None)  # noqa: SLF001
+        mask = policy._build_fn_mask(None)
         for i in _ZERG_FN_IDS:
             self.assertFalse(mask[i], f"fn_idx={i} should be masked for terran")
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import framework.alphazero  # noqa: F401
+import framework.alphazero
 import framework.sb3_policies  # noqa: F401
 import games.tmnf.policies  # noqa: F401
 from framework.policies import POLICY_REGISTRY

@@ -76,7 +76,7 @@ def main() -> None:
         try:
             title = map_title_from_replay(path)
             map_counts[title] = map_counts.get(title, 0) + 1
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             errors.append(f"{path.name}: {exc}")
 
     print(f"{len(replays)} replay(s) → {len(map_counts)} unique map(s):\n")

@@ -38,7 +38,7 @@ from framework.dqn import DQNPolicy as _FrameworkDQN
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy, GeneticPolicy, register_policy, trainer_state_path
-from framework.reinforce import (  # noqa: F401 — _GradEntry re-exported for test compatibility
+from framework.reinforce import (
     TwoHeadREINFORCEPolicy as _FrameworkTwoHeadREINFORCE,
 )
 from games.sc2.actions import (
@@ -171,9 +171,7 @@ class SC2MultiHeadLinearPolicy:
 
         # Apply permanent race mask and per-step availability mask.
         for i in range(N_FUNCTION_IDS):
-            if i not in self._race_fn_ids:
-                fn_scores[i] = -np.inf
-            elif self._available_fn_ids is not None and i not in self._available_fn_ids:
+            if i not in self._race_fn_ids or (self._available_fn_ids is not None and i not in self._available_fn_ids):
                 fn_scores[i] = -np.inf
         # If all masked (e.g. race set is empty or nothing available), fall
         # back to no_op (idx 0) which is always a valid PySC2 action.
@@ -223,7 +221,7 @@ class SC2MultiHeadLinearPolicy:
         cfg: dict,
         obs_spec: ObsSpec,
         race: str = "random",
-    ) -> "SC2MultiHeadLinearPolicy":
+    ) -> SC2MultiHeadLinearPolicy:
         """Reconstruct a policy from a ``to_cfg()`` dict.
 
         Unknown keys and missing observation features default to 0.0 so that
@@ -263,7 +261,7 @@ class SC2MultiHeadLinearPolicy:
         path: str,
         obs_spec: ObsSpec,
         race: str = "random",
-    ) -> "SC2MultiHeadLinearPolicy":
+    ) -> SC2MultiHeadLinearPolicy:
         """Load from a YAML file written by :meth:`save`."""
         with open(path) as f:
             cfg = yaml.safe_load(f) or {}
@@ -281,7 +279,7 @@ class SC2MultiHeadLinearPolicy:
         """
         return np.concatenate([self._fn_weights.ravel(), self._sp_weights.ravel()]).astype(np.float32)
 
-    def with_flat(self, flat: np.ndarray) -> "SC2MultiHeadLinearPolicy":
+    def with_flat(self, flat: np.ndarray) -> SC2MultiHeadLinearPolicy:
         """Return a new policy whose weights are set from a flat vector."""
         obs_dim = self._obs_spec.dim
         fn_size = N_FUNCTION_IDS * obs_dim
@@ -293,7 +291,7 @@ class SC2MultiHeadLinearPolicy:
     # Mutation
     # ------------------------------------------------------------------
 
-    def mutated(self, scale: float = 0.1, share: float = 1.0) -> "SC2MultiHeadLinearPolicy":
+    def mutated(self, scale: float = 0.1, share: float = 1.0) -> SC2MultiHeadLinearPolicy:
         """Return a new policy with Gaussian perturbation on a random subset of weights.
 
         Parameters
@@ -466,7 +464,7 @@ class SC2GeneticPolicy(GeneticPolicy):
         cls,
         cfg: dict,
         obs_spec: ObsSpec = SC2_MINIGAME_OBS_SPEC,
-    ) -> "SC2GeneticPolicy":
+    ) -> SC2GeneticPolicy:
         """Reconstruct policy from a ``to_cfg()`` dict.
 
         Restores hyperparameters and, when ``champion_weights`` is present,
@@ -671,7 +669,7 @@ class SC2HierarchicalLinearPolicy:
         cfg: dict,
         obs_spec: ObsSpec,
         race: str = "random",
-    ) -> "SC2HierarchicalLinearPolicy":
+    ) -> SC2HierarchicalLinearPolicy:
         """Reconstruct from a ``to_cfg()`` dict.
 
         Unknown keys and missing observation features default to 0.0,
@@ -714,7 +712,7 @@ class SC2HierarchicalLinearPolicy:
         )
 
     @classmethod
-    def load(cls, path: str, obs_spec: ObsSpec, race: str = "random") -> "SC2HierarchicalLinearPolicy":
+    def load(cls, path: str, obs_spec: ObsSpec, race: str = "random") -> SC2HierarchicalLinearPolicy:
         """Load from a YAML file written by :meth:`save`."""
         with open(path) as f:
             cfg = yaml.safe_load(f) or {}
@@ -739,7 +737,7 @@ class SC2HierarchicalLinearPolicy:
             ]
         ).astype(np.float32)
 
-    def with_flat(self, flat: np.ndarray) -> "SC2HierarchicalLinearPolicy":
+    def with_flat(self, flat: np.ndarray) -> SC2HierarchicalLinearPolicy:
         """Return a new policy from a flat weight vector."""
         obs_dim = self._obs_spec.dim
         meta_size = N_CATEGORIES * obs_dim
@@ -760,7 +758,7 @@ class SC2HierarchicalLinearPolicy:
     # Mutation
     # ------------------------------------------------------------------
 
-    def mutated(self, scale: float = 0.1, share: float = 1.0) -> "SC2HierarchicalLinearPolicy":
+    def mutated(self, scale: float = 0.1, share: float = 1.0) -> SC2HierarchicalLinearPolicy:
         """Return a new policy with Gaussian perturbation on a random weight subset."""
         rng = np.random.default_rng()
         flat = self.to_flat()
@@ -869,7 +867,7 @@ class SC2HierarchicalGeneticPolicy(GeneticPolicy):
             self._champion.save(path)
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec = SC2_MINIGAME_OBS_SPEC) -> "SC2HierarchicalGeneticPolicy":
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec = SC2_MINIGAME_OBS_SPEC) -> SC2HierarchicalGeneticPolicy:
         policy = cls(
             obs_spec=obs_spec,
             population_size=cfg.get("population_size", 30),
@@ -1014,7 +1012,7 @@ class SC2NeuralNetPolicy(BasePolicy):
             )
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> "SC2NeuralNetPolicy":
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> SC2NeuralNetPolicy:
         obj = object.__new__(cls)
         obj._obs_spec = obs_spec
         obj._action_dim = 4
@@ -1061,7 +1059,7 @@ class SC2NeuralNetPolicy(BasePolicy):
         queue = float(int(float(x[3]) > 0.0))
         return np.array([fn_idx, act_x, act_y, queue], dtype=np.float32)
 
-    def mutated(self, scale: float = 0.1, **_) -> "SC2NeuralNetPolicy":
+    def mutated(self, scale: float = 0.1, **_) -> SC2NeuralNetPolicy:
         rng = np.random.default_rng()
         new_flat = self._flat.copy()
         rng.standard_normal(size=len(new_flat), dtype=np.float32, out=self._noise)
@@ -1251,7 +1249,7 @@ class SC2NeuralDQNPolicy(_FrameworkDQN):
         return cfg
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> "SC2NeuralDQNPolicy":
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> SC2NeuralDQNPolicy:
         race = cfg.get("race", "random")
         policy = super().from_cfg(
             cfg,
@@ -1325,7 +1323,7 @@ def _sc2_action_fn(fn_idx: int, sp_sig: np.ndarray) -> np.ndarray:
     return np.array([fn_idx, float(sp_sig[0]), float(sp_sig[1]), 0.0], dtype=np.float32)
 
 
-def _sc2_available_fn_ids_fn(info: dict) -> "set[int] | None":
+def _sc2_available_fn_ids_fn(info: dict) -> set[int] | None:
     """Extract available fn_ids set from environment step info dict."""
     return info.get("available_fn_ids") if info else None
 
@@ -1405,13 +1403,11 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
         # Permanent race mask — applied on top of the per-step available_fn_ids.
         self._race_fn_ids: frozenset[int] = fn_ids_for_race(race)
 
-    def _build_fn_mask(self, available_fn_ids: "set[int] | None") -> np.ndarray:
+    def _build_fn_mask(self, available_fn_ids: set[int] | None) -> np.ndarray:
         """Mask combining the permanent race filter and per-step availability."""
         mask = np.ones(N_FUNCTION_IDS, dtype=bool)
         for i in range(N_FUNCTION_IDS):
-            if i not in self._race_fn_ids:
-                mask[i] = False
-            elif available_fn_ids is not None and i not in available_fn_ids:
+            if i not in self._race_fn_ids or (available_fn_ids is not None and i not in available_fn_ids):
                 mask[i] = False
         if not mask.any():
             mask[0] = True
@@ -1424,7 +1420,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
         return cfg
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> "SC2REINFORCEPolicy":  # type: ignore[override]
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> SC2REINFORCEPolicy:  # type: ignore[override]
         """Reconstruct from a ``to_cfg()`` dict without requiring caller-supplied hooks."""
         obj = cls(
             obs_spec=obs_spec,
@@ -1534,9 +1530,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
     def _build_fn_mask(self, available_fn_ids: set[int] | None) -> np.ndarray:
         mask = np.ones(N_FUNCTION_IDS, dtype=bool)
         for i in range(N_FUNCTION_IDS):
-            if i not in self._race_fn_ids:
-                mask[i] = False
-            elif available_fn_ids is not None and i not in available_fn_ids:
+            if i not in self._race_fn_ids or (available_fn_ids is not None and i not in available_fn_ids):
                 mask[i] = False
         if not mask.any():
             mask[0] = True
@@ -1723,7 +1717,7 @@ class SC2LSTMPolicy:
             ]
         ).astype(np.float32)
 
-    def with_flat(self, flat: np.ndarray) -> "SC2LSTMPolicy":
+    def with_flat(self, flat: np.ndarray) -> SC2LSTMPolicy:
         flat = np.asarray(flat, dtype=np.float32)
         if flat.shape[0] != self.flat_dim:
             raise ValueError(f"SC2LSTMPolicy.with_flat: expected {self.flat_dim}, got {flat.shape[0]}")
@@ -1808,9 +1802,7 @@ class SC2LSTMPolicy:
 
         # Permanent race mask + per-step available-actions mask.
         for k in range(N_FUNCTION_IDS):
-            if k not in self._race_fn_ids:
-                fn_logits[k] = -np.inf
-            elif self._available_fn_ids is not None and k not in self._available_fn_ids:
+            if k not in self._race_fn_ids or (self._available_fn_ids is not None and k not in self._available_fn_ids):
                 fn_logits[k] = -np.inf
         if not np.isfinite(fn_logits).any():
             fn_logits[0] = 0.0  # fallback to no_op
@@ -1861,7 +1853,7 @@ class SC2LSTMPolicy:
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec, race: str = "random") -> "SC2LSTMPolicy":
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec, race: str = "random") -> SC2LSTMPolicy:
         obj = object.__new__(cls)
         obj._obs_spec = obs_spec
         obj._hidden_size = int(cfg["hidden_size"])

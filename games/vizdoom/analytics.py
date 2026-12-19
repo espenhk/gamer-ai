@@ -44,7 +44,7 @@ from framework.analytics import (
 logger = logging.getLogger(__name__)
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

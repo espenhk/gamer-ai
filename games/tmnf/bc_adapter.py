@@ -102,7 +102,7 @@ class TMNFBCAdapter:
             if callable(close):
                 try:
                     close()
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("TMNF env.close() raised during BC: %s", exc)
 
         if obs_arr.shape[0] == 0:

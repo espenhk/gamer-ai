@@ -666,7 +666,7 @@ class TestSC2GeneticPolicyRaceForwarding(unittest.TestCase):
             policy_params={"_agent_race": "terran"},
             re_initialize=True,
         )
-        self.assertEqual(policy._race, "terran")  # noqa: SLF001
+        self.assertEqual(policy._race, "terran")
 
     def test_construct_or_resume_defaults_to_random_race(self):
         policy = SC2GeneticPolicy._construct_or_resume(
@@ -677,7 +677,7 @@ class TestSC2GeneticPolicyRaceForwarding(unittest.TestCase):
             policy_params={},
             re_initialize=True,
         )
-        self.assertEqual(policy._race, "random")  # noqa: SLF001
+        self.assertEqual(policy._race, "random")
 
     def test_make_member_propagates_race(self):
         """_make_member must pass race to constructed SC2MultiHeadLinearPolicy."""
@@ -690,8 +690,8 @@ class TestSC2GeneticPolicyRaceForwarding(unittest.TestCase):
             re_initialize=True,
         )
         # _population is filled by initialize_random(); each member must carry the race
-        for ind in policy._population:  # noqa: SLF001
-            self.assertEqual(ind._race, "zerg")  # noqa: SLF001
+        for ind in policy._population:
+            self.assertEqual(ind._race, "zerg")
 
 
 if __name__ == "__main__":

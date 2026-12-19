@@ -234,7 +234,7 @@ class CNNBackbone:
             np.float32
         )
 
-    def with_flat(self, flat: np.ndarray) -> "CNNBackbone":
+    def with_flat(self, flat: np.ndarray) -> CNNBackbone:
         """Return a new backbone with weights loaded from ``flat``."""
         flat = np.asarray(flat, dtype=np.float32)
         if flat.shape[0] != self.param_dim:
@@ -324,7 +324,7 @@ class CNNModel:
     def to_flat(self) -> np.ndarray:
         return np.concatenate([self._backbone.to_flat(), self.W_out.ravel(), self.b_out]).astype(np.float32)
 
-    def with_flat(self, flat: np.ndarray) -> "CNNModel":
+    def with_flat(self, flat: np.ndarray) -> CNNModel:
         flat = np.asarray(flat, dtype=np.float32)
         if flat.shape[0] != self.flat_dim:
             raise ValueError(f"CNNModel.with_flat: expected {self.flat_dim} params, got {flat.shape[0]}")
@@ -342,7 +342,7 @@ class CNNModel:
         obj.b_out = flat[off : off + self._n_outputs].copy()
         return obj
 
-    def _copy_extras(self, other: "CNNModel") -> None:
+    def _copy_extras(self, other: CNNModel) -> None:
         """Copy non-weight attributes from *other* in ``with_flat`` (subclass hook)."""
 
     def _logits(self, obs: dict) -> np.ndarray:
@@ -396,7 +396,7 @@ class DiscreteCNNModel(CNNModel):
         super().__init__(n_channels, obs_spec, actions.shape[0], seed=seed, **backbone_kwargs)
         self._actions = actions
 
-    def _copy_extras(self, other: "CNNModel") -> None:
+    def _copy_extras(self, other: CNNModel) -> None:
         self._actions = other._actions  # type: ignore[attr-defined]
 
     def __call__(self, obs: dict) -> np.ndarray:

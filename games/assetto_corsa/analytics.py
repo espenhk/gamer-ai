@@ -72,7 +72,7 @@ ASSETTO_CORSA_ANALYTICS = GameAnalytics(
 _WHEEL_SLIP_KEYS = ["wheel_0_slip", "wheel_1_slip", "wheel_2_slip", "wheel_3_slip"]
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

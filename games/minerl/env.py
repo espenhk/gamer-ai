@@ -85,7 +85,7 @@ def _make_inner_env(map_name: str, max_episode_steps: int) -> Any:
         # gym).  Fall back; MineRLEnv enforces its own max_episode_steps, but the inner
         # env keeps minerl's registered limit (e.g. 6000 steps for Navigate).
         try:
-            import gym as legacy_gym  # noqa: PLC0415
+            import gym as legacy_gym
         except ImportError:
             raise exc from None
         logger.info("%s not in Gymnasium registry; using legacy gym adapter", map_name)

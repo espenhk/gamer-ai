@@ -52,7 +52,7 @@ class _FakeGymEnv:
 
 def _patched_env_module(fake_env: _FakeGymEnv):
     """Return patchers for gym.make + ale_py import used by ``AtariEnv``."""
-    import games.atari.env as atari_env  # noqa: PLC0415
+    import games.atari.env as atari_env
 
     # ``import ale_py`` would normally fail; inject a stub.
     fake_ale_py = types.ModuleType("ale_py")
@@ -72,7 +72,7 @@ class TestAtariEnvBasics(unittest.TestCase):
     def test_reset_returns_float32_ram_vector(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
             obs, info = env.reset(seed=0)
@@ -85,7 +85,7 @@ class TestAtariEnvBasics(unittest.TestCase):
     def test_step_returns_5_tuple_with_native_reward(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
             env.reset(seed=0)
@@ -101,7 +101,7 @@ class TestAtariEnvBasics(unittest.TestCase):
     def test_terminal_step_reports_episode_action_counts(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
             env.reset(seed=0)
@@ -115,7 +115,7 @@ class TestAtariEnvBasics(unittest.TestCase):
     def test_terminal_step_reports_unclipped_native_return(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
             env.reset(seed=0)
@@ -130,7 +130,7 @@ class TestAtariEnvBasics(unittest.TestCase):
     def test_episode_terminates_at_step_limit_of_fake_env(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
             env.reset(seed=0)
@@ -145,7 +145,7 @@ class TestAtariEnvBasics(unittest.TestCase):
     def test_n_legal_actions_taken_from_underlying_env(self):
         fake = _FakeGymEnv(n_actions=4)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Boxing-v5")
             self.assertEqual(env.n_legal_actions, 4)
@@ -156,7 +156,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
     def test_continuous_near_minus_one_maps_to_first_action(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5")
             env.reset(seed=0)
@@ -166,7 +166,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
     def test_continuous_near_plus_one_maps_to_last_legal_action(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5")
             env.reset(seed=0)
@@ -177,7 +177,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
     def test_continuous_near_zero_maps_to_middle_action(self):
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5")
             env.reset(seed=0)
@@ -190,7 +190,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
         """Discrete index 0 (integer-like) must not be remapped by the continuous path."""
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5")
             env.reset(seed=0)
@@ -201,7 +201,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
         """Discrete index 1 (integer-like) must not be remapped by the continuous path."""
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5")
             env.reset(seed=0)
@@ -214,7 +214,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
         the resulting underlying action to NOOP rather than crashing."""
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5")
             env.reset(seed=0)
@@ -226,7 +226,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
         be treated as a discrete action index — not collapsed to NOOP."""
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
-            from games.atari.env import AtariEnv  # noqa: PLC0415
+            from games.atari.env import AtariEnv
 
             env = AtariEnv(map_name="Pong-v5")
             env.reset(seed=0)
@@ -243,7 +243,7 @@ class TestAtariRamExtraction(unittest.TestCase):
     """
 
     def _env(self, fake):
-        from games.atari.env import AtariEnv  # noqa: PLC0415
+        from games.atari.env import AtariEnv
 
         return AtariEnv(map_name="Pong-v5", max_episode_steps=10)
 
@@ -288,12 +288,12 @@ class TestAtariRamExtraction(unittest.TestCase):
 
 class TestAtariEnvIdResolution(unittest.TestCase):
     def test_bare_name_gets_ale_prefix(self):
-        from games.atari.env import _resolve_env_id  # noqa: PLC0415
+        from games.atari.env import _resolve_env_id
 
         self.assertEqual(_resolve_env_id("Pong-v5"), "ALE/Pong-v5")
 
     def test_already_qualified_id_unchanged(self):
-        from games.atari.env import _resolve_env_id  # noqa: PLC0415
+        from games.atari.env import _resolve_env_id
 
         self.assertEqual(_resolve_env_id("ALE/Breakout-v5"), "ALE/Breakout-v5")
 

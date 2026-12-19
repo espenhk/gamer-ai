@@ -10,7 +10,7 @@ import pytest
 from framework.policies import load_qtable_npz, save_qtable_npz
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
-import migrate_qtable_pkl  # noqa: E402
+import migrate_qtable_pkl
 
 
 def _tables():

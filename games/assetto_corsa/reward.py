@@ -39,7 +39,7 @@ class RewardConfig:
     crash_threshold_m: float = 25.0
 
     @classmethod
-    def from_yaml(cls, path: str) -> "RewardConfig":
+    def from_yaml(cls, path: str) -> RewardConfig:
         with open(path) as f:
             data = yaml.safe_load(f) or {}
         valid = {f.name for f in fields(cls)}

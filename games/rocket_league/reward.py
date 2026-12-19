@@ -52,7 +52,7 @@ class RocketLeagueRewardConfig:
     step_penalty: float = -0.001
 
     @classmethod
-    def from_yaml(cls, path: str) -> "RocketLeagueRewardConfig":
+    def from_yaml(cls, path: str) -> RocketLeagueRewardConfig:
         with open(path) as f:
             d = yaml.safe_load(f) or {}
         unknown = [k for k in d if k not in cls.__dataclass_fields__]

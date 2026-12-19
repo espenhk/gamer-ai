@@ -155,10 +155,10 @@ class TestSC2CNNModelShape(unittest.TestCase):
 
     def test_update_without_available_fn_ids_clears_stale_mask(self):
         model = _make_model(n_channels=2)
-        model._available_fn_ids = {1}  # noqa: SLF001 - white-box test
+        model._available_fn_ids = {1}
         obs = _dict_obs(n_channels=2)
         model.update(obs, np.zeros(4, dtype=np.float32), 0.0, obs, False, info={})
-        self.assertIsNone(model._available_fn_ids)  # noqa: SLF001 - white-box test
+        self.assertIsNone(model._available_fn_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -544,7 +544,7 @@ class TestSC2CNNModelRaceMask(unittest.TestCase):
         from games.sc2.actions import fn_ids_for_race
 
         model = _make_model(n_channels=2)
-        self.assertEqual(model._race_fn_ids, fn_ids_for_race("random"))  # noqa: SLF001
+        self.assertEqual(model._race_fn_ids, fn_ids_for_race("random"))
 
     def test_terran_race_blocks_zerg_fn_idx(self):
         """With race='terran', __call__ must never return a Zerg-only fn_idx."""
@@ -565,8 +565,8 @@ class TestSC2CNNModelRaceMask(unittest.TestCase):
         model = SC2CNNModel(n_channels=2, obs_spec=SC2_MINIGAME_OBS_SPEC, seed=0, race="protoss")
         flat = model.to_flat()
         clone = model.with_flat(flat)
-        self.assertEqual(clone._race, "protoss")  # noqa: SLF001
-        self.assertEqual(clone._race_fn_ids, fn_ids_for_race("protoss"))  # noqa: SLF001
+        self.assertEqual(clone._race, "protoss")
+        self.assertEqual(clone._race_fn_ids, fn_ids_for_race("protoss"))
 
     def test_cnn_evolution_construct_or_resume_reads_agent_race(self):
         from games.sc2.actions import fn_ids_for_race
@@ -580,11 +580,11 @@ class TestSC2CNNModelRaceMask(unittest.TestCase):
             re_initialize=True,
         )
         # Template model and all sampled individuals should carry Terran race.
-        self.assertEqual(policy._template._race, "terran")  # noqa: SLF001
+        self.assertEqual(policy._template._race, "terran")
         individuals = policy.sample_population()
         for ind in individuals:
-            self.assertEqual(ind._race, "terran")  # noqa: SLF001
-            self.assertEqual(ind._race_fn_ids, fn_ids_for_race("terran"))  # noqa: SLF001
+            self.assertEqual(ind._race, "terran")
+            self.assertEqual(ind._race_fn_ids, fn_ids_for_race("terran"))
 
 
 if __name__ == "__main__":

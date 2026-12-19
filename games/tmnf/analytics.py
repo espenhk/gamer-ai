@@ -54,7 +54,7 @@ from games.tmnf.obs_spec import OBS_NAMES
 logger = logging.getLogger(__name__)
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     if not _HAS_MPL:
         return
     fig.savefig(path, dpi=150, bbox_inches="tight")
@@ -69,7 +69,7 @@ _THROTTLE_COLORS = ["#c0392b", "#95a5a6", "#27ae60"]
 # ---------------------------------------------------------------------------
 
 
-def _plot_throttle_trace(ax: "Axes", throttle_state: list, title: str) -> None:
+def _plot_throttle_trace(ax: Axes, throttle_state: list, title: str) -> None:
     if not _HAS_MPL:
         return
     steps = range(len(throttle_state))

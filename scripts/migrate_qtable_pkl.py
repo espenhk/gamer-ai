@@ -10,18 +10,18 @@ from __future__ import annotations
 
 import argparse
 import pathlib
-import pickle  # noqa: S403 - explicit, trusted-input-only migration path
+import pickle
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 
-from framework.policies import save_qtable_npz  # noqa: E402
+from framework.policies import save_qtable_npz
 
 
 def migrate(pkl_path: pathlib.Path) -> pathlib.Path:
     with open(pkl_path, "rb") as f:
-        q_table, n_sa, n_s = pickle.load(f)  # noqa: S301
+        q_table, n_sa, n_s = pickle.load(f)
     n_actions = len(next(iter(q_table.values()))) if q_table else 0
     out = pkl_path.with_suffix(".npz")
     save_qtable_npz(str(out), q_table, n_sa, n_s, n_actions)

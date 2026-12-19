@@ -451,7 +451,7 @@ def plot_supply_capped(data: ExperimentData, results_dir: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _best_sim(data: ExperimentData) -> "GreedySimResult | None":
+def _best_sim(data: ExperimentData) -> GreedySimResult | None:
     """Return the last improved greedy sim, or the last sim if none improved."""
     if not data.greedy_sims:
         return None
@@ -914,7 +914,7 @@ def _append_sc2_grid_summary_section(summary_dir: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

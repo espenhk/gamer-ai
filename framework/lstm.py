@@ -135,7 +135,7 @@ class LSTMCore(BasePolicy):
             ]
         ).astype(np.float32)
 
-    def with_flat(self, flat: np.ndarray) -> "LSTMCore":
+    def with_flat(self, flat: np.ndarray) -> LSTMCore:
         """Return a new LSTMCore whose weights come from a flat parameter vector."""
         flat = np.asarray(flat, dtype=np.float32)
         if flat.shape[0] != self.flat_dim:
@@ -174,7 +174,7 @@ class LSTMCore(BasePolicy):
         obj._c = np.zeros(h, dtype=np.float32)
         return obj
 
-    def mutated(self, scale: float, **_) -> "LSTMCore":
+    def mutated(self, scale: float, **_) -> LSTMCore:
         """Return a new LSTMCore with Gaussian noise applied to all parameters."""
         flat = self.to_flat()
         noise = np.random.default_rng().standard_normal(len(flat)).astype(np.float32)
@@ -245,7 +245,7 @@ class LSTMCore(BasePolicy):
         }
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> "LSTMCore":
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> LSTMCore:
         obj = object.__new__(cls)
         obj._obs_spec = obs_spec
         obj._hidden_size = int(cfg["hidden_size"])
@@ -305,7 +305,7 @@ class LSTMEvolutionPolicy(BasePolicy):
         initial_sigma: float = 0.05,
         seed: int | None = None,
         *,
-        _template: "_LSTMIndividual | None" = None,
+        _template: _LSTMIndividual | None = None,
     ) -> None:
         self._obs_spec = obs_spec
         self._lam = int(population_size)

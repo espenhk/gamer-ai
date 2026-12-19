@@ -150,7 +150,7 @@ class _SB3Policy(BasePolicy):
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "_SB3Policy":
+    ) -> _SB3Policy:
         params = {k: v for k, v in (policy_params or {}).items() if not k.startswith("_")}
         obj = cls(
             obs_spec=obs_spec,

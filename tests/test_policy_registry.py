@@ -18,7 +18,7 @@ _EXPECTED_BUILT_INS = {"hill_climbing", "neural_net", "epsilon_greedy", "ucb_q",
 
 
 def test_all_five_built_ins_registered():
-    assert _EXPECTED_BUILT_INS <= set(POLICY_REGISTRY)
+    assert set(POLICY_REGISTRY) >= _EXPECTED_BUILT_INS
 
 
 def test_registered_loop_types_are_valid():
@@ -232,10 +232,10 @@ def _import_all_game_policies() -> None:
     Re-importing is a no-op (modules are cached), so this is safe to call from
     multiple tests without triggering duplicate-registration errors.
     """
-    import games.atari.policies  # noqa: F401
-    import games.sc2.cnn_policy  # noqa: F401
-    import games.sc2.policies  # noqa: F401
-    import games.sc2.sc2_policies  # noqa: F401
+    import games.atari.policies
+    import games.sc2.cnn_policy
+    import games.sc2.policies
+    import games.sc2.sc2_policies
     import games.tmnf.policies  # noqa: F401
 
 
@@ -251,7 +251,7 @@ def test_migrated_sc2_policies_registered(policy_type, loop_type):
     """The three SC2 policies migrated in Phase D resolve via the registry."""
     _import_all_game_policies()
     assert policy_type in POLICY_REGISTRY
-    assert POLICY_REGISTRY[policy_type].LOOP_TYPE == loop_type
+    assert loop_type == POLICY_REGISTRY[policy_type].LOOP_TYPE
 
 
 @pytest.mark.parametrize(

@@ -194,7 +194,7 @@ class _PVNet:
 
 
 class _Node:
-    __slots__ = ("env", "obs", "done", "reward_in", "P", "N", "W", "Q", "children", "expanded")
+    __slots__ = ("N", "P", "Q", "W", "children", "done", "env", "expanded", "obs", "reward_in")
 
     def __init__(self, env: Any, obs: np.ndarray, done: bool, reward_in: float) -> None:
         self.env = env
@@ -393,7 +393,7 @@ class AlphaZeroMCTSPolicy(BasePolicy):
         }
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec, discrete_actions: np.ndarray) -> "AlphaZeroMCTSPolicy":
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec, discrete_actions: np.ndarray) -> AlphaZeroMCTSPolicy:
         obj = cls(
             obs_spec=obs_spec,
             discrete_actions=discrete_actions,
@@ -408,14 +408,14 @@ class AlphaZeroMCTSPolicy(BasePolicy):
             value_loss_coef=cfg.get("value_loss_coef", 1.0),
             train_batch_size=cfg.get("train_batch_size", 32),
         )
-        if "net" in cfg and cfg["net"]:
+        if cfg.get("net"):
             obj._net.load_dict(cfg["net"])
         return obj
 
     @classmethod
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
-    ) -> "AlphaZeroMCTSPolicy":
+    ) -> AlphaZeroMCTSPolicy:
         import yaml
 
         pp = {k: v for k, v in (policy_params or {}).items() if not k.startswith("_")}
@@ -453,7 +453,7 @@ def run_alphazero_loop(
     # Fail fast if the env can't be cloned for tree search.
     try:
         _clone_env(env)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise RuntimeError(
             f"alphazero_mcts requires a cloneable env (clone() or copy.deepcopy). Cloning failed: {exc}"
         ) from exc

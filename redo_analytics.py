@@ -154,7 +154,7 @@ def _load_analytics_fns(game: str):
 # ---------------------------------------------------------------------------
 
 
-def _normalize_paths(data: "ExperimentData", experiment_dir: str) -> None:
+def _normalize_paths(data: ExperimentData, experiment_dir: str) -> None:
     """Remap stored path fields to local copies when the stored path is missing."""
     for attr, filename in (
         ("weights_file", "policy_weights.yaml"),
@@ -212,7 +212,7 @@ def redo_analytics(
     # Slimmed records accumulate for summary; probe/cold-start data and all
     # per-sim bulk fields (trace, weights, time-series) are stripped so peak
     # memory per record is small regardless of how long the run was.
-    summary_runs: list[tuple[str, "ExperimentData"]] = []
+    summary_runs: list[tuple[str, ExperimentData]] = []
     successful_dirs: list[str] = []
 
     for d in experiment_dirs:

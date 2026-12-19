@@ -66,8 +66,8 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 logger = logging.getLogger("run_supervised")
 
@@ -118,9 +118,9 @@ def send_alert(
             headers={"Content-Type": ctype, "User-Agent": _USER_AGENT},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout_s):  # noqa: S310
+        with urllib.request.urlopen(req, timeout=timeout_s):
             pass
-    except Exception as exc:  # noqa: BLE001 - alerting is best-effort
+    except Exception as exc:
         # Deliberately only the exception type: urllib messages (e.g. the
         # ValueError for a malformed URL) can embed the secret URL.
         logger.warning("webhook alert failed (%s)", type(exc).__name__)
@@ -133,7 +133,7 @@ def send_alert(
 
 def _http_json(url: str, *, method: str = "GET", headers: dict | None = None, timeout_s: float = 15.0):
     req = urllib.request.Request(url, headers=headers or {}, method=method, data=b"" if method == "POST" else None)
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         raw = resp.read()
     return json.loads(raw) if raw else {}
 
@@ -159,7 +159,7 @@ def deallocate_azure_vm(http: Callable = _http_json) -> tuple[bool, str | None]:
         http(url, method="POST", headers={"Authorization": f"Bearer {token}"})
         logger.info("Azure deallocate requested for VM %s", meta["name"])
         return True, None
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("Azure self-deallocate failed (VM keeps billing!): %s", exc)
         return False, f"{type(exc).__name__}: {exc}"
 
@@ -177,7 +177,7 @@ def supervise(
     max_restart_delay_s: float = 900.0,
     max_fast_failures: int = 5,
     fast_failure_s: float = 600.0,
-    run: Callable[..., "subprocess.CompletedProcess"] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> tuple[bool, int, int]:
@@ -264,7 +264,7 @@ class StallWatcher:
         return True
 
     def start(self, poll_s: float = 60.0) -> None:
-        import threading  # noqa: PLC0415
+        import threading
 
         self._stop = threading.Event()
 
@@ -272,7 +272,7 @@ class StallWatcher:
             while not self._stop.wait(poll_s):
                 try:
                     self.check()
-                except Exception:  # noqa: BLE001 - watcher must never crash the run
+                except Exception:
                     logger.exception("stall check failed")
 
         threading.Thread(target=loop, daemon=True, name="stall-watcher").start()
@@ -302,14 +302,14 @@ def resolve_experiment_dir(
       exactly as ``grid_search.py::_setup_experiment_dir``.  The grid must
       expand to a single combination.
     """
-    import yaml  # noqa: PLC0415
+    import yaml
 
     sys.path.insert(0, str(REPO_ROOT))
-    from framework.game_adapter import GAME_ADAPTERS  # noqa: PLC0415
+    from framework.game_adapter import GAME_ADAPTERS
 
     adapter = GAME_ADAPTERS[game]()
     if grid_config is not None:
-        import grid_search as gs  # noqa: PLC0415
+        import grid_search as gs
 
         base_name, _g, cfg_track, t_spec, r_spec, _d, _b = gs._load_grid_config(str(grid_config))
         combos, varied = gs._expand_grid(t_spec, r_spec)

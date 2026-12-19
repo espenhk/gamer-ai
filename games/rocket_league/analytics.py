@@ -135,7 +135,7 @@ def _rl_summary_md(data: ExperimentData) -> str:
     return "".join(lines) + "\n"
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

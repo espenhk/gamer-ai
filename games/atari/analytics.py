@@ -57,7 +57,7 @@ def _native_return(sim) -> float:
     return float(value) if value is not None else float(sim.reward)
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

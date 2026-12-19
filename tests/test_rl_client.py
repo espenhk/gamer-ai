@@ -38,7 +38,7 @@ _iface.TMInterface = MagicMock
 # ---------------------------------------------------------------------------
 # Now we can safely import the module under test.
 # ---------------------------------------------------------------------------
-from games.tmnf.clients.rl_client import (  # noqa: E402
+from games.tmnf.clients.rl_client import (
     _DEFAULT_ACTION,
     _FINISH_THRESHOLD,
     RLClient,

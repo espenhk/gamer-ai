@@ -54,7 +54,7 @@ SOLVED_WINDOW_EPISODES = 100
 _REASON_COLORS = {"crash": "#c0392b", "timeout": "#7f8c8d"}
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

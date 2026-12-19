@@ -177,7 +177,7 @@ class GreedySimResult:
             return default
         return self.game_extras.get(key, default)
 
-    def slim(self) -> "GreedySimResult":
+    def slim(self) -> GreedySimResult:
         """Return a copy with large nested fields stripped (for summary use)."""
         import dataclasses
 
@@ -193,7 +193,7 @@ class GreedySimResult:
         )
 
     @classmethod
-    def from_dict(cls, data: dict) -> "GreedySimResult":
+    def from_dict(cls, data: dict) -> GreedySimResult:
         data = dict(data)
 
         trace = data.get("trace")
@@ -246,7 +246,7 @@ class ExperimentData:
     early_stop_sim: int | None = None  # sim index where early stopping fired
     code_version: str = ""  # framework.version.code_version() at run time
 
-    def slim_for_summary(self) -> "ExperimentData":
+    def slim_for_summary(self) -> ExperimentData:
         """Return a copy with per-sim bulk data stripped, suitable for summary generation.
 
         Drops probe_results and cold_start_restarts (unused by summary functions)
@@ -267,7 +267,7 @@ class ExperimentData:
 # ---------------------------------------------------------------------------
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 
@@ -512,7 +512,7 @@ def plot_reward_trajectory(data: ExperimentData, results_dir: str) -> None:
     _save(fig, os.path.join(results_dir, "reward_trajectory.png"))
 
 
-def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: "GameAnalytics | None" = None) -> None:
+def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
     """Plot config-independent task metrics for the greedy phase.
 
     Shows finish-time evolution and finish rate in a two-panel figure.
@@ -750,23 +750,23 @@ class GreedyColumn:
     """
 
     header: str
-    fn: Callable[["GreedySimResult"], str]
+    fn: Callable[[GreedySimResult], str]
     width: int = 8
 
 
-def _col_progress(s: "GreedySimResult") -> str:
+def _col_progress(s: GreedySimResult) -> str:
     return f"{s.final_track_progress:.3f}"
 
 
-def _col_finish_time(s: "GreedySimResult") -> str:
+def _col_finish_time(s: GreedySimResult) -> str:
     return f"{s.finish_time_s:.1f}s" if s.finish_time_s is not None else "—"
 
 
-def _col_lateral(s: "GreedySimResult") -> str:
+def _col_lateral(s: GreedySimResult) -> str:
     return f"{s.mean_abs_lateral_offset:.2f}m" if s.mean_abs_lateral_offset is not None else "—"
 
 
-def _col_steps(s: "GreedySimResult") -> str:
+def _col_steps(s: GreedySimResult) -> str:
     return str(s.total_steps)
 
 
@@ -825,7 +825,7 @@ class GameAnalytics:
     """
 
     greedy_columns: tuple[str | GreedyColumn, ...] = RACING_GREEDY_COLUMNS
-    headline_fn: Callable[["ExperimentData"], float] | None = None
+    headline_fn: Callable[[ExperimentData], float] | None = None
     headline_label: str = DEFAULT_TASK_METRIC_LABEL
     headline_fmt: Callable[[float], str] | None = None
     supports_throttle: bool = True
@@ -836,12 +836,12 @@ class GameAnalytics:
 RACING_ANALYTICS = GameAnalytics()
 
 
-def _resolve_columns(analytics: "GameAnalytics | None") -> list[GreedyColumn]:
+def _resolve_columns(analytics: GameAnalytics | None) -> list[GreedyColumn]:
     spec = analytics or RACING_ANALYTICS
     return [GREEDY_COLUMNS[c] if isinstance(c, str) else c for c in spec.greedy_columns]
 
 
-def _greedy_table_md(data: ExperimentData, analytics: "GameAnalytics | None" = None) -> str:
+def _greedy_table_md(data: ExperimentData, analytics: GameAnalytics | None = None) -> str:
     cols = _resolve_columns(analytics)
     best_r = max((s.reward for s in data.greedy_sims), default=float("-inf"))
     head = "| Sim  | Reward   |"
@@ -1118,7 +1118,7 @@ def plot_gs_reward_trajectories(runs: list[tuple[str, ExperimentData]], summary_
     _save(fig, os.path.join(summary_dir, "comparison_reward_trajectories.png"))
 
 
-def _experiment_results_rel(data: "ExperimentData", name: str, summary_dir: str) -> str:
+def _experiment_results_rel(data: ExperimentData, name: str, summary_dir: str) -> str:
     """Path of an experiment's ``results/`` dir relative to *summary_dir*.
 
     ``grid_search.py`` writes experiments to ``<experiment root>/<base>/<suffix>/``

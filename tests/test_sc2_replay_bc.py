@@ -111,8 +111,8 @@ def _make_fake_s2api():
 _pysc2_pkg, _run_configs_mod, _features_mod = _make_fake_pysc2()
 _s2_pkg, _sc2_api_mod = _make_fake_s2api()
 
-from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC  # noqa: E402
-from games.sc2.replay_bc import (  # noqa: E402
+from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+from games.sc2.replay_bc import (
     _parse_replay_info,
     _pick_best_action,
     _read_one_replay,
@@ -1551,7 +1551,7 @@ class TestRunBC(unittest.TestCase):
 class TestBCCLIMain(unittest.TestCase):
     """Tests for --bc CLI flag behaviour in main.py."""
 
-    def _parse(self, argv: list[str]) -> "argparse.Namespace":  # noqa: F821
+    def _parse(self, argv: list[str]) -> argparse.Namespace:  # noqa: F821
         from main import _build_arg_parser
 
         return _build_arg_parser().parse_args(argv)

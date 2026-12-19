@@ -71,7 +71,7 @@ BEAMNG_ANALYTICS = GameAnalytics(
 _WHEEL_CONTACT_KEYS = ["wheel_0_contact", "wheel_1_contact", "wheel_2_contact", "wheel_3_contact"]
 
 
-def _save(fig: "Figure", path: str) -> None:
+def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 

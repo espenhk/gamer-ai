@@ -25,7 +25,7 @@ import subprocess
 from pathlib import Path
 
 # Used when no release tag can be read (source archive, shallow clone, no git).
-FALLBACK_VERSION: str = "0.10.10"
+FALLBACK_VERSION: str = "0.10.12"
 
 _TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 

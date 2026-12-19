@@ -139,17 +139,17 @@ class _EnvTestBase(unittest.TestCase):
         patcher = patch.dict(sys.modules, {"vizdoom": _fake_vizdoom_module()})
         patcher.start()
         self.addCleanup(patcher.stop)
-        import tempfile  # noqa: PLC0415
+        import tempfile
 
         tmp = tempfile.NamedTemporaryFile(suffix=".cfg", delete=False)
         tmp.close()
         self.cfg = tmp.name
-        import os  # noqa: PLC0415
+        import os
 
         self.addCleanup(os.unlink, tmp.name)
 
     def _env(self, **kw):
-        from games.vizdoom.env import VizDoomEnv  # noqa: PLC0415
+        from games.vizdoom.env import VizDoomEnv
 
         kw.setdefault("max_episode_steps", 50)
         return VizDoomEnv(scenario=self.cfg, **kw)
@@ -299,7 +299,7 @@ class TestTermination(_EnvTestBase):
     def test_death_reason_and_penalty(self):
         FakeDoomGame.finish_after = 1
         FakeDoomGame.dead_at_finish = True
-        from games.vizdoom.reward import VizDoomRewardConfig  # noqa: PLC0415
+        from games.vizdoom.reward import VizDoomRewardConfig
 
         env = self._env(reward_config=VizDoomRewardConfig(death_penalty=-50.0, terminal_bonus=7.0))
         env.reset()
@@ -310,7 +310,7 @@ class TestTermination(_EnvTestBase):
 
     def test_terminal_bonus_applied_on_success(self):
         FakeDoomGame.finish_after = 1
-        from games.vizdoom.reward import VizDoomRewardConfig  # noqa: PLC0415
+        from games.vizdoom.reward import VizDoomRewardConfig
 
         env = self._env(reward_config=VizDoomRewardConfig(terminal_bonus=7.0, step_penalty=-1.0))
         env.reset()
@@ -341,7 +341,7 @@ class TestSetupAndFactory(_EnvTestBase):
         self.assertEqual(g.resolution, "RES_160X120")
 
     def test_engine_ini_redirected_out_of_cwd_and_cleaned_up(self):
-        import os  # noqa: PLC0415
+        import os
 
         env = self._env()
         ini = env._game.doom_config_path
@@ -367,17 +367,17 @@ class TestSetupAndFactory(_EnvTestBase):
             self._env(frame_stack=0)
 
     def test_scenario_info_reports_buttons_and_variables(self):
-        from games.vizdoom.env import scenario_info  # noqa: PLC0415
+        from games.vizdoom.env import scenario_info
 
         buttons, variables = scenario_info(self.cfg)
         self.assertEqual(buttons, ["move_left", "move_right", "attack"])
         self.assertEqual(variables, ["ammo2"])
 
     def test_make_env_reads_reward_config(self):
-        import os  # noqa: PLC0415
-        import tempfile  # noqa: PLC0415
+        import os
+        import tempfile
 
-        from games.vizdoom.env import make_env  # noqa: PLC0415
+        from games.vizdoom.env import make_env
 
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "reward_config.yaml"), "w") as f:
@@ -387,7 +387,7 @@ class TestSetupAndFactory(_EnvTestBase):
             self.assertEqual(env._max_episode_steps, 70)
 
     def test_unknown_scenario_name_raises(self):
-        from games.vizdoom.env import resolve_scenario_path  # noqa: PLC0415
+        from games.vizdoom.env import resolve_scenario_path
 
         with self.assertRaises(FileNotFoundError):
             resolve_scenario_path("definitely_not_a_scenario")

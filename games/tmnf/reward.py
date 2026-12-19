@@ -165,7 +165,7 @@ class RewardCalculator(RewardCalculatorBase):
         """
         cfg = self.config
         accelerating = bool(info.get("accelerating", False))
-        lidar_rays = info.get("lidar_rays", None)
+        lidar_rays = info.get("lidar_rays")
         components: dict[str, float] = {}
 
         # Progress: reward for advancing along the track this step.

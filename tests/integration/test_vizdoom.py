@@ -50,7 +50,7 @@ class TestVizDoomEnvReal(unittest.TestCase):
         obs, _ = self.env.reset(seed=0)
         self.assertEqual(obs["spatial"].shape, (4, 24, 32))
         self.assertEqual(obs["spatial"].dtype, np.float32)
-        self.assertTrue(0.0 <= float(obs["spatial"].min()) and float(obs["spatial"].max()) <= 1.0)
+        self.assertTrue(float(obs["spatial"].min()) >= 0.0 and float(obs["spatial"].max()) <= 1.0)
         self.assertEqual(obs["flat"].shape, (self.env.obs_spec.dim,))
 
     def test_basic_has_three_buttons_and_eight_combinations(self):

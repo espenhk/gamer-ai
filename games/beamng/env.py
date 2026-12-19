@@ -20,7 +20,7 @@ from typing import Any
 # Optional dependency — fails loudly if not installed so the caller can
 # convert the ImportError into a descriptive ValueError.
 try:
-    import beamng_gym  # noqa: F401
+    import beamng_gym
 except ImportError as _exc:
     raise ImportError(
         "beamng_gym is not installed.  Install the BeamNG Python bridge with:\n"

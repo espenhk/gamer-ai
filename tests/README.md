@@ -36,6 +36,7 @@
   - [test\_track.py — centreline geometry helpers](#test_trackpy--centreline-geometry-helpers)
   - [test\_version.py — git-tag version + `code_version()` reporting](#test_versionpy--git-tag-version--code_version-reporting)
   - [test\_next\_version.py — release-tag selection](#test_next_versionpy--release-tag-selection-githubscriptsnext_versionpy)
+  - [test\_release\_script.py — `scripts/release.py`](#test_release_scriptpy--scriptsreleasepy)
   - [test\_policy\_registry.py — `POLICY_REGISTRY` + `BasePolicy` registry machinery](#test_policy_registrypy--policy_registry--basepolicy-registry-machinery)
   - [test\_dqn\_upgrades.py — Double-DQN / Huber / gradient clipping](#test_dqn_upgradespy--double-dqn--huber--gradient-clipping)
   - [test\_sb3\_policies.py — Stable-Baselines3-backed deep-RL policies](#test_sb3_policiespy--stable-baselines3-backed-deep-rl-policies)
@@ -595,8 +596,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_next_version.py — release-tag selection (`.github/scripts/next_version.py`)
 - no `vX.Y.Z` tag (or only pre-release tags): nothing to tag
-- patch default, Minor/Major checkboxes; latest tag sorts numerically and ignores pre-release tags
+- patch default, Minor/Major checkboxes (the highest ticked wins); latest tag sorts numerically and ignores pre-release tags
 - release PR: a top changelog heading ahead of the tag is tagged only when `FALLBACK_VERSION` matches it; an ordinary PR adding a heading is not
+
+### test_release_script.py — `scripts/release.py`
+- rejects a version equal to or below the latest tag and leaves files untouched
+- a newer version sets `FALLBACK_VERSION` and promotes `[Unreleased]` in `CHANGELOG.md`
 
 ### test_policy_registry.py — `POLICY_REGISTRY` + `BasePolicy` registry machinery
 - `register_policy` raises on duplicate `POLICY_TYPE`

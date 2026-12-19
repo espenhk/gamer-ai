@@ -62,7 +62,7 @@ class TestSC2NeuralNetPolicy(unittest.TestCase):
 
     def test_masks_unavailable_fn_idx(self):
         p = _make_policy([4])
-        p._available_fn_ids = {1}  # noqa: SLF001 - white-box test
+        p._available_fn_ids = {1}
         obs = np.zeros(SC2_MINIGAME_OBS_SPEC.dim, dtype=np.float32)
         act = p(obs)
         self.assertEqual(int(act[0]), 1)
@@ -71,14 +71,14 @@ class TestSC2NeuralNetPolicy(unittest.TestCase):
         p = _make_policy([4])
         obs = np.zeros(SC2_MINIGAME_OBS_SPEC.dim, dtype=np.float32)
         p.update(obs, np.zeros(4, dtype=np.float32), 0.0, obs, False, info={"available_fn_ids": {2, 4}})
-        self.assertEqual(p._available_fn_ids, {2, 4})  # noqa: SLF001 - white-box test
+        self.assertEqual(p._available_fn_ids, {2, 4})
 
     def test_update_missing_available_fn_ids_clears_stale_mask(self):
         p = _make_policy([4])
-        p._available_fn_ids = {2, 4}  # noqa: SLF001 - white-box test
+        p._available_fn_ids = {2, 4}
         obs = np.zeros(SC2_MINIGAME_OBS_SPEC.dim, dtype=np.float32)
         p.update(obs, np.zeros(4, dtype=np.float32), 0.0, obs, False, info={})
-        self.assertIsNone(p._available_fn_ids)  # noqa: SLF001 - white-box test
+        self.assertIsNone(p._available_fn_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -93,30 +93,30 @@ class TestSC2NeuralNetPolicyRaceMask(unittest.TestCase):
         from games.sc2.actions import fn_ids_for_race
 
         p = _make_policy()
-        self.assertEqual(p._race_fn_ids, fn_ids_for_race("random"))  # noqa: SLF001
+        self.assertEqual(p._race_fn_ids, fn_ids_for_race("random"))
 
     def test_terran_race_fn_ids_excludes_zerg(self):
         from games.sc2.actions import fn_ids_for_race
 
         p = SC2NeuralNetPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="terran")
-        self.assertEqual(p._race_fn_ids, fn_ids_for_race("terran"))  # noqa: SLF001
+        self.assertEqual(p._race_fn_ids, fn_ids_for_race("terran"))
         # Zerg-only fn_ids (82-117) must NOT appear in Terran race set.
         for i in range(82, 118):
-            self.assertNotIn(i, p._race_fn_ids)  # noqa: SLF001
+            self.assertNotIn(i, p._race_fn_ids)
 
     def test_project_fn_idx_terran_blocks_zerg(self):
         """_project_fn_idx snaps to nearest Terran fn_idx when target is Zerg-only."""
         p = SC2NeuralNetPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="terran")
         # sigmoid(10.0) ≈ 1.0 → fn_raw ≈ 117 (Zerg-only range).
         # The nearest allowed Terran fn_idx is 49 (highest in _TERRAN_FN_IDS).
-        fn_idx = p._project_fn_idx(10.0)  # noqa: SLF001 - white-box test
+        fn_idx = p._project_fn_idx(10.0)
         self.assertNotIn(fn_idx, range(82, 118))
 
     def test_project_fn_idx_intersection_with_available(self):
         """Race mask AND per-step mask are both applied."""
         p = SC2NeuralNetPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="terran")
         # Allow only fn_idx 0 (no_op) — which is in both Terran race and available.
-        p._available_fn_ids = {0}  # noqa: SLF001
+        p._available_fn_ids = {0}
         fn_idx = p._project_fn_idx(10.0)
         self.assertEqual(fn_idx, 0)
 
@@ -127,14 +127,14 @@ class TestSC2NeuralNetPolicyRaceMask(unittest.TestCase):
     def test_from_cfg_restores_race(self):
         p = SC2NeuralNetPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="terran")
         p2 = SC2NeuralNetPolicy.from_cfg(p.to_cfg(), SC2_MINIGAME_OBS_SPEC)
-        self.assertEqual(p2._race, "terran")  # noqa: SLF001
-        self.assertEqual(p2._race_fn_ids, p._race_fn_ids)  # noqa: SLF001
+        self.assertEqual(p2._race, "terran")
+        self.assertEqual(p2._race_fn_ids, p._race_fn_ids)
 
     def test_mutated_preserves_race(self):
         p = SC2NeuralNetPolicy(obs_spec=SC2_MINIGAME_OBS_SPEC, race="protoss")
         m = p.mutated(scale=0.1)
-        self.assertEqual(m._race, "protoss")  # noqa: SLF001
-        self.assertEqual(m._race_fn_ids, p._race_fn_ids)  # noqa: SLF001
+        self.assertEqual(m._race, "protoss")
+        self.assertEqual(m._race_fn_ids, p._race_fn_ids)
 
     def test_construct_or_resume_reads_agent_race(self):
         p = SC2NeuralNetPolicy._construct_or_resume(
@@ -145,7 +145,7 @@ class TestSC2NeuralNetPolicyRaceMask(unittest.TestCase):
             policy_params={"_agent_race": "terran"},
             re_initialize=True,
         )
-        self.assertEqual(p._race, "terran")  # noqa: SLF001
+        self.assertEqual(p._race, "terran")
 
 
 class TestSC2NeuralNetPolicyOOMGuard(unittest.TestCase):

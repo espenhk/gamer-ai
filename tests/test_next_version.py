@@ -39,3 +39,9 @@ def test_release_pr_tags_the_promoted_heading():
 def test_heading_without_matching_fallback_is_not_a_release():
     changelog = "## [Unreleased]\n\n## [0.11.0] - x\n"
     assert nv.choose(TAGS, "- [x] Patch", changelog, FALLBACK) == ("patch", "0.10.9", "0.10.10")
+
+
+def test_major_wins_when_several_checkboxes_are_ticked():
+    body = "- [x] Patch\n- [x] Minor\n- [x] Major"
+    assert nv.choose(TAGS, body, CHANGELOG, FALLBACK)[2] == "1.0.0"
+    assert nv.choose(TAGS, "- [x] Patch\n- [x] Minor", CHANGELOG, FALLBACK)[2] == "0.11.0"

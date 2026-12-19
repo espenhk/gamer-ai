@@ -796,9 +796,7 @@ def function_call_to_action(
 
     queue = 0
     coord: tuple[int, int] | None = None
-    if name == "no_op":
-        pass
-    elif name in ("select_army", "select_idle_worker"):
+    if name == "no_op" or name in ("select_army", "select_idle_worker"):
         pass
     elif name == "select_point":
         # FunctionCall(fn_id, [[select_act], [sx, sy]]) — coords in arg 1.

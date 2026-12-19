@@ -46,4 +46,4 @@ def ensure_policies_registered() -> None:
 
     The SB3 policies are registered when ``framework.policies`` loads.
     """
-    import games.tmnf.policies  # noqa: F401, PLC0415 — registers cmaes / neural_dqn / reinforce / lstm (the gate needs them registered)
+    import games.tmnf.policies  # noqa: F401 — registers cmaes / neural_dqn / reinforce / lstm (the gate needs them registered)

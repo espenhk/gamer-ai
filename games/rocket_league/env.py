@@ -39,7 +39,7 @@ import numpy as np
 
 # Optional dependency — fails loudly if not installed.
 try:
-    import rlgym  # noqa: F401
+    import rlgym
 
     _RLGYM_AVAILABLE = True
 except ImportError as _exc:

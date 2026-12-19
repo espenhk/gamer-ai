@@ -297,7 +297,7 @@ one test under `tests/test_<policy>_policy.py`.
 ### Pre-commit hooks
 
 The repo ships a `.pre-commit-config.yaml` that runs **ruff** (lint +
-auto-fix), **ruff format**, and a small set of cheap correctness hooks
+auto-fix), **ruff format**, **mypy** (basic mode on `framework/` and `distributed/`), and a small set of cheap correctness hooks
 (`check-yaml`, `check-merge-conflict`, `end-of-file-fixer`,
 `trailing-whitespace`).
 

@@ -1311,6 +1311,7 @@ def _fit_bc_tabular(
     target: str,
     n_bins: int,
     seed: int | None,
+    max_states: int | None = None,
 ) -> tuple[Any, float]:
     """Seed Q-table and visit-count tables from binned demo (state, action_idx) pairs.
 
@@ -1321,17 +1322,17 @@ def _fit_bc_tabular(
 
     Returns (EpsilonGreedyPolicy or UCBQPolicy, 0.0).
     """
-    from framework.policies import EpsilonGreedyPolicy, UCBQPolicy, _discretize_obs
+    from framework.policies import _MAX_QTABLE_ENTRIES, EpsilonGreedyPolicy, UCBQPolicy, _discretize_obs
     from games.sc2.actions import DISCRETE_ACTIONS
 
     da = DISCRETE_ACTIONS
-    n_actions = len(da)
     scales = obs_spec.scales
+    cap = max_states if max_states is not None else _MAX_QTABLE_ENTRIES
 
     if target == "epsilon_greedy":
-        policy: Any = EpsilonGreedyPolicy(obs_spec, da, n_bins=n_bins)
+        policy: Any = EpsilonGreedyPolicy(obs_spec, da, n_bins=n_bins, max_states=cap)
     else:
-        policy = UCBQPolicy(obs_spec, da, n_bins=n_bins)
+        policy = UCBQPolicy(obs_spec, da, n_bins=n_bins, max_states=cap)
 
     n = len(obs_arr)
 
@@ -1349,18 +1350,15 @@ def _fit_bc_tabular(
         state = _discretize_obs(obs, scales, n_bins)
         action_idx = int(action_indices[t])
 
-        if state not in policy._q_table:
-            policy._q_table[state] = np.zeros(n_actions, dtype=np.float32)
-        if state not in policy._n_sa:
-            policy._n_sa[state] = np.zeros(n_actions, dtype=np.float32)
-
-        policy._q_table[state][action_idx] += 1.0
-        policy._n_sa[state][action_idx] += 1.0
+        # Capped insert path: evicts least-recently-used states past max_states (#536).
+        policy._q(state)[action_idx] += 1.0
+        policy._n(state)[action_idx] += 1.0
         policy._n_s[state] = policy._n_s.get(state, 0) + 1
+        policy._touch(state)
 
     # Normalise Q-values to action-frequency distribution: q[s,a] = count(s,a)/count(s)
     for state, q in policy._q_table.items():
-        total = policy._n_s[state]
+        total = policy._n_s.get(state, 0)
         if total > 0:
             q /= total
 

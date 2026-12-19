@@ -18,6 +18,7 @@ from framework.dqn import DQNPolicy as _FrameworkDQN
 from framework.lstm import LSTMCore as _FrameworkLSTMCore
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
 from framework.policies import (
+    _MAX_QTABLE_ENTRIES,
     POLICY_REGISTRY,
     _discretize_obs,  # noqa: F401 — re-exported for test helpers
     check_continuous_action_compatible,
@@ -185,6 +186,7 @@ class QTablePolicy(_FrameworkQTP):
         gamma: float = 0.99,
         n_bins: int = 3,
         n_lidar_rays: int = 0,
+        max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -192,6 +194,7 @@ class QTablePolicy(_FrameworkQTP):
             alpha=alpha,
             gamma=gamma,
             n_bins=n_bins,
+            max_states=max_states,
         )
 
     def _select_action(self, s: tuple) -> int:  # pragma: no cover
@@ -220,6 +223,7 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
         alpha: float = 0.1,
         gamma: float = 0.99,
         n_lidar_rays: int = 0,
+        max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -230,6 +234,7 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
             epsilon_min=epsilon_min,
             alpha=alpha,
             gamma=gamma,
+            max_states=max_states,
         )
 
     @classmethod
@@ -242,6 +247,7 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
             alpha=cfg.get("alpha", 0.1),
             gamma=cfg.get("gamma", 0.99),
             n_lidar_rays=n_lidar_rays,
+            max_states=cfg.get("max_states", _MAX_QTABLE_ENTRIES),
         )
 
 
@@ -262,6 +268,7 @@ class UCBQPolicy(_FrameworkUCBQ):
         gamma: float = 0.99,
         n_bins: int = 3,
         n_lidar_rays: int = 0,
+        max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -270,6 +277,7 @@ class UCBQPolicy(_FrameworkUCBQ):
             alpha=alpha,
             gamma=gamma,
             n_bins=n_bins,
+            max_states=max_states,
         )
 
     @classmethod
@@ -280,6 +288,7 @@ class UCBQPolicy(_FrameworkUCBQ):
             gamma=cfg.get("gamma", 0.99),
             n_bins=cfg.get("n_bins", 3),
             n_lidar_rays=n_lidar_rays,
+            max_states=cfg.get("max_states", _MAX_QTABLE_ENTRIES),
         )
 
 

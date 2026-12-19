@@ -28,6 +28,8 @@ from framework.obs_spec import ObsSpec
 logger = logging.getLogger(__name__)
 
 
+# Default cap on distinct states a tabular policy keeps; least-recently-used
+# states are evicted past it (#536).
 _MAX_QTABLE_ENTRIES = 500_000
 
 
@@ -583,7 +585,12 @@ class QTablePolicy(BasePolicy):
         alpha: float = 0.1,
         gamma: float = 0.99,
         n_bins: int = 3,
+        max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
+        if max_states < 2:
+            raise ValueError(f"max_states must be >= 2, got {max_states}")
+        self._max_states = int(max_states)
+        self._evictions = 0
         self._obs_spec = obs_spec
         self._discrete_actions = discrete_actions
         self._n_actions = len(discrete_actions)
@@ -598,9 +605,31 @@ class QTablePolicy(BasePolicy):
         self._last_action = None
 
     def _q(self, s: tuple) -> np.ndarray:
-        if s not in self._q_table:
-            self._q_table[s] = np.zeros(self._n_actions, dtype=np.float32)
-        return self._q_table[s]
+        row = self._q_table.get(s)
+        if row is None:
+            self._evict_to(self._max_states - 1)
+            row = self._q_table[s] = np.zeros(self._n_actions, dtype=np.float32)
+        return row
+
+    def _evict_to(self, size: int) -> None:
+        """Drop least-recently-used states (dict order) from all three tables until len <= size."""
+        while len(self._q_table) > size:
+            old = next(iter(self._q_table))
+            del self._q_table[old]
+            self._n_sa.pop(old, None)
+            self._n_s.pop(old, None)
+            if self._evictions == 0:
+                logger.warning(
+                    "Q-table reached max_states=%d; evicting least-recently-used states from now on.",
+                    self._max_states,
+                )
+            self._evictions += 1
+
+    def _touch(self, s: tuple) -> None:
+        """Mark *s* most-recently-used (move to the end of insertion order)."""
+        for table in (self._q_table, self._n_sa, self._n_s):
+            if s in table:
+                table[s] = table.pop(s)
 
     def _n(self, s: tuple) -> np.ndarray:
         if s not in self._n_sa:
@@ -622,6 +651,8 @@ class QTablePolicy(BasePolicy):
         action_idx = int(action) if np.isscalar(action) else self._nearest_action(action)
         s = _discretize_obs(obs, self._scales, self._n_bins)
         s_ = _discretize_obs(next_obs, self._scales, self._n_bins)
+        self._q(s)
+        self._touch(s)
         q_next = 0.0 if done else float(np.max(self._q(s_)))
         td = reward + self._gamma * q_next - self._q(s)[action_idx]
         self._q(s)[action_idx] += self._alpha * td
@@ -640,15 +671,12 @@ class QTablePolicy(BasePolicy):
     def n_states_visited(self) -> int:
         return len(self._q_table)
 
+    @property
+    def n_evictions(self) -> int:
+        return self._evictions
+
     def save(self, path: str) -> None:
         super().save(path)
-        if len(self._q_table) > _MAX_QTABLE_ENTRIES:
-            logger.warning(
-                "Q-table has %d entries (>%d), skipping Q-table save.",
-                len(self._q_table),
-                _MAX_QTABLE_ENTRIES,
-            )
-            return
         table_path = _qtable_path(path)
         save_qtable_npz(table_path, self._q_table, self._n_sa, self._n_s, self._n_actions)
         logger.info("Q-table saved: %d states → %s", len(self._q_table), table_path)
@@ -657,6 +685,14 @@ class QTablePolicy(BasePolicy):
         table_path = _qtable_path(path)
         if os.path.exists(table_path):
             self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path, self._n_actions)
+            if len(self._q_table) > self._max_states:
+                logger.warning(
+                    "Loaded Q-table has %d states but max_states=%d; dropping the %d oldest-saved states.",
+                    len(self._q_table),
+                    self._max_states,
+                    len(self._q_table) - self._max_states,
+                )
+                self._evict_to(self._max_states)
             logger.info("Q-table loaded: %d states from %s", len(self._q_table), table_path)
             return
         legacy = os.path.splitext(table_path)[0] + ".pkl"
@@ -688,7 +724,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
     POLICY_TYPE = "epsilon_greedy"
     LOOP_TYPE = "q_learning"
     VALID_POLICY_PARAMS: ClassVar[frozenset] = frozenset(
-        {"epsilon", "n_bins", "epsilon_decay", "epsilon_min", "alpha", "gamma"}
+        {"epsilon", "n_bins", "epsilon_decay", "epsilon_min", "alpha", "gamma", "max_states"}
     )
 
     def __init__(
@@ -701,8 +737,9 @@ class EpsilonGreedyPolicy(QTablePolicy):
         epsilon_min: float = 0.05,
         alpha: float = 0.1,
         gamma: float = 0.99,
+        max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
-        super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins)
+        super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins, max_states=max_states)
         self._epsilon = epsilon
         self._epsilon_decay = epsilon_decay
         self._epsilon_min = epsilon_min
@@ -725,6 +762,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
             "epsilon_min": float(self._epsilon_min),
             "alpha": float(self._alpha),
             "gamma": float(self._gamma),
+            "max_states": self._max_states,
             "n_states_visited": self.n_states_visited,
         }
 
@@ -747,6 +785,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
             epsilon_min=policy_params.get("epsilon_min", 0.05),
             alpha=policy_params.get("alpha", 0.1),
             gamma=policy_params.get("gamma", 0.99),
+            max_states=policy_params.get("max_states", _MAX_QTABLE_ENTRIES),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy._load_table(weights_file)
@@ -775,7 +814,7 @@ class UCBQPolicy(QTablePolicy):
 
     POLICY_TYPE = "ucb_q"
     LOOP_TYPE = "q_learning"
-    VALID_POLICY_PARAMS: ClassVar[frozenset] = frozenset({"c", "alpha", "gamma", "n_bins"})
+    VALID_POLICY_PARAMS: ClassVar[frozenset] = frozenset({"c", "alpha", "gamma", "n_bins", "max_states"})
 
     def __init__(
         self,
@@ -785,8 +824,9 @@ class UCBQPolicy(QTablePolicy):
         alpha: float = 0.1,
         gamma: float = 0.99,
         n_bins: int = 3,
+        max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
-        super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins)
+        super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins, max_states=max_states)
         self._c = c
 
     def _select_action(self, state_key: tuple) -> int:
@@ -806,6 +846,7 @@ class UCBQPolicy(QTablePolicy):
             "alpha": float(self._alpha),
             "gamma": float(self._gamma),
             "n_bins": self._n_bins,
+            "max_states": self._max_states,
             "n_states_visited": self.n_states_visited,
         }
 
@@ -820,6 +861,7 @@ class UCBQPolicy(QTablePolicy):
             alpha=policy_params.get("alpha", 0.1),
             gamma=policy_params.get("gamma", 0.99),
             n_bins=policy_params.get("n_bins", 3),
+            max_states=policy_params.get("max_states", _MAX_QTABLE_ENTRIES),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy._load_table(weights_file)

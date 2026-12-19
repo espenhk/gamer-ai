@@ -710,6 +710,13 @@ real driving on the `a03_centerline` track.
 - `scripts/migrate_qtable_pkl.py` converts a legacy `.pkl` into a loadable `.npz`
 - width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment logs a WARNING naming the migration script (pkl is not read)
 
+### test_qtable_bound.py — Q-table size cap and LRU eviction (#536)
+- filling past `max_states` keeps all three tables at the cap and in sync; the warning is logged once; `n_evictions` counts drops
+- recently updated states survive while stale ones are evicted
+- SC2 BC tabular seeding (`_fit_bc_tabular`) honours `max_states` (test in `test_sc2_replay_bc.py`)
+- `max_states` reaches the policy via `_construct_or_resume` and `to_cfg`
+- an over-cap table still saves and reloads; loading into a smaller cap trims with a WARNING; `max_states < 2` rejected
+
 ### test_epsilon_greedy_policy.py — tabular Q-learning
 - action in range; greedy picks best; update +/- reward; Bellman backup; ε decays per episode; ε floored
 

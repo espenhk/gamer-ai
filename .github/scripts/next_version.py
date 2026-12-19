@@ -38,9 +38,7 @@ def release_heading(changelog: str, fallback_source: str) -> tuple[int, int, int
     return None
 
 
-def choose(
-    tags: list[str], body: str, changelog: str, fallback_source: str
-) -> tuple[str, str, str] | None:
+def choose(tags: list[str], body: str, changelog: str, fallback_source: str) -> tuple[str, str, str] | None:
     """Return (bump, current, next) or None when there is no starting tag."""
     current = latest_version(tags)
     if current is None:
@@ -59,9 +57,7 @@ def choose(
 
 def main() -> None:
     body = Path(sys.argv[1]).read_text()
-    tags = subprocess.run(
-        ["git", "tag", "--list", "v*"], capture_output=True, text=True, check=True
-    ).stdout.split()
+    tags = subprocess.run(["git", "tag", "--list", "v*"], capture_output=True, text=True, check=True).stdout.split()
     result = choose(
         tags,
         body,

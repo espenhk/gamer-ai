@@ -21,7 +21,9 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not ins
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     def git(*args):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True, capture_output=True
+        )
 
     git("init", "-q")
     (tmp_path / "framework").mkdir()

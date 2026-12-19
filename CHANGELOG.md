@@ -22,6 +22,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Lint and types (#540): ruff now also selects the `B`, `UP`, `SIM` and `RUF` families (safe autofixes applied; rules that need per-site review are listed with a reason under `ignore` in `pyproject.toml`), and a `mypy` pre-commit hook (basic mode, pinned, `framework/` and `distributed/` only) runs in the existing pre-commit CI job. The 49 errors present at introduction are baselined per module and error code in `[[tool.mypy.overrides]]`; new kinds of error fail.
 
 
+
+---
+
+## [0.10.11] - 2026-12-19
+
 ---
 
 ## [0.10.10] - 2026-12-18

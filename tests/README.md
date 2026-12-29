@@ -5,6 +5,7 @@
   - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
+  - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
@@ -278,6 +279,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - framework analytics import works without matplotlib
 - TMNF analytics import works without matplotlib
 - SC2 analytics import works without matplotlib
+
+### test_tmnf_long_run_analytics.py — long-run TMNF analytics (issue #560)
+- synthetic 3000-episode run (`tests/long_run_fixture.py`): every aggregated plot renders, all images stay under 3000 px, per-sim plots and table are omitted, report links resolve, `summary.md` is short; short runs keep the per-sim output
+- runs without traces / finishes, `redo_analytics` round trip, centerline lookup, personal-best and speed-binning helpers
+- SB3 `_TraceSampler`: bounded count, keeps the best episode, clears buffers, no-op without positions
+- Not tested: how legible the figures are (checked by eye)
 
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
 - new fields default to `None`; finish_time / lateral_offset / reward_components stored
@@ -643,6 +650,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - end-to-end training on a dummy Gym env (continuous `a2c`/`ppo` and discrete `qr_dqn`): episodes recorded, `*_sb3_model.zip` saved, resume + predict
 - crash-safe resume (issue #483): off-policy (`sac`) run leaves `*_sb3_checkpoint.zip` + `*_sb3_replay_buffer.pkl`; on-policy (`ppo`) checkpoints the model but never writes a replay buffer; resuming loads the checkpoint and continues the cumulative `num_timesteps` count (with a non-empty restored replay buffer) instead of restarting; re-running once the `total_timesteps` target is already reached is a no-op that leaves the best-reward `*_sb3_model.zip` byte-identical (no clobber from the resumed checkpoint state); checkpoint/replay-buffer/best-model writes never leave a `.tmp` sibling behind (atomic save)
 - the SB3 loop copies `info["termination_reason"]` from the terminal step into `GreedySimResult.termination_reason` (`ppo` on a dummy env that classifies its terminal step records `"timeout"`) and leaves it `None` when the env sets none (added with `gym_mujoco`)
+- the SB3 loop copies track telemetry (progress, finish time, canonical score) into `GreedySimResult` and records a trace with speeds (issue #560)
 - `--re-initialize` is ignored (with a resume instead) when a crash-safe checkpoint already exists — a checkpoint's whole purpose is being resumed after an interruption, so honoring the flag there would silently discard in-progress training on the routine relaunch that follows a crash/restart; `test_re_initialize_is_ignored_when_a_checkpoint_exists` re-runs `re_initialize=True` against an experiment dir that already has a checkpoint and asserts it still resumes (continues the cumulative timestep count, non-empty replay buffer) rather than restarting
 
 ### test_alphazero_mcts.py — AlphaZero-style model-based MCTS

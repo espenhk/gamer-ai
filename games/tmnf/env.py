@@ -335,6 +335,7 @@ class TMNFEnv(BaseGameEnv):
                 "elapsed_s": self._elapsed_s,
                 "pos_x": init_step.state_data.position.x,
                 "pos_z": init_step.state_data.position.z,
+                "speed_ms": init_step.state_data.velocity.magnitude(),
                 "termination_reason": None,  # episode continues after lap
                 # Cumulative task metrics up to this lap completion.
                 "mean_abs_lateral_offset": mean_lat_lap,
@@ -395,6 +396,7 @@ class TMNFEnv(BaseGameEnv):
             "elapsed_s": self._elapsed_s,
             "pos_x": data.position.x,
             "pos_z": data.position.z,
+            "speed_ms": data.velocity.magnitude(),
             # Skip stats also surfaced in info so callers can aggregate them.
             "ticks_this_step": n,
             "ep_rl_steps": self._ep_rl_steps,

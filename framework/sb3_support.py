@@ -104,12 +104,71 @@ def _save_checkpoint(model, *, weights_file: str, off_policy: bool) -> None:
         _atomic_save(model.save_replay_buffer, _replay_buffer_path(weights_file))
 
 
+# Cap on the per-episode trajectories an SB3 run keeps in memory.
+_MAX_SB3_TRACES = 400
+_SB3_TRACE_SAMPLE_EVERY = 2  # record position every N steps, as framework.training does
+
+
+class _TraceSampler:
+    """Keep an evenly thinned, bounded sample of episode trajectories.
+
+    Positions are buffered per env and cleared at each episode end.  Every
+    ``stride``-th episode (and every new best) keeps a ``RunTrace``; once more
+    than ``_MAX_SB3_TRACES`` are held, the stride doubles and the others are
+    dropped, so memory does not grow with run length.
+    """
+
+    def __init__(self) -> None:
+        self._buffers: dict[int, tuple[int, list, list, list]] = {}
+        self._kept: list[tuple[int, Any]] = []  # (index into greedy_sims, sim)
+        self.stride = 1
+
+    def step(self, env_idx: int, info: dict) -> None:
+        if "pos_x" not in info:
+            return
+        steps, xs, zs, speeds = self._buffers.get(env_idx, (0, [], [], []))
+        steps += 1
+        if steps % _SB3_TRACE_SAMPLE_EVERY == 0:
+            xs.append(float(info["pos_x"]))
+            zs.append(float(info.get("pos_z", 0.0)))
+            if "speed_ms" in info:
+                speeds.append(float(info["speed_ms"]))
+        self._buffers[env_idx] = (steps, xs, zs, speeds)
+
+    def finish(self, env_idx: int, sim: Any, info: dict, best: Any) -> None:
+        """Attach the buffered trajectory to *sim* if sampled; reset the buffer."""
+        from framework.analytics import RunTrace
+
+        _, xs, zs, speeds = self._buffers.pop(env_idx, (0, [], [], []))
+        if not xs or not (sim.improved or sim.sim % self.stride == 0):
+            return
+        sim.trace = RunTrace(
+            pos_x=xs,
+            pos_z=zs,
+            throttle_state=[],
+            total_reward=sim.reward,
+            track_progress=sim.final_track_progress,
+            finished=bool(info.get("finished")),
+            speed_trace=speeds,
+        )
+        self._kept.append((sim.sim, sim))
+        while len(self._kept) > _MAX_SB3_TRACES:
+            self.stride *= 2
+            kept = []
+            for index, other in self._kept:
+                if index % self.stride == 0 or other is best or (other is sim and sim.improved):
+                    kept.append((index, other))
+                else:
+                    other.trace = None
+            self._kept = kept
+
+
 def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, checkpoint_freq: int, off_policy: bool):
     """Build an SB3 callback that records per-episode telemetry, saves the best
     model, and periodically checkpoints the full training state for resume."""
     from stable_baselines3.common.callbacks import BaseCallback
 
-    from framework.analytics import GreedySimResult
+    from framework.analytics import GreedySimResult, compute_canonical_score
     from framework.sb3_policies import _model_zip_path
     from framework.training import _game_extras_from_info
 
@@ -124,6 +183,8 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
             self.early_stopped = False
             self.early_stop_sim: int | None = None
             self._last_checkpoint_step = 0
+            self._traces = _TraceSampler()
+            self._best_result: GreedySimResult | None = None
 
         def _on_training_start(self) -> None:
             # On resume, num_timesteps already reflects steps from prior
@@ -137,8 +198,11 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                 _save_checkpoint(self.model, weights_file=weights_file, off_policy=off_policy)
                 self._last_checkpoint_step = self.num_timesteps
                 logger.debug("[sb3] checkpoint saved at %d timesteps", self.num_timesteps)
-            for info in self.locals.get("infos", []):
-                ep = info.get("episode") if isinstance(info, dict) else None
+            for env_idx, info in enumerate(self.locals.get("infos", [])):
+                if not isinstance(info, dict):
+                    continue
+                self._traces.step(env_idx, info)
+                ep = info.get("episode")
                 if ep is None:
                     continue
                 sim_idx = len(greedy_sims)
@@ -152,6 +216,8 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                     _atomic_save(self.model.save, best_path)
                 else:
                     self.sims_since_improve += 1
+                progress = info.get("track_progress")
+                lateral = info.get("mean_abs_lateral_offset")
                 greedy_sims.append(
                     GreedySimResult(
                         sim=sim_idx,
@@ -160,11 +226,22 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                         throttle_counts=[0, 0, 0],
                         total_steps=total_steps,
                         termination_reason=info.get("termination_reason"),
+                        final_track_progress=float(progress or 0.0),
+                        laps_completed=int(info.get("laps_completed", 0)),
+                        finish_time_s=float(info.get("elapsed_s", 0.0)) if info.get("finished") else None,
+                        mean_abs_lateral_offset=None if lateral is None else float(lateral),
+                        reward_components=info.get("episode_reward_components"),
+                        canonical_score=None
+                        if progress is None
+                        else float(compute_canonical_score(progress, bool(info.get("finished")), lateral or 0.0)),
                         # Terminal-step info carries the env's episode_* scalars
                         # (Monitor passes it through); bulk series only when improved.
                         game_extras=_game_extras_from_info(info, improved),
                     )
                 )
+                if improved:
+                    self._best_result = greedy_sims[-1]
+                self._traces.finish(env_idx, greedy_sims[-1], info, self._best_result)
                 logger.info("ep %d  r=%+.1f  steps=%d%s", sim_idx, reward, total_steps, "  *best*" if improved else "")
                 if patience > 0 and self.sims_since_improve >= patience:
                     self.early_stopped = True

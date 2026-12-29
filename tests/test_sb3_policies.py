@@ -441,3 +441,34 @@ def test_checkpoint_save_leaves_no_tmp_file(tmp_path):
     assert not os.path.exists(base + "_sb3_checkpoint.zip.tmp")
     assert not os.path.exists(base + "_sb3_replay_buffer.pkl.tmp")
     assert not os.path.exists(base + "_sb3_model.zip.tmp")
+
+
+def test_sb3_loop_records_progress_finish_and_trace(tmp_path):
+    """Track telemetry from the terminal info reaches GreedySimResult (issue #560)."""
+
+    class _TrackEnv(_DummyEnv):
+        def step(self, action):
+            obs, reward, terminated, truncated, _ = super().step(action)
+            info = {
+                "pos_x": float(self._step),
+                "pos_z": 1.0,
+                "speed_ms": 3.0,
+                "track_progress": 1.0,
+                "finished": truncated,
+                "elapsed_s": 12.5,
+                "mean_abs_lateral_offset": 0.5,
+            }
+            return obs, reward, terminated, truncated, info
+
+    saved = []
+    spec = dataclasses.replace(
+        _game_spec(tmp_path), make_env_fn=_TrackEnv, save_results_fn=lambda data, _dir: saved.append(data)
+    )
+    train_rl(spec, _run_config("ppo", n_steps=32, batch_size=16), no_interrupt=True, re_initialize=True)
+
+    # The full data (train_rl's return value is slimmed and has no traces).
+    sim = saved[0].greedy_sims[0]
+    assert sim.final_track_progress == 1.0
+    assert sim.finish_time_s == 12.5
+    assert sim.canonical_score is not None
+    assert sim.trace is not None and sim.trace.speed_trace

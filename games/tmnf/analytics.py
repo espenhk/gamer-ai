@@ -9,6 +9,7 @@ Entry point called by save_experiment_results():
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 
@@ -49,9 +50,14 @@ from framework.analytics import (
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
 )
+from games.tmnf.long_run_plots import PLOT_FILES, save_long_run_plots
 from games.tmnf.obs_spec import OBS_NAMES
 
 logger = logging.getLogger(__name__)
+
+# Above this many greedy sims the per-sim plots and table are unreadable (and
+# their images grow with run length), so only the aggregated ones are written.
+LONG_RUN_SIMS = 1000
 
 
 def _save(fig: Figure, path: str) -> None:
@@ -96,10 +102,10 @@ def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
     Returns ``None`` when the trace has nothing the game supports plotting.
     """
     show_path = analytics is None or analytics.supports_path
-    show_thr = analytics is None or analytics.supports_throttle
+    show_thr = (analytics is None or analytics.supports_throttle) and bool(trace.throttle_state)
     if show_path and not trace.pos_x:
         return None
-    if not show_path and not (show_thr and trace.throttle_state):
+    if not show_path and not show_thr:
         return None
     if not (show_path or show_thr):
         return None
@@ -567,6 +573,16 @@ def plot_gs_comparison_canonical_progress(
 # ---------------------------------------------------------------------------
 
 
+def _is_long_run(data: ExperimentData) -> bool:
+    return len(data.greedy_sims) > LONG_RUN_SIMS
+
+
+def _thinned(data: ExperimentData) -> ExperimentData:
+    """Copy of *data* with at most about ``LONG_RUN_SIMS`` evenly spaced greedy sims."""
+    stride = -(-len(data.greedy_sims) // LONG_RUN_SIMS)
+    return dataclasses.replace(data, greedy_sims=data.greedy_sims[::stride])
+
+
 def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
     """Generate all TMNF-specific plots into results_dir."""
     if data.probe_results:
@@ -576,11 +592,15 @@ def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
         plot_cold_start_best_run(data, results_dir)
     if data.greedy_sims:
         plot_greedy_best_run(data, results_dir)
-        plot_greedy_action_dist(data, results_dir)
-        plot_greedy_progress(data, results_dir)
-        plot_greedy_canonical(data, results_dir)
-        plot_weight_evolution(data, results_dir)
+        if _is_long_run(data):
+            plot_weight_evolution(_thinned(data), results_dir)
+        else:
+            plot_greedy_action_dist(data, results_dir)
+            plot_greedy_progress(data, results_dir)
+            plot_greedy_canonical(data, results_dir)
+            plot_weight_evolution(data, results_dir)
         plot_termination_reasons(data, results_dir)
+        save_long_run_plots(data, results_dir)
     plot_weight_heatmap(data, results_dir)
 
 
@@ -616,35 +636,56 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
         sections.append("![Cold-start best run](cold_start_best_run.png)\n\n")
 
+    long_run = _is_long_run(data)
     if data.greedy_sims:
-        plot_greedy_rewards(data, results_dir)
-        plot_greedy_progress(data, results_dir)
-        plot_greedy_canonical(data, results_dir)
+        save_long_run_plots(data, results_dir)
+        sections.append("## Training overview\n\nText summary: [summary.md](summary.md)\n\n")
+        sections += [
+            f"![{title}]({name})\n\n" for title, name in PLOT_FILES if os.path.exists(os.path.join(results_dir, name))
+        ]
         plot_greedy_best_run(data, results_dir)
-        plot_weight_evolution(data, results_dir)
         plot_termination_reasons(data, results_dir)
-        plot_task_metrics(data, results_dir)
-        plot_reward_components(data, results_dir)
-        sections.append(_greedy_table_md(data))
-        sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
-        sections.append("![Greedy progress](greedy_progress.png)\n\n")
-        sections.append("![Greedy best run](greedy_best_run.png)\n\n")
-        sections.append("![Weight evolution](greedy_weight_evolution.png)\n\n")
-        sections.append("![Termination reasons](termination_reasons.png)\n\n")
+        if long_run:
+            plot_weight_evolution(_thinned(data), results_dir)
+            sections.append(
+                f"## Greedy Phase\n\n{len(data.greedy_sims):,} sims: per-sim plots and the per-sim "
+                "table are omitted; see the training overview above and summary.md.\n\n"
+            )
+        else:
+            plot_greedy_rewards(data, results_dir)
+            plot_greedy_progress(data, results_dir)
+            plot_greedy_canonical(data, results_dir)
+            plot_weight_evolution(data, results_dir)
+            plot_task_metrics(data, results_dir)
+            plot_reward_components(data, results_dir)
+            sections.append(_greedy_table_md(data))
+            sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
+            sections.append("![Greedy progress](greedy_progress.png)\n\n")
+        for title, name in (
+            ("Greedy best run", "greedy_best_run.png"),
+            ("Weight evolution", "greedy_weight_evolution.png"),
+            ("Termination reasons", "termination_reasons.png"),
+        ):
+            # Long runs link only what was written (e.g. SB3 has no weight history).
+            if not long_run or os.path.exists(os.path.join(results_dir, name)):
+                sections.append(f"![{title}]({name})\n\n")
         sections.append(_task_metrics_table_md(data))
-        sections.append("![Task metrics](task_metrics.png)\n\n")
-        if any(s.reward_components for s in data.greedy_sims):
-            sections.append("![Reward components](reward_components.png)\n\n")
-        if any(s.canonical_score is not None for s in data.greedy_sims):
-            sections.append("![Greedy canonical score](greedy_canonical.png)\n\n")
+        if not long_run:
+            sections.append("![Task metrics](task_metrics.png)\n\n")
+            if any(s.reward_components for s in data.greedy_sims):
+                sections.append("![Reward components](reward_components.png)\n\n")
+            if any(s.canonical_score is not None for s in data.greedy_sims):
+                sections.append("![Greedy canonical score](greedy_canonical.png)\n\n")
 
-    plot_greedy_action_dist(data, results_dir)
-    plot_reward_trajectory(data, results_dir)
+    if not long_run:
+        plot_greedy_action_dist(data, results_dir)
+        plot_reward_trajectory(data, results_dir)
     plot_weight_heatmap(data, results_dir)
     sections.append("## Additional Plots\n\n")
-    if data.greedy_sims:
+    if data.greedy_sims and not long_run:
         sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
-    sections.append("![Reward trajectory](reward_trajectory.png)\n\n")
+    if not long_run:
+        sections.append("![Reward trajectory](reward_trajectory.png)\n\n")
     if os.path.exists(data.weights_file):
         sections.append("![Policy weight heatmap](policy_weights_heatmap.png)\n\n")
 

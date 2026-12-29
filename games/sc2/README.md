@@ -56,6 +56,8 @@ Download the PySC2 minigame maps from https://github.com/Blizzard/s2client-proto
 poetry install --with sc2
 ```
 
+PySC2 4.0 does not import on Python 3.11+ (`random.shuffle` lost an argument); `games/sc2/pysc2_compat.py` patches that when `games.sc2` is imported, so no manual fix is needed.
+
 ---
 
 ## Running SC2
@@ -164,6 +166,8 @@ Compact spec for the 7 standard PySC2 minigames. Unchanged since before issue #1
 | 14 | `minimap_enemy_cy` | 64 | Enemy (beacon) centroid y on minimap |
 
 **Block view:** player base (5) + selected summary (2) + screen summary (6) + minimap beacon (2) = 15.
+
+On `MoveToBeacon` and `CollectMineralShards` the beacon and shards are *neutral* units, so in the observation vector the `screen_enemy_*` and `minimap_enemy_*` dims include neutral pixels on those two maps. Reward shaping still sees true enemies only.
 
 ### Preset: `ladder` (46 dims)
 
@@ -456,45 +460,67 @@ parallel (CPU/RAM permitting).
 
 ## Minigame benchmark (issue #486)
 
-Sanity check that the evolutionary search converges at all on the easiest SC2 tasks, before more ladder reward-shaping work. `games/sc2/config/gs_minigame_benchmark.yaml` sweeps `sc2_genetic` (`obs_spec_preset: minigame`, `step_mul: 8` as in DeepMind SC2LE / Reaver) over `MoveToBeacon` and `CollectMineralShards`.
+Sanity check that the evolutionary search converges at all on the easiest SC2 tasks, before more ladder reward-shaping work. Two grids cover `MoveToBeacon` and `CollectMineralShards` with `obs_spec_preset: minigame` and `step_mul: 8` (as in DeepMind SC2LE; 240 policy steps per episode):
 
-**Launch** (needs the SC2 binary; delete one entry from `map_name` to run a single map; add `n_workers: N` to the config for parallel evaluation):
+| Grid (`games/sc2/config/`) | Sweep | Episodes per run | Total |
+|---|---|---|---|
+| `gs_minigame_benchmark.yaml` (`sc2_genetic`) | `population_size` `[20, 40]` × `elite_k` `[4, 8]` × `mutation_scale` `[0.05, 0.15]` × `eval_episodes` `[1, 2]` | 2,000–8,000 | 144,000 |
+| `gs_minigame_benchmark_cmaes.yaml` (`sc2_cmaes`) | `population_size` `[20, 40]` × `initial_sigma` `[0.3, 1.0]`, `eval_episodes: 2` | 4,000–8,000 | 48,000 |
+
+Both use `n_sims: 100`. Sweep axes are written as top-level `training_params` lists (nested `policy_params` lists are not expanded by `grid_search.py`).
 
 ```bash
+# 1. Train (needs the SC2 binary; add `n_workers: N` to the YAML for parallel evaluation)
 python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --no-interrupt
+python grid_search.py games/sc2/config/gs_minigame_benchmark_cmaes.yaml --game sc2 --no-interrupt
+
+# 2. Score each champion over 100 fresh episodes (no weight updates, not real-time, no rendering)
+python -m games.sc2.benchmark score experiments/sc2/sc2_*/*/gs_sc2_minigame_bench*/*/  # long runs: experiments/sc2/sc2_*/*/long_*/
+
+# 3. Table: best run per map and policy against the published scores
+python -m games.sc2.benchmark report experiments/sc2 --output benchmark_table.md
 ```
 
-**Sweep.** `population_size` `[20, 40]` × `elite_k` `[4, 8]` × `mutation_scale` `[0.05, 0.15]` × `eval_episodes` `[1, 2]` = 16 combos per map (`elite_k < population_size` holds for every combo). Episodes per run = `n_sims (100) × population_size × eval_episodes` = 2,000–8,000; 72,000 per map, 144,000 for both. Sweep axes are written as top-level `training_params` lists (nested `policy_params` lists are not expanded by `grid_search.py`).
+`score` writes `results/benchmark_score.json` into each experiment directory; a directory it cannot score is logged and skipped, and the command then exits non-zero. A `long_*` run is one directory: `experiments/sc2/sc2_genetic/MoveToBeacon/long_genetic_mtb`. Use it rather than `--eval` for benchmarking: `--eval` runs in real time (two minutes per episode). `report` marks a row **preliminary** when the run recorded fewer than 2,000 training episodes or was scored over fewer than 100, **partial budget** when it recorded fewer than its `training_params.yaml` asks for, and **no usable result** when its mean is at or below random play. It picks the best run by that same score, so with many runs per map the winner is biased upward a little; re-score it once more before quoting it.
 
-**Cost / cheap first pass.** 144,000 episodes is a multi-day-scale wall-clock run on one machine (each episode is a full 120 game-second minigame; `step_mul: 8` makes it ~336 env steps, but SC2 still has to simulate it). Do a cheap first pass before committing: edit the config to `map_name: MoveToBeacon`, `population_size: 20`, `eval_episodes: 1` (and optionally one value each for `elite_k` / `mutation_scale`), i.e. 2,000 episodes per combo, and check the score trend. Use `n_workers: N` for parallel evaluation.
+**Cost.** Short runs did roughly 0.9–1.6 episodes per second with two workers on two shared CPU cores of a busy machine, so the two grids (192,000 episodes) are roughly 1.5–2.5 days at that throughput. More free cores should shorten it.
 
-**Reading the result.** The config zeroes every reward term except `score_weight: 1.0`, so the `reward` reported in `experiments/sc2/sc2_genetic/<map>/gs_sc2_minigame_bench/<combo>/results/` and in `experiments/sc2/sc2_genetic/<map>/gs_sc2_minigame_bench__summary/summary.md` is the raw PySC2 episode score (`<combo>` looks like `pop20__ek4__ms0.05__evep1`). For `sc2_genetic` the per-generation reward is the best individual's mean over `eval_episodes`; the champion reward is the best seen. Both are maxima over thousands of noisy episodes, so they are biased upward and **must not be compared directly with published scores, which are mean episode scores.** `in_game_episode_s` is a wall-clock cap in SC2, set to 600 s in this config so the 25/50/75% episode-time schedule in the training loop never cuts a minigame short; every generation plays full episodes. `mutation_scale` is the initial value; `adaptive_mutation` (1/5 rule) stays on.
-
-**Re-scoring the champion.** For the best combo(s), re-score the saved champion as a mean over fresh episodes (no weight updates; the printed `Score: mean=… σ=…` is the raw PySC2 score):
+**Long single runs.** `long_{genetic,cmaes}_{mtb,cms}.yaml` are single-combination versions (40,000 episodes, `n_workers: 4`; roughly 7–12 hours each at the throughput above) for the chunked long-run harness ([`docs/long_runs.md`](../../docs/long_runs.md)):
 
 ```bash
-python main.py gs_sc2_minigame_bench/<combo> --game sc2 --eval --num-episodes 100 --track <map>
+python scripts/long_run.py --grid-config games/sc2/config/long_genetic_mtb.yaml --game sc2 \
+    --run-name sc2-genetic-mtb --max-minutes 50
 ```
 
-e.g. `gs_sc2_minigame_bench/pop20__ek4__ms0.05__evep1 --track MoveToBeacon`. This resolves to `experiments/sc2/sc2_genetic/MoveToBeacon/gs_sc2_minigame_bench/pop20__ek4__ms0.05__evep1/` (checked against `SC2Adapter.experiment_dir` and `grid_search._setup_experiment_dir`; `--track` supplies the map, the policy directory comes from the master `policy_type`).
+The `cmaes` configs need no extra flags: their `trainer_state.npz` is about 12 MB, under the harness's default 45 MB per-file cap.
 
-**Reference scores** (issue #486; published PySC2 minigame results, the 3,000–8,000-episode figure is cited only for the simplest minigame, trained with a more sample-efficient algorithm than evolutionary search):
+Without the harness, `grid_search.py` runs them as they are. Run the `mtb` ones; the `cms` ones cannot yet test the search (see the centroid limitation under Results).
 
-| Map | Reaver / A2C reference |
-|---|---|
-| `MoveToBeacon` | ~26.3 |
-| `CollectMineralShards` | ~102.8 |
+**Resuming.** Restarting a grid starts again from its first combination. A combination that already has `policy_weights.yaml` is seeded from that champion (CMA-ES also restores `trainer_state.npz`) and runs another `n_sims` generations; `experiment_data.json`, and so the reported training-episode count, covers only the latest run.
 
-DeepMind SC2LE / ReDRL figures are also published; see the issue for the source figures.
+**Reading the training output.** Every reward term except `score_weight: 1.0` is zeroed, so `reward` in the analytics is the raw PySC2 episode score. The per-generation and champion rewards there are maxima over many noisy episodes, so they are biased upward and **must not be compared with published mean scores**; use the `score` output. `in_game_episode_s` is a wall-clock cap in SC2, set to 600 s so the 25/50/75% episode-time schedule never cuts a minigame short.
 
-**Results — NOT YET RUN.** No numbers below exist; fill in after running the command above.
+**Published scores** (machine-readable, with sources, in [`config/benchmark_references.yaml`](config/benchmark_references.yaml); all for the 2-minute minigames):
 
-| Map | Best combo | Champion mean score (`--eval`, 100 episodes) | Reference | Notes |
+| Map | Random | DeepMind FullyConv (best mean) | Reaver A2C (mean of 100) | DeepMind Relational | GrandMaster |
+|---|---|---|---|---|---|
+| `MoveToBeacon` | 1 | 26 | 26.3 | 27 | 28 |
+| `CollectMineralShards` | 17 | 103 | 102.8 | 196 | 177 |
+
+Sources: [SC2LE](https://arxiv.org/abs/1708.04782) Table 1 (Random, FullyConv, GrandMaster; agents trained 600M steps), [Reaver](https://github.com/inoryy/reaver#results) README, [Relational Deep RL](https://arxiv.org/abs/1806.01830) Table 1. Reaver reports training `MoveToBeacon` in 2,304 episodes and `CollectMineralShards` in 311,426 ([Training Details](https://github.com/inoryy/reaver#training-details)). Those agents see spatial feature layers; the `minigame` preset here is a small hand-built vector.
+
+**Results (PRELIMINARY, under-trained; not a verdict on the search).** One run each with `population_size: 20`, `eval_episodes: 1`, 25 generations (500 training episodes, 1–6% of a full run of either grid), champion scored over 100 episodes:
+
+| Map | `sc2_genetic` mean ± std | `sc2_cmaes` mean ± std | Random, this env (mean of 100) | Reaver A2C |
 |---|---|---|---|---|
-| `MoveToBeacon` | — | — | ~26.3 | not yet run |
-| `CollectMineralShards` | — | — | ~102.8 | not yet run |
+| `MoveToBeacon` | 0.2 ± 0.4 | 0.0 ± 0.2 | 0.78 ± 0.81 | 26.3 |
+| `CollectMineralShards` | 2.9 ± 3.0 | 4.9 ± 3.2 | 14.22 ± 2.66 | 102.8 |
 
-If `sc2_genetic` cannot approach the reference range at this budget on `MoveToBeacon`, the SC2 evolutionary search itself needs fixing before further ladder reward work. A working config/threshold found here is a candidate baseline for #484.
+These champions show no learning: all four score below uniform random play through the same env (a random choice among the available functions with random `x`/`y`).
+
+**Only `MoveToBeacon` is currently a test of the search.** The `minigame` preset gives the centroid and pixel count of all mineral shards, never the position of any one shard. A scripted `Move_screen` to that centroid scores 26.5 on `MoveToBeacon` but 3.35 on `CollectMineralShards` (20 episodes each): the marines park mid-field. A low `CollectMineralShards` score therefore does not separate "the search does not converge" from "the input lacks the target"; a nearest-shard observation is needed first.
+
+If `sc2_genetic` cannot approach the reference range at the full budget on `MoveToBeacon`, the SC2 evolutionary search itself needs fixing before further ladder reward work. A working config/threshold found here is a candidate baseline for #484.
 
 ---
 

@@ -645,6 +645,37 @@ class TestSC2ClientFeatureExtractors(unittest.TestCase):
         self.assertAlmostEqual(flat[cx_idx], 40.0, places=3)
         self.assertAlmostEqual(flat[cy_idx], 20.0, places=3)
 
+    def test_neutral_targets_reach_obs_only_on_target_minigames(self):
+        """The real beacon / shards are player_relative 3 (neutral)."""
+        from games.sc2.client import SC2Client
+        from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+
+        screen = np.zeros((17, 64, 64), dtype=np.int32)
+        screen[5, 30, 10] = 3
+        minimap = np.zeros((11, 64, 64), dtype=np.int32)
+        minimap[5, 20, 40] = 3
+        ob = {
+            "player": _NamedArr({"army_count": 1}),
+            "feature_screen": screen,
+            "feature_minimap": minimap,
+            "score_cumulative": np.array([0]),
+        }
+        names = SC2_MINIGAME_OBS_SPEC.names
+        expected = {
+            "screen_enemy_cx": 10.0,
+            "screen_enemy_cy": 30.0,
+            "minimap_enemy_cx": 40.0,
+            "minimap_enemy_cy": 20.0,
+        }
+        for map_name in ("MoveToBeacon", "CollectMineralShards"):
+            flat, info = SC2Client(map_name=map_name)._timestep_to_obs_info(_FakeTimeStep(ob))
+            for name, value in expected.items():
+                self.assertAlmostEqual(flat[names.index(name)], value, places=3)
+            self.assertEqual(info["screen_enemy_count"], 0.0)
+        flat, _ = SC2Client(map_name="DefeatRoaches")._timestep_to_obs_info(_FakeTimeStep(ob))
+        for name in expected:
+            self.assertEqual(flat[names.index(name)], 0.0)
+
     def test_minimap_enemy_centroid_zero_when_no_beacon(self):
         """When there are no enemy pixels on the minimap (e.g. during the brief
         beacon-scored / pre-respawn transition) the centroid defaults to 0.0."""

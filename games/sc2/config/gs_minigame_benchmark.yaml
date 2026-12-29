@@ -3,15 +3,13 @@
 # Benchmark: sc2_genetic on MoveToBeacon + CollectMineralShards vs. published
 # DeepMind / Reaver reference scores (issue #486).
 #
-# NOT YET RUN. This needs the Blizzard SC2 binary and ~10^5 episodes, which
-# this repo's automation does not have. Run it with:
+# Needs the Blizzard SC2 binary; full runs have not been done yet. Run it with:
 #
 #   python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --no-interrupt
 #
-# Reading the result: see games/sc2/README.md. With the reward overrides below
-# only `score_weight` is non-zero, so `reward` in the analytics / grid summary
-# is the raw PySC2 episode score (sum of per-step cumulative-score deltas),
-# directly comparable to published numbers.
+# Score the champions and compare with published results with
+# `python -m games.sc2.benchmark`: see games/sc2/README.md ("Minigame benchmark").
+# With the reward overrides below `reward` is the raw PySC2 episode score.
 #
 # Sweep (outer axis = map, run sequentially; inner axes = Cartesian product):
 #   map_name        2 maps
@@ -27,8 +25,6 @@
 #   pop 40, eval 1 ->  4,000     pop 40, eval 2 ->  8,000
 #   per (elite_k, mutation_scale) pair: 100 x (20+40+40+80) = 18,000
 #   x 4 pairs = 72,000 per map; x 2 maps = 144,000 episodes for the whole sweep.
-# The 3,000-8,000 episode figure is only cited for the simplest minigame; the
-# 2,000-episode pop-20/eval-1 cells are the cheap end of the sweep.
 # To run a single map, delete the other from the map_name list. For wall-clock,
 # add `n_workers: N` (intra-run parallel SC2 binaries; see CLAUDE.md).
 #

@@ -1,7 +1,8 @@
 # Shared by install.sh and run.sh. See games/tmnf/README.md, "Headless Linux".
 # shellcheck shell=bash
 
-TMNF_ROOT="${TMNF_ROOT:-/opt/tmnf-headless}"
+# Canonical, because game_running compares it with resolved /proc/<pid>/root paths.
+TMNF_ROOT="$(realpath -m -- "${TMNF_ROOT:-/opt/tmnf-headless}")"
 CHROOT="$TMNF_ROOT/root"
 TMNF_DISPLAY="${TMNF_DISPLAY:-:77}"
 GAME_DIR=/root/pfx/drive_c/TmNationsForever
@@ -50,6 +51,13 @@ start_xvfb() {
     XVFB_PID=$!
     sleep 3
     kill -0 "$XVFB_PID" 2>/dev/null || die "Xvfb did not start on $TMNF_DISPLAY (see $TMNF_ROOT/xvfb.log)"
+}
+
+# A used display makes the next launch more likely to hang.
+restart_xvfb() {
+    kill "$XVFB_PID" 2>/dev/null || true
+    wait "$XVFB_PID" 2>/dev/null || true
+    start_xvfb
 }
 
 start_game() {

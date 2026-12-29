@@ -64,6 +64,10 @@ _HARD_CRASH_THRESHOLD_M = 50.0
 # longer tracks where 0.95 could trigger well before the physical finish line.
 _FINISH_THRESHOLD = 0.98
 
+# Wall-clock limit on waiting for a new episode. A respawn takes a few seconds, so
+# reaching this means the game has frozen or is gone.
+EPISODE_READY_TIMEOUT_S = 120.0
+
 
 # ---------------------------------------------------------------------------
 # Discrete action table
@@ -276,10 +280,13 @@ class RLClient(PhaseAwareClient):
         self._episode_ready.clear()
         self._respawn_event.set()
 
-    def wait_episode_ready(self) -> StepState:
+    def wait_episode_ready(self, timeout: float = EPISODE_READY_TIMEOUT_S) -> StepState:
         """
         Block until the car has stopped after respawn (BRAKING_START → RUNNING).
         Returns the first state of the new episode.
+
+        Raises RuntimeError if none arrives within *timeout* wall-clock seconds,
+        so that an unattended run fails instead of waiting for ever.
         """
         logger.debug(
             "[RLClient] wait_episode_ready: blocking (running=%s finish_pending=%s queue_size=%d)",
@@ -288,9 +295,12 @@ class RLClient(PhaseAwareClient):
             self._state_queue.qsize(),
         )
         wait_count = 0
+        deadline = time.monotonic() + timeout
         while not self._stop_event.is_set():
-            if self._episode_ready.wait(timeout=1.0):
+            if self._episode_ready.wait(timeout=max(0.0, min(1.0, deadline - time.monotonic()))):
                 break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"no new episode from the game after {timeout:g} s: TMNF is frozen or gone")
             wait_count += 1
             logger.warning(
                 "[RLClient] wait_episode_ready: still waiting after %ds "

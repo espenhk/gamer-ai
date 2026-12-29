@@ -8,7 +8,8 @@
 #   TMNF_MAP=A03-Race   campaign track (A01..A15) to load
 #   TMNF_DRAW=0         1 keeps the game rendering (needed for LIDAR)
 #   TMNF_ROOT, TMNF_DISPLAY   see common.sh
-# Exit status is the command's, or non-zero if the game would not start or died.
+# Exit status is the command's, or non-zero if the game would not start, died or
+# froze. A freeze is detected by the TMNF client (no new episode within 120 s).
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -54,13 +55,14 @@ for attempt in 1 2 3 4 5; do
     [ "$loaded" = 1 ] && break
     save_screenshot
     stop_game
+    restart_xvfb
 done
 [ "$loaded" = 1 ] || die "could not reach a race on $MAP"
 
 log "running: python $*"
 win_python "$@" &
 CMD_PID=$!
-# A dead game leaves the client blocked for ever, so watch it.
+# Fail at once if the game exits, without waiting for the client's timeout.
 while kill -0 "$CMD_PID" 2>/dev/null; do
     game_running || die "the game exited while the command was running"
     sleep 10

@@ -35,8 +35,7 @@ fetch() { # url sha256 destination
 }
 
 if ! command -v debootstrap >/dev/null; then
-    apt-get -s install debootstrap | grep -q '^Remv' && die "installing debootstrap would remove packages"
-    apt-get install -y debootstrap
+    apt-get install -y --no-remove debootstrap
 fi
 
 if step chroot; then
@@ -117,9 +116,7 @@ if step profile; then
     # Start from a clean display and wineserver: launching in the ones the
     # installers used hung far more often.
     stop_game
-    kill "$XVFB_PID"
-    wait "$XVFB_PID" 2>/dev/null || true
-    start_xvfb
+    restart_xvfb
     # First launch asks about the network. Escape cancels, which quits the game.
     start_game
     sleep 45

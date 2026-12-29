@@ -1,11 +1,25 @@
-# Installed into the Windows Python under Wine. numpy 2.x can crash Wine 9.
-# The last three are only used by LIDAR (TMNF_DRAW=1, n_lidar_rays > 0).
-numpy==1.26.4
-scipy==1.13.1
-matplotlib==3.9.4
+# Installed into the Windows Python under Wine: the full `pip freeze` of a working
+# install (pip and setuptools come from ensurepip). numpy 2.x can crash Wine 9.
+# mss, opencv and pywin32 are only used by LIDAR (TMNF_DRAW=1, n_lidar_rays > 0).
+bytefield==1.0.2
+cloudpickle==3.1.3
+contourpy==1.3.3
+cycler==0.12.1
+Farama-Notifications==0.0.6
+fonttools==4.69.1
 gymnasium==1.4.0
-PyYAML==6.0.5
-tminterface==1.0.2
+kiwisolver==1.5.1
+matplotlib==3.9.4
 mss==10.2.0
+numpy==1.26.4
 opencv-python-headless==4.10.0.84
+packaging==26.4
+pillow==13.0.0
+pyparsing==3.3.4
+python-dateutil==4.0.0
 pywin32==312
+PyYAML==6.0.5
+scipy==1.13.1
+tminterface==1.0.2
+typing_extensions==4.16.0
+tzdata==2026.6

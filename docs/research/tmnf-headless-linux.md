@@ -42,9 +42,9 @@ the speeds as rough.
 - Windows Python needs `PYTHONUTF8=1`: the config YAMLs contain non-ASCII
   characters and are opened without an encoding. The same may apply to native
   Windows.
-- A game whose client was killed mid-call can stop responding. `run.sh` stops
-  the run with an error if the game exits; it does not detect a hang during
-  training.
+- A game whose client was killed mid-call can stop responding. During a run,
+  `run.sh` fails at once if the game exits. If it freezes, the env truncates the
+  episode after 60 s and the next `reset()` raises after another 120 s.
 
 ## Speed
 
@@ -63,6 +63,13 @@ Samples at 1x to 2x run above the requested speed, apparently the game
 catching up after a stall. A repeat with rendering on and no LIDAR gave
 between 0.4x and 9x, so host load swamps the difference between the columns.
 What holds: up to about 5x is reached, above that the game may fall short.
+
+One further sample is not in the table: a rendering-and-LIDAR run stalled, with
+0.08x (8 ticks per second) at a requested 1x, and printed nothing after it. That
+run captured the screen from inside the game's `on_run_step` callback, which
+`env.py` does not do (it captures on the training thread), and the callback is the
+likely cause, not confirmed. Plan for the possibility that a session slows to
+near nothing: nothing here detects a game that is merely very slow.
 
 These samples are why episodes must not be bounded by wall-clock time: at the
 time of measuring, a slow game got shorter episodes in game time. `env.py` now
@@ -94,6 +101,18 @@ installer or profile is committed.
 
 The TMInterface GitHub release URL that `setup_and_run.ps1` used returns 404;
 it now points at `donadigo.com`.
+
+## `setup_and_run.ps1` on Windows (unverified)
+
+Only the download URL, checksum and TMInterface flags were changed, and nothing
+was run on Windows. Two points are open:
+
+- The script installs TMInterface into `%USERPROFILE%\TMInterface`, while
+  `install.sh` installs it into the game folder, where it replaces
+  `TmForever.exe`. Whether a separate folder gives a working setup is unverified.
+- `Install-TMNF` passes NSIS flags (`/S /D=`) to the TMNF installer, which is a
+  7-Zip self-extractor around an Inno Setup installer (`/VERYSILENT /DIR=`). Its
+  silent install probably does not work as written. This was already so before.
 
 ## Licence
 

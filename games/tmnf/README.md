@@ -98,6 +98,12 @@ masters):
 | `TMNF_DISPLAY` | `:77` | X display for Xvfb |
 | `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
 
+A game that exits or freezes during a run ends `run.sh` with a non-zero status;
+a freeze takes about three minutes to detect. Nothing restarts it.
+
+Run only one `install.sh` or `run.sh` per `TMNF_ROOT` at a time: each stops the
+Wine processes of that install when it finishes.
+
 If the game cannot be brought to a race, `failure.png` in `TMNF_ROOT` shows the
 screen. Only the numpy policies have been run this way, not the SB3 ones.
 
@@ -905,7 +911,7 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
 - **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
-- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (and `step()` during an auto-respawn) still waits without limit, so unattended runs need an external supervisor
+- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (or `step()` during an auto-respawn) then raises after 120 wall-clock seconds without a new episode, which ends the run
 
 All episode times are read from the game's race clock, so they do not depend on `speed` or on whether the machine reaches it.
 

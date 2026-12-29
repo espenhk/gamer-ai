@@ -27,6 +27,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
+- TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
+- `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.
+- TMNF: a frozen game now ends the run: `RLClient.wait_episode_ready` raises after 120 s instead of waiting for ever (#559).
 - PySC2 4.0 now imports on Python 3.11+ (`games/sc2/pysc2_compat.py`); before, every SC2 run on
   the project's supported Python failed at the first `reset()`.
 - SC2 `MoveToBeacon` / `CollectMineralShards` observations now include the beacon and mineral
@@ -116,9 +120,6 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ## [0.10.10] - 2026-12-18
 
 ### Fixed
-- TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
-- TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
-- `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.
 - Tabular policies (`epsilon_greedy`, `ucb_q`) now bound their Q-table at insert
   time: new `policy_params.max_states` (default 500000) evicts the least-recently-used state
   (from `_q_table`, `_n_sa` and `_n_s`) and logs a WARNING once when the cap is

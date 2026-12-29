@@ -359,5 +359,21 @@ class TestRLClientConstructorValidation(unittest.TestCase):
                 RLClient(centerline_file="fake.npy", speed=1.0, action_window_ticks=4, decision_offset_pct=1.5)
 
 
+class TestWaitEpisodeReady(unittest.TestCase):
+    """A frozen game must end the wait instead of blocking for ever."""
+
+    def test_raises_after_timeout(self):
+        client = _make_client()
+        with self.assertRaisesRegex(RuntimeError, "frozen"):
+            client.wait_episode_ready(timeout=0.05)
+
+    def test_returns_first_state_when_ready(self):
+        client = _make_client()
+        state = MagicMock()
+        client._state_queue.put(state)
+        client._episode_ready.set()
+        self.assertIs(client.wait_episode_ready(timeout=0.05), state)
+
+
 if __name__ == "__main__":
     unittest.main()

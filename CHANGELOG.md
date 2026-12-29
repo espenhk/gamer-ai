@@ -37,6 +37,41 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- **Behaviour change for existing TMNF configs:** the episode limit and the reward's finish-time
+  term now use the game's race clock instead of wall-clock time, so they no longer depend on
+  `speed` or on the machine reaching it. Rewards are not comparable with earlier runs. The
+  finish-time term now sees the lap's real time (at `speed: 10` it saw about a tenth of it), so
+  with `par_time_s: 60` and `finish_time_weight: -5.0` the bonus for a fast lap is much smaller
+  and a lap slower than par is now penalised. The start countdown no longer counts towards
+  `in_game_episode_s`. A frozen game ends the episode after 60 s (`termination_reason:
+  watchdog`). (#567)
+
+### Added
+
+- TMNF mega-replay tools: `games.tmnf.tools.mega_replay` merges many single-ghost replays of one
+  map into one `.Replay.Gbx` with cars coloured red (early training) to green (late), plus the
+  skin pack; `games.tmnf.tools.ghost_batch` prepares TMInterface 2.2+ files to save those ghost
+  replays (untested against the game). Loading in TMNF is unverified. See
+  `docs/research/tmnf-mega-replay.md`. (#562)
+- TMNF episode recording for ghost replays, off by default (`record_episodes` in
+  `training_params.yaml`): TMInterface input scripts, episode metadata and an optional
+  position/orientation trace, with sampling and a disk cap. Format and reader API in
+  `docs/tmnf_recording_format.md`. (#561)
+- TMNF long-run analytics (#560): summary dashboard, windowed learning curves (vs episodes and
+  env steps), track-progress heatmap, termination-reason share, finish rate and personal bests,
+  red-to-green trajectory overlay, early vs late speed map and a `summary.md`, all aggregated so
+  image size does not grow with run length; works through `redo_analytics.py`.
+- SB3 runs now record progress, finish time, lap count, lateral offset, reward components,
+  canonical score and a bounded sample (about 400) of trajectories; TMNF step info carries
+  `speed_ms`. (#560)
+- TMNF records lap times in race-clock seconds (`finish_time_s`), including laps driven before an
+  auto-respawn, and counts lapped episodes as finished in the canonical score; the TMNF report
+  converts older wall-clock finish times using `speed`. (#560)
+
+### Changed
+
+- TMNF runs with more than 1000 greedy sims write only the aggregated plots: the per-sim plots
+  and per-sim table in `results.md` are omitted. (#560)
 - The version now comes from git tags instead of `pyproject.toml` / `framework/version.py`
   (`PACKAGE_VERSION` is replaced by `package_version()` plus a static `FALLBACK_VERSION` for
   checkouts without a readable `vX.Y.Z` tag). `code_version()` keeps its format. (#538)

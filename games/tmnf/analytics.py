@@ -9,6 +9,7 @@ Entry point called by save_experiment_results():
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 
@@ -49,9 +50,20 @@ from framework.analytics import (
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
 )
+from games.tmnf.long_run_plots import PLOT_FILES, in_race_time, save_long_run_plots, split_respawns
 from games.tmnf.obs_spec import OBS_NAMES
 
 logger = logging.getLogger(__name__)
+
+# Above this many greedy sims the per-sim plots and table are unreadable (and
+# their images grow with run length), so only the aggregated ones are written.
+LONG_RUN_SIMS = 1000
+
+
+def _plot_path(ax: Axes, trace, **kwargs) -> None:
+    """Draw a trajectory, breaking the line where the car was respawned."""
+    for i, segment in enumerate(split_respawns(trace.pos_x, trace.pos_z)):
+        ax.plot(segment[:, 0], segment[:, 1], **(kwargs if i == 0 else {**kwargs, "label": None}))
 
 
 def _save(fig: Figure, path: str) -> None:
@@ -96,10 +108,10 @@ def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
     Returns ``None`` when the trace has nothing the game supports plotting.
     """
     show_path = analytics is None or analytics.supports_path
-    show_thr = analytics is None or analytics.supports_throttle
+    show_thr = (analytics is None or analytics.supports_throttle) and bool(trace.throttle_state)
     if show_path and not trace.pos_x:
         return None
-    if not show_path and not (show_thr and trace.throttle_state):
+    if not show_path and not show_thr:
         return None
     if not (show_path or show_thr):
         return None
@@ -108,7 +120,7 @@ def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
     axes = [axes] if n == 1 else list(axes)
     if show_path:
         ax_path = axes.pop(0)
-        ax_path.plot(trace.pos_x, trace.pos_z, color=color, linewidth=1.4)
+        _plot_path(ax_path, trace, color=color, linewidth=1.4)
         ax_path.plot(trace.pos_x[0], trace.pos_z[0], "o", color=color, markersize=6)
         ax_path.set_title("Path (bird's eye)")
         ax_path.set_xlabel("World X")
@@ -131,7 +143,7 @@ def plot_probe_paths(data: ExperimentData, results_dir: str, analytics: GameAnal
     fig, ax = plt.subplots(figsize=(8, 8))
     colors = cm.tab10(np.linspace(0, 1, len(probes)))
     for p, color in zip(probes, colors):
-        ax.plot(p.trace.pos_x, p.trace.pos_z, color=color, linewidth=1.2, label=p.action_name, alpha=0.85)
+        _plot_path(ax, p.trace, color=color, linewidth=1.2, label=p.action_name, alpha=0.85)
         ax.plot(p.trace.pos_x[0], p.trace.pos_z[0], "o", color=color, markersize=5)
     ax.set_title(f"{data.experiment_name} — Probe Phase: Paths (bird's eye)")
     ax.set_xlabel("World X")
@@ -399,8 +411,9 @@ _REASON_COLORS = {
     "crash": "#c0392b",
     "hard_crash": "#e74c3c",
     "timeout": "#f39c12",
+    "watchdog": "#8e44ad",
 }
-_REASON_ORDER = ["finish", "crash", "hard_crash", "timeout"]
+_REASON_ORDER = ["finish", "crash", "hard_crash", "timeout", "watchdog"]
 
 
 def plot_termination_reasons(data: ExperimentData, results_dir: str) -> None:
@@ -467,7 +480,7 @@ def plot_gs_comparison_paths(
 
     fig, ax = plt.subplots(figsize=(9, 9))
     for (name, reward, trace), color in zip(traced, colors):
-        ax.plot(trace.pos_x, trace.pos_z, color=color, linewidth=1.0, label=f"{name}  ({reward:+.0f})", alpha=0.8)
+        _plot_path(ax, trace, color=color, linewidth=1.0, label=f"{name}  ({reward:+.0f})", alpha=0.8)
         ax.plot(trace.pos_x[0], trace.pos_z[0], "o", color=color, markersize=4)
     ax.set_title("Grid Search — Best-Run Paths (green = higher reward)")
     ax.set_xlabel("World X")
@@ -567,8 +580,19 @@ def plot_gs_comparison_canonical_progress(
 # ---------------------------------------------------------------------------
 
 
+def _is_long_run(data: ExperimentData) -> bool:
+    return len(data.greedy_sims) > LONG_RUN_SIMS
+
+
+def _thinned(data: ExperimentData) -> ExperimentData:
+    """Copy of *data* with at most about ``LONG_RUN_SIMS`` evenly spaced greedy sims."""
+    stride = -(-len(data.greedy_sims) // LONG_RUN_SIMS)
+    return dataclasses.replace(data, greedy_sims=data.greedy_sims[::stride])
+
+
 def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
     """Generate all TMNF-specific plots into results_dir."""
+    data = in_race_time(data)
     if data.probe_results:
         plot_probe_paths(data, results_dir)
     if data.cold_start_restarts:
@@ -576,11 +600,15 @@ def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
         plot_cold_start_best_run(data, results_dir)
     if data.greedy_sims:
         plot_greedy_best_run(data, results_dir)
-        plot_greedy_action_dist(data, results_dir)
-        plot_greedy_progress(data, results_dir)
-        plot_greedy_canonical(data, results_dir)
-        plot_weight_evolution(data, results_dir)
+        if _is_long_run(data):
+            plot_weight_evolution(_thinned(data), results_dir)
+        else:
+            plot_greedy_action_dist(data, results_dir)
+            plot_greedy_progress(data, results_dir)
+            plot_greedy_canonical(data, results_dir)
+            plot_weight_evolution(data, results_dir)
         plot_termination_reasons(data, results_dir)
+        save_long_run_plots(data, results_dir)
     plot_weight_heatmap(data, results_dir)
 
 
@@ -591,6 +619,7 @@ def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
 
 def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
     """Generate all plots and write a single results.md report to *results_dir*."""
+    data = in_race_time(data)
     os.makedirs(results_dir, exist_ok=True)
 
     track_line = f"\n**Track:** {data.track}\n" if data.track else ""
@@ -616,35 +645,56 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         sections.append("![Cold-start action distribution](cold_start_action_dist.png)\n\n")
         sections.append("![Cold-start best run](cold_start_best_run.png)\n\n")
 
+    long_run = _is_long_run(data)
     if data.greedy_sims:
-        plot_greedy_rewards(data, results_dir)
-        plot_greedy_progress(data, results_dir)
-        plot_greedy_canonical(data, results_dir)
+        save_long_run_plots(data, results_dir)
+        sections.append("## Training overview\n\nText summary: [summary.md](summary.md)\n\n")
+        sections += [
+            f"![{title}]({name})\n\n" for title, name in PLOT_FILES if os.path.exists(os.path.join(results_dir, name))
+        ]
         plot_greedy_best_run(data, results_dir)
-        plot_weight_evolution(data, results_dir)
         plot_termination_reasons(data, results_dir)
-        plot_task_metrics(data, results_dir)
-        plot_reward_components(data, results_dir)
-        sections.append(_greedy_table_md(data))
-        sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
-        sections.append("![Greedy progress](greedy_progress.png)\n\n")
-        sections.append("![Greedy best run](greedy_best_run.png)\n\n")
-        sections.append("![Weight evolution](greedy_weight_evolution.png)\n\n")
-        sections.append("![Termination reasons](termination_reasons.png)\n\n")
+        if long_run:
+            plot_weight_evolution(_thinned(data), results_dir)
+            sections.append(
+                f"## Greedy Phase\n\n{len(data.greedy_sims):,} sims: per-sim plots and the per-sim "
+                "table are omitted; see the training overview above and summary.md.\n\n"
+            )
+        else:
+            plot_greedy_rewards(data, results_dir)
+            plot_greedy_progress(data, results_dir)
+            plot_greedy_canonical(data, results_dir)
+            plot_weight_evolution(data, results_dir)
+            plot_task_metrics(data, results_dir)
+            plot_reward_components(data, results_dir)
+            sections.append(_greedy_table_md(data))
+            sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")
+            sections.append("![Greedy progress](greedy_progress.png)\n\n")
+        for title, name in (
+            ("Greedy best run", "greedy_best_run.png"),
+            ("Weight evolution", "greedy_weight_evolution.png"),
+            ("Termination reasons", "termination_reasons.png"),
+        ):
+            # Long runs link only what was written (e.g. SB3 has no weight history).
+            if not long_run or os.path.exists(os.path.join(results_dir, name)):
+                sections.append(f"![{title}]({name})\n\n")
         sections.append(_task_metrics_table_md(data))
-        sections.append("![Task metrics](task_metrics.png)\n\n")
-        if any(s.reward_components for s in data.greedy_sims):
-            sections.append("![Reward components](reward_components.png)\n\n")
-        if any(s.canonical_score is not None for s in data.greedy_sims):
-            sections.append("![Greedy canonical score](greedy_canonical.png)\n\n")
+        if not long_run:
+            sections.append("![Task metrics](task_metrics.png)\n\n")
+            if any(s.reward_components for s in data.greedy_sims):
+                sections.append("![Reward components](reward_components.png)\n\n")
+            if any(s.canonical_score is not None for s in data.greedy_sims):
+                sections.append("![Greedy canonical score](greedy_canonical.png)\n\n")
 
-    plot_greedy_action_dist(data, results_dir)
-    plot_reward_trajectory(data, results_dir)
+    if not long_run:
+        plot_greedy_action_dist(data, results_dir)
+        plot_reward_trajectory(data, results_dir)
     plot_weight_heatmap(data, results_dir)
     sections.append("## Additional Plots\n\n")
-    if data.greedy_sims:
+    if data.greedy_sims and not long_run:
         sections.append("![Greedy action distribution](greedy_action_dist.png)\n\n")
-    sections.append("![Reward trajectory](reward_trajectory.png)\n\n")
+    if not long_run:
+        sections.append("![Reward trajectory](reward_trajectory.png)\n\n")
     if os.path.exists(data.weights_file):
         sections.append("![Policy weight heatmap](policy_weights_heatmap.png)\n\n")
 
@@ -673,7 +723,7 @@ def save_grid_summary(
         plot_gs_comparison_canonical_progress(r, d)
 
     _framework_save_grid_summary(
-        runs,
+        [(name, in_race_time(data)) for name, data in runs],
         varied_keys,
         summary_dir,
         base_name,

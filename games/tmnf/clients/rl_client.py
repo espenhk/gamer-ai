@@ -34,6 +34,7 @@ import logging
 import math
 import queue
 import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -41,6 +42,7 @@ from tminterface.interface import TMInterface
 
 from games.tmnf.clients.base import PhaseAwareClient
 from games.tmnf.constants import N_ACTIONS, STEER_SCALE
+from games.tmnf.recording import TICK_MS, RaceRecorder
 from games.tmnf.state import StateData
 from games.tmnf.steering import angle_diff
 from games.tmnf.track import Centerline
@@ -129,6 +131,8 @@ class StepState:
     done: bool  # True if game client detected a hard termination condition
     finished: bool = False  # True when car crossed the finish line
     ticks_this_step: int = 1  # game ticks covered by this RL step (≥1; >1 when events were skipped)
+    race_time_ms: int = 0  # in-game race clock of this state
+    race_id: int = 0  # RaceRecorder race this state belongs to (0 when not recording)
 
 
 class RLClient(PhaseAwareClient):
@@ -142,8 +146,11 @@ class RLClient(PhaseAwareClient):
         action_window_ticks: int = 1,
         decision_offset_pct: float = 0.75,
         lookahead_steps: list[int] | None = None,
+        recorder: RaceRecorder | None = None,
     ) -> None:
         super().__init__()
+        # Input capture for ghost replays (issue #561); None = off.
+        self.recorder = recorder
         self.speed = speed
         self.centerline = Centerline(centerline_file)
         self._auto_respawn_on_finish = auto_respawn_on_finish
@@ -243,13 +250,19 @@ class RLClient(PhaseAwareClient):
         with self._action_lock:
             self._pending_action = action
 
-    def get_step_state(self) -> StepState:
-        """Block until the game thread delivers the next state."""
+    def get_step_state(self, timeout: float | None = None) -> StepState | None:
+        """Block until the game thread delivers the next state.
+
+        Returns None if *timeout* wall-clock seconds pass without one.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
         while not self._stop_event.is_set():
+            wait = 1.0 if deadline is None else max(0.0, min(1.0, deadline - time.monotonic()))
             try:
-                return self._state_queue.get(timeout=1.0)
+                return self._state_queue.get(timeout=wait)
             except queue.Empty:
-                continue
+                if deadline is not None and time.monotonic() >= deadline:
+                    return None
         raise RuntimeError("RLClient stopped while waiting for step state")
 
     def request_respawn(self) -> None:
@@ -321,6 +334,8 @@ class RLClient(PhaseAwareClient):
             self._window_tick = 0
             self._force_commit_next_tick = True
             self._pending_transit_ticks = 0
+            if self.recorder is not None:
+                self.recorder.new_episode()
             return
 
         state = iface.get_simulation_state()
@@ -332,6 +347,8 @@ class RLClient(PhaseAwareClient):
         )
         self._last_centerline_idx = data._centerline_idx
         speed_ms = data.velocity.magnitude()
+        if self.recorder is not None:
+            self.recorder.record_tick(_time, data)
 
         if self._tick % 100 == 0:
             logger.debug(
@@ -356,7 +373,13 @@ class RLClient(PhaseAwareClient):
             )
 
         if not self._running:
-            iface.set_input_state(brake=True)
+            if self.recorder is None:
+                iface.set_input_state(brake=True)
+            else:
+                # Send the whole state so no input left over from before the
+                # restart is applied without appearing in the recording.
+                iface.set_input_state(accelerate=False, brake=True, steer=0)
+                self.recorder.record_input(_time + TICK_MS, False, True, 0)
             if speed_ms < VELOCITY_ZERO_THRESHOLD:
                 logger.debug("[RLClient] on_run_step t=%d: BRAKING_START → RUNNING (episode ready)", _time)
                 self._running = True
@@ -367,6 +390,8 @@ class RLClient(PhaseAwareClient):
                     state_data=data,
                     yaw_error=self._compute_yaw_error(data),
                     done=False,
+                    race_time_ms=_time,
+                    race_id=self.recorder.race_id if self.recorder is not None else 0,
                 )
                 self._drain_and_put(step_state)
                 self._episode_ready.set()
@@ -386,6 +411,8 @@ class RLClient(PhaseAwareClient):
                 self._window_tick = 0
                 self._force_commit_next_tick = True
                 self._pending_transit_ticks = 0
+                if self.recorder is not None:
+                    self.recorder.new_race()
                 return
 
             finished = data.track_progress is not None and data.track_progress >= _FINISH_THRESHOLD
@@ -400,6 +427,8 @@ class RLClient(PhaseAwareClient):
             episode_ending = finished or hard_crash
 
             if finished:
+                if self.recorder is not None:
+                    self.recorder.mark_finish(_time)
                 logger.info(
                     "[RLClient] on_run_step t=%d: FINISH DETECTED progress=%.4f >= %.2f "
                     "(auto_respawn=%s finish_pending=%s queue_size=%d)",
@@ -426,6 +455,9 @@ class RLClient(PhaseAwareClient):
                     brake=brake,
                     steer=int(steer_norm * STEER_SCALE),
                 )
+                if self.recorder is not None:
+                    # set_input_state takes effect on the next physics tick.
+                    self.recorder.record_input(_time + TICK_MS, accel, brake, int(steer_norm * STEER_SCALE))
                 self._force_commit_next_tick = False
 
             if finished and self._auto_respawn_on_finish:
@@ -446,6 +478,8 @@ class RLClient(PhaseAwareClient):
                     done=done,
                     finished=finished,
                     ticks_this_step=ticks_this_step,
+                    race_time_ms=_time,
+                    race_id=self.recorder.race_id if self.recorder is not None else 0,
                 )
                 self._drain_and_put(step_state)
             else:

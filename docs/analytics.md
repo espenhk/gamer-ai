@@ -6,6 +6,45 @@ Moved from `CLAUDE.md` (#539).
 
 Called automatically at end of each experiment/grid-search run. Writes plots and summary JSON to `experiments/<track>/<name>/results/`. Skipped phases produce no output files.
 
+**TMNF long-run report (#560).** `games/tmnf/long_run_plots.py` writes aggregated plots and a
+short `summary.md` next to `results.md` for any run with greedy sims. Everything is windowed,
+binned or sampled, so cost and image size do not grow with run length. Above 1000 greedy sims
+(`LONG_RUN_SIMS`) the per-sim plots and the per-sim table are omitted (PNGs left over from an
+earlier report are not deleted). "Episode" means one greedy sim (a generation for CMA-ES and
+genetic).
+
+| File | Shows |
+|---|---|
+| `long_run_dashboard.png` | Reward, progress heatmap, termination share, finish rate, finish times, paths |
+| `learning_curves.png` | Median, mean, 10-90 and 25-75 percentile bands, best so far; vs episode and env steps |
+| `progress_heatmap.png` | Where episodes ended, per training bin |
+| `termination_share.png` | Termination reasons over training |
+| `finish_progression.png` | Finish rate, finish times, personal bests (only once something finishes) |
+| `trajectory_overlay.png` | Sampled paths coloured red (early) to green (late), plus one panel per quarter |
+| `speed_map.png` | Speed along the centerline, first vs last fifth of training, and the difference |
+| `reward_components_trend.png`, `action_mix_trend.png` | Reward components; accel / brake share |
+
+Finish times are race-clock seconds. TMNF keeps driving after a finish (auto-respawn), so the env
+reports the episode's best lap as `finish_time_s`; an episode with any completed lap counts as
+finished, and paths are broken at the respawn. Runs saved before this hold wall-clock
+`elapsed_s` (and no time at all for lapped episodes); the TMNF report scales those by
+`training_params["speed"]`, which is an estimate.
+
+Env steps count the greedy phase (this invocation only for a resumed SB3 run). No per-episode
+timestamps are stored, so the wall-clock axis is greedy time apportioned by steps.
+
+Which episodes carry a trajectory (`GreedySimResult.trace`):
+
+| Training loop | Traces |
+|---|---|
+| hill climbing, Q-learning family | every episode |
+| CMA-ES, genetic | one per generation |
+| SB3 (PPO, SAC, ...) | an evenly thinned sample of at most about 400, plus recent new bests |
+| AlphaZero | none |
+
+The speed map also needs `RunTrace.speed_trace`: TMNF runs saved before #560, and SB3 runs saved
+before it, have none (nor, for SB3, progress or finish times), so those plots are skipped.
+
 **Per-game report declaration (#443).** A game's `analytics.py` may define a
 `framework.analytics.GameAnalytics` (greedy-table columns from `GREEDY_COLUMNS`
 or custom `GreedyColumn`s, plus a headline metric fn/label/formatter) and pass

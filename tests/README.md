@@ -5,10 +5,12 @@
   - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
+  - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
   - [test\_build\_centerline.py — `tracks/registry.json` builder](#test_build_centerlinepy--tracksregistryjson-builder)
+  - [test\_tmnf\_mega\_replay.py — TMNF mega-replay merge (issue #562)](#test_tmnf_mega_replaypy--tmnf-mega-replay-merge-issue-562)
   - [test\_consolidate.py — grid-search result consolidation](#test_consolidatepy--grid-search-result-consolidation)
   - [test\_cross\_grid\_report.py — recursive cross-grid summary collation](#test_cross_grid_reportpy--recursive-cross-grid-summary-collation)
   - [test\_curiosity.py — ICM/RND curiosity bonuses](#test_curiositypy--icmrnd-curiosity-bonuses)
@@ -29,6 +31,7 @@
   - [test\_reward.py — TMNF reward calculator + curiosity glue](#test_rewardpy--tmnf-reward-calculator--curiosity-glue)
   - [test\_train\_rl\_signature.py — public `train_rl()` API](#test_train_rl_signaturepy--public-train_rl-api)
   - [test\_tmnf\_canonical\_plots.py — TMNF canonical-score plots (issue #481)](#test_tmnf_canonical_plotspy--tmnf-canonical-score-plots-issue-481)
+  - [test\_tmnf\_race\_time.py — TMNF timing on the race clock (issue #567)](#test_tmnf_race_timepy--tmnf-timing-on-the-race-clock-issue-567)
   - [test\_tmnf\_obs\_spec.py — configurable lookahead observation (issue #493)](#test_tmnf_obs_specpy--configurable-lookahead-observation-issue-493)
   - [test\_new\_best\_logging.py — `_log_new_best_details` + `_print_episode_summary`](#test_new_best_loggingpy--_log_new_best_details--_print_episode_summary)
   - [test\_run\_episode\_speed\_steer\_trace.py — RunTrace telemetry: steer in throttle\_state, speed\_trace (issue #461)](#test_run_episode_speed_steer_tracepy--runtrace-telemetry-steer-in-throttle_state-speed_trace-issue-461)
@@ -61,6 +64,7 @@
   - [test\_lstm\_policy.py — `LSTMCore` + `LSTMEvolutionPolicy` (framework)](#test_lstm_policypy--lstmcore--lstmevolutionpolicy-framework)
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
+  - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
   - [test\_torcs\_client.py — TORCS state→obs and action mapping](#test_torcs_clientpy--torcs-stateobs-and-action-mapping)
@@ -279,6 +283,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - TMNF analytics import works without matplotlib
 - SC2 analytics import works without matplotlib
 
+### test_tmnf_long_run_analytics.py — long-run TMNF analytics (issue #560)
+- synthetic 3000-episode run (`tests/long_run_fixture.py`): every aggregated plot renders, all images stay under 3000 px, per-sim plots and table are omitted, report links resolve, `summary.md` is short; short runs keep the per-sim output
+- lapped (auto-respawn) episodes: finish times and PBs shown, paths split at the respawn, lap-inclusive progress, "no lap times" note for old saves; wall-clock finish times of old saves scaled by `speed`
+- runs without traces / finishes, `redo_analytics` round trip, centerline lookup, personal-best and speed-binning helpers
+- SB3 `_TraceSampler`: bounded count, keeps the best episode, clears buffers, no-op without positions
+- Not tested: how legible the figures are (checked by eye)
+
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
 - new fields default to `None`; finish_time / lateral_offset / reward_components stored
 - finish-rate aggregation: empty / none / all / partial
@@ -324,6 +335,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_build_centerline.py — `tracks/registry.json` builder
 - creates registry when absent; entry has expected fields; upsert overwrites; upsert preserves siblings; multi-track sorted keys
+
+### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
+- Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)
+- merge: raw lookback back-references of later ghosts; ghosts from different fixtures keep their uid and input names; unknown skippable chunks rejected, Competition Patch chunk kept; unreadable file named; `--colours` below 2 and improvements without flags/rewards rejected; ghost count; per-ghost skin, nickname, trail colour and legend; samples/checkpoints/inputs untouched; shared lookback strings; `--no-skins`/`--keep-nicknames`; mixed maps and empty input rejected; pygbx cross-read when installed
+- skins (DDS layout, deterministic zip), car selection, gradient quantisation, episode numbering, stage-A script timestamps and generated plugin/manifest
+- not tested: loading the output in TMNF, running the TMInterface plugin
 
 ### test_consolidate.py — grid-search result consolidation
 - experiment-data round-trip / load missing raises / valid JSON
@@ -389,6 +406,15 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
+- lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
+
+### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
+- same race-time lap gives the same finish-time reward at speed 1 and 10
+- an episode on a machine slower than the requested speed is not cut short; the countdown does not count
+- respawned laps add up for the limit while the reward sees each lap's own time; `reset()` clears it
+- watchdog: a stalled race clock or no state at all truncates with `watchdog`; a long pause between steps does not
+- `make_env` and the probe phase take the limit in race seconds (not divided by `speed`)
+- Not tested: race-clock behaviour of a real TMNF/TMInterface
 
 ### test_tmnf_obs_spec.py — configurable lookahead observation (issue #493)
 - `build_lookahead_steps()`: defaults (both args `None`) reproduce the legacy `[10, 25, 50]` list; either arg switches to an evenly-spaced schedule, defaulting the other to its legacy-equivalent
@@ -643,6 +669,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - end-to-end training on a dummy Gym env (continuous `a2c`/`ppo` and discrete `qr_dqn`): episodes recorded, `*_sb3_model.zip` saved, resume + predict
 - crash-safe resume (issue #483): off-policy (`sac`) run leaves `*_sb3_checkpoint.zip` + `*_sb3_replay_buffer.pkl`; on-policy (`ppo`) checkpoints the model but never writes a replay buffer; resuming loads the checkpoint and continues the cumulative `num_timesteps` count (with a non-empty restored replay buffer) instead of restarting; re-running once the `total_timesteps` target is already reached is a no-op that leaves the best-reward `*_sb3_model.zip` byte-identical (no clobber from the resumed checkpoint state); checkpoint/replay-buffer/best-model writes never leave a `.tmp` sibling behind (atomic save)
 - the SB3 loop copies `info["termination_reason"]` from the terminal step into `GreedySimResult.termination_reason` (`ppo` on a dummy env that classifies its terminal step records `"timeout"`) and leaves it `None` when the env sets none (added with `gym_mujoco`)
+- the SB3 loop copies track telemetry (progress, finish time, canonical score) into `GreedySimResult` and records a trace with speeds (issue #560)
 - `--re-initialize` is ignored (with a resume instead) when a crash-safe checkpoint already exists — a checkpoint's whole purpose is being resumed after an interruption, so honoring the flag there would silently discard in-progress training on the routine relaunch that follows a crash/restart; `test_re_initialize_is_ignored_when_a_checkpoint_exists` re-runs `re_initialize=True` against an experiment dir that already has a checkpoint and asserts it still resumes (continues the cumulative timestep count, non-empty replay buffer) rather than restarting
 
 ### test_alphazero_mcts.py — AlphaZero-style model-based MCTS
@@ -774,6 +801,13 @@ game itself are mocked.
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
 - decision_idx clamped ≥1 / ≤ window-1 / legacy window=1 commits every tick
 - window must be positive; decision_offset_pct bounds
+
+### test_tmnf_recording.py — episode input recording (issue #561)
+- `RLClient` + `TMNFEnv` driven by a fake game: the recorded script replays to the inputs applied on every tick; metadata and trace rows; an auto-respawn lap becomes a second race; nothing is captured between episodes
+- `RaceRecorder`: script text, countdown inputs collapsing to time 0, clock reset, memory caps
+- `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
+- `export_scripts` manifest, config parsing (off by default)
+- Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
 
 ## TORCS
 

@@ -328,7 +328,7 @@ def _run_episode(
     canonical_score: float | None = None
     if "track_progress" in info:
         track_progress = float(info["track_progress"])
-        finished = bool(info.get("finished", False))
+        finished = _task_outcome(info)[1]
         # Prefer the per-step lateral_offset accumulated above (works for any
         # racing env that reports it); fall back to an env-precomputed
         # mean_abs_lateral_offset (as TMNF also surfaces on GreedySimResult)
@@ -339,8 +339,7 @@ def _run_episode(
             mabs = info.get("mean_abs_lateral_offset")
             mean_lateral_offset_m = float(mabs) if mabs is not None else None
         canonical_score = compute_canonical_score(
-            track_progress,
-            finished,
+            *_task_outcome(info),
             mean_lateral_offset_m if mean_lateral_offset_m is not None else 0.0,
         )
 
@@ -409,6 +408,24 @@ def _episode_skipped_frames(info: dict) -> int | None:
         return None
 
 
+def _finish_time_from_info(info: dict) -> float | None:
+    """Finish time of an episode, from its terminal ``info``.
+
+    Games whose episodes continue past a finish (TMNF laps) report their best
+    lap in ``finish_time_s``; for the others a finish ends the episode.
+    """
+    if "finish_time_s" in info:
+        return info["finish_time_s"]
+    return info.get("elapsed_s") if info.get("finished") else None
+
+
+def _task_outcome(info: dict) -> tuple[float, bool]:
+    """``(progress, finished)`` for the canonical score; a completed lap counts."""
+    if info.get("laps_completed", 0) > 0:
+        return 1.0, True
+    return float(info.get("track_progress", 0.0)), bool(info.get("finished", False))
+
+
 def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
     """Collect per-game telemetry from an episode ``info`` dict (issue #444).
 
@@ -425,6 +442,8 @@ def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
         "off_track_step_fraction": info.get("episode_off_track_step_fraction"),
         "ever_off_track": info.get("episode_ever_off_track"),
         "native_return": info.get("episode_native_return"),
+        # Marks finish_time_s as race-clock time (older TMNF saves hold wall-clock).
+        "finish_time_clock": "race" if info.get("finish_time_s") is not None else None,
     }
     if improved:
         extras["build_order"] = info.get("episode_build_order")
@@ -775,7 +794,10 @@ def _run_probes(
     live_monitor: Any = None,
 ) -> ProbePhaseResult:
     saved_limit = env.get_episode_time_limit()
-    env.set_episode_time_limit(probe_in_game_s / speed)
+    # Envs that time episodes on the game's own clock (TMNF) take in-game seconds.
+    game_time = getattr(env, "time_limit_in_game_seconds", False) is True
+    probe_length = probe_in_game_s if game_time else probe_in_game_s / speed
+    env.set_episode_time_limit(probe_length)
 
     logger.info(
         "No weights file — running %d probe episodes (%ss each) to establish baseline.",
@@ -820,7 +842,6 @@ def _run_probes(
     # floor.  Skipped (behaviour unchanged) when the env has no adjustable
     # limit or the lengths already match.
     full_length_reward: float | None = None
-    probe_length = probe_in_game_s / speed
     if saved_limit is not None and abs(saved_limit - probe_length) > 1e-9:
         logger.info(
             "Re-measuring best probe action (%s) at full episode length for a like-for-like floor.",
@@ -1166,7 +1187,7 @@ def _greedy_loop(
                         laps_completed=ep.info.get("laps_completed", 0),
                         mutation_scale=current_scale,
                         termination_reason=ep.info.get("termination_reason"),
-                        finish_time_s=(ep.info.get("elapsed_s") if ep.info.get("finished") else None),
+                        finish_time_s=_finish_time_from_info(ep.info),
                         mean_abs_lateral_offset=ep.info.get("mean_abs_lateral_offset"),
                         reward_components=ep.info.get("episode_reward_components"),
                         game_extras=_game_extras_from_info(ep.info, improved),
@@ -1326,7 +1347,7 @@ def _greedy_loop(
                     laps_completed=best_ep.info.get("laps_completed", 0),
                     mutation_scale=current_scale,
                     termination_reason=best_ep.info.get("termination_reason"),
-                    finish_time_s=(best_ep.info.get("elapsed_s") if best_ep.info.get("finished") else None),
+                    finish_time_s=_finish_time_from_info(best_ep.info),
                     mean_abs_lateral_offset=best_ep.info.get("mean_abs_lateral_offset"),
                     reward_components=best_ep.info.get("episode_reward_components"),
                     game_extras=_game_extras_from_info(best_ep.info, improved),
@@ -1580,7 +1601,7 @@ def _greedy_loop_cmaes(
                     final_track_progress=last_info.get("track_progress", 0.0),
                     laps_completed=last_info.get("laps_completed", 0),
                     termination_reason=last_info.get("termination_reason"),
-                    finish_time_s=(last_info.get("elapsed_s") if last_info.get("finished") else None),
+                    finish_time_s=_finish_time_from_info(last_info),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
                     game_extras=_game_extras_from_info(last_info, improved),
@@ -1700,7 +1721,7 @@ def _greedy_loop_q_learning(
                     final_track_progress=ep.info.get("track_progress", 0.0),
                     laps_completed=ep.info.get("laps_completed", 0),
                     termination_reason=ep.info.get("termination_reason"),
-                    finish_time_s=(ep.info.get("elapsed_s") if ep.info.get("finished") else None),
+                    finish_time_s=_finish_time_from_info(ep.info),
                     mean_abs_lateral_offset=ep.info.get("mean_abs_lateral_offset"),
                     reward_components=ep.info.get("episode_reward_components"),
                     game_extras=_game_extras_from_info(ep.info, improved),
@@ -1920,7 +1941,7 @@ def _greedy_loop_genetic(
                     final_track_progress=last_info.get("track_progress", 0.0),
                     laps_completed=last_info.get("laps_completed", 0),
                     termination_reason=last_info.get("termination_reason"),
-                    finish_time_s=(last_info.get("elapsed_s") if last_info.get("finished") else None),
+                    finish_time_s=_finish_time_from_info(last_info),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
                     game_extras=_game_extras_from_info(last_info, improved),

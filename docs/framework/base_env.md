@@ -93,8 +93,11 @@ def set_episode_time_limit(self, seconds: float) -> None:
     pass          # default: no-op
 ```
 
-Override both if your env supports a variable per-episode wall-clock
-limit. `get_…` returns the current limit (or `None`); the loop reads it
+Override both if your env supports a variable per-episode time limit.
+The limit is wall-clock seconds unless the env sets the class attribute
+`time_limit_in_game_seconds = True` (TMNF), in which case it is measured on
+the game's clock and `probe_s` is applied without dividing by `speed`.
+`get_…` returns the current limit (or `None`); the loop reads it
 once at the start of each phase. `set_…` is called each simulation to
 apply the progressive schedule.
 

@@ -1,6 +1,6 @@
 track: a03_centerline    # stem of the .npy file in tracks/ (e.g. "a03_centerline" → tracks/a03_centerline.npy)
 speed: 10.0              # game speed multiplier (TMInterface max is 10.0)
-in_game_episode_s: 30.0  # in-game seconds per episode (braking phase + driving)
+in_game_episode_s: 30.0  # race-clock seconds per episode, summed over laps; countdown excluded
 n_sims: 100              # greedy simulations / generations after cold-start
 mutation_scale: 0.05      # std-dev of Gaussian noise applied to each perturbed weight
 mutation_share: 1.0       # fraction of weights perturbed per mutation (1.0 = all, 0.2 = ~6/30)
@@ -19,6 +19,14 @@ patience: 0              # stop greedy loop if no improvement for this many sims
 # legacy-equivalent (3 points / spacing 20).
 #n_lookahead_points: 3
 #lookahead_step_spacing: 20
+
+# Episode recording for ghost replays (issue #561). See
+# docs/tmnf_recording_format.md. Written to <experiment dir>/recordings/.
+record_episodes: false
+record_every_n_episodes: 10   # episodes that improve progress/finish time are always kept
+record_trace_every_ticks: 10  # car position/rotation sample interval, 100 Hz ticks (0 = no trace)
+record_chunk_episodes: 50     # episodes per compressed file
+record_max_mb: 500            # disk cap; older sampled chunks are thinned out first
 
 # Action windowing (issue #65) — act only every X game ticks instead of every tick.
 # Counted in game ticks, independent of `speed`.

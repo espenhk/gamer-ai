@@ -1524,6 +1524,9 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             eval_episodes=eval_episodes,
             seed=seed,
         )
+        # Parallel evaluation (n_workers > 1) rebuilds candidates in the
+        # workers via ``_template.with_flat``.
+        self._template = SC2MultiHeadLinearPolicy(obs_spec)
         self._race: str = race
         self._race_fn_ids: frozenset[int] = fn_ids_for_race(race)
         self._available_fn_ids: set[int] | None = None

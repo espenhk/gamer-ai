@@ -99,6 +99,7 @@ def _make_env(
     env._elapsed_s = 0.0
     env._prior_laps_s = 0.0
     env._race_clock_ms = 0
+    env._stale_ms = 0
     env._clock_moved_s = time.monotonic()
     env._last_step = None
     env._laps_completed = 0

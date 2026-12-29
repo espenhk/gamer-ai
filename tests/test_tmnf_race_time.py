@@ -109,6 +109,36 @@ class TestTimeLimit(_RaceTimeCase):
         self.assertEqual(self._step(env, 500, wall_s=0.1)[4]["elapsed_s"], 0.5)
 
 
+class TestStaleClockAfterReset(_RaceTimeCase):
+    """give_up() can lag, so the first states may still show the old race's time."""
+
+    def _reset_on_stale_clock(self, **kwargs) -> TMNFEnv:
+        env = self._env(**kwargs)
+        env._reward_calc = MagicMock()
+        env._reward_calc.compute_with_components.return_value = (0.0, {})
+        env._client.wait_episode_ready.return_value = _make_step_state(race_time_ms=30_030)
+        with patch.object(env, "_build_obs", return_value=np.zeros(21, dtype=np.float32)):
+            env.reset()
+        return env
+
+    def test_stale_first_step_neither_times_out_nor_counts(self):
+        env = self._reset_on_stale_clock(max_episode_time_s=30.0)
+        _, _, _, truncated, info = self._step(env, 30_040, wall_s=0.1)
+        self.assertFalse(truncated)
+        self.assertAlmostEqual(info["elapsed_s"], 0.01)
+
+        # The respawn takes effect: the old time is dropped, not banked as a lap.
+        self.assertEqual(self._step(env, -2000, wall_s=0.1)[4]["elapsed_s"], 0.0)
+        self.assertEqual(self._step(env, 12_000, wall_s=1.0)[4]["elapsed_s"], 12.0)
+
+    def test_stale_clock_after_a_lap_respawn(self):
+        env = self._env(max_episode_time_s=100.0, auto_respawn_on_finish=True)
+        env._client.wait_episode_ready.return_value = _make_step_state(track_progress=0.0, race_time_ms=31_020)
+        self._step(env, 31_000, wall_s=3.1, finished=True, track_progress=1.0)
+        self._step(env, -2000, wall_s=0.1)
+        self.assertEqual(self._step(env, 5000, wall_s=0.5)[4]["elapsed_s"], 36.0)
+
+
 class TestWatchdog(_RaceTimeCase):
     def test_stalled_race_clock_ends_the_episode(self):
         env = self._env()

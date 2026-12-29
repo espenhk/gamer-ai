@@ -225,6 +225,7 @@ class TMNFEnv(BaseGameEnv):
         self._prior_laps_s: float = 0.0  # race seconds of earlier laps
         self._race_clock_ms: int = 0  # last race time seen in the current lap
         self._clock_moved_s: float = 0.0  # time.monotonic() when it last changed
+        self._stale_ms: int = 0  # previous race's time still showing (see _start_race_clock)
         self._last_step: StepState | None = None
         self._laps_completed: int = 0
 
@@ -262,10 +263,7 @@ class TMNFEnv(BaseGameEnv):
         self._prev_state = init_step.state_data
         self._elapsed_s = 0.0
         self._prior_laps_s = 0.0
-        # Not taken from init_step: a leftover time from the previous race
-        # would otherwise be banked as a lap on the first step.
-        self._race_clock_ms = 0
-        self._clock_moved_s = time.monotonic()
+        self._start_race_clock(init_step.race_time_ms)
         self._last_step = init_step
         self._laps_completed = 0
         self._best_lap_time_s = None
@@ -299,7 +297,7 @@ class TMNFEnv(BaseGameEnv):
         finished = step.finished or (data.track_progress is not None and data.track_progress >= 1.0)
         crashed = data.lateral_offset is not None and abs(data.lateral_offset) > self._reward_config.crash_threshold_m
         self._track_race_clock(step.race_time_ms)
-        lap_s = max(0, step.race_time_ms) / 1000.0
+        lap_s = max(0, step.race_time_ms - self._stale_ms) / 1000.0
         self._elapsed_s = self._prior_laps_s + lap_s
         hung = hung or time.monotonic() - self._clock_moved_s > _STALL_TIMEOUT_S
         if finished:
@@ -379,7 +377,8 @@ class TMNFEnv(BaseGameEnv):
                 self._laps_completed,
             )
             init_step = self._client.wait_episode_ready()
-            self._track_race_clock(0)  # bank the finished lap
+            self._prior_laps_s += lap_s
+            self._start_race_clock(init_step.race_time_ms)
             self._last_step = init_step
             self._prev_state = init_step.state_data
             obs = self._build_obs(init_step)
@@ -500,10 +499,24 @@ class TMNFEnv(BaseGameEnv):
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _start_race_clock(self, race_time_ms: int) -> None:
+        """Start following the clock from the first state after a respawn.
+
+        give_up() can take effect a few ticks late, leaving the previous race's
+        time on the first states.  A new race starts at or below zero, so a
+        positive value is treated as such a leftover: time counts from it until
+        the clock goes back.
+        """
+        self._race_clock_ms = self._stale_ms = max(0, race_time_ms)
+        self._clock_moved_s = time.monotonic()
+
     def _track_race_clock(self, race_time_ms: int) -> None:
         """Follow the race clock, banking the old lap's time when it restarts."""
         if race_time_ms < self._race_clock_ms:
-            self._prior_laps_s += max(0, self._race_clock_ms) / 1000.0
+            if self._stale_ms:
+                self._stale_ms = 0  # the respawn took effect: nothing to bank
+            else:
+                self._prior_laps_s += max(0, self._race_clock_ms) / 1000.0
         if race_time_ms != self._race_clock_ms:
             self._race_clock_ms = race_time_ms
             self._clock_moved_s = time.monotonic()

@@ -868,7 +868,7 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
 - **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
-- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`
+- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (and `step()` during an auto-respawn) still waits without limit, so unattended runs need an external supervisor
 
 All episode times are read from the game's race clock, so they do not depend on `speed` or on whether the machine reaches it.
 

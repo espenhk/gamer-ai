@@ -114,6 +114,12 @@ mkdir -p "$MAPS"
 cp "$CHROOT$GAME_DIR"/GameData/Tracks/Campaigns/Nations/White/*.Challenge.Gbx "$MAPS/"
 
 if step profile; then
+    # Start from a clean display and wineserver: launching in the ones the
+    # installers used hung far more often.
+    stop_game
+    kill "$XVFB_PID"
+    wait "$XVFB_PID" 2>/dev/null || true
+    start_xvfb
     # First launch asks about the network. Escape cancels, which quits the game.
     start_game
     sleep 45
@@ -123,7 +129,7 @@ if step profile; then
     # Then: stay offline and create a local profile. No online account is used.
     profile_exists() { compgen -G "$CHROOT$DOCS/TmForever/Profiles/*.Profile.Gbx" >/dev/null; }
     # Injection occasionally hangs on "Please wait", so allow a few attempts.
-    for attempt in 1 2 3; do
+    for attempt in 1 2 3 4 5; do
         log "creating the local profile (attempt $attempt)"
         start_game
         sleep 40

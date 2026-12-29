@@ -33,8 +33,9 @@ the speeds as rough.
 - **Launch order matters.** A Python client that connects before the game is up
   creates the `TMInterface0` mapping itself, and the game then serves
   `TMInterface1`. `headless_load_map` waits for the mapping to exist.
-- **Loading sometimes hangs** on "Please wait..." (a few launches in ten).
-  `run.sh` retries.
+- **Loading sometimes hangs** on "Please wait..." (a few launches in ten, seen
+  three in a row once, cause unknown).
+  `install.sh` and `run.sh` retry, up to five times.
 - **Tracks load from the console**: `map "My Challenges/A03-Race.Challenge.Gbx"`,
   with the file in `Documents/TmForever/Tracks/Challenges/` before the game
   starts.

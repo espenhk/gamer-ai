@@ -64,6 +64,15 @@ def training_episodes(experiment_dir: Path, training_params: dict) -> int | None
     return generations * int(population) * int(params.get("eval_episodes", 1))
 
 
+def configured_episodes(training_params: dict) -> int | None:
+    """Episodes the run is configured to train for, or None if unknown."""
+    params = {**training_params, **(training_params.get("policy_params") or {})}
+    n_sims, population = params.get("n_sims"), params.get("population_size")
+    if n_sims is None or population is None:
+        return None
+    return int(n_sims) * int(population) * int(params.get("eval_episodes", 1))
+
+
 def summarise(scores: list[float]) -> dict:
     """Mean, standard deviation and range of raw episode scores."""
     return {
@@ -150,6 +159,7 @@ def score_experiment(experiment_dir: str | Path, episodes: int) -> dict:
         "run": experiment_dir.name,
         "step_mul": params.get("step_mul", 8),
         "training_episodes": training_episodes(experiment_dir, params),
+        "configured_episodes": configured_episodes(params),
         "code_version": code_version(),
         **summarise(scores),
         "scores": scores,
@@ -187,6 +197,28 @@ def is_preliminary(result: dict) -> bool:
     return trained is None or trained < MIN_TRAINING_EPISODES or result["episodes"] < MIN_SCORE_EPISODES
 
 
+def status(result: dict, sources: dict) -> str:
+    """What is known about a row's training budget and whether it beat random play."""
+    trained = result.get("training_episodes")
+    configured = result.get("configured_episodes")
+    if is_preliminary(result):
+        label = "**preliminary (under-trained or under-sampled)**"
+    elif configured is None:
+        label = f">= {MIN_TRAINING_EPISODES:,} training episodes"
+    elif trained < configured:
+        label = f"**partial budget ({trained:,} of {configured:,} episodes)**"
+    else:
+        label = f"configured budget ({configured:,} episodes)"
+    # The measured baseline if there is one for this map, else the published one.
+    for key in ("env_random", "sc2le_random"):
+        random_score = sources.get(key, {}).get("scores", {}).get(result["map_name"])
+        if random_score is not None:
+            if result["mean"] <= random_score:
+                label += "; **no usable result (at or below random)**"
+            break
+    return label
+
+
 def format_report(results: list[dict], sources: dict) -> str:
     """Markdown table of the best run per (map, policy) against *sources*."""
     best: dict[tuple[str, str], dict] = {}
@@ -214,7 +246,7 @@ def format_report(results: list[dict], sources: dict) -> str:
             f"{r['mean']:.1f} ± {r['std']:.1f} [{r['min']:.0f}, {r['max']:.0f}] ({r['episodes']})",
         ]
         row += [f"{s['scores'][r['map_name']]:g}" if r["map_name"] in s["scores"] else "—" for s in sources.values()]
-        row.append("**preliminary (under-trained or under-sampled)**" if is_preliminary(r) else "full budget")
+        row.append(status(r, sources))
         lines.append("| " + " | ".join(row) + " |")
 
     lines += ["", "Reference sources:", ""]
@@ -237,8 +269,15 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "score":
         if args.episodes < 1:
             parser.error("--episodes must be >= 1")
+        failed = []  # bounded by the number of directories given
         for experiment_dir in args.experiment_dirs:
-            score_experiment(experiment_dir, args.episodes)
+            try:
+                score_experiment(experiment_dir, args.episodes)
+            except (Exception, SystemExit):
+                logger.exception("could not score %s; continuing", experiment_dir)
+                failed.append(experiment_dir)
+        if failed:
+            raise SystemExit(f"{len(failed)} of {len(args.experiment_dirs)} not scored: {', '.join(failed)}")
     else:
         table = format_report(collect_results(args.roots), load_references())
         print(table, end="")

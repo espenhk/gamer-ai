@@ -475,17 +475,17 @@ python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --n
 python grid_search.py games/sc2/config/gs_minigame_benchmark_cmaes.yaml --game sc2 --no-interrupt
 
 # 2. Score each champion over 100 fresh episodes (no weight updates, not real-time, no rendering)
-python -m games.sc2.benchmark score experiments/sc2/sc2_*/*/gs_sc2_minigame_bench*/*/  # or .../long_*/
+python -m games.sc2.benchmark score experiments/sc2/sc2_*/*/gs_sc2_minigame_bench*/*/  # long runs: experiments/sc2/sc2_*/*/long_*/
 
 # 3. Table: best run per map and policy against the published scores
 python -m games.sc2.benchmark report experiments/sc2 --output benchmark_table.md
 ```
 
-`score` writes `results/benchmark_score.json` into each experiment directory. Use it rather than `--eval` for benchmarking: `--eval` runs in real time (two minutes per episode). `report` marks a row **preliminary** when the run recorded fewer than 2,000 training episodes or was scored over fewer than 100. It picks the best run by that same score, so with many runs per map the winner is biased upward a little; re-score it once more before quoting it.
+`score` writes `results/benchmark_score.json` into each experiment directory; a directory it cannot score is logged and skipped, and the command then exits non-zero. A `long_*` run is one directory: `experiments/sc2/sc2_genetic/MoveToBeacon/long_genetic_mtb`. Use it rather than `--eval` for benchmarking: `--eval` runs in real time (two minutes per episode). `report` marks a row **preliminary** when the run recorded fewer than 2,000 training episodes or was scored over fewer than 100, **partial budget** when it recorded fewer than its `training_params.yaml` asks for, and **no usable result** when its mean is at or below random play. It picks the best run by that same score, so with many runs per map the winner is biased upward a little; re-score it once more before quoting it.
 
 **Cost.** Short runs did roughly 0.9–1.6 episodes per second with two workers on two shared CPU cores of a busy machine, so the two grids (192,000 episodes) are roughly 1.5–2.5 days at that throughput. More free cores should shorten it.
 
-**Long single runs.** `long_{genetic,cmaes}_{mtb,cms}.yaml` are single-combination versions (40,000 episodes, `n_workers: 4`; roughly 7–12 hours each at the throughput above) for the chunked long-run harness (`scripts/long_run.py`, issue #558; see `docs/long_runs.md` once merged). Without the harness, `grid_search.py` runs them as they are.
+**Long single runs.** `long_{genetic,cmaes}_{mtb,cms}.yaml` are single-combination versions (40,000 episodes, `n_workers: 4`; roughly 7–12 hours each at the throughput above) for the chunked long-run harness (`scripts/long_run.py`, issue #558; see `docs/long_runs.md` once merged). Without the harness, `grid_search.py` runs them as they are. Run the `mtb` ones; the `cms` ones cannot yet test the search (see the centroid limitation under Results).
 
 **Resuming.** Restarting a grid starts again from its first combination. A combination that already has `policy_weights.yaml` is seeded from that champion (CMA-ES also restores `trainer_state.npz`) and runs another `n_sims` generations; `experiment_data.json`, and so the reported training-episode count, covers only the latest run.
 
@@ -502,12 +502,14 @@ Sources: [SC2LE](https://arxiv.org/abs/1708.04782) Table 1 (Random, FullyConv, G
 
 **Results (PRELIMINARY, under-trained; not a verdict on the search).** One run each with `population_size: 20`, `eval_episodes: 1`, 25 generations (500 training episodes, 1–6% of a full run of either grid), champion scored over 100 episodes:
 
-| Map | `sc2_genetic` mean ± std | `sc2_cmaes` mean ± std | Random (SC2LE) | Reaver A2C |
+| Map | `sc2_genetic` mean ± std | `sc2_cmaes` mean ± std | Random, this env (mean of 100) | Reaver A2C |
 |---|---|---|---|---|
-| `MoveToBeacon` | 0.2 ± 0.4 | 0.0 ± 0.2 | 1 | 26.3 |
-| `CollectMineralShards` | 2.9 ± 3.0 | 4.9 ± 3.2 | 17 | 102.8 |
+| `MoveToBeacon` | 0.2 ± 0.4 | 0.0 ± 0.2 | 0.78 ± 0.81 | 26.3 |
+| `CollectMineralShards` | 2.9 ± 3.0 | 4.9 ± 3.2 | 14.22 ± 2.66 | 102.8 |
 
-All four are below SC2LE's random policy (which has a different action interface, so the two are not strictly comparable). The linear policy picks its function by `argmax`, so an untrained champion can repeat one function for a whole episode, and the terran action mask leaves several that never reach the target.
+These champions show no learning: all four score below uniform random play through the same env (a random choice among the available functions with random `x`/`y`).
+
+**Only `MoveToBeacon` is currently a test of the search.** The `minigame` preset gives the centroid and pixel count of all mineral shards, never the position of any one shard. A scripted `Move_screen` to that centroid scores 26.5 on `MoveToBeacon` but 3.35 on `CollectMineralShards` (20 episodes each): the marines park mid-field. A low `CollectMineralShards` score therefore does not separate "the search does not converge" from "the input lacks the target"; a nearest-shard observation is needed first.
 
 If `sc2_genetic` cannot approach the reference range at the full budget on `MoveToBeacon`, the SC2 evolutionary search itself needs fixing before further ladder reward work. A working config/threshold found here is a candidate baseline for #484.
 

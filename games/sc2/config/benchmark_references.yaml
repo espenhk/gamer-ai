@@ -1,7 +1,14 @@
 # Published SC2 minigame scores (issue #486). See games/sc2/README.md for how to read them.
-# Every value was read from the linked source; add none without one.
+# Every value was read from the linked source (env_random was measured); add none without one.
 
 sources:
+  env_random:
+    label: "Random (this env)"
+    url: "https://github.com/espenhk/gamer-ai/pull/569"
+    metric: "uniform random available function and x/y through this repo's env (step_mul 8), mean of 100 episodes"
+    scores:
+      MoveToBeacon: 0.78
+      CollectMineralShards: 14.22
   sc2le_random:
     label: "Random (SC2LE)"
     url: "https://arxiv.org/abs/1708.04782"
@@ -46,6 +53,8 @@ sources:
       FindAndDefeatZerglings: 62
       DefeatRoaches: 303
       DefeatZerglingsAndBanelings: 736
+      # Table 1 has 4906 for the Relational agent and 5055 for the Control agent
+      # (Reaver's README quotes the 5055).
       CollectMineralsAndGas: 4906
       BuildMarines: 123
   sc2le_grandmaster:

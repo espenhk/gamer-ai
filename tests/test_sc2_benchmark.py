@@ -6,6 +6,7 @@ No SC2 binary or PySC2 install is needed: episodes use fake env/policy objects.
 import json
 
 import numpy as np
+import pytest
 
 from games.sc2 import benchmark
 from games.sc2.actions import WARMUP_ACTION
@@ -66,7 +67,7 @@ def test_report_picks_best_run_per_map_and_policy():
     assert "low" not in table
     assert "a (of 1)" in table
     assert "26.3" in table
-    assert "full budget" in table
+    assert ">= 2,000 training episodes" in table
 
 
 def test_report_flags_preliminary_results():
@@ -74,6 +75,31 @@ def test_report_flags_preliminary_results():
     assert benchmark.is_preliminary(_result(training_episodes=80))
     assert benchmark.is_preliminary(_result(training_episodes=None))
     assert benchmark.is_preliminary(_result(episodes=20))
+
+
+def test_status_reports_configured_budget_and_random_floor():
+    sources = benchmark.load_references()
+    assert benchmark.configured_episodes({"n_sims": 500, "population_size": 40, "eval_episodes": 2}) == 40_000
+    partial = benchmark.status(_result(training_episodes=2000, configured_episodes=40_000), sources)
+    assert "partial budget (2,000 of 40,000 episodes)" in partial
+    assert "random" not in partial
+    done = _result(training_episodes=40_000, configured_episodes=40_000, mean=0.5)
+    assert "configured budget" in benchmark.status(done, sources)
+    assert "at or below random" in benchmark.status(done, sources)
+
+
+def test_score_continues_past_a_failing_directory(monkeypatch):
+    seen = []
+
+    def fake(experiment_dir, episodes):
+        seen.append(experiment_dir)
+        if experiment_dir == "bad":
+            raise SystemExit("No champion weights")
+
+    monkeypatch.setattr(benchmark, "score_experiment", fake)
+    with pytest.raises(SystemExit, match="1 of 3 not scored: bad"):
+        benchmark.main(["score", "a", "bad", "b"])
+    assert seen == ["a", "bad", "b"]
 
 
 def test_collect_results_reads_each_file_once(tmp_path):

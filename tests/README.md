@@ -1603,6 +1603,8 @@ Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are n
 - `test_training_episodes_counts_recorded_generations`: generations in `experiment_data.json` (or `run_progress.json`, which wins) × population × eval episodes; `None` without either
 - `test_report_picks_best_run_per_map_and_policy`: one row per (map, policy) with the run count and references
 - `test_report_flags_preliminary_results`: under-trained, unknown-budget or under-sampled rows are preliminary
+- `test_status_reports_configured_budget_and_random_floor`: partial / complete budget labels and the at-or-below-random flag
+- `test_score_continues_past_a_failing_directory`: the rest are still scored and the command exits non-zero
 - `test_collect_results_reads_each_file_once`: overlapping roots don't double count
 - `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned
 - `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs

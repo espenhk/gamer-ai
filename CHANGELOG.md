@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- TMNF episode recording for ghost replays, off by default (`record_episodes` in
+  `training_params.yaml`): TMInterface input scripts, episode metadata and an optional
+  position/orientation trace, with sampling and a disk cap. Format and reader API in
+  `docs/tmnf_recording_format.md`. (#561)
+
 ### Changed
 
 - The version now comes from git tags instead of `pyproject.toml` / `framework/version.py`

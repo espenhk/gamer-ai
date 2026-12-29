@@ -20,6 +20,14 @@ patience: 0              # stop greedy loop if no improvement for this many sims
 #n_lookahead_points: 3
 #lookahead_step_spacing: 20
 
+# Episode recording for ghost replays (issue #561). See
+# docs/tmnf_recording_format.md. Written to <experiment dir>/recordings/.
+record_episodes: false
+record_every_n_episodes: 10   # episodes that improve progress/finish time are always kept
+record_trace_every_ticks: 10  # car position/rotation sample interval, 100 Hz ticks (0 = no trace)
+record_chunk_episodes: 50     # episodes per compressed file
+record_max_mb: 500            # disk cap; older sampled chunks are thinned out first
+
 # Action windowing (issue #65) — act only every X game ticks instead of every tick.
 # Counted in game ticks, independent of `speed`.
 #

@@ -7,8 +7,6 @@ Python 3.11 removed that second argument, so ``pysc2.lib.features`` (and with it
 
 from __future__ import annotations
 
-import sys
-
 
 def _fixed_shuffle(items: list) -> None:
     """``random.shuffle(items, lambda: 0.5)`` as Python < 3.11 ran it."""
@@ -18,9 +16,10 @@ def _fixed_shuffle(items: list) -> None:
 
 
 def patch_pysc2() -> None:
-    """Replace ``shuffled_hue`` on Python 3.11+; no-op if PySC2 is absent."""
-    if sys.version_info < (3, 11):
-        return
+    """Replace ``shuffled_hue``; no-op if PySC2 is absent.
+
+    Applied on every Python version: the replacement gives the same palette.
+    """
     try:
         import numpy
         from pysc2.lib import colors  # type: ignore[import-untyped]

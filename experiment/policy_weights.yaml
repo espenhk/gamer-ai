@@ -1,0 +1,5 @@
+action_weights:
+  cart_position: 0.5717255473136902
+  cart_velocity: 0.6056771278381348
+  pole_angle: 0.18092548847198486
+  pole_angular_velocity: 0.5740787386894226

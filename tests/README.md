@@ -31,6 +31,7 @@
   - [test\_reward.py — TMNF reward calculator + curiosity glue](#test_rewardpy--tmnf-reward-calculator--curiosity-glue)
   - [test\_train\_rl\_signature.py — public `train_rl()` API](#test_train_rl_signaturepy--public-train_rl-api)
   - [test\_tmnf\_canonical\_plots.py — TMNF canonical-score plots (issue #481)](#test_tmnf_canonical_plotspy--tmnf-canonical-score-plots-issue-481)
+  - [test\_tmnf\_race\_time.py — TMNF timing on the race clock (issue #567)](#test_tmnf_race_timepy--tmnf-timing-on-the-race-clock-issue-567)
   - [test\_tmnf\_obs\_spec.py — configurable lookahead observation (issue #493)](#test_tmnf_obs_specpy--configurable-lookahead-observation-issue-493)
   - [test\_new\_best\_logging.py — `_log_new_best_details` + `_print_episode_summary`](#test_new_best_loggingpy--_log_new_best_details--_print_episode_summary)
   - [test\_run\_episode\_speed\_steer\_trace.py — RunTrace telemetry: steer in throttle\_state, speed\_trace (issue #461)](#test_run_episode_speed_steer_tracepy--runtrace-telemetry-steer-in-throttle_state-speed_trace-issue-461)
@@ -406,6 +407,14 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
+
+### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
+- same race-time lap gives the same finish-time reward at speed 1 and 10
+- an episode on a machine slower than the requested speed is not cut short; the countdown does not count
+- respawned laps add up for the limit while the reward sees each lap's own time; `reset()` clears it
+- watchdog: a stalled race clock or no state at all truncates with `watchdog`; a long pause between steps does not
+- `make_env` and the probe phase take the limit in race seconds (not divided by `speed`)
+- Not tested: race-clock behaviour of a real TMNF/TMInterface
 
 ### test_tmnf_obs_spec.py — configurable lookahead observation (issue #493)
 - `build_lookahead_steps()`: defaults (both args `None`) reproduce the legacy `[10, 25, 50]` list; either arg switches to an evenly-spaced schedule, defaulting the other to its legacy-equivalent

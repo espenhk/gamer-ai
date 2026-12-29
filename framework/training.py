@@ -794,7 +794,10 @@ def _run_probes(
     live_monitor: Any = None,
 ) -> ProbePhaseResult:
     saved_limit = env.get_episode_time_limit()
-    env.set_episode_time_limit(probe_in_game_s / speed)
+    # Envs that time episodes on the game's own clock (TMNF) take in-game seconds.
+    game_time = getattr(env, "time_limit_in_game_seconds", False) is True
+    probe_length = probe_in_game_s if game_time else probe_in_game_s / speed
+    env.set_episode_time_limit(probe_length)
 
     logger.info(
         "No weights file — running %d probe episodes (%ss each) to establish baseline.",
@@ -839,7 +842,6 @@ def _run_probes(
     # floor.  Skipped (behaviour unchanged) when the env has no adjustable
     # limit or the lengths already match.
     full_length_reward: float | None = None
-    probe_length = probe_in_game_s / speed
     if saved_limit is not None and abs(saved_limit - probe_length) > 1e-9:
         logger.info(
             "Re-measuring best probe action (%s) at full episode length for a like-for-like floor.",

@@ -35,6 +35,7 @@ import yaml
 
 from framework.cmaes import CMAESPolicy as _FrameworkCMAES
 from framework.dqn import DQNPolicy as _FrameworkDQN
+from framework.fsio import atomic_path
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy, GeneticPolicy, register_policy, trainer_state_path
@@ -212,7 +213,7 @@ class SC2MultiHeadLinearPolicy:
 
     def save(self, path: str) -> None:
         """Write ``to_cfg()`` to YAML at *path*."""
-        with open(path, "w") as f:
+        with atomic_path(path) as tmp, open(tmp, "w") as f:
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
 
     @classmethod
@@ -660,7 +661,7 @@ class SC2HierarchicalLinearPolicy:
 
     def save(self, path: str) -> None:
         """Write ``to_cfg()`` to YAML at *path*."""
-        with open(path, "w") as f:
+        with atomic_path(path) as tmp, open(tmp, "w") as f:
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
 
     @classmethod
@@ -1852,7 +1853,7 @@ class SC2LSTMPolicy:
         }
 
     def save(self, path: str) -> None:
-        with open(path, "w") as f:
+        with atomic_path(path) as tmp, open(tmp, "w") as f:
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
 
     @classmethod

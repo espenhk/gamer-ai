@@ -20,6 +20,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy
 
@@ -454,12 +455,8 @@ class LSTMEvolutionPolicy(BasePolicy):
 
     def save_trainer_state(self, path: str) -> None:
         """Persist isotropic ES distribution state (mean, sigma) to an .npz file."""
-        np.savez(
-            path,
-            mean=self._mean,
-            sigma=np.float64(self._sigma),
-            flat_dim=np.int64(self._flat_dim),
-        )
+        with atomic_path(path) as tmp:
+            np.savez(tmp, mean=self._mean, sigma=np.float64(self._sigma), flat_dim=np.int64(self._flat_dim))
         logger.debug("[LSTMEvolutionPolicy] trainer state saved → %s", path)
 
     def load_trainer_state(self, path: str) -> None:

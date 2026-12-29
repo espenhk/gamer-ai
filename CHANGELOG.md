@@ -48,6 +48,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- `scripts/long_run.py`: run a long training run in bounded chunks on a throwaway machine. It
+  restores the experiment from a `runs/<run-name>` git branch, trains for a wall-clock or
+  iteration budget, snapshots with a `STATUS.md`, and resumes on the next call. Runbook:
+  `docs/long_runs.md`. (#558)
+- Policy weight and trainer-state files are now written atomically (temp file, then rename), and
+  an off-policy SB3 run resumed with an empty replay buffer collects `learning_starts` steps
+  before updating again. (#558)
 - TMNF mega-replay tools: `games.tmnf.tools.mega_replay` merges many single-ghost replays of one
   map into one `.Replay.Gbx` with cars coloured red (early training) to green (late), plus the
   skin pack; `games.tmnf.tools.ghost_batch` prepares TMInterface 2.2+ files to save those ghost

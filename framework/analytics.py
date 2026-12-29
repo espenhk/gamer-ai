@@ -1419,15 +1419,15 @@ def save_grid_summary(
 # ---------------------------------------------------------------------------
 
 
-def save_experiment_data_json(data: ExperimentData, results_dir: str) -> str:
-    """Serialise *data* to ``experiment_data.json`` inside *results_dir*.
+def save_experiment_data_json(data: ExperimentData, results_dir: str, filename: str = "experiment_data.json") -> str:
+    """Serialise *data* to *filename* inside *results_dir*.
 
     Returns the path to the written file.
     """
     from distributed.protocol import experiment_to_json
 
     os.makedirs(results_dir, exist_ok=True)
-    path = os.path.join(results_dir, "experiment_data.json")
+    path = os.path.join(results_dir, filename)
     with open(path, "w", encoding="utf-8") as f:
         f.write(experiment_to_json(data))
     logger.info("Saved experiment data → %s", path)

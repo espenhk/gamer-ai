@@ -1,0 +1,651 @@
+#!/usr/bin/env python
+"""Run a long training run in bounded chunks on a throwaway machine (issue #558).
+
+Each invocation: restore the experiment directory from its snapshot branch ->
+train for a wall-clock and/or iteration budget -> snapshot again.  Calling it
+again (from the same container or a fresh one) continues the run.  See
+``docs/long_runs.md`` for the runbook.
+
+::
+
+    python scripts/long_run.py myrun --game gym_classic --max-minutes 50
+    python scripts/long_run.py --grid-config my_sac.yaml --game car_racing --max-minutes 50
+    python scripts/long_run.py myrun --game gym_classic --status
+
+Exit codes: 0 chunk finished (or nothing to do), 1 training failed, 2 the
+snapshot branch could not be read, 3 another runner owns the run, 4 the final
+snapshot could not be pushed (this chunk exists only on this machine).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import gzip
+import importlib.util
+import json
+import logging
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from framework import run_budget
+from framework.fsio import atomic_path
+from framework.snapshot import (
+    STATE_FILE,
+    TEMP_PREFIX,
+    GitSnapshotStore,
+    SnapshotConflict,
+    SnapshotError,
+    unreadable_files,
+)
+from framework.version import code_version
+
+
+def _load_supervisor():
+    spec = importlib.util.spec_from_file_location("run_supervised", REPO_ROOT / "scripts" / "run_supervised.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+rs = _load_supervisor()
+logger = logging.getLogger("long_run")
+
+PROGRESS_FILE = "run_progress.json"
+CHUNK_DIR = "chunks"
+HISTORY_LIMIT = 50
+_UNITS = {"sb3": "timesteps", "genetic": "generations", "cmaes": "generations", "q_learning": "episodes"}
+
+
+def now_iso(epoch: float | None = None) -> str:
+    return datetime.fromtimestamp(time.time() if epoch is None else epoch, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def decide_restore(
+    remote_sha: str | None, local_sha: str | None, local_exists: bool, pending: str | None = None
+) -> str:
+    """``"restore"`` the snapshot, ``"keep"`` the local directory, or start ``"fresh"``.
+
+    *pending* is a snapshot whose push was started here but never confirmed.
+    """
+    if remote_sha is None:
+        return "keep" if local_exists else "fresh"
+    if local_exists and remote_sha in (local_sha, pending):
+        return "keep"
+    return "restore"
+
+
+def other_runner_active(status: dict, stale_after_s: float, now: float) -> bool:
+    """True when the snapshot's status says a runner is alive and recently reported."""
+    return status.get("state") == "running" and now - float(status.get("updated_at") or 0) < stale_after_s
+
+
+def read_state(exp_dir: Path) -> dict:
+    """``{"snapshot_sha": ..., "pending_sha": ...}`` as far as this machine knows."""
+    return run_budget.read_progress(str(exp_dir / STATE_FILE))
+
+
+def write_state(exp_dir: Path, sha: str | None, pending: str | None = None) -> None:
+    exp_dir.mkdir(parents=True, exist_ok=True)
+    with atomic_path(exp_dir / STATE_FILE) as tmp:
+        Path(tmp).write_text(json.dumps({"snapshot_sha": sha, "pending_sha": pending}), encoding="utf-8")
+
+
+def restore_experiment(store: GitSnapshotStore, tip: str | None, exp_dir: Path) -> str:
+    """Bring *exp_dir* up to the snapshot if needed; returns the decision taken."""
+    state = read_state(exp_dir)
+    decision = decide_restore(tip, state.get("snapshot_sha"), exp_dir.exists(), state.get("pending_sha"))
+    broken = unreadable_files(exp_dir) if decision == "keep" else []
+    if broken:
+        if tip is None:
+            raise SnapshotError(f"unreadable files in {exp_dir} and no snapshot to restore: {', '.join(broken)}")
+        logger.warning("local files do not read back (%s); restoring the snapshot", ", ".join(broken))
+        decision = "restore"
+    if decision == "restore":
+        incoming = exp_dir.with_name(exp_dir.name + ".incoming")
+        shutil.rmtree(incoming, ignore_errors=True)
+        exp_dir.parent.mkdir(parents=True, exist_ok=True)
+        store.restore(tip, incoming)
+        if exp_dir.exists():
+            aside = exp_dir.with_name(f"{exp_dir.name}.pre-restore-{time.strftime('%Y%m%d-%H%M%S')}")
+            exp_dir.rename(aside)
+            logger.warning("local experiment differed from the snapshot; moved it to %s", aside)
+        incoming.rename(exp_dir)
+        write_state(exp_dir, tip)
+    return decision
+
+
+def archive_chunk(exp_dir: Path, max_bytes: int) -> None:
+    """Move this chunk's data into ``chunks/`` (the next chunk would overwrite it).
+
+    Over *max_bytes*, every other middle chunk is dropped, so the first and the
+    newest survive and the rest stay evenly spread across the run.
+    """
+    source = exp_dir / "results" / run_budget.CHUNK_DATA_NAME
+    chunks = exp_dir / CHUNK_DIR
+    if source.exists():
+        chunks.mkdir(exist_ok=True)
+        numbers = [int(p.name.split("_")[1].split(".")[0]) for p in chunks.glob("chunk_*.json.gz")]
+        target = chunks / f"chunk_{max(numbers, default=0) + 1:05d}.json.gz"
+        with open(source, "rb") as src, gzip.open(target, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        source.unlink()
+    kept = sorted(chunks.glob("chunk_*.json.gz"))
+    while len(kept) > 2 and sum(p.stat().st_size for p in kept) > max_bytes:
+        for path in kept[1:-1:2]:
+            path.unlink()
+        kept = sorted(chunks.glob("chunk_*.json.gz"))
+
+
+def build_status(exp_dir: Path, *, meta: dict, state: str, history: list, note: str = "") -> dict:
+    progress = run_budget.read_progress(str(exp_dir / PROGRESS_FILE))
+    try:
+        with open(exp_dir / "training_params.yaml", encoding="utf-8") as fh:
+            policy_type = (yaml.safe_load(fh) or {}).get("policy_type")
+    except (OSError, yaml.YAMLError):
+        policy_type = None
+    checkpoint = rs.newest_progress_mtime(exp_dir) if exp_dir.is_dir() else None
+    return {
+        **meta,
+        "state": state,
+        "note": note,
+        "policy_type": policy_type,
+        "unit": unit_for(policy_type),
+        "iterations_done": progress.get("iterations_done", 0),
+        "target": progress.get("target"),
+        "best_reward": progress.get("best_reward"),
+        "last_checkpoint": now_iso(checkpoint) if checkpoint else None,
+        "code_version": code_version(),
+        "updated_at": time.time(),
+        "updated": now_iso(),
+        "history": history[-HISTORY_LIMIT:],
+    }
+
+
+def unit_for(policy_type: str | None) -> str:
+    """What one "iteration" means for *policy_type*."""
+    from framework.policies import POLICY_REGISTRY
+
+    cls = POLICY_REGISTRY.get(policy_type or "")
+    if cls is None:  # game-specific types are only registered in the training process
+        return "iterations"
+    return _UNITS.get(cls.LOOP_TYPE, "sims")
+
+
+def status_markdown(status: dict) -> str:
+    rows = [
+        ("State", status["state"]),
+        ("Game / experiment", f"{status['game']} / {status['experiment']}"),
+        ("Policy", status["policy_type"]),
+        ("Progress", f"{status['iterations_done']} of {status['target'] or '?'} {status['unit']}"),
+        ("Best reward", status["best_reward"]),
+        ("Last checkpoint", status["last_checkpoint"]),
+        ("Code version", status["code_version"]),
+        ("Updated", status["updated"]),
+    ]
+    out = f"# Long run: {status['run_name']}\n\n| | |\n|---|---|\n"
+    out += "".join(f"| {key} | {value} |\n" for key, value in rows)
+    if status["note"]:
+        out += f"\n{status['note']}\n"
+    if status["history"]:
+        out += "\n## Recent chunks\n\n| Ended | Done | Best reward |\n|---|---|---|\n"
+        for chunk in reversed(status["history"]):
+            out += f"| {chunk['ended']} | {chunk['iterations_done']} | {chunk['best_reward']} |\n"
+    return out
+
+
+_IS_WINDOWS = os.name == "nt"
+#: A live process whose start time could not be read: never signal it.
+UNKNOWN = "unknown"
+
+
+def _windows_token(pid: int) -> str | None:
+    """Creation time of *pid* through the Win32 API."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None if ctypes.get_last_error() == 87 else UNKNOWN  # 87: no such process
+    try:
+        handle = wintypes.HANDLE(handle)
+        code = wintypes.DWORD()
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
+            return None
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return UNKNOWN
+        return str((times[0].dwHighDateTime << 32) | times[0].dwLowDateTime)
+    finally:
+        kernel32.CloseHandle(wintypes.HANDLE(getattr(handle, "value", handle)))
+
+
+def process_token(pid: int) -> str | None:
+    """Start time of a live process (tells a reused pid apart).
+
+    None when the process is gone, :data:`UNKNOWN` when it is alive but cannot
+    be identified.
+    """
+    if _IS_WINDOWS:
+        return _windows_token(pid)
+    if Path("/proc/self/stat").exists():
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            return None
+        return None if fields[0] == "Z" else fields[19]  # state, start time
+    try:  # no procfs (macOS)
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except OSError:
+        return UNKNOWN
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return UNKNOWN
+    return out.stdout.strip() or UNKNOWN
+
+
+def remove_stale_temp_dirs() -> None:
+    """Delete snapshot scratch directories left by harnesses that were killed."""
+    for path in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*"):
+        pid = path.name[len(TEMP_PREFIX) :].split("-")[0]
+        if pid.isdigit() and process_token(int(pid)) is None:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def kill_group(pid: int, sig: int) -> None:
+    """Signal the process group that *pid* leads (trainer plus its workers)."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, sig)
+
+
+def stop_process(proc: subprocess.Popen, wait_s: float = 120.0) -> None:
+    """Ask the training process to stop (it saves on Ctrl+C), then kill its whole group."""
+    if proc.poll() is None:
+        try:
+            if os.name == "posix":
+                proc.send_signal(signal.SIGINT)
+            else:
+                proc.terminate()
+            proc.wait(wait_s)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                kill_group(proc.pid, signal.SIGKILL)
+            proc.kill()
+            proc.wait()
+    if os.name == "posix":
+        kill_group(proc.pid, signal.SIGKILL)  # workers that outlived the trainer
+
+
+class RunLock:
+    """Who is using an experiment directory on this machine.
+
+    Kept beside the directory, so restoring it does not move the lock away and
+    the file is never part of a snapshot.
+    """
+
+    def __init__(self, exp_dir: Path) -> None:
+        self.path = exp_dir.with_name(f".{exp_dir.name}.lock")
+
+    def _holder(self, record: dict, role: str) -> tuple[int | None, bool]:
+        """``(pid, identified)`` of the live process recorded under *role*.
+
+        ``(None, False)`` when it is gone or the pid now belongs to another
+        process; ``identified`` is False when that cannot be told.
+        """
+        pid, token = record.get(role) or (None, None)
+        if not pid or pid == os.getpid() or token is None:
+            return None, False
+        current = process_token(pid)
+        if current is None:
+            return None, False
+        if UNKNOWN in (current, token):
+            return pid, False
+        return (pid, True) if current == token else (None, False)
+
+    def acquire(self, wait_s: float = 120.0) -> bool:
+        """False when the directory is in use.  A trainer whose harness died is stopped.
+
+        A process that cannot be identified is never signalled.
+        """
+        record = run_budget.read_progress(str(self.path))
+        for role in ("harness", "trainer"):
+            pid, identified = self._holder(record, role)
+            if pid and not identified:
+                logger.error(
+                    "process %d may be the %s recorded in %s, but that cannot be verified. "
+                    "If it is not, delete the lock file and run again.",
+                    pid,
+                    role,
+                    self.path,
+                )
+                return False
+            if pid and role == "harness":
+                logger.error("harness %d is still running (lock: %s)", pid, self.path)
+                return False
+            if pid:
+                self._stop_orphan(pid, wait_s)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.record(None)
+        return True
+
+    def _stop_orphan(self, pid: int, wait_s: float) -> None:
+        logger.warning("stopping trainer %d left behind by a dead harness", pid)
+        if _IS_WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+            return
+        kill_group(pid, signal.SIGINT)
+        until = time.time() + wait_s
+        while process_token(pid) and time.time() < until:
+            time.sleep(0.5)
+        kill_group(pid, signal.SIGKILL)
+
+    def record(self, trainer: int | None) -> None:
+        record = {"harness": [os.getpid(), process_token(os.getpid())]}
+        if trainer:
+            record["trainer"] = [trainer, process_token(trainer)]
+        with atomic_path(self.path) as tmp:
+            Path(tmp).write_text(json.dumps(record), encoding="utf-8")
+
+    def release(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+class ChunkRunner:
+    """``run`` callable for ``supervise``: trains while snapshotting periodically."""
+
+    def __init__(self, *, env: dict, hard_deadline: float | None, interval_s: float, snapshot, on_start=None) -> None:
+        self.env = env
+        self.hard_deadline = hard_deadline
+        self.interval_s = interval_s
+        self.snapshot = snapshot
+        self.on_start = on_start
+        self.conflict: SnapshotConflict | None = None
+        self.overran = False
+        self._next = time.time() + interval_s
+
+    def __call__(self, cmd, cwd=None) -> subprocess.CompletedProcess:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=self.env, start_new_session=True)
+        try:
+            if self.on_start is not None:
+                self.on_start(proc.pid)
+            while proc.poll() is None:
+                time.sleep(0.5)
+                if self.hard_deadline is not None and time.time() > self.hard_deadline:
+                    logger.warning("chunk overran its budget plus grace period; stopping training")
+                    self.overran = True
+                    stop_process(proc)
+                    return subprocess.CompletedProcess(cmd, 0)
+                if time.time() >= self._next:
+                    self._next = time.time() + self.interval_s
+                    try:
+                        self.snapshot()
+                    except SnapshotConflict as exc:
+                        self.conflict = exc
+                        stop_process(proc)
+                        return subprocess.CompletedProcess(cmd, 0)
+                    except (SnapshotError, OSError, subprocess.TimeoutExpired) as exc:
+                        logger.warning("periodic snapshot failed, will retry: %s", exc)
+        finally:
+            stop_process(proc)
+        return subprocess.CompletedProcess(cmd, proc.returncode)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("experiment", nargs="?", default=None, help="main.py experiment name (or use --grid-config)")
+    p.add_argument("--grid-config", type=Path, default=None, help="single-combo grid-search YAML to run")
+    p.add_argument("--game", default="tmnf")
+    p.add_argument("--track", default=None, help="track/map override")
+    p.add_argument("--run-name", default=None, help="name of the run (default: <game>-<experiment>)")
+    p.add_argument("--branch", default=None, help="snapshot branch, under a runs/ prefix (default: runs/<run-name>)")
+    p.add_argument("--remote", default="origin", help="git remote name, URL or path")
+    p.add_argument("--max-minutes", type=float, default=None, help="wall-clock budget for this chunk")
+    p.add_argument(
+        "--max-iterations",
+        type=int,
+        default=None,
+        help="iteration budget for this chunk (timesteps for SB3, else sims/generations/episodes)",
+    )
+    p.add_argument("--snapshot-interval-min", type=float, default=10.0, help="also snapshot this often while training")
+    p.add_argument("--grace-minutes", type=float, default=15.0, help="kill training this long after --max-minutes")
+    p.add_argument("--keep", type=int, default=5, help="commits kept on the snapshot branch")
+    p.add_argument("--max-file-mb", type=float, default=45.0, help="largest stored file (after compression)")
+    p.add_argument("--max-total-mb", type=float, default=150.0, help="cap on all stored files together")
+    p.add_argument("--max-history-mb", type=float, default=40.0, help="cap on the archived per-chunk data")
+    p.add_argument("--include-replay-buffer", action="store_true", help="store the SB3 replay buffer if under the cap")
+    p.add_argument("--max-restarts", type=int, default=3, help="crash restarts within one chunk")
+    p.add_argument("--restart-delay", type=float, default=30.0)
+    p.add_argument("--retry-delay", type=float, default=2.0, help="seconds before retrying a push (doubles)")
+    p.add_argument("--takeover", action="store_true", help="run even if the status says another runner is active")
+    p.add_argument("--ignore-marker", action="store_true", help=f"train even if {rs.MARKER_NAME} exists")
+    p.add_argument("--status", action="store_true", help="print the run's status from the branch and exit")
+    p.add_argument(
+        "--alert-webhook",
+        default=os.environ.get("GAMER_AI_ALERT_WEBHOOK"),
+        help="URL to POST completion/failure alerts to (default: $GAMER_AI_ALERT_WEBHOOK)",
+    )
+    p.add_argument("--alert-format", choices=("json", "plain"), default="json")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if (args.experiment is None) == (args.grid_config is None):
+        parser.error("give exactly one of <experiment> or --grid-config")
+    if not args.status and args.max_minutes is None and args.max_iterations is None:
+        parser.error("give a budget: --max-minutes and/or --max-iterations")
+    logging.basicConfig(level=logging.INFO, format="[long-run %(asctime)s] %(message)s")
+
+    label = args.experiment or args.grid_config.stem
+    run_name = args.run_name or f"{args.game}-{label}".replace("/", "-").replace(" ", "-")
+    try:
+        store = GitSnapshotStore(REPO_ROOT, args.remote, args.branch or f"runs/{run_name}")
+    except ValueError as exc:
+        parser.error(str(exc))
+    meta = {"run_name": run_name, "game": args.game, "experiment": label, "branch": store.branch}
+
+    try:
+        tip = store.remote_tip()
+        previous: dict = {}
+        if tip:
+            store.fetch(tip)
+            previous = store.read_json(tip, "status.json")
+    except (SnapshotError, subprocess.TimeoutExpired) as exc:
+        logger.error("cannot read the snapshot branch, not starting: %s", exc)
+        return 2
+    if args.status:
+        print(status_markdown(previous) if previous else f"No snapshot on {store.branch} yet.")
+        return 0
+
+    interval_s = args.snapshot_interval_min * 60
+    if not args.takeover and other_runner_active(previous, 2 * interval_s + 120, time.time()):
+        logger.error(
+            "%s reports a live runner (last update %s). If that machine is gone, re-run with --takeover.",
+            store.branch,
+            previous.get("updated"),
+        )
+        return 3
+
+    exp_dir = rs.resolve_experiment_dir(
+        game=args.game, experiment=args.experiment, grid_config=args.grid_config, track=args.track
+    )
+    remove_stale_temp_dirs()
+    lock = RunLock(exp_dir)
+    if not lock.acquire():
+        logger.error("another long_run.py is using %s on this machine", exp_dir)
+        return 3
+    try:
+        return run_chunk(args, store, meta, tip, previous, exp_dir, lock)
+    finally:
+        lock.release()
+
+
+def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir: Path, lock: RunLock) -> int:
+    """Restore, train for the budget and snapshot, holding the directory's lock."""
+    run_name, interval_s = meta["run_name"], args.snapshot_interval_min * 60
+    try:
+        logger.info("%s: %s", restore_experiment(store, tip, exp_dir), exp_dir)
+    except (SnapshotError, subprocess.TimeoutExpired) as exc:
+        logger.error("restore failed, not starting: %s", exc)
+        return 2
+    marker = exp_dir / rs.MARKER_NAME
+    if marker.exists():
+        if not args.ignore_marker:
+            logger.info("%s exists - run already complete; nothing to do.", marker)
+            return 0
+        marker.unlink()
+    exp_dir.mkdir(parents=True, exist_ok=True)
+
+    history = list(previous.get("history") or [])
+    expected = tip
+    attempted = read_state(exp_dir).get("pending_sha")
+
+    def on_attempt(parent: str | None, sha: str) -> None:
+        nonlocal expected, attempted
+        expected, attempted = parent, sha
+        write_state(exp_dir, parent, sha)  # before the push, in case we never hear back
+
+    def snapshot(state: str = "running", note: str = "") -> None:
+        nonlocal expected
+        status = build_status(exp_dir, meta=meta, state=state, history=history, note=note)
+        expected, _ = store.push(
+            exp_dir,
+            status,
+            status_markdown(status),
+            expected=expected,
+            keep=args.keep,
+            max_file_mb=args.max_file_mb,
+            max_total_mb=args.max_total_mb,
+            include_replay_buffer=args.include_replay_buffer,
+            attempted=attempted,
+            on_attempt=on_attempt,
+        )
+        write_state(exp_dir, expected)
+        logger.info("snapshot %s pushed to %s", expected[:9], store.branch)
+
+    def snapshot_with_retries(state: str = "running", note: str = "") -> int:
+        """0 when pushed, else the exit code."""
+        for attempt in range(5):
+            try:
+                snapshot(state, note)
+                return 0
+            except SnapshotConflict as exc:
+                logger.error("%s", exc)
+                return 3
+            except (SnapshotError, subprocess.TimeoutExpired) as exc:
+                if attempt == 4:
+                    logger.error("cannot push to the snapshot branch: %s", exc)
+                    return 4
+                logger.warning("snapshot failed, retrying: %s", exc)
+                time.sleep(args.retry_delay * 2**attempt)
+        return 4
+
+    # Claim the run (and prove the push works) before spending any time training.
+    failure = snapshot_with_retries()
+    if failure:
+        return failure
+
+    started = time.time()
+    progress_path = exp_dir / PROGRESS_FILE
+    env = dict(os.environ)
+    env[run_budget.PROGRESS_ENV] = str(progress_path)
+    env[run_budget.FLUSH_ENV] = str(max(5.0, min(300.0, interval_s / 2)))
+    for key in (run_budget.DEADLINE_ENV, run_budget.STOP_AT_ENV):
+        env.pop(key, None)
+    hard_deadline = None
+    if args.max_minutes is not None:
+        env[run_budget.DEADLINE_ENV] = str(started + args.max_minutes * 60)
+        hard_deadline = started + (args.max_minutes + args.grace_minutes) * 60
+    if args.max_iterations is not None:
+        done = run_budget.read_progress(str(progress_path)).get("iterations_done", 0)
+        env[run_budget.STOP_AT_ENV] = str(done + args.max_iterations)
+
+    if args.grid_config is not None:
+        cmd = [sys.executable, "grid_search.py", str(args.grid_config.resolve()), "--game", args.game, "--no-interrupt"]
+    else:
+        cmd = [sys.executable, "main.py", args.experiment, "--game", args.game, "--no-interrupt"]
+    if args.track:
+        cmd += ["--track", args.track]
+
+    runner = ChunkRunner(
+        env=env, hard_deadline=hard_deadline, interval_s=interval_s, snapshot=snapshot, on_start=lock.record
+    )
+
+    def on_sigterm(signum, frame):
+        raise KeyboardInterrupt
+
+    old_handler = signal.signal(signal.SIGTERM, on_sigterm)
+    interrupted, completed, code = False, False, 0
+    try:
+        completed, code, _ = rs.supervise(
+            cmd, max_restarts=args.max_restarts, max_fast_failures=3, restart_delay_s=args.restart_delay, run=runner
+        )
+    except KeyboardInterrupt:
+        interrupted = True
+        logger.warning("interrupted; taking a final snapshot")
+    finally:
+        signal.signal(signal.SIGTERM, old_handler)
+    if runner.conflict is not None:
+        logger.error("stopped: %s", runner.conflict)
+        return 3
+
+    progress = run_budget.read_progress(str(progress_path))
+    note = ""
+    if interrupted:
+        state, note = "paused", "The chunk was interrupted."
+    elif not completed:
+        state, note = "failed", f"Training exited with code {code}; see the session log."
+    elif progress.get("complete"):
+        state = "complete"
+        marker.write_text(f"run '{run_name}' completed {now_iso()}\n", encoding="utf-8")
+    else:
+        state = "paused"
+        if runner.overran:
+            note = "Training overran the budget plus grace period and was stopped."
+    archive_chunk(exp_dir, int(args.max_history_mb * 1_000_000))
+    history.append(
+        {
+            "ended": now_iso(),
+            "iterations_done": progress.get("iterations_done", 0),
+            "best_reward": progress.get("best_reward"),
+        }
+    )
+
+    failure = snapshot_with_retries(state, note)
+    if failure:
+        if failure == 4:
+            logger.error("final snapshot FAILED, this chunk exists only on this machine")
+        return failure
+
+    if state in ("complete", "failed"):
+        rs.send_alert(
+            f"[gamer-ai] long run '{run_name}' {state.upper()}: {progress.get('iterations_done', 0)} iterations, "
+            f"best reward {progress.get('best_reward')}.",
+            webhook_url=args.alert_webhook,
+            alert_format=args.alert_format,
+        )
+    logger.info("chunk finished: %s", state)
+    return 1 if state == "failed" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

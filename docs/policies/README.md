@@ -43,6 +43,9 @@ saved next to `policy_weights.yaml` as `*_sb3_model.zip`.  All SB3 policies are
 gated off SC2 (its multi-head `[fn_idx, x, y, queue]` action encoding is not a
 plain `Box`/`Discrete`) — use the `sc2_`-prefixed policies there.
 
+**Machines that disappear.** To keep a run alive across containers, see
+[`docs/long_runs.md`](../long_runs.md), which also covers resume for non-SB3 policies.
+
 **Crash-safe resume.** Every `total_timesteps` seen by `total_timesteps()` is
 an absolute target, not a per-invocation budget: re-running
 `python main.py <name> --game <game>` against an experiment that already has a
@@ -58,7 +61,8 @@ replay buffer to `*_sb3_replay_buffer.pkl` at the same cadence, since losing
 the buffer on a multi-day run would mean re-warming it from scratch. On
 resume, `_SB3Policy.build_model()` loads the checkpoint (falling back to the
 best-reward snapshot if no checkpoint exists yet) and the replay buffer if
-present, and `run_sb3_loop` computes `remaining = target_total_timesteps -
+present (with an empty buffer it collects `learning_starts` new steps before updating again), and
+`run_sb3_loop` computes `remaining = target_total_timesteps -
 model.num_timesteps` so training stops at the same absolute target regardless
 of how many times the process crashed and resumed. SB3 checkpoints and replay buffers use SB3's own (pickle-based) format: only resume from a trusted source. **`--re-initialize` is
 ignored when a `*_sb3_checkpoint.zip` exists** — a checkpoint exists

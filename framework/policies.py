@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 import numpy as np
 import yaml
 
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 
 logger = logging.getLogger(__name__)
@@ -111,7 +112,7 @@ class BasePolicy(ABC):
 
     def save(self, path: str) -> None:
         """Write to_cfg() to YAML at path."""
-        with open(path, "w") as f:
+        with atomic_path(path) as tmp, open(tmp, "w") as f:
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
 
     def save_trainer_state(self, path: str) -> None:
@@ -323,7 +324,7 @@ class WeightedLinearPolicy(BasePolicy):
         return {f"{h}_weights": {n: float(self._weights[h][i]) for i, n in enumerate(names)} for h in self._head_names}
 
     def save(self, path: str) -> None:
-        with open(path, "w") as f:
+        with atomic_path(path) as tmp, open(tmp, "w") as f:
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
 
     # ------------------------------------------------------------------
@@ -429,7 +430,7 @@ class WeightedLinearPolicy(BasePolicy):
         rng = np.random.default_rng()
         cfg = {f"{h}_weights": {n: float(rng.standard_normal()) for n in names} for h in self._head_names}
         if self._weights_file is not None:
-            with open(self._weights_file, "w") as f:
+            with atomic_path(self._weights_file) as tmp, open(tmp, "w") as f:
                 yaml.dump(cfg, f, default_flow_style=False, sort_keys=False)
             logger.info("[WeightedLinearPolicy] initialised random weights → %s", self._weights_file)
         return cfg

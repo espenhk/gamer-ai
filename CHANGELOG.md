@@ -26,6 +26,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - SB3 runs now record progress, finish time, lap count, lateral offset, reward components,
   canonical score and a bounded sample (about 400) of trajectories; TMNF step info carries
   `speed_ms`. (#560)
+- TMNF records lap times in race-clock seconds (`finish_time_s`), including laps driven before an
+  auto-respawn, and counts lapped episodes as finished in the canonical score; the TMNF report
+  converts older wall-clock finish times using `speed`. (#560)
 
 ### Changed
 

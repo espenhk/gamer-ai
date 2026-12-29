@@ -50,7 +50,7 @@ from framework.analytics import (
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
 )
-from games.tmnf.long_run_plots import PLOT_FILES, save_long_run_plots
+from games.tmnf.long_run_plots import PLOT_FILES, in_race_time, save_long_run_plots, split_respawns
 from games.tmnf.obs_spec import OBS_NAMES
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,12 @@ logger = logging.getLogger(__name__)
 # Above this many greedy sims the per-sim plots and table are unreadable (and
 # their images grow with run length), so only the aggregated ones are written.
 LONG_RUN_SIMS = 1000
+
+
+def _plot_path(ax: Axes, trace, **kwargs) -> None:
+    """Draw a trajectory, breaking the line where the car was respawned."""
+    for i, segment in enumerate(split_respawns(trace.pos_x, trace.pos_z)):
+        ax.plot(segment[:, 0], segment[:, 1], **(kwargs if i == 0 else {**kwargs, "label": None}))
 
 
 def _save(fig: Figure, path: str) -> None:
@@ -114,7 +120,7 @@ def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
     axes = [axes] if n == 1 else list(axes)
     if show_path:
         ax_path = axes.pop(0)
-        ax_path.plot(trace.pos_x, trace.pos_z, color=color, linewidth=1.4)
+        _plot_path(ax_path, trace, color=color, linewidth=1.4)
         ax_path.plot(trace.pos_x[0], trace.pos_z[0], "o", color=color, markersize=6)
         ax_path.set_title("Path (bird's eye)")
         ax_path.set_xlabel("World X")
@@ -137,7 +143,7 @@ def plot_probe_paths(data: ExperimentData, results_dir: str, analytics: GameAnal
     fig, ax = plt.subplots(figsize=(8, 8))
     colors = cm.tab10(np.linspace(0, 1, len(probes)))
     for p, color in zip(probes, colors):
-        ax.plot(p.trace.pos_x, p.trace.pos_z, color=color, linewidth=1.2, label=p.action_name, alpha=0.85)
+        _plot_path(ax, p.trace, color=color, linewidth=1.2, label=p.action_name, alpha=0.85)
         ax.plot(p.trace.pos_x[0], p.trace.pos_z[0], "o", color=color, markersize=5)
     ax.set_title(f"{data.experiment_name} — Probe Phase: Paths (bird's eye)")
     ax.set_xlabel("World X")
@@ -473,7 +479,7 @@ def plot_gs_comparison_paths(
 
     fig, ax = plt.subplots(figsize=(9, 9))
     for (name, reward, trace), color in zip(traced, colors):
-        ax.plot(trace.pos_x, trace.pos_z, color=color, linewidth=1.0, label=f"{name}  ({reward:+.0f})", alpha=0.8)
+        _plot_path(ax, trace, color=color, linewidth=1.0, label=f"{name}  ({reward:+.0f})", alpha=0.8)
         ax.plot(trace.pos_x[0], trace.pos_z[0], "o", color=color, markersize=4)
     ax.set_title("Grid Search — Best-Run Paths (green = higher reward)")
     ax.set_xlabel("World X")
@@ -585,6 +591,7 @@ def _thinned(data: ExperimentData) -> ExperimentData:
 
 def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
     """Generate all TMNF-specific plots into results_dir."""
+    data = in_race_time(data)
     if data.probe_results:
         plot_probe_paths(data, results_dir)
     if data.cold_start_restarts:
@@ -611,6 +618,7 @@ def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
 
 def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
     """Generate all plots and write a single results.md report to *results_dir*."""
+    data = in_race_time(data)
     os.makedirs(results_dir, exist_ok=True)
 
     track_line = f"\n**Track:** {data.track}\n" if data.track else ""
@@ -714,7 +722,7 @@ def save_grid_summary(
         plot_gs_comparison_canonical_progress(r, d)
 
     _framework_save_grid_summary(
-        runs,
+        [(name, in_race_time(data)) for name, data in runs],
         varied_keys,
         summary_dir,
         base_name,

@@ -456,6 +456,8 @@ def test_sb3_loop_records_progress_finish_and_trace(tmp_path):
                 "track_progress": 1.0,
                 "finished": truncated,
                 "elapsed_s": 12.5,
+                "finish_time_s": 31.0,
+                "laps_completed": 1,
                 "mean_abs_lateral_offset": 0.5,
             }
             return obs, reward, terminated, truncated, info
@@ -469,6 +471,8 @@ def test_sb3_loop_records_progress_finish_and_trace(tmp_path):
     # The full data (train_rl's return value is slimmed and has no traces).
     sim = saved[0].greedy_sims[0]
     assert sim.final_track_progress == 1.0
-    assert sim.finish_time_s == 12.5
+    # The env's lap time wins over elapsed_s (wall-clock, cumulative over laps).
+    assert sim.finish_time_s == 31.0
+    assert sim.extra("finish_time_clock") == "race"
     assert sim.canonical_score is not None
     assert sim.trace is not None and sim.trace.speed_trace

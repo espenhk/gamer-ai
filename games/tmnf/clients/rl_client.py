@@ -129,6 +129,7 @@ class StepState:
     done: bool  # True if game client detected a hard termination condition
     finished: bool = False  # True when car crossed the finish line
     ticks_this_step: int = 1  # game ticks covered by this RL step (≥1; >1 when events were skipped)
+    race_time_ms: int = 0  # in-game race clock of this state
 
 
 class RLClient(PhaseAwareClient):
@@ -367,6 +368,7 @@ class RLClient(PhaseAwareClient):
                     state_data=data,
                     yaw_error=self._compute_yaw_error(data),
                     done=False,
+                    race_time_ms=_time,
                 )
                 self._drain_and_put(step_state)
                 self._episode_ready.set()
@@ -446,6 +448,7 @@ class RLClient(PhaseAwareClient):
                     done=done,
                     finished=finished,
                     ticks_this_step=ticks_this_step,
+                    race_time_ms=_time,
                 )
                 self._drain_and_put(step_state)
             else:

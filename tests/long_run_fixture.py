@@ -29,6 +29,7 @@ def make_long_run(
     track: str = "a03",
     trace_every: int = 25,
     seed: int = 0,
+    respawn_share: float = 0.9,
     weights_file: str = "missing_weights.yaml",
     reward_config_file: str = "missing_reward_config.yaml",
 ) -> ExperimentData:
@@ -61,6 +62,15 @@ def make_long_run(
         speed_ms = 14.0 + 38.0 * skill
         duration = max(2.0, progress * length_m / speed_ms * float(rng.normal(1.0, 0.04)))
         finish_time = float(duration) if finished else None
+        final_progress = progress
+        laps = 0
+        if finished and rng.random() < respawn_share:
+            # TMNF auto-respawns on a finish: the episode drives on into a second
+            # lap and ends some other way, with the lap counted.
+            laps = 1
+            final_progress = float(rng.uniform(0.05, 0.9))
+            reason = str(rng.choice(["crash", "timeout", "no_progress"]))
+            duration += final_progress * length_m / speed_ms
         steps = int(duration * 10)
         reward = float(1000.0 * progress + (400.0 - 4.0 * duration if finished else -80.0) + rng.normal(0, 40))
         improved = reward > best_reward
@@ -70,6 +80,8 @@ def make_long_run(
         if i % trace_every == 0 or improved:
             stop = max(3, int(progress * (len(xz) - 1)))
             idx = np.arange(0, stop, 4)
+            if laps:
+                idx = np.concatenate([idx, np.arange(0, max(3, int(final_progress * (len(xz) - 1))), 4)])
             wobble = np.convolve(rng.normal(0, 1, len(idx) + 8), np.ones(9) / 9, mode="valid")
             pos = xz[idx] + normal[idx] * (wobble * (14.0 * (1 - skill) + 2.0))[:, None]
             speed = np.clip(
@@ -83,7 +95,7 @@ def make_long_run(
                 pos_z=pos[:, 1].tolist(),
                 throttle_state=[],
                 total_reward=reward,
-                track_progress=progress,
+                track_progress=final_progress,
                 finished=finished,
                 speed_trace=speed.tolist(),
             )
@@ -99,10 +111,11 @@ def make_long_run(
                 ],
                 total_steps=steps,
                 trace=trace,
-                final_track_progress=progress,
-                laps_completed=0,
+                final_track_progress=final_progress,
+                laps_completed=laps,
                 termination_reason=reason,
                 finish_time_s=finish_time,
+                game_extras={"finish_time_clock": "race"} if finished else None,
                 mean_abs_lateral_offset=float(abs(rng.normal(6 * (1 - skill) + 1.2, 0.5))),
                 reward_components={
                     "progress": 1000.0 * progress,
@@ -121,7 +134,7 @@ def make_long_run(
         probe_floor=None,
         weights_file=weights_file,
         reward_config_file=reward_config_file,
-        training_params={"policy_type": "sac", "n_sims": n_episodes},
+        training_params={"policy_type": "sac", "n_sims": n_episodes, "speed": 10.0},
         timings={
             "start": "2026-01-01 00:00:00",
             "end": "2026-01-03 00:00:00",

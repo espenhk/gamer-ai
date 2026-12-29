@@ -282,6 +282,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_tmnf_long_run_analytics.py — long-run TMNF analytics (issue #560)
 - synthetic 3000-episode run (`tests/long_run_fixture.py`): every aggregated plot renders, all images stay under 3000 px, per-sim plots and table are omitted, report links resolve, `summary.md` is short; short runs keep the per-sim output
+- lapped (auto-respawn) episodes: finish times and PBs shown, paths split at the respawn, lap-inclusive progress, "no lap times" note for old saves; wall-clock finish times of old saves scaled by `speed`
 - runs without traces / finishes, `redo_analytics` round trip, centerline lookup, personal-best and speed-binning helpers
 - SB3 `_TraceSampler`: bounded count, keeps the best episode, clears buffers, no-op without positions
 - Not tested: how legible the figures are (checked by eye)
@@ -396,6 +397,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
+- lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
 
 ### test_tmnf_obs_spec.py — configurable lookahead observation (issue #493)
 - `build_lookahead_steps()`: defaults (both args `None`) reproduce the legacy `[10, 25, 50]` list; either arg switches to an evenly-spaced schedule, defaulting the other to its legacy-equivalent

@@ -96,6 +96,9 @@ class TMNFEnv(BaseGameEnv):
 
     metadata = {"render_modes": []}
 
+    # Fastest lap of the current episode in race-clock seconds (issue #560).
+    _best_lap_time_s: float | None = None
+
     def __init__(
         self,
         centerline_file: str = _DEFAULT_CENTERLINE,
@@ -227,6 +230,7 @@ class TMNFEnv(BaseGameEnv):
         self._elapsed_s = 0.0
         self._episode_start_s = time.monotonic()
         self._laps_completed = 0
+        self._best_lap_time_s = None
         self._ep_rl_steps = 0
         self._ep_total_ticks = 0
         self._ep_max_skip = 0
@@ -250,6 +254,8 @@ class TMNFEnv(BaseGameEnv):
         finished = step.finished or (data.track_progress is not None and data.track_progress >= 1.0)
         crashed = data.lateral_offset is not None and abs(data.lateral_offset) > self._reward_config.crash_threshold_m
         self._elapsed_s = time.monotonic() - self._episode_start_s
+        if finished:
+            self._note_finish(step)
 
         # --- skip-event telemetry ---
         n = step.ticks_this_step
@@ -333,6 +339,7 @@ class TMNFEnv(BaseGameEnv):
                 "finished": True,
                 "laps_completed": self._laps_completed,
                 "elapsed_s": self._elapsed_s,
+                "finish_time_s": self._best_lap_time_s,
                 "pos_x": init_step.state_data.position.x,
                 "pos_z": init_step.state_data.position.z,
                 "speed_ms": init_step.state_data.velocity.magnitude(),
@@ -394,6 +401,7 @@ class TMNFEnv(BaseGameEnv):
             "finished": finished,
             "laps_completed": self._laps_completed,
             "elapsed_s": self._elapsed_s,
+            "finish_time_s": self._best_lap_time_s,
             "pos_x": data.position.x,
             "pos_z": data.position.z,
             "speed_ms": data.velocity.magnitude(),
@@ -433,6 +441,14 @@ class TMNFEnv(BaseGameEnv):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _note_finish(self, step: StepState) -> None:
+        """Keep the fastest lap time; the race clock restarts on every respawn."""
+        race_time_ms = getattr(step, "race_time_ms", None)
+        if isinstance(race_time_ms, int) and race_time_ms > 0:
+            lap_s = race_time_ms / 1000.0
+            if self._best_lap_time_s is None or lap_s < self._best_lap_time_s:
+                self._best_lap_time_s = lap_s
 
     def _log_skip_stats(self) -> None:
         """Print a per-episode skip-event summary."""

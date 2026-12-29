@@ -148,7 +148,7 @@ class _TraceSampler:
             throttle_state=[],
             total_reward=sim.reward,
             track_progress=sim.final_track_progress,
-            finished=bool(info.get("finished")),
+            finished=sim.finish_time_s is not None or sim.laps_completed > 0 or bool(info.get("finished")),
             speed_trace=speeds,
         )
         self._kept.append((sim.sim, sim))
@@ -170,7 +170,7 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
 
     from framework.analytics import GreedySimResult, compute_canonical_score
     from framework.sb3_policies import _model_zip_path
-    from framework.training import _game_extras_from_info
+    from framework.training import _finish_time_from_info, _game_extras_from_info, _task_outcome
 
     best_path = _model_zip_path(weights_file)
 
@@ -217,6 +217,7 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                 else:
                     self.sims_since_improve += 1
                 progress = info.get("track_progress")
+                finish_time = _finish_time_from_info(info)
                 lateral = info.get("mean_abs_lateral_offset")
                 greedy_sims.append(
                     GreedySimResult(
@@ -228,12 +229,12 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                         termination_reason=info.get("termination_reason"),
                         final_track_progress=float(progress or 0.0),
                         laps_completed=int(info.get("laps_completed", 0)),
-                        finish_time_s=float(info.get("elapsed_s", 0.0)) if info.get("finished") else None,
+                        finish_time_s=None if finish_time is None else float(finish_time),
                         mean_abs_lateral_offset=None if lateral is None else float(lateral),
                         reward_components=info.get("episode_reward_components"),
                         canonical_score=None
                         if progress is None
-                        else float(compute_canonical_score(progress, bool(info.get("finished")), lateral or 0.0)),
+                        else float(compute_canonical_score(*_task_outcome(info), lateral or 0.0)),
                         # Terminal-step info carries the env's episode_* scalars
                         # (Monitor passes it through); bulk series only when improved.
                         game_extras=_game_extras_from_info(info, improved),

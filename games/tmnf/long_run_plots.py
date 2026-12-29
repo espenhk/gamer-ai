@@ -12,6 +12,7 @@ a ``trace``; see ``docs/analytics.md`` for when that is populated.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 from dataclasses import dataclass
@@ -42,6 +43,8 @@ _MAX_TRACES = 150
 _MAX_SPEED_TRACES = 200
 _MAX_TRACE_POINTS = 400
 _SPEED_SEGMENTS = 120
+# A step between two trace samples this long (and far above the usual one) is a respawn.
+_MIN_RESPAWN_JUMP_M = 40.0
 
 # Okabe-Ito colours (distinguishable with colour-vision deficiency).
 _BLUE = "#0072B2"
@@ -74,6 +77,24 @@ PLOT_FILES = [
 ]
 
 
+def in_race_time(data: ExperimentData) -> ExperimentData:
+    """Copy of *data* with every finish time in race-clock seconds.
+
+    Sims saved before lap times were recorded hold wall-clock seconds at the
+    game-speed multiplier; they are scaled by ``training_params["speed"]``.
+    Already-converted and newer sims are marked and left alone.
+    """
+    speed = float((data.training_params or {}).get("speed") or 1.0)
+
+    def convert(s: GreedySimResult) -> GreedySimResult:
+        if s.finish_time_s is None or s.extra("finish_time_clock") == "race":
+            return s
+        extras = {**(s.game_extras or {}), "finish_time_clock": "race"}
+        return dataclasses.replace(s, finish_time_s=s.finish_time_s * speed, game_extras=extras)
+
+    return dataclasses.replace(data, greedy_sims=[convert(s) for s in data.greedy_sims])
+
+
 @dataclass
 class _Run:
     """Per-episode arrays extracted once from ``ExperimentData``."""
@@ -94,6 +115,7 @@ class _Run:
 
 
 def _extract(data: ExperimentData) -> _Run:
+    data = in_race_time(data)
     sims = data.greedy_sims
     finish_time = np.array([np.nan if s.finish_time_s is None else s.finish_time_s for s in sims], dtype=float)
     laps = np.array([s.laps_completed or 0 for s in sims], dtype=float)
@@ -200,13 +222,13 @@ def _draw_progress_heatmap(ax: Axes, run: _Run):
     # Square-root colour scale: keeps rare outcomes visible next to the dominant one.
     mesh = ax.pcolormesh(edges, y_edges * 100, hist * 100, cmap="viridis", norm=PowerNorm(0.5, vmin=0))
     ax.set_xlabel("Episode")
-    ax.set_ylabel("Progress where run ended (%)")
+    ax.set_ylabel("Progress where run ended (%, 100 = one lap)")
     _count_axis(ax)
     return mesh
 
 
 def _draw_termination_share(ax: Axes, run: _Run) -> None:
-    edges = _bin_edges(run.n, min(_MAX_BINS, max(1, run.n // 50)))
+    edges = _bin_edges(run.n, min(_MAX_BINS, max(1, run.n // 10)))
     reasons = np.array([s.termination_reason or "unknown" for s in run.sims])
     present = set(reasons)
     order = [r for r in _REASONS if r in present] + sorted(present - set(_REASONS))
@@ -245,10 +267,13 @@ def _draw_finish_times(ax: Axes, run: _Run) -> None:
     done = np.flatnonzero(~np.isnan(run.finish_time))
     ax.set_xlim(1, max(run.n, 2))
     ax.set_xlabel("Episode")
-    ax.set_ylabel("Finish time (s), lower is better")
+    ax.set_ylabel("Race time (s), lower is better")
     _count_axis(ax)
     if not len(done):
-        ax.text(0.5, 0.5, "No finished episodes yet", ha="center", va="center", transform=ax.transAxes)
+        note = "No finished episodes yet"
+        if run.finished.any():
+            note = "Laps completed, but no lap times were recorded"
+        ax.text(0.5, 0.5, note, ha="center", va="center", transform=ax.transAxes)
         return
     shown = _sample(list(done), _MAX_SCATTER)
     ax.scatter(run.episode[shown], run.finish_time[shown], s=6, color=_GREY, alpha=0.35, label="finishes (sample)")
@@ -311,9 +336,25 @@ def _traced(run: _Run) -> list[tuple[int, RunTrace]]:
     return out
 
 
+def split_respawns(pos_x: list, pos_z: list) -> list[np.ndarray]:
+    """Split a trajectory into ``(N, 2)`` segments wherever the car was respawned."""
+    path = np.column_stack([pos_x, pos_z]).astype(float)
+    if len(path) < 2:
+        return [path]
+    step = np.linalg.norm(np.diff(path, axis=0), axis=1)
+    jumps = np.flatnonzero(step > max(_MIN_RESPAWN_JUMP_M, 6 * float(np.median(step))))
+    return np.split(path, jumps + 1)
+
+
 def _path(trace: RunTrace) -> np.ndarray:
+    """Downsampled ``(N, 2)`` path with a NaN row at each respawn, which breaks the line."""
+    segments = split_respawns(trace.pos_x, trace.pos_z)
     stride = max(1, len(trace.pos_x) // _MAX_TRACE_POINTS)
-    return np.column_stack([trace.pos_x[::stride], trace.pos_z[::stride]])
+    gap = np.full((1, 2), np.nan)
+    parts: list[np.ndarray] = []
+    for segment in segments:
+        parts += [segment[:-1:stride], segment[-1:], gap]
+    return np.concatenate(parts[:-1])
 
 
 def _age_cmap():
@@ -489,7 +530,7 @@ def plot_speed_map(data: ExperimentData, results_dir: str) -> None:
     centerline = load_centerline(data.track)
     if centerline is None:
         longest = max((t for _, t in traces), key=lambda t: len(t.pos_x))
-        centerline = _path(longest)
+        centerline = max(split_respawns(longest.pos_x, longest.pos_z), key=len)
     keep = np.unique(np.linspace(0, len(centerline) - 1, min(len(centerline), _SPEED_SEGMENTS)).astype(int))
     points = centerline[keep]
     speeds = [_speed_per_point(early, points) * 3.6, _speed_per_point(late, points) * 3.6]
@@ -602,7 +643,7 @@ def plot_long_run_dashboard(data: ExperimentData, results_dir: str) -> None:
     axes[0][0].set_title("Reward")
 
     mesh = _draw_progress_heatmap(axes[0][1], run)
-    fig.colorbar(mesh, ax=axes[0][1], label="% of episodes in bin")
+    fig.colorbar(mesh, ax=axes[0][1], label="% of episodes in bin (square-root scale)")
     axes[0][1].set_title("Where runs end")
 
     _draw_termination_share(axes[1][0], run)
@@ -649,17 +690,17 @@ def _phase_table(run: _Run) -> list[str]:
     return lines
 
 
-def _best_episodes_table(sims: list[GreedySimResult]) -> list[str]:
+def _best_episodes_table(run: _Run) -> list[str]:
     lines = [
         "| Episode | Reward | Progress | Finish time | Reason |\n",
         "|---------|--------|----------|-------------|--------|\n",
     ]
-    top = sorted(range(len(sims)), key=lambda i: -sims[i].reward)[:10]
+    top = sorted(range(run.n), key=lambda i: -run.sims[i].reward)[:10]
     for i in top:
-        s = sims[i]
+        s = run.sims[i]
         ft = f"{s.finish_time_s:.2f} s" if s.finish_time_s is not None else "-"
         lines.append(
-            f"| {i + 1:,} | {s.reward:+.1f} | {s.final_track_progress:.0%} | {ft} | {s.termination_reason or '-'} |\n"
+            f"| {i + 1:,} | {s.reward:+.1f} | {run.progress[i]:.0%} | {ft} | {s.termination_reason or '-'} |\n"
         )
     return lines
 
@@ -679,9 +720,11 @@ def summary_markdown(data: ExperimentData, results_dir: str) -> str:
         lines.append("## Latest personal bests\n\n| Episode | Finish time |\n|---------|-------------|\n")
         lines += [f"| {i + 1:,} | {run.finish_time[i]:.2f} s |\n" for i in pbs[-10:]]
         lines.append("\n")
-    lines += ["## Best episodes by reward\n\n", *_best_episodes_table(run.sims), "\n## Plots\n\n"]
+    lines += ["## Best episodes by reward\n\n", *_best_episodes_table(run), "\n## Plots\n\n"]
     lines += [f"- [{title}]({name})\n" for title, name in PLOT_FILES if os.path.exists(os.path.join(results_dir, name))]
     traced = len(_traced(run))
+    if run.finished.any():
+        lines.append("\nFinish times are in race seconds (best lap of the episode).\n")
     if traced < run.n:
         lines.append(f"\nTrajectories were recorded for {traced:,} of {run.n:,} episodes.\n")
     return "".join(lines)

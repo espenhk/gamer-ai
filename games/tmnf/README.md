@@ -78,6 +78,9 @@ The script is idempotent — re-running it on an already-configured machine skip
    ```
 
 Results are saved to `experiments/<track>/my_experiment/results/`.
+Start with `summary.md` and `long_run_dashboard.png`; the plots are described in
+[`docs/analytics.md`](../../docs/analytics.md). Regenerate them for a saved run with
+`python redo_analytics.py experiments/<track>/my_experiment`.
 
 ---
 

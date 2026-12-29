@@ -79,6 +79,7 @@ class TMNFAdapter:
         from games.tmnf.actions import DISCRETE_ACTIONS
         from games.tmnf.analytics import save_experiment_results
         from games.tmnf.obs_spec import build_lookahead_steps, build_tmnf_obs_spec_from_steps
+        from games.tmnf.recording import RecordingConfig
 
         n_lidar_rays = training_params.get("n_lidar_rays", 0)
         # Configurable lookahead schedule (issue #493). Leaving both keys unset
@@ -89,6 +90,7 @@ class TMNFAdapter:
         )
         obs_spec = build_tmnf_obs_spec_from_steps(lookahead_steps).with_lidar(n_lidar_rays)
         track = self.track_label(training_params, track_override)
+        recording = RecordingConfig.from_training_params(training_params)
 
         def _make_env():
             from games.tmnf.env import make_env
@@ -101,6 +103,7 @@ class TMNFAdapter:
                 decision_offset_pct=training_params.get("decision_offset_pct", 0.75),
                 action_window_ticks=training_params.get("action_window_ticks", 1),
                 lookahead_steps=lookahead_steps,
+                recording=recording,
             )
 
         return GameSpec(

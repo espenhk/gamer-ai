@@ -7,8 +7,11 @@ multi-day run survives its container being reclaimed. Each invocation does
 
 Calling it again, from the same container or a fresh one, continues the run. It works for any
 game that can run on the machine: in a headless Linux cloud session that should mean e.g.
-`gym_classic`, `car_racing`, `gym_mujoco`, `atari` or `sc2`. TMNF is Windows-only; the same
-command works on a Windows box, but not in a Linux container.
+`gym_classic`, `car_racing`, `gym_mujoco`, `atari` or `sc2`. TMNF also runs in a
+Linux container through `scripts/tmnf_headless/`
+([research note](research/tmnf-headless-linux.md)), but `long_run.py` has not been
+run that way: the Windows Python under Wine has no `git`. The same command works
+on a Windows box.
 
 ## Not yet verified
 

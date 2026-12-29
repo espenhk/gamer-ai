@@ -63,9 +63,9 @@ catching up after a stall. A repeat with rendering on and no LIDAR gave
 between 0.4x and 9x, so host load swamps the difference between the columns.
 What holds: up to about 5x is reached, above that the game may fall short.
 
-`env.py` bounds an episode by wall-clock time, so a game that falls short of
-the requested speed gets shorter episodes in game time. That is fixed
-separately in #567.
+These samples are why episodes must not be bounded by wall-clock time: at the
+time of measuring, a slow game got shorter episodes in game time. `env.py` now
+uses the race clock (#567).
 
 CPU: the game used about 1.5 cores and the Python client about 1 (the
 `tminterface` thread polls with `sleep(0)`). One training instance per 3 to 4
@@ -110,6 +110,8 @@ PC copy is something the owner should decide on.
   were run.
 - Runs longer than a few minutes, so memory and stability over hours are
   unknown.
+- `scripts/long_run.py` (snapshots on a git branch): the Windows Python under
+  Wine has no `git`, so it needs a way to drive the training from the host.
 - Tracks other than A03, several instances at once, and a fresh session built
   from an environment setup script.
 

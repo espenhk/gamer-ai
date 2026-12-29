@@ -65,7 +65,7 @@ moves on to a new chunk.
 | `reward` | episode total |
 | `progress` | track progress (0-1) at episode end |
 | `finish_time_ms` | fastest finish among the races, or null |
-| `termination_reason` | `finish`, `crash`, `no_progress`, `hard_crash`, `timeout` or null |
+| `termination_reason` | `finish`, `crash`, `no_progress`, `hard_crash`, `timeout`, `watchdog` or null |
 | `track`, `code_version` | `track_name` from the reward config, `framework.version.code_version()` |
 | `game_speed`, `action_window_ticks` | settings in effect |
 | `races` | list, see below |

@@ -18,6 +18,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ## [Unreleased]
 
 ### Added
+- TMNF runs headless on Linux under Wine (#559): `scripts/tmnf_headless/install.sh` and `run.sh`; findings in `docs/research/tmnf-headless-linux.md`.
 
 - TMNF mega-replay tools: `games.tmnf.tools.mega_replay` merges many single-ghost replays of one
   map into one `.Replay.Gbx` with cars coloured red (early training) to green (late), plus the
@@ -74,6 +75,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ## [0.10.10] - 2026-12-18
 
 ### Fixed
+- TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
+- TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
+- `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.
 - Tabular policies (`epsilon_greedy`, `ucb_q`) now bound their Q-table at insert
   time: new `policy_params.max_states` (default 500000) evicts the least-recently-used state
   (from `_q_table`, `_n_sa` and `_n_s`) and logs a WARNING once when the cap is

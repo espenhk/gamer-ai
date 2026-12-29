@@ -601,6 +601,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_track.py — centreline geometry helpers
 - start / end / midpoint progress; nonzero lateral; on-centreline zero lateral; forward unit vector
 - lookahead: returns two floats / straight-track zero heading change / finite lateral / clamps at end / opposite sign across centreline
+- `resolve_centerline_path`: `aNN_centerline.npy` falls back to the shipped `aNN.npy`; existing and unknown paths are unchanged
 
 ### test_version.py — git-tag version + `code_version()` reporting
 - `FALLBACK_VERSION` and `package_version()` are SemVer-shaped

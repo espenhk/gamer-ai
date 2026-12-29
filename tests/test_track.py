@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from games.tmnf.state import Vec3
-from games.tmnf.track import Centerline
+from games.tmnf.track import Centerline, resolve_centerline_path
 
 
 class TestCenterline(unittest.TestCase):
@@ -100,6 +100,27 @@ class TestProjectAhead(unittest.TestCase):
         self.assertNotEqual(lat_neg, 0.0)
         # Opposite sides → opposite signs
         self.assertLess(lat_pos * lat_neg, 0.0)
+
+
+class TestResolveCenterlinePath(unittest.TestCase):
+    def test_falls_back_to_short_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            short = os.path.join(tmp, "a03.npy")
+            np.save(short, np.zeros((2, 3)))
+            self.assertEqual(resolve_centerline_path(os.path.join(tmp, "a03_centerline.npy")), short)
+
+    def test_keeps_existing_and_unknown_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            full = os.path.join(tmp, "a03_centerline.npy")
+            missing = os.path.join(tmp, "nope_centerline.npy")
+            np.save(full, np.zeros((2, 3)))
+            np.save(os.path.join(tmp, "a03.npy"), np.zeros((2, 3)))
+            self.assertEqual(resolve_centerline_path(full), full)
+            self.assertEqual(resolve_centerline_path(missing), missing)
+
+    def test_default_track_name_loads_the_shipped_file(self):
+        tracks = os.path.join(os.path.dirname(__file__), "..", "games", "tmnf", "tracks")
+        Centerline(os.path.join(tracks, "a03_centerline.npy"))
 
 
 if __name__ == "__main__":

@@ -66,7 +66,7 @@ policy-gradient methods. The project began as a Trackmania Nations Forever
 (TMNF) agent and now spans the games listed below.
 
 **Runtime per game** (select with `--game`; default `tmnf`):
-- TMNF: Windows-only (`pywin32`, `mss` window grab, `tminterface` bind to live game process).
+- TMNF: Windows (`pywin32`, `mss` window grab, `tminterface` bind to live game process), or headless Linux under Wine via `scripts/tmnf_headless/`.
 - TORCS: Linux/Windows via `gym_torcs`.
 - SC2: Linux/Windows/Mac via PySC2; runs headless on Linux against the Blizzard SC2 binary.
 - CarRacing: cross-platform; Gymnasium `CarRacing-v3`, pure-Python (needs `gymnasium[box2d]`, no separate game binary).

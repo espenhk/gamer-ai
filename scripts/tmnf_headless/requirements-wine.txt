@@ -1,0 +1,11 @@
+# Installed into the Windows Python under Wine. numpy 2.x can crash Wine 9.
+# The last three are only used by LIDAR (TMNF_DRAW=1, n_lidar_rays > 0).
+numpy==1.26.4
+scipy==1.13.1
+matplotlib==3.9.4
+gymnasium==1.4.0
+PyYAML==6.0.5
+tminterface==1.0.2
+mss==10.2.0
+opencv-python-headless==4.10.0.84
+pywin32==312

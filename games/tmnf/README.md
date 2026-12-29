@@ -37,7 +37,7 @@ Trackmania Nations Forever integration for the tmnf-ai reinforcement learning fr
 
 ### Prerequisites
 
-- **Windows 10/11** — `pywin32`, the `mss` window-capture backend, and the `tminterface` Python bindings all attach to the live game process.
+- **Windows 10/11** — `pywin32`, the `mss` window-capture backend, and the `tminterface` Python bindings all attach to the live game process. Without a Windows machine, see [Headless Linux (Wine)](#headless-linux-wine).
 - **Trackmania Nations Forever** installed (free from Ubisoft / Nadeo).
 - **TMInterface 1.4.x** — later versions changed the Python API and are **not** compatible. Official installer: https://donadigo.com/tminterface
 - **Python 3.11+** and **Poetry**.
@@ -63,6 +63,43 @@ The script is idempotent — re-running it on an already-configured machine skip
    ```bash
    poetry run python -m pytest tests/
    ```
+
+---
+
+### Headless Linux (Wine)
+
+TMNF also runs unattended on Linux with no GPU or display: the game,
+TMInterface 1.4.3 and a Windows Python run under Wine in a chroot, on a virtual
+screen. Needs Ubuntu, root and about 6 GB of disk. Findings, speeds and limits:
+[`docs/research/tmnf-headless-linux.md`](../../docs/research/tmnf-headless-linux.md).
+
+Read the TMNF and TMInterface licences first: the install is silent and accepts
+them. No online account is used.
+
+```bash
+# once, about 10 minutes
+scripts/tmnf_headless/install.sh
+
+# loads A03, then runs the command with this repo as working directory
+scripts/tmnf_headless/run.sh main.py my_experiment --game tmnf --no-interrupt
+```
+
+Before a run, set these in the experiment's `training_params.yaml` (or the
+masters):
+
+- `n_lidar_rays: 0`. The master default is 8, and LIDAR is unverified under Wine.
+- `speed: 5.0` or less. Higher speeds may not be reached.
+
+| Variable | Default | Description |
+|---|---|---|
+| `TMNF_MAP` | `A03-Race` | campaign A track to load; match it to `track` in the config |
+| `TMNF_DRAW` | `0` | `1` keeps the game rendering (needed for LIDAR) |
+| `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
+| `TMNF_DISPLAY` | `:77` | X display for Xvfb |
+| `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
+
+If the game cannot be brought to a race, `failure.png` in `TMNF_ROOT` shows the
+screen. Only the numpy policies have been run this way, not the SB3 ones.
 
 ---
 
@@ -882,7 +919,7 @@ Set `n_lidar_rays > 0` to append wall-distance observations. `LidarSensor`:
 
 LIDAR rays appended to observation. All policies handle variable-length observations; `WeightedLinearPolicy` auto-migrates weight files to add new keys (initialised to 0.0).
 
-Requires `mss`, `opencv-python`, `pywin32`.
+Requires `mss`, `opencv-python`, `pywin32`. These are imported only when `n_lidar_rays > 0`.
 
 ## Threading Model
 

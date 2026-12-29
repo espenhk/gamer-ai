@@ -71,7 +71,6 @@ from framework.base_env import BaseGameEnv
 from framework.version import code_version
 from games.tmnf.clients.rl_client import RLClient, StepState
 from games.tmnf.curiosity import make_curiosity
-from games.tmnf.lidar import LidarSensor
 from games.tmnf.obs_spec import LOOKAHEAD_STEPS, build_tmnf_obs_spec_from_steps
 from games.tmnf.recording import EpisodeRecord, EpisodeWriter, RaceRecorder, RecordingConfig
 from games.tmnf.reward import RewardCalculator, RewardConfig

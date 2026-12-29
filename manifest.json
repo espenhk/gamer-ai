@@ -22,6 +22,11 @@
    "size": 166
   },
   {
+   "path": "chunks/chunk_00004.json.gz",
+   "gzip": false,
+   "size": 852
+  },
+  {
    "path": "chunks/chunk_00003.json.gz",
    "gzip": false,
    "size": 853
@@ -59,12 +64,12 @@
   {
    "path": "results/gym_classic_episode_lengths.png",
    "gzip": false,
-   "size": 48161
+   "size": 47602
   },
   {
    "path": "results/gym_classic_episode_returns.png",
    "gzip": false,
-   "size": 40850
+   "size": 42329
   },
   {
    "path": "results/reward_trajectory.png",
@@ -74,14 +79,14 @@
   {
    "path": "results/reward_moving_average.png",
    "gzip": false,
-   "size": 51554
+   "size": 53007
   },
   {
    "path": "results/greedy_rewards.png",
    "gzip": false,
-   "size": 49185
+   "size": 50606
   }
  ],
  "excluded": [],
- "created_at": 1798581864.4677165
+ "created_at": 1798581880.3437238
 }

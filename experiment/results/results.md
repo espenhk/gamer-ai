@@ -4,8 +4,8 @@
 
 ## Timings
 
-- **Start:** 2026-12-29 22:04:27
-- **End:** 2026-12-29 22:04:28
+- **Start:** 2026-12-29 22:04:46
+- **End:** 2026-12-29 22:04:48
 - **Total runtime:** 1.2s
 
 | Phase | Duration |
@@ -47,8 +47,8 @@ Best reward: **+500.0**
 
 | Sim  | Reward   | Progress | Finish Time | Mean abs lat | Reason       | Result       |
 |------|----------|----------|-------------|--------------|--------------|-------------|
-|   13 |   +500.0 | 0.000    | —           | —       | timeout      |  |
-|   14 |   +500.0 | 0.000    | —           | —       | timeout      |  |
+|   15 |   +500.0 | 0.000    | —           | —       | timeout      |  |
+|   16 |   +500.0 | 0.000    | —           | —       | timeout      |  |
 
 ![Greedy rewards](greedy_rewards.png)
 
@@ -68,7 +68,7 @@ _The solved check compares against Gymnasium's published `reward_threshold` and 
 |--------|-------|
 | Best episode return | +500.0 |
 | Mean episode return | +500.0 |
-| Mean steps per simulation | 4096.0 |
+| Mean steps per simulation | 4052.5 |
 | Outcomes (one episode per simulation) | timeout: 2 |
 
 ## Additional Plots

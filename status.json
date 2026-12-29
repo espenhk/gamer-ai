@@ -3,17 +3,17 @@
  "game": "gym_classic",
  "experiment": "trial_cartpole",
  "branch": "runs/trial-cartpole",
- "state": "running",
+ "state": "paused",
  "note": "",
  "policy_type": "genetic",
  "unit": "generations",
- "iterations_done": 14,
+ "iterations_done": 16,
  "target": 200,
  "best_reward": 500.0,
  "last_checkpoint": "2026-12-29 22:03:38 UTC",
  "code_version": "0.10.12+g8db1f28",
- "updated_at": 1798581884.0707207,
- "updated": "2026-12-29 22:04:44 UTC",
+ "updated_at": 1798581899.389492,
+ "updated": "2026-12-29 22:04:59 UTC",
  "history": [
   {
    "ended": "2026-12-29 22:03:25 UTC",
@@ -33,6 +33,11 @@
   {
    "ended": "2026-12-29 22:04:40 UTC",
    "iterations_done": 14,
+   "best_reward": 500.0
+  },
+  {
+   "ended": "2026-12-29 22:04:59 UTC",
+   "iterations_done": 16,
    "best_reward": 500.0
   }
  ],

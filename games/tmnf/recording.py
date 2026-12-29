@@ -348,6 +348,14 @@ class EpisodeWriter:
         # A resumed run always opens new chunks: the previous process may have
         # left a half-written gzip member at the end of its last one.
         files = _chunk_files(self.directory)
+
+        # Never number backwards past what is on disk: state.json can lag a
+        # chunk (killed between the two writes) or be lost altogether.
+        for series in _SERIES:
+            last = _last_record(files[series])
+            if last is not None:
+                self.next_episode = max(self.next_episode, last.episode + 1)
+                self.env_step = max(self.env_step, last.env_step)
         self._chunk = {s: (files[s][-1][0] + 1 if files[s] else 0) for s in _SERIES}
         self._count = dict.fromkeys(_SERIES, 0)
 
@@ -399,8 +407,15 @@ class EpisodeWriter:
                 logger.warning("Episode recording size cap (%.0f MB) reached.", self.config.max_mb)
                 self._full_warned = True
             return False
-        with open(path, "ab") as f:
-            f.write(blob)
+        try:
+            with open(path, "ab") as f:
+                f.write(blob)
+        except OSError:
+            # The chunk may now end in a partial member, which would hide
+            # anything appended after it: continue in a new one.
+            self._chunk[series] += 1
+            self._count[series] = 0
+            raise
         self._count[series] += 1
         return True
 
@@ -473,6 +488,17 @@ def _read_chunk(path: Path) -> Iterator[EpisodeRecord]:
                 yield EpisodeRecord(**raw)
     except (EOFError, ValueError, zlib.error, gzip.BadGzipFile) as exc:
         logger.warning("%s: truncated or corrupt, stopping there: %s", path, exc)
+
+
+def _last_record(chunks: list[tuple[int, Path]]) -> EpisodeRecord | None:
+    """The newest readable episode of one series, or None."""
+    for _, path in reversed(chunks):
+        last = None
+        for last in _read_chunk(path):
+            pass
+        if last is not None:
+            return last
+    return None
 
 
 def iter_episodes(experiment_dir: str | Path) -> Iterator[EpisodeRecord]:

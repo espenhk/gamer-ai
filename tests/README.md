@@ -779,7 +779,7 @@ game itself are mocked.
 ### test_tmnf_recording.py — episode input recording (issue #561)
 - `RLClient` + `TMNFEnv` driven by a fake game: the recorded script replays to the inputs applied on every tick; metadata and trace rows; an auto-respawn lap becomes a second race; nothing is captured between episodes
 - `RaceRecorder`: script text, countdown inputs collapsing to time 0, clock reset, memory caps
-- `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume, size-cap thinning and stop, truncated chunk
+- `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
 

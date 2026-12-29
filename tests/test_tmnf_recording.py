@@ -272,6 +272,58 @@ class TestEpisodeWriter(unittest.TestCase):
         self.assertEqual([(e.episode, e.env_step) for e in episodes], [(0, 7), (1, 10)])
         self.assertEqual(episodes[1].kept_because, ["sample"])
 
+    def test_resume_when_state_lags_the_chunks(self):
+        """Killed between writing the episode and saving state.json."""
+        with tempfile.TemporaryDirectory() as tmp:
+            config = RecordingConfig(every_n_episodes=1)
+            writer = EpisodeWriter(tmp, config)
+            writer.add(_record(0.5), 7)
+            with patch.object(writer, "_save_state"):
+                writer.add(_record(0.4), 3)
+            EpisodeWriter(tmp, config).add(_record(0.3), 2)
+            episodes = [(e.episode, e.env_step) for e in iter_episodes(tmp)]
+        self.assertEqual(episodes, [(0, 7), (1, 10), (2, 12)])
+
+    def test_resume_with_lost_or_unreadable_state(self):
+        for damage in (Path.unlink, lambda p: p.write_text("{not json")):
+            with tempfile.TemporaryDirectory() as tmp:
+                config = RecordingConfig(every_n_episodes=1, chunk_episodes=2)
+                writer = EpisodeWriter(tmp, config)
+                for progress in (0.1, 0.5, 0.2, 0.3):  # both series
+                    writer.add(_record(progress), 1)
+                damage(Path(tmp) / RECORDING_DIRNAME / "state.json")
+                EpisodeWriter(tmp, config).add(_record(0.1), 1)
+                episodes = [(e.episode, e.env_step) for e in iter_episodes(tmp)]
+            self.assertEqual(episodes, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)])
+
+    def test_failed_write_does_not_hide_later_episodes(self):
+        real_open = open
+
+        def _disk_full(path, mode):
+            f = real_open(path, mode)
+            write = f.write
+
+            def _partial(blob):
+                write(blob[: len(blob) // 2])
+                raise OSError("No space left on device")
+
+            f.write = _partial
+            return f
+
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = EpisodeWriter(tmp, RecordingConfig(every_n_episodes=1))
+            writer.add(_record(0.0), 1)
+            with (
+                patch("games.tmnf.recording.open", _disk_full, create=True),
+                self.assertLogs("games.tmnf.recording", "WARNING"),
+            ):
+                self.assertFalse(writer.add(_record(0.0), 1))
+            writer.add(_record(0.0), 1)
+            writer.add(_record(0.0), 1)
+            with self.assertLogs("games.tmnf.recording", "WARNING"):
+                episodes = [e.episode for e in iter_episodes(tmp)]
+        self.assertEqual(episodes, [0, 2, 3])
+
     def test_size_cap_thins_samples_and_keeps_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = RecordingConfig(every_n_episodes=1, chunk_episodes=1, max_mb=4000 / 1024 / 1024)

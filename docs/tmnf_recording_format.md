@@ -51,6 +51,9 @@ Each chunk is gzip-compressed JSON lines, one episode per line, at most
 `record_chunk_episodes` lines. Every episode is its own gzip member; a member cut
 short by a killed process ends the reading of that chunk with a warning. A resumed
 run starts new chunks and continues the numbering, also after `--re-initialize`.
+The numbering starts after both the counter in `state.json` and the last episode on
+disk, so it does not repeat if that file is behind or lost. A failed write also
+moves on to a new chunk.
 
 ## Episode line
 

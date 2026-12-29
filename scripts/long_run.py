@@ -38,14 +38,14 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from framework import run_budget  # noqa: E402
-from framework.snapshot import (  # noqa: E402
+from framework import run_budget
+from framework.snapshot import (
     STATE_FILE,
     GitSnapshotStore,
     SnapshotConflict,
     SnapshotError,
 )
-from framework.version import code_version  # noqa: E402
+from framework.version import code_version
 
 
 def _load_supervisor():

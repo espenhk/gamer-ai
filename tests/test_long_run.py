@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
-_SPEC = importlib.util.spec_from_file_location("long_run", Path(__file__).resolve().parent.parent / "scripts" / "long_run.py")
+_SPEC = importlib.util.spec_from_file_location(
+    "long_run", Path(__file__).resolve().parent.parent / "scripts" / "long_run.py"
+)
 lr = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(lr)
 

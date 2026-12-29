@@ -39,6 +39,7 @@ import os
 
 import numpy as np
 
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy, register_policy, trainer_state_path
 
@@ -558,19 +559,12 @@ class _CNNESBase(BasePolicy):
         """Save champion weights as a ``.npz`` file."""
         if self._champion is not None:
             flat = self._champion.to_flat()
-            np.savez(
-                path.replace(".yaml", ".npz") if path.endswith(".yaml") else path,
-                flat=flat,
-                flat_dim=np.int64(self._flat_dim),
-            )
+            with atomic_path(path.replace(".yaml", ".npz") if path.endswith(".yaml") else path) as tmp:
+                np.savez(tmp, flat=flat, flat_dim=np.int64(self._flat_dim))
 
     def save_trainer_state(self, path: str) -> None:
-        np.savez(
-            path,
-            mean=self._mean,
-            sigma=np.float64(self._sigma),
-            flat_dim=np.int64(self._flat_dim),
-        )
+        with atomic_path(path) as tmp:
+            np.savez(tmp, mean=self._mean, sigma=np.float64(self._sigma), flat_dim=np.int64(self._flat_dim))
 
     def load_trainer_state(self, path: str) -> None:
         with np.load(path) as data:
@@ -730,14 +724,15 @@ class CNNEvolutionPolicy(_CNNESBase):
     def save(self, path: str) -> None:
         if self._champion is not None:
             flat = self._champion.to_flat()
-            np.savez(
-                path.replace(".yaml", ".npz") if path.endswith(".yaml") else path,
-                flat=flat,
-                flat_dim=np.int64(self._flat_dim),
-                n_channels=np.int64(self._template._backbone._n_channels),
-                obs_dim=np.int64(self._obs_spec.dim),
-                n_outputs=np.int64(self._n_outputs),
-            )
+            with atomic_path(path.replace(".yaml", ".npz") if path.endswith(".yaml") else path) as tmp:
+                np.savez(
+                    tmp,
+                    flat=flat,
+                    flat_dim=np.int64(self._flat_dim),
+                    n_channels=np.int64(self._template._backbone._n_channels),
+                    obs_dim=np.int64(self._obs_spec.dim),
+                    n_outputs=np.int64(self._n_outputs),
+                )
 
     @classmethod
     def _construct_or_resume(

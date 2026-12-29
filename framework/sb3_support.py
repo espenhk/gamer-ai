@@ -22,6 +22,9 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
+from framework.fsio import atomic_path, replace
+from framework.run_budget import RunBudget
+
 logger = logging.getLogger(__name__)
 
 
@@ -39,7 +42,7 @@ def _atomic_save(save_fn: Callable[[str], None], final_path: str) -> None:
     tmp_path = f"{final_path}.tmp"
     try:
         save_fn(tmp_path)
-        os.replace(tmp_path, final_path)
+        replace(tmp_path, final_path)
     except BaseException:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
@@ -163,7 +166,16 @@ class _TraceSampler:
             self._kept = kept
 
 
-def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, checkpoint_freq: int, off_policy: bool):
+def _make_sim_recorder(
+    greedy_sims: list,
+    *,
+    weights_file: str,
+    patience: int,
+    checkpoint_freq: int,
+    off_policy: bool,
+    budget: RunBudget | None = None,
+    target_timesteps: int = 0,
+):
     """Build an SB3 callback that records per-episode telemetry, saves the best
     model, and periodically checkpoints the full training state for resume."""
     from stable_baselines3.common.callbacks import BaseCallback
@@ -173,11 +185,13 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
     from framework.training import _finish_time_from_info, _game_extras_from_info, _task_outcome
 
     best_path = _model_zip_path(weights_file)
+    chunk = budget or RunBudget()
+    first_sim = chunk.episodes
 
     class _SimRecorder(BaseCallback):
         def __init__(self) -> None:
             super().__init__()
-            self.best_reward = float("-inf")
+            self.best_reward = chunk.best_reward
             self.best_sim: int | None = None
             self.sims_since_improve = 0
             self.early_stopped = False
@@ -198,6 +212,7 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                 _save_checkpoint(self.model, weights_file=weights_file, off_policy=off_policy)
                 self._last_checkpoint_step = self.num_timesteps
                 logger.debug("[sb3] checkpoint saved at %d timesteps", self.num_timesteps)
+                _record(self)
             for env_idx, info in enumerate(self.locals.get("infos", [])):
                 if not isinstance(info, dict):
                     continue
@@ -205,7 +220,7 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                 ep = info.get("episode")
                 if ep is None:
                     continue
-                sim_idx = len(greedy_sims)
+                sim_idx = first_sim + len(greedy_sims)
                 reward = float(ep["r"])
                 total_steps = int(ep["l"])
                 improved = reward > self.best_reward
@@ -214,6 +229,10 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                     self.best_sim = sim_idx
                     self.sims_since_improve = 0
                     _atomic_save(self.model.save, best_path)
+                    if chunk.active:
+                        # Score only: iterations_done still names the last checkpoint.
+                        chunk.best_reward = reward
+                        chunk.flush()
                 else:
                     self.sims_since_improve += 1
                 progress = info.get("track_progress")
@@ -249,7 +268,14 @@ def _make_sim_recorder(greedy_sims: list, *, weights_file: str, patience: int, c
                     self.early_stop_sim = sim_idx
                     logger.info("[sb3] early stop at ep %d (no improvement for %d eps)", sim_idx, patience)
                     return False
-            return True
+            return not chunk.exhausted(self.num_timesteps)
+
+    def _record(recorder) -> None:
+        # Written right after a checkpoint, so the two always describe the same state.
+        chunk.done, chunk.target = recorder.num_timesteps, target_timesteps
+        chunk.episodes = first_sim + len(greedy_sims)
+        chunk.best_reward = recorder.best_reward
+        chunk.flush()
 
     return _SimRecorder()
 
@@ -267,6 +293,7 @@ def run_sb3_loop(
     warmup_steps: int = 0,
     live_monitor: Any = None,
     log_stats_every_n_sims: int = 0,
+    budget: RunBudget | None = None,
 ):
     """Drive an SB3-backed policy and return a GreedyLoopResult.
 
@@ -291,6 +318,7 @@ def run_sb3_loop(
         wrapped = DiscretizeActionWrapper(wrapped, policy._discrete_actions)
     wrapped = Monitor(wrapped)
 
+    budget = budget or RunBudget()
     target_timesteps = policy.total_timesteps(n_sims)
     model = policy.build_model(wrapped)
     resumed = bool(getattr(policy, "_resume", False))
@@ -311,6 +339,7 @@ def run_sb3_loop(
         )
 
     greedy_sims: list = []
+    first_episode = budget.episodes
     checkpoint_freq = int(policy._params.get("checkpoint_freq", 10_000))
     recorder = _make_sim_recorder(
         greedy_sims,
@@ -318,28 +347,35 @@ def run_sb3_loop(
         patience=patience,
         checkpoint_freq=checkpoint_freq,
         off_policy=getattr(policy, "OFF_POLICY", False),
+        budget=budget,
+        target_timesteps=target_timesteps,
     )
 
-    if remaining_timesteps > 0:
+    if remaining_timesteps > 0 and not budget.exhausted(already_done):
         model.learn(
             total_timesteps=remaining_timesteps,
             callback=recorder,
             progress_bar=False,
             reset_num_timesteps=not resumed,
         )
-    else:
+    elif remaining_timesteps <= 0:
         logger.info("[sb3] already at or past target total_timesteps=%d; skipping training.", target_timesteps)
     policy.set_model(model)
 
     # Checkpoint the final training state so a subsequent resume picks up
     # exactly where this run left off, even if it ended cleanly.
     _save_checkpoint(model, weights_file=weights_file, off_policy=getattr(policy, "OFF_POLICY", False))
+    if budget.active:
+        budget.done, budget.target = int(model.num_timesteps), target_timesteps
+        budget.episodes = first_episode + len(greedy_sims)
+        budget.best_reward = max(budget.best_reward, recorder.best_reward)
+        budget.flush()
 
     # Persist YAML metadata; the callback already saved the best-scoring model
     # zip whenever an episode improved on it this invocation.
     import yaml
 
-    with open(weights_file, "w") as f:
+    with atomic_path(weights_file) as tmp, open(tmp, "w") as f:
         yaml.dump(policy.to_cfg(), f, default_flow_style=False, sort_keys=False)
     best_path = _model_zip_path(weights_file)
     if recorder.best_sim is None:

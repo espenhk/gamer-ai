@@ -1,0 +1,62 @@
+# Published SC2 minigame scores (issue #486). See games/sc2/README.md for how to read them.
+# Every value was read from the linked source; add none without one.
+
+sources:
+  sc2le_random:
+    label: "Random (SC2LE)"
+    url: "https://arxiv.org/abs/1708.04782"
+    metric: "Table 1, RANDOM POLICY, mean"
+    scores:
+      MoveToBeacon: 1
+      CollectMineralShards: 17
+      FindAndDefeatZerglings: 4
+      DefeatRoaches: 1
+      DefeatZerglingsAndBanelings: 23
+      CollectMineralsAndGas: 12
+  sc2le_fullyconv:
+    label: "DeepMind FullyConv (SC2LE)"
+    url: "https://arxiv.org/abs/1708.04782"
+    metric: "Table 1, FULLYCONV, best mean (best of 100 hyperparameter runs, 600M steps)"
+    scores:
+      MoveToBeacon: 26
+      CollectMineralShards: 103
+      FindAndDefeatZerglings: 45
+      DefeatRoaches: 100
+      DefeatZerglingsAndBanelings: 62
+      CollectMineralsAndGas: 3978
+      BuildMarines: 3
+  reaver_a2c:
+    label: "Reaver A2C"
+    url: "https://github.com/inoryy/reaver#results"
+    metric: "README Results table, mean of 100 test episodes"
+    scores:
+      MoveToBeacon: 26.3
+      CollectMineralShards: 102.8
+      FindAndDefeatZerglings: 22.1
+      DefeatRoaches: 72.5
+      DefeatZerglingsAndBanelings: 56.8
+      CollectMineralsAndGas: 2267.5
+  redrl_relational:
+    label: "DeepMind Relational (ReDRL)"
+    url: "https://arxiv.org/abs/1806.01830"
+    metric: "Table 1, Relational agent, mean score"
+    scores:
+      MoveToBeacon: 27
+      CollectMineralShards: 196
+      FindAndDefeatZerglings: 62
+      DefeatRoaches: 303
+      DefeatZerglingsAndBanelings: 736
+      CollectMineralsAndGas: 4906
+      BuildMarines: 123
+  sc2le_grandmaster:
+    label: "Human GrandMaster (SC2LE)"
+    url: "https://arxiv.org/abs/1708.04782"
+    metric: "Table 1, STARCRAFT GRANDMASTER, mean"
+    scores:
+      MoveToBeacon: 28
+      CollectMineralShards: 177
+      FindAndDefeatZerglings: 61
+      DefeatRoaches: 215
+      DefeatZerglingsAndBanelings: 727
+      CollectMineralsAndGas: 7566
+      BuildMarines: 133

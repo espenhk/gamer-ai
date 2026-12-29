@@ -13,3 +13,8 @@ Two scopes are supported:
    fog-of-war belief machinery on top.  No learning is claimed at this
    level — the env just runs without crashing.
 """
+
+from games.sc2.pysc2_compat import patch_pysc2
+
+# Must run before anything imports pysc2.lib.features.
+patch_pysc2()

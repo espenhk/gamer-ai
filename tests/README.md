@@ -9,6 +9,7 @@
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
   - [test\_build\_centerline.py — `tracks/registry.json` builder](#test_build_centerlinepy--tracksregistryjson-builder)
+  - [test\_tmnf\_mega\_replay.py — TMNF mega-replay merge (issue #562)](#test_tmnf_mega_replaypy--tmnf-mega-replay-merge-issue-562)
   - [test\_consolidate.py — grid-search result consolidation](#test_consolidatepy--grid-search-result-consolidation)
   - [test\_cross\_grid\_report.py — recursive cross-grid summary collation](#test_cross_grid_reportpy--recursive-cross-grid-summary-collation)
   - [test\_curiosity.py — ICM/RND curiosity bonuses](#test_curiositypy--icmrnd-curiosity-bonuses)
@@ -324,6 +325,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_build_centerline.py — `tracks/registry.json` builder
 - creates registry when absent; entry has expected fields; upsert overwrites; upsert preserves siblings; multi-track sorted keys
+
+### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
+- Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)
+- merge: ghost count; per-ghost skin, nickname, trail colour and legend; samples/checkpoints/inputs untouched; shared lookback strings; `--no-skins`/`--keep-nicknames`; mixed maps and empty input rejected; pygbx cross-read when installed
+- skins (DDS layout, deterministic zip), car selection, gradient quantisation, episode numbering, stage-A script timestamps and generated plugin/manifest
+- not tested: loading the output in TMNF, running the TMInterface plugin
 
 ### test_consolidate.py — grid-search result consolidation
 - experiment-data round-trip / load missing raises / valid JSON

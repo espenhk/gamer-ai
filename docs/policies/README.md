@@ -61,7 +61,8 @@ replay buffer to `*_sb3_replay_buffer.pkl` at the same cadence, since losing
 the buffer on a multi-day run would mean re-warming it from scratch. On
 resume, `_SB3Policy.build_model()` loads the checkpoint (falling back to the
 best-reward snapshot if no checkpoint exists yet) and the replay buffer if
-present, and `run_sb3_loop` computes `remaining = target_total_timesteps -
+present (with an empty buffer it collects `learning_starts` new steps before updating again), and
+`run_sb3_loop` computes `remaining = target_total_timesteps -
 model.num_timesteps` so training stops at the same absolute target regardless
 of how many times the process crashed and resumed. SB3 checkpoints and replay buffers use SB3's own (pickle-based) format: only resume from a trusted source. **`--re-initialize` is
 ignored when a `*_sb3_checkpoint.zip` exists** — a checkpoint exists

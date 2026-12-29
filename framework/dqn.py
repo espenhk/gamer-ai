@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 import numpy as np
 
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy
 from framework.replay import MaskedReplayBuffer, ReplayBuffer
@@ -572,7 +573,8 @@ class DQNPolicy(BasePolicy):
                 v_vw=self._v_vw,
                 v_vb=self._v_vb,
             )
-        np.savez(path, **arrays)
+        with atomic_path(path) as tmp:
+            np.savez(tmp, **arrays)
         logger.debug("[DQNPolicy] trainer state saved → %s (buf=%d)", path, n)
 
     def load_trainer_state(self, path: str) -> None:

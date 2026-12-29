@@ -6,9 +6,21 @@ multi-day run survives its container being reclaimed. Each invocation does
     restore from runs/<run-name> -> train until the budget is spent -> snapshot
 
 Calling it again, from the same container or a fresh one, continues the run. It works for any
-game that can run on the machine: in a headless Linux cloud session that means e.g.
+game that can run on the machine: in a headless Linux cloud session that should mean e.g.
 `gym_classic`, `car_racing`, `gym_mujoco`, `atari` or `sc2`. TMNF is Windows-only; the same
 command works on a Windows box, but not in a Linux container.
+
+## Not yet verified
+
+The harness has been exercised on `gym_classic` only, in short chunks, against local bare
+repositories. Never tried so far:
+
+- pushing or force-pushing `runs/*` to GitHub from a cloud session;
+- multi-hour or multi-day runs;
+- a scheduled relaunch;
+- any game other than `gym_classic` (CarRacing, MuJoCo, Atari, SC2, TMNF) and Windows.
+
+Do a short chunk of your own run first and check its `STATUS.md`.
 
 ## Start a run
 
@@ -52,6 +64,13 @@ cron), e.g. hourly with `--max-minutes 50`. A run that has reached its target wr
 (with the `<experiment>` form, edit the experiment's `training_params.yaml` before the next chunk
 ends) and pass `--ignore-marker`.
 
+**Budget overrun.** The budget is checked only between iterations, so one long generation can
+finish after `--max-minutes`, and TMNF's probe and cold-start phases do not check it at all.
+`--grace-minutes` (default 15) later the trainer is killed; an SB3 run then loses the steps since
+its last checkpoint. So `--max-minutes 50` can occupy 65 minutes, and a call scheduled an hour
+after the previous one would exit 3 because that runner is still alive. Leave room between the
+schedule and `--max-minutes` + `--grace-minutes`, or lower the grace.
+
 Start long commands in the background: the session's foreground command limit is shorter than
 a useful chunk. A session that sits idle can be reclaimed, so prefer chunks that fit inside one
 scheduled session.
@@ -75,15 +94,22 @@ can push: the other stops with exit code 3.
 What a loss costs: whatever happened since the last snapshot (`--snapshot-interval-min`,
 default 10), plus for SB3 the steps since the last `checkpoint_freq` checkpoint.
 
+On the same machine, a lock file beside the experiment directory refuses a second harness
+(exit 3, `--takeover` included). If the harness died and left its trainer running, the next call
+stops that trainer and its workers first. A push whose outcome was never learnt (dropped
+connection) is recognised as this run's own. Local resume files that no longer read back are
+replaced by the snapshot's (the old directory is kept as `*.pre-restore-*`).
+
 ## What each policy family keeps
 
 | Policy family | Restored on resume | Lost at a chunk boundary |
 |---|---|---|
 | SB3 (`sac`, `td3`, `ppo`, `a2c`, `qr_dqn`, `recurrent_ppo`) | model, optimiser, timestep count | replay buffer (see below); the unfinished episode |
-| Q-learning family and `reinforce` (`epsilon_greedy`, `ucb_q`, `neural_dqn`, ...) | table or network and trainer state, saved on a timer and at the end of a chunk | nothing significant after a clean stop |
+| Q-learning family and `reinforce` (`epsilon_greedy`, `ucb_q`, `neural_dqn`, ...) | latest table or network and trainer state (under `resume/`), saved on a timer, on a new best and at the end of a chunk; `policy_weights.yaml` stays the best-scoring one | nothing significant after a clean stop |
 | `cmaes`, `lstm`, CNN evolution | champion, search distribution, best score | the unfinished generation |
 | `genetic` | champion, best score, mutation scale | population diversity: it is re-seeded from the champion |
-| `hill_climbing`, `neural_net` | champion, best score, mutation scale | nothing significant |
+| `hill_climbing` | champion, ES search centre (`es_theta.npy`), best score, mutation scale | nothing significant |
+| `neural_net` | champion, best score, mutation scale | nothing significant |
 
 All families: the adaptive-mutation success window and the `patience` counter restart each
 chunk (use `patience: 0` for long runs). The episode-length ramp follows the absolute iteration
@@ -93,17 +119,25 @@ number, so it does not restart. `alphazero_mcts` is not supported.
 
 The branch is an orphan branch (no shared history with the code) holding `STATUS.md`,
 `status.json`, `manifest.json` and `experiment/`. The working tree and current branch are not
-touched. Only the newest `--keep` commits (default 5) remain; the branch is force-pushed with a
+touched, and snapshot objects go to a temporary directory rather than the repository's `.git`.
+Only the newest `--keep` commits (default 5) remain; the branch is force-pushed with a
 lease to drop older ones, which is why the name must be under `runs/`. Never `main`.
 
 - **SB3 replay buffer: excluded by default.** It is large and changes completely between
-  snapshots. A resumed off-policy run then starts with an empty buffer and trains on very
-  little data until it refills, which can make reward dip after each restore onto a fresh
-  machine. (In the same container the local buffer is reused.) `--include-replay-buffer`
-  stores it, gzipped, if it fits under `--max-file-mb`; lower `policy_params.buffer_size` to
-  make it fit.
-- Files over `--max-file-mb` (default 45, after gzip; GitHub rejects 100 MB) are left out and
-  listed in the status.
+  snapshots. (In the same container the local buffer is reused.) `--include-replay-buffer`
+  stores it, gzipped, if it fits under the caps; lower `policy_params.buffer_size` to make it
+  fit.
+- When an off-policy run resumes with an empty buffer (with or without this harness), it first
+  collects `learning_starts` steps (configured value or SB3's default) before updating again,
+  instead of fitting the critics to one or two transitions. SB3 takes random actions during
+  that window. Set `policy_params.learning_starts` to a few thousand for long runs. A fresh
+  container every hour means the buffer never holds more than one chunk of experience.
+- Size caps, measured after gzip: `--max-file-mb` per file (default 45; GitHub rejects 100 MB)
+  and `--max-total-mb` for everything together (default 150). Over them, non-essential files are
+  left out and listed in the status (over the total cap: replay buffer first, then `replays/`,
+  `recordings/`, other files, `results/`, `chunks/`). Checkpoint, weights, trainer state,
+  progress and configs are never left out: if they do not fit, the snapshot fails with an error
+  (at the start of a chunk, nothing is trained).
 - `chunks/chunk_NNNNN.json.gz` holds each finished chunk's `ExperimentData` (per-iteration
   rewards and, where the policy records them, traces), because `results/` only describes the
   latest chunk. Over `--max-history-mb` (default 40) every other middle chunk is dropped. A

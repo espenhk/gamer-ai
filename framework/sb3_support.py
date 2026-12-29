@@ -22,6 +22,7 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
+from framework.fsio import atomic_path
 from framework.run_budget import RunBudget
 
 logger = logging.getLogger(__name__)
@@ -164,6 +165,10 @@ def _make_sim_recorder(
                     self.best_sim = sim_idx
                     self.sims_since_improve = 0
                     _atomic_save(self.model.save, best_path)
+                    if chunk.active:
+                        # Score only: iterations_done still names the last checkpoint.
+                        chunk.best_reward = reward
+                        chunk.flush()
                 else:
                     self.sims_since_improve += 1
                 greedy_sims.append(
@@ -292,7 +297,7 @@ def run_sb3_loop(
     # zip whenever an episode improved on it this invocation.
     import yaml
 
-    with open(weights_file, "w") as f:
+    with atomic_path(weights_file) as tmp, open(tmp, "w") as f:
         yaml.dump(policy.to_cfg(), f, default_flow_style=False, sort_keys=False)
     best_path = _model_zip_path(weights_file)
     if recorder.best_sim is None:

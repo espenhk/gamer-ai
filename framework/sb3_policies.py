@@ -23,12 +23,14 @@ with ``poetry install --with deep_rl``.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 from typing import Any, ClassVar
 
 import numpy as np
 
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy, register_policy
 
@@ -261,9 +263,30 @@ class _SB3Policy(BasePolicy):
                         type(self).__name__,
                         rb_path,
                     )
+                if self._model.replay_buffer.size() == 0:
+                    self._defer_updates(algo)
         else:
             self._model = algo(self.SB3_NET, env, verbose=verbose, **self._build_kwargs())
         return self._model
+
+    def _defer_updates(self, algo: Any) -> None:
+        """Collect ``learning_starts`` fresh steps before updating on an empty buffer.
+
+        A resumed model is already past ``learning_starts``, so SB3 would take
+        gradient steps on one or two transitions.  The offset is computed from
+        the configured value (not the one saved in the checkpoint), so it does
+        not compound over repeated resumes.  SB3 samples random actions meanwhile.
+        """
+        configured = self._params.get("learning_starts")
+        if configured is None:
+            configured = inspect.signature(algo.__init__).parameters["learning_starts"].default
+        self._model.learning_starts = self._model.num_timesteps + int(configured)
+        logger.info(
+            "[%s] empty replay buffer: collecting %d steps (until %d) before updating again",
+            type(self).__name__,
+            int(configured),
+            self._model.learning_starts,
+        )
 
     def set_model(self, model: Any) -> None:
         self._model = model
@@ -313,7 +336,7 @@ class _SB3Policy(BasePolicy):
         # Write YAML metadata (for analytics / discovery) and the SB3 model zip.
         import yaml
 
-        with open(path, "w") as f:
+        with atomic_path(path) as tmp, open(tmp, "w") as f:
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
         if self._model is not None:
             zip_path = _model_zip_path(path)

@@ -136,3 +136,83 @@ def test_chunk_runner_stops_an_overrunning_child(tmp_path):
     runner = lr.ChunkRunner(env=dict(os.environ), hard_deadline=time.time() + 0.5, interval_s=999, snapshot=None)
     result = runner([sys.executable, "-c", "import time; time.sleep(60)"])
     assert runner.overran and result.returncode == 0
+
+
+def test_unconfirmed_push_keeps_the_newer_local_directory():
+    assert lr.decide_restore("b", "a", True, pending="b") == "keep"
+    assert lr.decide_restore("c", "a", True, pending="b") == "restore"
+
+
+def test_push_that_lands_but_errors_does_not_stop_or_rewind_the_run(harness, monkeypatch):
+    run, status, exp = harness
+    real = lr.GitSnapshotStore._git
+    pushes = []
+
+    def flaky(self, *args, **kw):
+        out = real(self, *args, **kw)
+        if args[0] == "push":
+            pushes.append(args)
+            if len(pushes) == 1:
+                raise lr.SnapshotError("the remote end hung up unexpectedly")
+        return out
+
+    monkeypatch.setattr(lr.GitSnapshotStore, "_git", flaky)
+    assert run("--retry-delay", "0") == 0
+    assert (status()["state"], status()["iterations_done"]) == ("paused", 3)
+    assert not list(exp.parent.glob("*.pre-restore-*"))
+
+
+def test_unreadable_local_weights_are_restored_from_the_snapshot(harness):
+    run, status, exp = harness
+    assert run() == 0
+    (exp / "policy_weights.yaml").write_text("")
+    (lr.REPO_ROOT / "main.py").write_text("")  # trains nothing, so the restored file remains
+    assert run() == 0
+    assert (exp / "policy_weights.yaml").read_text() == "done: 3\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups")
+def test_lock_refuses_a_live_harness_and_stops_an_orphaned_trainer(tmp_path):
+    import sys
+
+    lock = lr.RunLock(tmp_path / "exp")
+    trainer = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    harness = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        record = {
+            "harness": [harness.pid, lr.process_token(harness.pid)],
+            "trainer": [trainer.pid, lr.process_token(trainer.pid)],
+        }
+        lock.path.write_text(json.dumps(record))
+        assert not lock.acquire(wait_s=5)
+        assert trainer.poll() is None
+
+        harness.kill()
+        harness.wait()
+        assert lock.acquire(wait_s=5)
+        assert trainer.wait(5) != 0
+    finally:
+        for proc in (trainer, harness):
+            proc.kill()
+    lock.release()
+    assert not lock.path.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups")
+def test_stop_process_kills_the_whole_group(tmp_path):
+    import sys
+
+    pid_file = tmp_path / "pid"
+    code = (
+        "import signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+    while not (pid_file.exists() and pid_file.read_text()):
+        time.sleep(0.05)
+    lr.stop_process(proc, wait_s=0.5)
+    time.sleep(0.5)
+    assert lr.process_token(int(pid_file.read_text())) is None

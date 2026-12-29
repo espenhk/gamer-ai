@@ -10,8 +10,8 @@ loops
   with a worse candidate,
 * stop cleanly at ``$GAMER_AI_DEADLINE`` (epoch seconds) or at iteration
   ``$GAMER_AI_STOP_AT`` (absolute count), and
-* flush learner state every ``$GAMER_AI_FLUSH_S`` seconds and when they stop,
-  not only on a new best.
+* flush learner state every ``$GAMER_AI_FLUSH_S`` seconds, when the best
+  changes and when they stop.
 
 An "iteration" is a sim, generation or episode for the framework loops and an
 env timestep for SB3.
@@ -72,6 +72,8 @@ class RunBudget:
         self.best_reward = float(data["best_reward"]) if data.get("best_reward") is not None else -math.inf
         self.mutation_scale: float | None = data.get("mutation_scale")
         self.target: int | None = data.get("target")
+        #: Episode length (s) the best reward was measured at, for games that ramp it.
+        self.baseline_s: float | None = data.get("baseline_s")
 
     @classmethod
     def from_env(cls) -> RunBudget:
@@ -107,16 +109,26 @@ class RunBudget:
         target: int,
         save: Callable[[], None] | None = None,
         mutation_scale: float | None = None,
+        baseline_s: float | None = None,
     ) -> None:
-        """Record one finished iteration; flush when due or about to stop."""
+        """Record one finished iteration; flush when due, about to stop or the best changed."""
         if not self.active:
             return
         self.done, self.target, self._save = done, target, save
         self.episodes += 1
-        self.best_reward = max(self.best_reward, best_reward)
+        # The loop's incumbent score (it can drop when the episode length ramps).
+        # -inf means "re-baselining": keep the last known score.
+        changed = math.isfinite(best_reward) and best_reward != self.best_reward
+        if changed:
+            self.best_reward = best_reward
+        if baseline_s is not None:
+            self.baseline_s = float(baseline_s)
         if mutation_scale is not None:
             self.mutation_scale = float(mutation_scale)
-        if self.exhausted(done) or done >= target or self._clock() - self._last_flush >= self.flush_s:
+        # A new best is persisted at once: the loop has already saved those weights,
+        # and a crash must not leave them paired with an older, lower score.
+        due = changed or self._clock() - self._last_flush >= self.flush_s
+        if due or self.exhausted(done) or done >= target:
             self.flush()
 
     def flush(self, *, complete: bool | None = None) -> None:
@@ -135,6 +147,7 @@ class RunBudget:
             "episodes": self.episodes,
             "best_reward": self.best_reward if math.isfinite(self.best_reward) else None,
             "mutation_scale": self.mutation_scale,
+            "baseline_s": self.baseline_s,
             "complete": bool(complete),
             "updated_at": self._clock(),
         }

@@ -20,6 +20,7 @@ snapshot could not be pushed (this chunk exists only on this machine).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import importlib.util
 import json
@@ -39,11 +40,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from framework import run_budget
+from framework.fsio import atomic_path
 from framework.snapshot import (
     STATE_FILE,
     GitSnapshotStore,
     SnapshotConflict,
     SnapshotError,
+    unreadable_files,
 )
 from framework.version import code_version
 
@@ -68,11 +71,16 @@ def now_iso(epoch: float | None = None) -> str:
     return datetime.fromtimestamp(time.time() if epoch is None else epoch, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def decide_restore(remote_sha: str | None, local_sha: str | None, local_exists: bool) -> str:
-    """``"restore"`` the snapshot, ``"keep"`` the local directory, or start ``"fresh"``."""
+def decide_restore(
+    remote_sha: str | None, local_sha: str | None, local_exists: bool, pending: str | None = None
+) -> str:
+    """``"restore"`` the snapshot, ``"keep"`` the local directory, or start ``"fresh"``.
+
+    *pending* is a snapshot whose push was started here but never confirmed.
+    """
     if remote_sha is None:
         return "keep" if local_exists else "fresh"
-    if local_exists and local_sha == remote_sha:
+    if local_exists and remote_sha in (local_sha, pending):
         return "keep"
     return "restore"
 
@@ -82,18 +90,27 @@ def other_runner_active(status: dict, stale_after_s: float, now: float) -> bool:
     return status.get("state") == "running" and now - float(status.get("updated_at") or 0) < stale_after_s
 
 
-def read_state(exp_dir: Path) -> str | None:
-    return run_budget.read_progress(str(exp_dir / STATE_FILE)).get("snapshot_sha")
+def read_state(exp_dir: Path) -> dict:
+    """``{"snapshot_sha": ..., "pending_sha": ...}`` as far as this machine knows."""
+    return run_budget.read_progress(str(exp_dir / STATE_FILE))
 
 
-def write_state(exp_dir: Path, sha: str) -> None:
+def write_state(exp_dir: Path, sha: str | None, pending: str | None = None) -> None:
     exp_dir.mkdir(parents=True, exist_ok=True)
-    (exp_dir / STATE_FILE).write_text(json.dumps({"snapshot_sha": sha}), encoding="utf-8")
+    with atomic_path(exp_dir / STATE_FILE) as tmp:
+        Path(tmp).write_text(json.dumps({"snapshot_sha": sha, "pending_sha": pending}), encoding="utf-8")
 
 
 def restore_experiment(store: GitSnapshotStore, tip: str | None, exp_dir: Path) -> str:
     """Bring *exp_dir* up to the snapshot if needed; returns the decision taken."""
-    decision = decide_restore(tip, read_state(exp_dir), exp_dir.exists())
+    state = read_state(exp_dir)
+    decision = decide_restore(tip, state.get("snapshot_sha"), exp_dir.exists(), state.get("pending_sha"))
+    broken = unreadable_files(exp_dir) if decision == "keep" else []
+    if broken:
+        if tip is None:
+            raise SnapshotError(f"unreadable files in {exp_dir} and no snapshot to restore: {', '.join(broken)}")
+        logger.warning("local files do not read back (%s); restoring the snapshot", ", ".join(broken))
+        decision = "restore"
     if decision == "restore":
         incoming = exp_dir.with_name(exp_dir.name + ".incoming")
         shutil.rmtree(incoming, ignore_errors=True)
@@ -187,29 +204,102 @@ def status_markdown(status: dict) -> str:
     return out
 
 
-def stop_process(proc: subprocess.Popen, wait_s: float = 120.0) -> None:
-    """Ask the training process to stop (it saves on Ctrl+C), then kill it."""
-    if proc.poll() is not None:
-        return
+def process_token(pid: int) -> str | None:
+    """Identifies a live process (guards against a reused pid); None when it is gone."""
+    if os.name == "nt":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return "alive" if str(pid) in out.split() else None
     try:
-        if os.name == "posix":
-            proc.send_signal(signal.SIGINT)
-        else:
-            proc.terminate()
-        proc.wait(wait_s)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        if Path("/proc/self/stat").exists():
+            return None
+        try:  # no procfs (macOS)
+            os.kill(pid, 0)
+        except OSError:
+            return None
+        return "alive"
+    return None if fields[0] == "Z" else fields[19]  # state, start time
+
+
+def kill_group(pid: int, sig: int) -> None:
+    """Signal the process group that *pid* leads (trainer plus its workers)."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, sig)
+
+
+def stop_process(proc: subprocess.Popen, wait_s: float = 120.0) -> None:
+    """Ask the training process to stop (it saves on Ctrl+C), then kill its whole group."""
+    if proc.poll() is None:
+        try:
+            if os.name == "posix":
+                proc.send_signal(signal.SIGINT)
+            else:
+                proc.terminate()
+            proc.wait(wait_s)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                kill_group(proc.pid, signal.SIGKILL)
+            proc.kill()
+            proc.wait()
+    if os.name == "posix":
+        kill_group(proc.pid, signal.SIGKILL)  # workers that outlived the trainer
+
+
+class RunLock:
+    """Who is using an experiment directory on this machine.
+
+    Kept beside the directory, so restoring it does not move the lock away and
+    the file is never part of a snapshot.
+    """
+
+    def __init__(self, exp_dir: Path) -> None:
+        self.path = exp_dir.with_name(f".{exp_dir.name}.lock")
+
+    def _alive(self, record: dict, role: str) -> int | None:
+        pid, token = record.get(role) or (None, None)
+        return pid if pid and pid != os.getpid() and process_token(pid) == token else None
+
+    def acquire(self, wait_s: float = 120.0) -> bool:
+        """False when another harness is running here.  A trainer whose harness died is stopped."""
+        record = run_budget.read_progress(str(self.path))
+        if self._alive(record, "harness"):
+            return False
+        orphan = self._alive(record, "trainer")
+        if orphan:
+            logger.warning("stopping trainer %d left behind by a dead harness", orphan)
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(orphan), "/T", "/F"], capture_output=True)
+            else:
+                kill_group(orphan, signal.SIGINT)
+                until = time.time() + wait_s
+                while process_token(orphan) and time.time() < until:
+                    time.sleep(0.5)
+                kill_group(orphan, signal.SIGKILL)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.record(None)
+        return True
+
+    def record(self, trainer: int | None) -> None:
+        record = {"harness": [os.getpid(), process_token(os.getpid())]}
+        if trainer:
+            record["trainer"] = [trainer, process_token(trainer)]
+        with atomic_path(self.path) as tmp:
+            Path(tmp).write_text(json.dumps(record), encoding="utf-8")
+
+    def release(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 class ChunkRunner:
     """``run`` callable for ``supervise``: trains while snapshotting periodically."""
 
-    def __init__(self, *, env: dict, hard_deadline: float | None, interval_s: float, snapshot) -> None:
+    def __init__(self, *, env: dict, hard_deadline: float | None, interval_s: float, snapshot, on_start=None) -> None:
         self.env = env
         self.hard_deadline = hard_deadline
         self.interval_s = interval_s
         self.snapshot = snapshot
+        self.on_start = on_start
         self.conflict: SnapshotConflict | None = None
         self.overran = False
         self._next = time.time() + interval_s
@@ -217,6 +307,8 @@ class ChunkRunner:
     def __call__(self, cmd, cwd=None) -> subprocess.CompletedProcess:
         proc = subprocess.Popen(cmd, cwd=cwd, env=self.env, start_new_session=True)
         try:
+            if self.on_start is not None:
+                self.on_start(proc.pid)
             while proc.poll() is None:
                 time.sleep(0.5)
                 if self.hard_deadline is not None and time.time() > self.hard_deadline:
@@ -259,10 +351,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--grace-minutes", type=float, default=15.0, help="kill training this long after --max-minutes")
     p.add_argument("--keep", type=int, default=5, help="commits kept on the snapshot branch")
     p.add_argument("--max-file-mb", type=float, default=45.0, help="largest stored file (after compression)")
+    p.add_argument("--max-total-mb", type=float, default=150.0, help="cap on all stored files together")
     p.add_argument("--max-history-mb", type=float, default=40.0, help="cap on the archived per-chunk data")
     p.add_argument("--include-replay-buffer", action="store_true", help="store the SB3 replay buffer if under the cap")
     p.add_argument("--max-restarts", type=int, default=3, help="crash restarts within one chunk")
     p.add_argument("--restart-delay", type=float, default=30.0)
+    p.add_argument("--retry-delay", type=float, default=2.0, help="seconds before retrying a push (doubles)")
     p.add_argument("--takeover", action="store_true", help="run even if the status says another runner is active")
     p.add_argument("--ignore-marker", action="store_true", help=f"train even if {rs.MARKER_NAME} exists")
     p.add_argument("--status", action="store_true", help="print the run's status from the branch and exit")
@@ -317,6 +411,19 @@ def main(argv: list[str] | None = None) -> int:
     exp_dir = rs.resolve_experiment_dir(
         game=args.game, experiment=args.experiment, grid_config=args.grid_config, track=args.track
     )
+    lock = RunLock(exp_dir)
+    if not lock.acquire():
+        logger.error("another long_run.py is using %s on this machine", exp_dir)
+        return 3
+    try:
+        return run_chunk(args, store, meta, tip, previous, exp_dir, lock)
+    finally:
+        lock.release()
+
+
+def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir: Path, lock: RunLock) -> int:
+    """Restore, train for the budget and snapshot, holding the directory's lock."""
+    run_name, interval_s = meta["run_name"], args.snapshot_interval_min * 60
     try:
         logger.info("%s: %s", restore_experiment(store, tip, exp_dir), exp_dir)
     except (SnapshotError, subprocess.TimeoutExpired) as exc:
@@ -332,6 +439,12 @@ def main(argv: list[str] | None = None) -> int:
 
     history = list(previous.get("history") or [])
     expected = tip
+    attempted = read_state(exp_dir).get("pending_sha")
+
+    def on_attempt(parent: str | None, sha: str) -> None:
+        nonlocal expected, attempted
+        expected, attempted = parent, sha
+        write_state(exp_dir, parent, sha)  # before the push, in case we never hear back
 
     def snapshot(state: str = "running", note: str = "") -> None:
         nonlocal expected
@@ -343,20 +456,35 @@ def main(argv: list[str] | None = None) -> int:
             expected=expected,
             keep=args.keep,
             max_file_mb=args.max_file_mb,
+            max_total_mb=args.max_total_mb,
             include_replay_buffer=args.include_replay_buffer,
+            attempted=attempted,
+            on_attempt=on_attempt,
         )
         write_state(exp_dir, expected)
         logger.info("snapshot %s pushed to %s", expected[:9], store.branch)
 
-    # Claim the run (and prove the push works) before spending any time training.
-    try:
-        snapshot()
-    except SnapshotConflict as exc:
-        logger.error("%s", exc)
-        return 3
-    except (SnapshotError, subprocess.TimeoutExpired) as exc:
-        logger.error("cannot push to the snapshot branch, not starting: %s", exc)
+    def snapshot_with_retries(state: str = "running", note: str = "") -> int:
+        """0 when pushed, else the exit code."""
+        for attempt in range(5):
+            try:
+                snapshot(state, note)
+                return 0
+            except SnapshotConflict as exc:
+                logger.error("%s", exc)
+                return 3
+            except (SnapshotError, subprocess.TimeoutExpired) as exc:
+                if attempt == 4:
+                    logger.error("cannot push to the snapshot branch: %s", exc)
+                    return 4
+                logger.warning("snapshot failed, retrying: %s", exc)
+                time.sleep(args.retry_delay * 2**attempt)
         return 4
+
+    # Claim the run (and prove the push works) before spending any time training.
+    failure = snapshot_with_retries()
+    if failure:
+        return failure
 
     started = time.time()
     progress_path = exp_dir / PROGRESS_FILE
@@ -380,7 +508,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.track:
         cmd += ["--track", args.track]
 
-    runner = ChunkRunner(env=env, hard_deadline=hard_deadline, interval_s=interval_s, snapshot=snapshot)
+    runner = ChunkRunner(
+        env=env, hard_deadline=hard_deadline, interval_s=interval_s, snapshot=snapshot, on_start=lock.record
+    )
 
     def on_sigterm(signum, frame):
         raise KeyboardInterrupt
@@ -422,19 +552,11 @@ def main(argv: list[str] | None = None) -> int:
         }
     )
 
-    for attempt in range(5):
-        try:
-            snapshot(state, note)
-            break
-        except SnapshotConflict as exc:
-            logger.error("%s", exc)
-            return 3
-        except (SnapshotError, subprocess.TimeoutExpired) as exc:
-            if attempt == 4:
-                logger.error("final snapshot FAILED, this chunk exists only on this machine: %s", exc)
-                return 4
-            logger.warning("final snapshot failed, retrying: %s", exc)
-            time.sleep(2 ** (attempt + 1))
+    failure = snapshot_with_retries(state, note)
+    if failure:
+        if failure == 4:
+            logger.error("final snapshot FAILED, this chunk exists only on this machine")
+        return failure
 
     if state in ("complete", "failed"):
         rs.send_alert(

@@ -36,6 +36,7 @@ from framework.analytics import (
     compute_canonical_score,
     save_experiment_data_json,
 )
+from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
 from framework.obs_spec import ObsSpec
 from framework.policies import (
@@ -668,6 +669,10 @@ class _BaselineLength:
     def __init__(self, length: float | None) -> None:
         self._length = length
 
+    @property
+    def length(self) -> float | None:
+        return self._length
+
     def stale(self, new_length: float | None) -> bool:
         if new_length is None or self._length is None:
             return False
@@ -1048,11 +1053,32 @@ def _discard_candidate_replay(candidate_path: str | None) -> None:
             pass
 
 
+def resume_weights_path(weights_file: str) -> str:
+    """Latest learner state of an online (q_learning loop) policy under a run budget.
+
+    Kept apart from *weights_file*, which stays the best-scoring snapshot that
+    ``--play`` / ``--eval`` load.
+    """
+    return os.path.join(os.path.dirname(weights_file), "resume", os.path.basename(weights_file))
+
+
+def _theta_path(weights_file: str) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(weights_file)), "es_theta.npy")
+
+
 def _save_resume_state(policy: Any, weights_file: str, *, weights: bool = False) -> None:
     """Persist what a later invocation needs to continue from here (see run_budget)."""
     if weights:
+        os.makedirs(os.path.dirname(os.path.abspath(weights_file)), exist_ok=True)
         policy.save(weights_file)
     policy.save_trainer_state(_trainer_state_path(weights_file))
+
+
+def _save_es_state(policy: Any, weights_file: str, theta: np.ndarray) -> None:
+    """``_save_resume_state`` plus the ES search centre, which drifts away from the champion."""
+    _save_resume_state(policy, weights_file)
+    with atomic_path(_theta_path(weights_file)) as tmp:
+        np.save(tmp, theta)
 
 
 def _restore_champion_reward(policy: Any, budget: RunBudget) -> None:
@@ -1102,7 +1128,7 @@ def _greedy_loop(
         # Single-candidate hill-climbing for NeuralNetPolicy / SC2NeuralNetPolicy
         # and any future non-linear hill-climbing policy
         full_episode_time_s = env.get_episode_time_limit()
-        baseline_len = _BaselineLength(full_episode_time_s)
+        baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
         no_improve_streak = 0
         early_stopped = False
         early_stop_sim = None
@@ -1197,6 +1223,7 @@ def _greedy_loop(
                     sim,
                     best_reward,
                     target=n_sims,
+                    baseline_s=baseline_len.length,
                     save=partial(_save_resume_state, best_policy, weights_file),
                     mutation_scale=current_scale,
                 )
@@ -1228,9 +1255,13 @@ def _greedy_loop(
     # ES mirrored-perturbation loop
     rng = np.random.default_rng()
     theta = best_policy.to_flat()
+    if budget.active and budget.done and os.path.exists(_theta_path(weights_file)):
+        saved_theta = np.load(_theta_path(weights_file))
+        if saved_theta.shape == theta.shape:
+            theta = saved_theta.astype(theta.dtype)
     full_episode_time_s = env.get_episode_time_limit()
     has_episode_time_limit = full_episode_time_s is not None
-    baseline_len = _BaselineLength(full_episode_time_s)
+    baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1366,7 +1397,8 @@ def _greedy_loop(
                 sim,
                 best_reward,
                 target=n_sims,
-                save=partial(_save_resume_state, best_policy, weights_file),
+                baseline_s=baseline_len.length,
+                save=partial(_save_es_state, best_policy, weights_file, theta),
                 mutation_scale=current_scale,
             )
             no_improve_streak = 0 if improved else no_improve_streak + 1
@@ -1479,7 +1511,7 @@ def _greedy_loop_cmaes(
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
-    baseline_len = _BaselineLength(full_episode_time_s)
+    baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1632,6 +1664,7 @@ def _greedy_loop_cmaes(
                 gen,
                 best_reward,
                 target=n_generations,
+                baseline_s=baseline_len.length,
                 save=partial(_save_resume_state, policy, weights_file),
                 mutation_scale=getattr(policy, "mutation_scale", None),
             )
@@ -1677,7 +1710,7 @@ def _greedy_loop_q_learning(
     best_reward = budget.best_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
-    baseline_len = _BaselineLength(full_episode_time_s)
+    baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1764,7 +1797,8 @@ def _greedy_loop_q_learning(
                 episode,
                 best_reward,
                 target=n_episodes,
-                save=partial(_save_resume_state, policy, weights_file, weights=True),
+                baseline_s=baseline_len.length,
+                save=partial(_save_resume_state, policy, resume_weights_path(weights_file), weights=True),
             )
             no_improve_streak = 0 if improved else no_improve_streak + 1
             if patience > 0 and no_improve_streak >= patience:
@@ -1833,7 +1867,7 @@ def _greedy_loop_genetic(
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
-    baseline_len = _BaselineLength(full_episode_time_s)
+    baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
     no_improve_streak = 0
     early_stopped = False
     early_stop_sim = None
@@ -1997,6 +2031,7 @@ def _greedy_loop_genetic(
                 gen,
                 best_reward,
                 target=n_generations,
+                baseline_s=baseline_len.length,
                 save=partial(_save_resume_state, policy, weights_file),
                 mutation_scale=getattr(policy, "mutation_scale", None),
             )
@@ -2249,12 +2284,16 @@ def train_rl(
         cold_start_data = cold.restart_results
         t_after_cold = datetime.datetime.now()
     else:
+        load_from = weights_file
+        if RunBudget.from_env().active and _preflight_cls.LOOP_TYPE == "q_learning":
+            if not re_initialize and os.path.exists(resume_weights_path(weights_file)):
+                load_from = resume_weights_path(weights_file)
         best_policy = _make_policy(
             policy_type=policy_type,
             obs_spec=obs_spec,
             head_names=head_names,
             discrete_actions=discrete_actions,
-            weights_file=weights_file,
+            weights_file=load_from,
             policy_params={**policy_params, "_mutation_scale_fallback": mutation_scale},
             re_initialize=re_initialize,
             game_name=game_name,

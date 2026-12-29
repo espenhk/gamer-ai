@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import zipfile
 
 import pytest
 
-from framework.snapshot import GitSnapshotStore, SnapshotConflict, SnapshotError, check_branch
+from framework.snapshot import GitSnapshotStore, SnapshotConflict, SnapshotError, check_branch, unreadable_files
 
 BRANCH = "runs/t"
 
@@ -118,3 +119,69 @@ def test_unreachable_remote_is_an_error_not_an_empty_branch(repos, tmp_path):
     broken = GitSnapshotStore(store.repo_dir, str(tmp_path / "nowhere.git"), BRANCH)
     with pytest.raises(SnapshotError):
         broken.remote_tip()
+
+
+def test_push_that_lands_but_errors_is_recognised_as_ours(repos, monkeypatch):
+    store, exp, _ = repos
+    first, _ = push(store, exp, None)
+    real = store._git
+    attempts = []
+
+    def flaky(*args, **kw):
+        out = real(*args, **kw)
+        if args[0] == "push":
+            raise SnapshotError("the remote end hung up unexpectedly")
+        return out
+
+    monkeypatch.setattr(store, "_git", flaky)
+    with pytest.raises(SnapshotError):
+        push(store, exp, first, on_attempt=lambda parent, sha: attempts.append(sha))
+    monkeypatch.setattr(store, "_git", real)
+    assert store.remote_tip() == attempts[0] != first
+    second, _ = push(store, exp, first, attempted=attempts[0])
+    assert store.remote_tip() == second
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("policy_weights.yaml", b""), ("policy_weights.yaml", b"ab"), ("trainer_state.npz", b"PK\x03\x04half")],
+)
+def test_empty_or_truncated_resume_files_are_detected(tmp_path, name, content):
+    (tmp_path / "resume").mkdir()
+    (tmp_path / name).write_bytes(content)
+    (tmp_path / "resume" / name).write_bytes(content)
+    assert unreadable_files(tmp_path) == [name, f"resume/{name}"]
+
+
+def test_total_cap_drops_other_files_first_and_never_the_resume_state(repos):
+    store, exp, remote = repos
+    (exp / "replays").mkdir()
+    for i in range(4):
+        (exp / "replays" / f"{i}.bin").write_bytes(os.urandom(400_000))
+    _, excluded = push(store, exp, None, max_total_mb=1)
+    assert len([e for e in excluded if "total cap" in e["reason"]]) == 2
+    assert "total cap" in git(remote, "show", f"{BRANCH}:STATUS.md")
+    assert git(remote, "show", f"{BRANCH}:experiment/policy_weights.yaml") == "a: 1\n"
+
+    (exp / "policy_weights_sb3_checkpoint.zip").write_bytes(b"")
+    with zipfile.ZipFile(exp / "policy_weights_sb3_checkpoint.zip", "w") as zf:
+        zf.writestr("x", os.urandom(1_500_000))
+    tip = store.remote_tip()
+    for cap in ({"max_total_mb": 1}, {"max_file_mb": 1}):
+        with pytest.raises(SnapshotError, match="cap"):
+            push(store, exp, tip, **cap)
+    assert store.remote_tip() == tip
+
+
+def test_snapshot_objects_stay_out_of_the_working_repository(repos):
+    store, exp, _ = repos
+    first, _ = push(store, exp, None)
+    push(store, exp, first)
+    assert git(store.repo_dir, "count-objects").startswith("0 objects")
+    assert git(store.repo_dir, "for-each-ref") == ""
+
+
+def test_remote_that_looks_like_an_option_is_rejected(repos):
+    store, _, _ = repos
+    with pytest.raises(ValueError):
+        GitSnapshotStore(store.repo_dir, "--upload-pack=true", BRANCH)

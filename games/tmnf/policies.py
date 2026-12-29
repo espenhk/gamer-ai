@@ -15,6 +15,7 @@ import yaml
 
 from framework.cmaes import CMAESPolicy as _FrameworkCMAES
 from framework.dqn import DQNPolicy as _FrameworkDQN
+from framework.fsio import atomic_path
 from framework.lstm import LSTMCore as _FrameworkLSTMCore
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
 from framework.policies import (
@@ -118,7 +119,7 @@ class WeightedLinearPolicy(_FrameworkWLP):
                 )
             normalized = _normalize_weight_cfg(cfg, names)
             if normalized != cfg:
-                with open(self._weights_file, "w") as f:
+                with atomic_path(self._weights_file) as tmp, open(tmp, "w") as f:
                     yaml.dump(normalized, f, default_flow_style=False, sort_keys=False)
                 logger.info("[WeightedLinearPolicy] migrated weights file → %s", self._weights_file)
             return normalized
@@ -129,7 +130,7 @@ class WeightedLinearPolicy(_FrameworkWLP):
             "accel_weights": {n: float(rng.standard_normal()) for n in names},
             "brake_weights": {n: float(rng.standard_normal()) for n in names},
         }
-        with open(self._weights_file, "w") as f:
+        with atomic_path(self._weights_file) as tmp, open(tmp, "w") as f:
             yaml.dump(cfg, f, default_flow_style=False, sort_keys=False)
         logger.info("[WeightedLinearPolicy] initialised random weights → %s", self._weights_file)
         return cfg

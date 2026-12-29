@@ -19,6 +19,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- CMA-ES `trainer_state.npz` is much smaller: only the upper triangle of the covariance matrix is
+  stored, compressed, and the eigendecomposition is recomputed on load. For `sc2_cmaes` on a
+  minigame it fits under the long-run harness's default per-file cap, so `--max-file-mb` is no
+  longer needed there. Old files still load; code from before this change cannot load new ones.
+  (#571)
 - **Behaviour change for existing TMNF configs:** the episode limit and the reward's finish-time
   term now use the game's race clock instead of wall-clock time, so they no longer depend on
   `speed` or on the machine reaching it. Rewards are not comparable with earlier runs. The

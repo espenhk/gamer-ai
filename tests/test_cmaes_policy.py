@@ -473,10 +473,13 @@ class TestCMAESTrainerState(unittest.TestCase):
             policy2.load_trainer_state(path)
 
             np.testing.assert_array_equal(policy._mean, policy2._mean)
-            np.testing.assert_array_equal(policy._C, policy2._C)
-            np.testing.assert_array_equal(policy._B, policy2._B)
-            np.testing.assert_array_equal(policy._D, policy2._D)
-            np.testing.assert_array_equal(policy._invsqrtC, policy2._invsqrtC)
+            # Only C's upper triangle is stored; B, D and invsqrtC are recomputed from it.
+            np.testing.assert_array_equal(np.triu(policy._C), np.triu(policy2._C))
+            np.testing.assert_array_equal(policy2._C, policy2._C.T)
+            np.testing.assert_allclose(policy2._B @ np.diag(policy2._D**2) @ policy2._B.T, policy2._C, atol=1e-10)
+            np.testing.assert_allclose(
+                policy2._invsqrtC @ policy2._C @ policy2._invsqrtC, np.eye(policy2._n), atol=1e-10
+            )
             np.testing.assert_array_equal(policy._ps, policy2._ps)
             np.testing.assert_array_equal(policy._pc, policy2._pc)
             self.assertAlmostEqual(policy._sigma, policy2._sigma)

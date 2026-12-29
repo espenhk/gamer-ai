@@ -602,7 +602,9 @@ policy_params:
   eval_episodes: 2
 ```
 
-The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`.
+The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`: only the upper
+triangle of the covariance, compressed (about 12 MB on a minigame); the eigendecomposition is
+recomputed on load.
 
 ---
 

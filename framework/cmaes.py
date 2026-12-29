@@ -186,16 +186,18 @@ class CMAESDistribution:
         return best_r, best_idx
 
     def save_state(self, path: str) -> None:
-        """Persist full distribution state to an .npz file."""
+        """Persist the distribution state to a compressed .npz file.
+
+        ``B``, ``D`` and ``invsqrtC`` follow from ``C``, and ``C`` is symmetric,
+        so only its upper triangle is stored (``C_triu``, row-major).
+        """
+        upper = np.tri(self._n, dtype=bool).T
         with atomic_path(path) as tmp:
-            np.savez(
+            np.savez_compressed(
                 tmp,
                 mean=self._mean,
                 sigma=np.float64(self._sigma),
-                C=self._C,
-                B=self._B,
-                D=self._D,
-                invsqrtC=self._invsqrtC,
+                C_triu=self._C[upper],
                 ps=self._ps,
                 pc=self._pc,
                 gen=np.int64(self._gen),
@@ -204,6 +206,14 @@ class CMAESDistribution:
 
     def load_state(self, path: str) -> None:
         """Restore distribution state from an .npz file.
+
+        The eigendecomposition is recomputed from the saved ``C`` and counts as
+        current.  This changes no samples unless ``sample()`` would have kept a
+        stale one, which needs ``population_size >= 20 * n``.  The RNG state is
+        not saved, so a resumed run draws different samples in any case.
+
+        Files that hold the full ``C``, ``B``, ``D`` and ``invsqrtC`` (the old
+        format) still load as saved.
 
         Raises ValueError if the saved dimension does not match.
         """
@@ -217,13 +227,18 @@ class CMAESDistribution:
                 )
             self._mean = data["mean"].astype(np.float64)
             self._sigma = float(data["sigma"])
-            self._C = data["C"].astype(np.float64)
-            self._B = data["B"].astype(np.float64)
-            self._D = data["D"].astype(np.float64)
-            self._invsqrtC = data["invsqrtC"].astype(np.float64)
             self._ps = data["ps"].astype(np.float64)
             self._pc = data["pc"].astype(np.float64)
             self._gen = int(data["gen"])
+            if "C_triu" in data.files:
+                self._C = np.zeros((self._n, self._n), dtype=np.float64)
+                self._C[np.tri(self._n, dtype=bool).T] = data["C_triu"]
+                self._update_eigen()  # mirrors the triangle; sets B, D, invsqrtC, _eigengen
+            else:
+                self._C = data["C"].astype(np.float64)
+                self._B = data["B"].astype(np.float64)
+                self._D = data["D"].astype(np.float64)
+                self._invsqrtC = data["invsqrtC"].astype(np.float64)
 
 
 # --------------------------------------------------------------------------- #

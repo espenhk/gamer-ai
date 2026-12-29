@@ -133,6 +133,22 @@ You can also copy one of the pre-built grid configs in `games/tmnf/config/` (e.g
 | `games/tmnf/config/reward_config.yaml` | Reward weights |
 | `games/tmnf/config/grid_search_template.yaml` | Grid search starting point |
 
+## Episode recording
+
+Set `record_episodes: true` in the experiment's `training_params.yaml` to keep the
+inputs of training episodes for later ghost replays. Output goes to
+`<experiment dir>/recordings/`; the format, reader API, script export and known
+reproducibility limits are in
+[`docs/tmnf_recording_format.md`](../../docs/tmnf_recording_format.md).
+
+| Key | Default | Description |
+|---|---|---|
+| `record_episodes` | `false` | Turn recording on |
+| `record_every_n_episodes` | `10` | Sampling interval; episodes that improve best progress or finish time are always kept |
+| `record_trace_every_ticks` | `10` | Position/orientation sample interval in 100 Hz ticks (`10` = 10 Hz, `0` = no trace) |
+| `record_chunk_episodes` | `50` | Episodes per compressed file |
+| `record_max_mb` | `500` | Disk cap. Sampled chunks are thinned first (keeping the spread over the run), then the oldest improvement chunks; if nothing can go, new episodes are not written |
+
 ---
 
 ## Policy Guide
@@ -735,6 +751,22 @@ policy_params:
   population_size: 20
   initial_sigma: 0.05
 ```
+
+---
+
+## Mega-replay: all training runs in one replay
+
+Merge many per-episode ghost replays of one map into a single TMNF replay, cars coloured from
+red (start of training) to green (end of training):
+
+```bash
+python -m games.tmnf.tools.mega_replay <replay_or_experiment_dir> --output mega_out --cars 100
+```
+
+Copy `mega_out/Tracks` and `mega_out/Skins` into `Documents\TmForever`. Producing the
+per-episode replays (`games.tmnf.tools.ghost_batch`, TMInterface 2.2+), options, the in-game
+check and what is still unverified:
+[`docs/research/tmnf-mega-replay.md`](../../docs/research/tmnf-mega-replay.md).
 
 ---
 

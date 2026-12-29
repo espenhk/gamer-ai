@@ -91,6 +91,11 @@ _ABBREV = {
     "max_apm": "apm",
     "apm_burst_s": "apmb",
     "log_stats_every_n_sims": "lsens",
+    "record_episodes": "rec",
+    "record_every_n_episodes": "recn",
+    "record_trace_every_ticks": "rect",
+    "record_chunk_episodes": "recc",
+    "record_max_mb": "recmb",
     "initial_extreme_random_fraction": "ierf",
     "initial_extreme_random_runs": "ierr",
     # gym_classic training params

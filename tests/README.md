@@ -9,6 +9,7 @@
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
   - [test\_build\_centerline.py — `tracks/registry.json` builder](#test_build_centerlinepy--tracksregistryjson-builder)
+  - [test\_tmnf\_mega\_replay.py — TMNF mega-replay merge (issue #562)](#test_tmnf_mega_replaypy--tmnf-mega-replay-merge-issue-562)
   - [test\_consolidate.py — grid-search result consolidation](#test_consolidatepy--grid-search-result-consolidation)
   - [test\_cross\_grid\_report.py — recursive cross-grid summary collation](#test_cross_grid_reportpy--recursive-cross-grid-summary-collation)
   - [test\_curiosity.py — ICM/RND curiosity bonuses](#test_curiositypy--icmrnd-curiosity-bonuses)
@@ -61,6 +62,7 @@
   - [test\_lstm\_policy.py — `LSTMCore` + `LSTMEvolutionPolicy` (framework)](#test_lstm_policypy--lstmcore--lstmevolutionpolicy-framework)
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
+  - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
   - [test\_torcs\_client.py — TORCS state→obs and action mapping](#test_torcs_clientpy--torcs-stateobs-and-action-mapping)
@@ -324,6 +326,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_build_centerline.py — `tracks/registry.json` builder
 - creates registry when absent; entry has expected fields; upsert overwrites; upsert preserves siblings; multi-track sorted keys
+
+### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
+- Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)
+- merge: raw lookback back-references of later ghosts; ghosts from different fixtures keep their uid and input names; unknown skippable chunks rejected, Competition Patch chunk kept; unreadable file named; `--colours` below 2 and improvements without flags/rewards rejected; ghost count; per-ghost skin, nickname, trail colour and legend; samples/checkpoints/inputs untouched; shared lookback strings; `--no-skins`/`--keep-nicknames`; mixed maps and empty input rejected; pygbx cross-read when installed
+- skins (DDS layout, deterministic zip), car selection, gradient quantisation, episode numbering, stage-A script timestamps and generated plugin/manifest
+- not tested: loading the output in TMNF, running the TMInterface plugin
 
 ### test_consolidate.py — grid-search result consolidation
 - experiment-data round-trip / load missing raises / valid JSON
@@ -774,6 +782,13 @@ game itself are mocked.
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
 - decision_idx clamped ≥1 / ≤ window-1 / legacy window=1 commits every tick
 - window must be positive; decision_offset_pct bounds
+
+### test_tmnf_recording.py — episode input recording (issue #561)
+- `RLClient` + `TMNFEnv` driven by a fake game: the recorded script replays to the inputs applied on every tick; metadata and trace rows; an auto-respawn lap becomes a second race; nothing is captured between episodes
+- `RaceRecorder`: script text, countdown inputs collapsing to time 0, clock reset, memory caps
+- `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
+- `export_scripts` manifest, config parsing (off by default)
+- Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
 
 ## TORCS
 

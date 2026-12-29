@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | running |
 | Game / experiment | gym_classic / trial_cartpole |
 | Policy | genetic |
 | Progress | 14 of 200 generations |
 | Best reward | 500.0 |
 | Last checkpoint | 2026-12-29 22:03:38 UTC |
 | Code version | 0.10.12+g8db1f28 |
-| Updated | 2026-12-29 22:04:40 UTC |
+| Updated | 2026-12-29 22:04:44 UTC |
 
 ## Recent chunks
 

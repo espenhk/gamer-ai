@@ -29,6 +29,14 @@ CHUNK_TRAIL_COLOUR = 0x03092009
 CHUNK_NICKNAME_ID = 0x03092015
 CHUNK_SKIN = 0x03092017
 
+# Skippable ghost chunks known to hold no lookback strings, so their bytes can be
+# copied as they are. Any other one might define or use strings, which would
+# silently shift every later index. 0x0304F001 is the TMF Competition Patch's
+# chunk (a length-prefixed byte array).
+_OPAQUE_GHOST_CHUNKS = frozenset(
+    {0x03092005, 0x03092008, 0x03092009, 0x0309200A, 0x0309200B, 0x03092013, 0x03092014, CHUNK_SKIN, 0x0304F001}
+)
+
 _NEW_ID_FLAGS = (0x40000000, 0x80000000)
 _EMPTY_ID = 0xFFFFFFFF
 
@@ -288,6 +296,8 @@ def _read_ghost(class_id: int, r: _Reader, ids: _IdReader) -> Ghost:
         if chunk_id == _END_OF_NODE:
             return Ghost(class_id, chunks)
         if r.peek_skip():
+            if chunk_id not in _OPAQUE_GHOST_CHUNKS:
+                raise GbxError(f"unsupported skippable ghost chunk 0x{chunk_id:08X}")
             r.take(4)
             chunks.append(Chunk(chunk_id, True, [r.take(r.u32())]))
         else:

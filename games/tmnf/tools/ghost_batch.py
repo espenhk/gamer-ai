@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 # Extra time given to a run past its last input before the plugin forces a finish.
 FINISH_GRACE_MS = 1000
+# The recorder counts a finish at 98 % track progress, so a finished episode's
+# script can stop short of the line; hold its last inputs longer before forcing.
+# A run that reaches the line ends there, whatever this is set to.
+LINE_GRACE_MS = 5000
 _TIME = re.compile(r"^(?:(?:(\d+):)?(\d+)\.(\d+)|(\d+))$")
 
 _PLUGIN = """\
@@ -121,6 +125,13 @@ def script_end_ms(text: str) -> int:
     return latest
 
 
+def _force_finish_ms(ep: Episode, script: str) -> int:
+    """Race time at which the plugin ends a run that has not finished by itself."""
+    if ep.time_ms is None:
+        return script_end_ms(script) + (LINE_GRACE_MS if ep.finished else FINISH_GRACE_MS)
+    return ep.time_ms + LINE_GRACE_MS if ep.finished else ep.time_ms
+
+
 def prepare(
     source: Path,
     tminterface_dir: Path,
@@ -151,7 +162,7 @@ def prepare(
         (script_dir / name).write_text(text, encoding="utf-8")
         names.append(f'"{name}"')
         replays.append(f'"{replay}"')
-        end_times.append(str(ep.time_ms if ep.time_ms is not None else script_end_ms(text) + FINISH_GRACE_MS))
+        end_times.append(str(_force_finish_ms(ep, text)))
         entries.append(
             {
                 "episode": ep.episode,

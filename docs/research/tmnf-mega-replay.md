@@ -42,6 +42,7 @@ Ghost chunks seen in all five fixtures (`CGameCtnGhost` extends `CGameGhost`):
 | `0x03092009` | light-trail colour, 3 floats RGB (skippable) |
 | `0x0309200C`, `0x0309200E`, `0x0309200F` | unknown int / ghost uid / login |
 | `0x03092010`, `0x03092012` | validation map uid / security key |
+| `0x03092013`, `0x03092014` | two unknown ints / ghost version (skippable) |
 | `0x03092015` | nickname as a lookback string |
 | `0x03092017` | skin pack descriptors, nickname, avatar path (skippable) |
 | `0x03092018` | player model (`StadiumCar`, `Vehicles`, `Nadeo`) |
@@ -67,7 +68,10 @@ page](https://wiki.xaseco.org/wiki/GBX), `pygbx`, and the fixture replays.
 replay's header and map, then every ghost node with only these changes: lookback
 indices renumbered, skin, nickname, light-trail colour. The MediaTracker clip is
 dropped. Rewriting an unmodified fixture reproduces its body byte for byte.
-An unknown ghost chunk is an error, not a guess.
+An unknown ghost chunk is an error, not a guess. That includes skippable ones,
+which may hold lookback strings: only `0x03092005`, `08`, `09`, `0A`, `0B`,
+`13`, `14`, `17` and the Competition Patch's `0x0304F001` (a byte array) are
+copied unread.
 
 | | Pure Python (chosen) | .NET helper with GBX.NET |
 |---|---|---|
@@ -123,8 +127,13 @@ and optionally a manifest (`episodes.json`, `manifest.json` or
  "improved": true, "finished": false, "end_time_ms": 14300}
 ```
 
-Issue #561 records these; if its field names differ, adapt `load_manifest` in
-`episodes.py`.
+The recorder of issue #561 writes exactly these: `python -m games.tmnf.recording
+<experiment_dir> <scripts_dir>` gives `episode_NNNNNN.txt` and `manifest.json`
+(`docs/tmnf_recording_format.md`, added by that issue). It counts a finish at
+98 % track progress, so a replayed script may end before the line. The plugin
+therefore holds the last inputs for 5 s more on `finished` episodes before
+forcing a finish; unfinished ones end at `end_time_ms`. Whether a short script
+still reaches the line is untested.
 
 Untested assumptions, check them on the first run with `--cars 2`:
 
@@ -166,7 +175,10 @@ Stage B takes a directory of single-ghost replays, or an experiment directory
 with a `ghosts/` or `replays/` subfolder. Training order is the manifest's
 `episode`, else the last number in the file name. Options: `--cars` (default
 100, 0 = all), `--select evenly|improvements`, `--colours`, `--name`,
-`--manifest`, `--no-skins`, `--keep-nicknames`. All replays must be of one map.
+`--manifest`, `--no-skins`, `--keep-nicknames`. `--colours` must be at least 2.
+`--select improvements` uses the manifest's `improved`, else `reward`; with a
+manifest holding neither it stops with an error, and without any manifest it
+uses race times. All replays must be of one map.
 It writes `Tracks/Replays/<name>.Replay.Gbx`, `Skins/Vehicles/StadiumCar/*.zip`
 and `<name>_cars.csv` (car, episode, colour, time).
 
@@ -212,5 +224,6 @@ Done on Linux, without the game:
   250 samples and 131 inputs per ghost.
 - Pillow reads the generated DDS textures (run once).
 
-The fixtures are each on a different map, so the merge was exercised with copies
-of one replay. Real ghosts with different runs and uids are untested.
+The fixtures are each on a different map, so differing ghosts were tested by
+moving each fixture's ghost onto one fixture's header and map. Such a file is not
+a meaningful replay, and real runs of one map are untested.

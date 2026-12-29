@@ -328,7 +328,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
 - Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)
-- merge: ghost count; per-ghost skin, nickname, trail colour and legend; samples/checkpoints/inputs untouched; shared lookback strings; `--no-skins`/`--keep-nicknames`; mixed maps and empty input rejected; pygbx cross-read when installed
+- merge: raw lookback back-references of later ghosts; ghosts from different fixtures keep their uid and input names; unknown skippable chunks rejected, Competition Patch chunk kept; unreadable file named; `--colours` below 2 and improvements without flags/rewards rejected; ghost count; per-ghost skin, nickname, trail colour and legend; samples/checkpoints/inputs untouched; shared lookback strings; `--no-skins`/`--keep-nicknames`; mixed maps and empty input rejected; pygbx cross-read when installed
 - skins (DDS layout, deterministic zip), car selection, gradient quantisation, episode numbering, stage-A script timestamps and generated plugin/manifest
 - not tested: loading the output in TMNF, running the TMInterface plugin
 

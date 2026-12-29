@@ -13,6 +13,7 @@ manual check: ``docs/research/tmnf-mega-replay.md``.
 import argparse
 import csv
 import logging
+import struct
 from pathlib import Path
 
 from games.tmnf.tools import skins
@@ -48,6 +49,18 @@ def find_replays(directory: Path) -> list[Path]:
     return []
 
 
+def _read(reader, path: Path):
+    """Call *reader*, naming *path* in the error when the file cannot be read."""
+    try:
+        return reader(path)
+    except (ValueError, struct.error) as e:
+        raise GbxError(f"{path.name}: {e}") from e
+
+
+def _parse_file(path: Path) -> Replay:
+    return parse_replay(path.read_bytes())
+
+
 def merge(episodes: list[Episode], first: int, last: int, colours: int, use_skins: bool, rename: bool) -> tuple:
     """Build the merged replay from *episodes* (training order).
 
@@ -61,7 +74,7 @@ def merge(episodes: list[Episode], first: int, last: int, colours: int, use_skin
     ghosts = []
     rows = []
     for ep in episodes:
-        replay = parse_replay(ep.path.read_bytes())
+        replay = _read(_parse_file, ep.path)
         if merged is not None and replay.map_uid != merged.map_uid:
             raise GbxError(f"{ep.path.name} is on a different map ({replay.map_uid} != {merged.map_uid})")
         if len(replay.ghosts) != 1:
@@ -108,14 +121,23 @@ def build(
     rename: bool = True,
 ) -> Path:
     """Select episodes under *source* and write the replay, skin pack and legend into *output*."""
+    if colours < 2:
+        raise ValueError("colours must be at least 2 (the red and green ends of the gradient)")
     files = find_replays(source)
     if not files:
         raise GbxError(f"no .Gbx replays found under {source}")
     manifest_path = manifest_path or find_manifest(files[0].parent, source)
     manifest = load_manifest(manifest_path) if manifest_path else {}
     episodes = collect_episodes(files, manifest)
-    if select == "improvements" and not manifest:
-        episodes = [with_time(e, read_replay_info(e.path)[1]) for e in episodes]
+    if select == "improvements":
+        if not manifest:
+            episodes = [with_time(e, _read(read_replay_info, e.path)[1]) for e in episodes]
+        elif all(e.improved is None and e.reward is None for e in episodes):
+            # Race times are no substitute here: a forced finish looks fast.
+            raise ValueError(
+                f"--select improvements needs 'improved' or 'reward' in {manifest_path}; "
+                "rerun stage A with the recorder's manifest, or use --select evenly"
+            )
     chosen = select_episodes(episodes, cars, select)
     replay, rows = merge(chosen, episodes[0].episode, episodes[-1].episode, colours, use_skins, rename)
 
@@ -148,7 +170,7 @@ def main(argv: list[str] | None = None) -> None:
         "--select", choices=SELECT_MODES, default="evenly", help="Evenly spaced over training, or improvements only"
     )
     parser.add_argument(
-        "--colours", type=int, default=DEFAULT_COLOURS, help=f"Gradient steps (default: {DEFAULT_COLOURS})"
+        "--colours", type=int, default=DEFAULT_COLOURS, help=f"Gradient steps, 2 or more (default: {DEFAULT_COLOURS})"
     )
     parser.add_argument("--manifest", type=Path, help="Episode manifest JSON (default: found next to the replays)")
     parser.add_argument("--no-skins", action="store_true", help="Keep each ghost's original car skin")

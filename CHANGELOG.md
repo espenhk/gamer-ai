@@ -19,6 +19,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- TMNF episode recording for ghost replays, off by default (`record_episodes` in
+  `training_params.yaml`): TMInterface input scripts, episode metadata and an optional
+  position/orientation trace, with sampling and a disk cap. Format and reader API in
+  `docs/tmnf_recording_format.md`. (#561)
 - TMNF long-run analytics (#560): summary dashboard, windowed learning curves (vs episodes and
   env steps), track-progress heatmap, termination-reason share, finish rate and personal bests,
   red-to-green trajectory overlay, early vs late speed map and a `summary.md`, all aggregated so

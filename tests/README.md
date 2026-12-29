@@ -62,6 +62,7 @@
   - [test\_lstm\_policy.py — `LSTMCore` + `LSTMEvolutionPolicy` (framework)](#test_lstm_policypy--lstmcore--lstmevolutionpolicy-framework)
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
+  - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
   - [test\_torcs\_client.py — TORCS state→obs and action mapping](#test_torcs_clientpy--torcs-stateobs-and-action-mapping)
@@ -784,6 +785,13 @@ game itself are mocked.
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
 - decision_idx clamped ≥1 / ≤ window-1 / legacy window=1 commits every tick
 - window must be positive; decision_offset_pct bounds
+
+### test_tmnf_recording.py — episode input recording (issue #561)
+- `RLClient` + `TMNFEnv` driven by a fake game: the recorded script replays to the inputs applied on every tick; metadata and trace rows; an auto-respawn lap becomes a second race; nothing is captured between episodes
+- `RaceRecorder`: script text, countdown inputs collapsing to time 0, clock reset, memory caps
+- `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
+- `export_scripts` manifest, config parsing (off by default)
+- Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
 
 ## TORCS
 

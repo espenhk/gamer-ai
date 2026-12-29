@@ -68,10 +68,12 @@ from gymnasium import spaces
 from tminterface.interface import TMInterface
 
 from framework.base_env import BaseGameEnv
+from framework.version import code_version
 from games.tmnf.clients.rl_client import RLClient, StepState
 from games.tmnf.curiosity import make_curiosity
 from games.tmnf.lidar import LidarSensor
 from games.tmnf.obs_spec import LOOKAHEAD_STEPS, build_tmnf_obs_spec_from_steps
+from games.tmnf.recording import EpisodeRecord, EpisodeWriter, RaceRecorder, RecordingConfig
 from games.tmnf.reward import RewardCalculator, RewardConfig
 
 _DEFAULT_REWARD_CONFIG = os.path.join(os.path.dirname(__file__), "..", "..", "config", "reward_config.yaml")
@@ -99,6 +101,10 @@ class TMNFEnv(BaseGameEnv):
     # Fastest lap of the current episode in race-clock seconds (issue #560).
     _best_lap_time_s: float | None = None
 
+    # Episode recording (issue #561); off unless __init__ is given a writer.
+    _episode_writer: EpisodeWriter | None = None
+    _ep_reward: float = 0.0
+
     def __init__(
         self,
         centerline_file: str = _DEFAULT_CENTERLINE,
@@ -110,8 +116,12 @@ class TMNFEnv(BaseGameEnv):
         action_window_ticks: int = 1,
         decision_offset_pct: float = 0.75,
         lookahead_steps: list[int] | None = None,
+        episode_writer: EpisodeWriter | None = None,
     ) -> None:
         super().__init__()
+
+        self._episode_writer = episode_writer
+        self._speed = speed
 
         self._reward_config = reward_config or RewardConfig.from_yaml(_DEFAULT_REWARD_CONFIG)
         self._max_episode_time_s = max_episode_time_s
@@ -173,6 +183,7 @@ class TMNFEnv(BaseGameEnv):
             action_window_ticks=action_window_ticks,
             lookahead_steps=self._lookahead_steps,
             decision_offset_pct=decision_offset_pct,
+            recorder=(RaceRecorder(episode_writer.config.trace_every_ticks) if episode_writer is not None else None),
         )
         self._iface = TMInterface()
 
@@ -240,6 +251,7 @@ class TMNFEnv(BaseGameEnv):
         self._ep_max_window_ticks = 0
         self._ep_max_overrun_ticks = 0
         self._ticks_since_progress = 0
+        self._ep_reward = 0.0
 
         obs = self._build_obs(init_step)
         self._prev_obs = obs
@@ -308,6 +320,8 @@ class TMNFEnv(BaseGameEnv):
             },
             n_ticks=step.ticks_this_step,
         )
+
+        self._ep_reward += reward
 
         # Accumulate per-component totals and lateral offset for this episode.
         for k, v in step_components.items():
@@ -383,6 +397,8 @@ class TMNFEnv(BaseGameEnv):
 
         if terminated or truncated:
             self._log_skip_stats()
+            if self._episode_writer is not None:
+                self._record_episode(step, termination_reason)
 
         self._prev_state = data
         obs = curr_obs
@@ -449,6 +465,28 @@ class TMNFEnv(BaseGameEnv):
             lap_s = race_time_ms / 1000.0
             if self._best_lap_time_s is None or lap_s < self._best_lap_time_s:
                 self._best_lap_time_s = lap_s
+
+    def _record_episode(self, step: StepState, termination_reason: str | None) -> None:
+        """Hand the finished episode to the writer (issue #561)."""
+        assert self._episode_writer is not None and self._client.recorder is not None
+        races, dropped = self._client.recorder.snapshot(step.race_id, step.race_time_ms)
+        times = [r.finish_time_ms for r in races if r.finish_time_ms is not None]
+        record = EpisodeRecord(
+            episode=0,  # assigned by the writer, as are env_step and episode_steps
+            env_step=0,
+            episode_steps=0,
+            reward=float(self._ep_reward),
+            progress=float(step.state_data.track_progress or 0.0),
+            finish_time_ms=min(times) if times else None,
+            termination_reason=termination_reason,
+            track=self._reward_config.track_name,
+            code_version=code_version(),
+            game_speed=float(self._speed),
+            action_window_ticks=self._action_window_ticks,
+            races=races,
+            dropped_races=dropped,
+        )
+        self._episode_writer.add(record, self._ep_rl_steps)
 
     def _log_skip_stats(self) -> None:
         """Print a per-episode skip-event summary."""
@@ -517,6 +555,7 @@ def make_env(
     action_window_ticks: int = 1,
     decision_offset_pct: float = 0.75,
     lookahead_steps: list[int] | None = None,
+    recording: RecordingConfig | None = None,
 ) -> TMNFEnv:
     """
     Factory that wires up a TMNFEnv from an experiment directory.
@@ -527,6 +566,7 @@ def make_env(
     different experiments can target different tracks without touching source code.
     *lookahead_steps* (issue #493), when given, overrides the legacy 3-point
     lookahead schedule; see games.tmnf.obs_spec.build_lookahead_steps().
+    *recording* (issue #561) records episodes under *experiment_dir*.
     """
     experiment_dir = Path(experiment_dir)
     reward_config = RewardConfig.from_yaml(str(experiment_dir / "reward_config.yaml"))
@@ -539,4 +579,5 @@ def make_env(
         action_window_ticks=action_window_ticks,
         decision_offset_pct=decision_offset_pct,
         lookahead_steps=lookahead_steps,
+        episode_writer=EpisodeWriter(experiment_dir, recording) if recording is not None else None,
     )

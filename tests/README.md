@@ -277,6 +277,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - update: returns (best_r, best_idx) tuple / correct best values / gen increments / mean shifts / σ positive / C symmetric / C positive-definite / multiple generations move mean / wrong reward count raises / no-sample raises
 - Convergence: mean converges toward quadratic minimum after 30 generations
 - Save/load: preserves mean / σ / covariance / generation / dim mismatch raises / evolution continues correctly from loaded state
+- State format: only `C`'s upper triangle stored (no `B`/`D`/`invsqrtC`) / identical next samples for a fixed seed, both with a current decomposition and saved straight after `update()` / old full-matrix files load and are dimension-checked / new file < 40% of the old size
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing
 - framework analytics import works without matplotlib
@@ -1022,6 +1023,7 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - self_weapon_cooldown_mean: mean for alliance==1 from col 25; all ready → 0; no self units → 0; missing feature_units → 0; too few cols → 0
 - alerts: empty array → 0; one alert → 1; two alerts → 2; missing key → 0; None value → 0; alert_count present in ladder names
 - minimap enemy centroid: minimap_enemy_cx/cy computed from player_relative==4 layer; correct when beacon present; zero when no beacon on minimap (edge case)
+- `test_neutral_targets_reach_obs_only_on_target_minigames`: neutral (beacon / shard) pixels fill the `*_enemy_*` obs dims on MoveToBeacon and CollectMineralShards only; `info` is unchanged
 - action translation (#346): `_action_to_call` is now a thin translator — legal actions pass through, PySC2-unavailable actions become `no_op` (no implicit `select_army` / `select_point` substitution; that logic moved to `_resolve_action`)
 - resolve + defer (#346): `step()` runs `_resolve_action` on the policy's chosen action; if the action requires a different unit-type selection than the current one, the right `select_*` is emitted *this* tick and the original action goes into a 1-slot deferred FIFO that replays on the next `step()`. Covers: no_op / `select_army` / legal action passes through; `Move_screen` with empty selection → `select_army` then deferred replay; `Build_Barracks` with non-worker selection → `select_idle_worker` (when available) then deferred replay; `Build_Barracks` with all workers busy and no `select_idle_worker` → `select_point` on a cached worker position (issue #346 mining/building worker requirement); `Train_Marine` with no Barracks anywhere → passes through and PySC2 no-ops it (mask should have prevented this upstream); `extreme_random` samples from `_available_fn_ids` only (tech-tree-filtered), not raw PySC2 `available_actions`; phase disabled after `_extreme_random_run_count` episodes
 - state dump logging (#346 follow-up): periodic readable game-state debug log throttled to one emission per `_STATE_LOG_INTERVAL_S` (10 s); skipped when the logger isn't at DEBUG; rendered units / buildings / upgrades / selection / available-action list with selection-requirement hints; empty state renders dashes
@@ -1625,6 +1627,24 @@ Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only
 - `test_every_run_has_thousands_of_episodes`: per-run budget `n_sims × population_size × eval_episodes` is at least 2,000 and the sweep totals 144,000
 - `test_merged_reward_is_raw_score_only`: via the real `_setup_experiment_dir` + `SC2RewardConfig.from_yaml`, master `reward_config.yaml` + the grid's `reward_params` leaves `score_weight: 1.0` as the only non-zero reward weight, so reported reward equals the raw PySC2 score
 - `test_episode_cap_is_a_loose_wall_clock_cap`: `in_game_episode_s` (a wall-clock cap in SC2) is large enough that even the 25% scaled cap exceeds the 120 s map timer
+- `test_cmaes_grid_matches_genetic_reward_and_cap`: `gs_minigame_benchmark_cmaes.yaml` uses the same raw-score reward, maps and loose cap, with at least 2,000 episodes per run
+- `test_long_run_configs_are_single_combo_raw_score`: each `long_*.yaml` is one combination (what `scripts/long_run.py` needs) with the right map, policy and raw-score reward
+
+### test_sc2_benchmark.py — SC2 benchmark scoring/report and PySC2 3.11+ shim (issue #486)
+
+Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are not tested.
+
+- `test_fixed_shuffle_matches_pre_311_shuffle_with_half`: the shim's shuffle reproduces `random.shuffle(x, lambda: 0.5)`
+- `test_references_cite_a_source_for_every_score`: each reference source has a URL and metric; the Reaver values from issue #486 are present
+- `test_summarise`: mean / population std / min / max
+- `test_training_episodes_counts_recorded_generations`: generations in `experiment_data.json` (or `run_progress.json`, which wins) × population × eval episodes; `None` without either
+- `test_report_picks_best_run_per_map_and_policy`: one row per (map, policy) with the run count and references
+- `test_report_flags_preliminary_results`: under-trained, unknown-budget or under-sampled rows are preliminary
+- `test_status_reports_configured_budget_and_random_floor`: partial / complete budget labels and the at-or-below-random flag
+- `test_score_continues_past_a_failing_directory`: the rest are still scored and the command exits non-zero
+- `test_collect_results_reads_each_file_once`: overlapping roots don't double count
+- `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned
+- `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs
 
 ## Integration tests (`tests/integration/`)
 

@@ -1,5 +1,7 @@
 """Pure-math tests for CMAESDistribution in framework/cmaes.py."""
 
+import os
+import tempfile
 import unittest
 
 import numpy as np
@@ -199,9 +201,6 @@ class TestCMAESDistributionConvergence(unittest.TestCase):
 
 class TestCMAESDistributionSaveLoad(unittest.TestCase):
     def test_save_load_preserves_mean(self):
-        import os
-        import tempfile
-
         d = _make(n=4, lam=8, seed=5)
         for _ in range(3):
             d.sample()
@@ -218,9 +217,6 @@ class TestCMAESDistributionSaveLoad(unittest.TestCase):
             os.unlink(path)
 
     def test_save_load_preserves_sigma(self):
-        import os
-        import tempfile
-
         d = _make(n=4, lam=8, seed=3)
         d.sample()
         d.update([float(i) for i in range(8)])
@@ -236,9 +232,6 @@ class TestCMAESDistributionSaveLoad(unittest.TestCase):
             os.unlink(path)
 
     def test_save_load_preserves_covariance(self):
-        import os
-        import tempfile
-
         d = _make(n=4, lam=8, seed=2)
         for _ in range(5):
             d.sample()
@@ -255,9 +248,6 @@ class TestCMAESDistributionSaveLoad(unittest.TestCase):
             os.unlink(path)
 
     def test_save_load_preserves_generation(self):
-        import os
-        import tempfile
-
         d = _make(n=4, lam=8)
         for _ in range(7):
             d.sample()
@@ -274,9 +264,6 @@ class TestCMAESDistributionSaveLoad(unittest.TestCase):
             os.unlink(path)
 
     def test_load_wrong_dimension_raises(self):
-        import os
-        import tempfile
-
         d = _make(n=4, lam=8)
         with tempfile.NamedTemporaryFile(suffix=".npz", delete=False) as f:
             path = f.name
@@ -290,9 +277,6 @@ class TestCMAESDistributionSaveLoad(unittest.TestCase):
 
     def test_evolution_continues_after_load(self):
         """After loading state, evolution should continue from the loaded mean."""
-        import os
-        import tempfile
-
         d = _make(n=4, lam=8, seed=9)
         for _ in range(5):
             d.sample()
@@ -318,6 +302,94 @@ class TestCMAESDistributionSaveLoad(unittest.TestCase):
             )
         finally:
             os.unlink(path)
+
+
+def _trained(n=30, lam=12, gens=40, seed=4) -> CMAESDistribution:
+    """A distribution whose C is dense and far from the identity."""
+    d = _make(n=n, lam=lam, seed=seed)
+    for _ in range(gens):
+        d.update([-float(np.sum(x**2)) for x in d.sample()])
+    return d
+
+
+def _save_old_format(d: CMAESDistribution, path: str) -> None:
+    np.savez(
+        path,
+        mean=d._mean,
+        sigma=np.float64(d._sigma),
+        C=d._C,
+        B=d._B,
+        D=d._D,
+        invsqrtC=d._invsqrtC,
+        ps=d._ps,
+        pc=d._pc,
+        gen=np.int64(d._gen),
+        n=np.int64(d._n),
+    )
+
+
+class TestCMAESDistributionStateFormat(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = os.path.join(tmp.name, "trainer_state.npz")
+
+    def _assert_same_next_samples(self, d, d2):
+        d._rng = np.random.default_rng(123)
+        d2._rng = np.random.default_rng(123)
+        np.testing.assert_array_equal(np.stack(d.sample()), np.stack(d2.sample()))
+
+    def test_only_compact_keys_are_stored(self):
+        _trained().save_state(self.path)
+        with np.load(self.path) as data:
+            self.assertEqual(set(data.files), {"mean", "sigma", "C_triu", "ps", "pc", "gen", "n"})
+            self.assertEqual(data["C_triu"].shape, (30 * 31 // 2,))
+
+    def test_round_trip_reproduces_samples_with_current_decomposition(self):
+        d = _trained()
+        d._update_eigen()
+        d.save_state(self.path)
+        d2 = _make(n=30, lam=12, seed=99)
+        d2.load_state(self.path)
+        np.testing.assert_array_equal(d._C, d2._C)
+        self.assertEqual(d2._eigengen, d._gen)
+        self._assert_same_next_samples(d, d2)
+
+    def test_round_trip_after_update_matches_uninterrupted_run(self):
+        """The training loop saves after update(), before the eigen refresh."""
+        d = _trained()
+        d.save_state(self.path)
+        d2 = _make(n=30, lam=12, seed=99)
+        d2.load_state(self.path)
+        self._assert_same_next_samples(d, d2)
+        rewards = [float(i) for i in range(12)]
+        d.update(rewards)
+        d2.update(rewards)
+        np.testing.assert_array_equal(d._mean, d2._mean)
+        np.testing.assert_array_equal(d._ps, d2._ps)
+        self.assertEqual(d._sigma, d2._sigma)
+
+    def test_old_format_file_still_loads(self):
+        d = _trained()
+        _save_old_format(d, self.path)
+        d2 = _make(n=30, lam=12, seed=99)
+        d2.load_state(self.path)
+        for name in ("_mean", "_C", "_B", "_D", "_invsqrtC", "_ps", "_pc"):
+            np.testing.assert_array_equal(getattr(d, name), getattr(d2, name), err_msg=name)
+        self.assertEqual((d._sigma, d._gen), (d2._sigma, d2._gen))
+        self._assert_same_next_samples(d, d2)
+
+    def test_old_format_wrong_dimension_raises(self):
+        _save_old_format(_trained(), self.path)
+        with self.assertRaises(ValueError):
+            _make(n=31).load_state(self.path)
+
+    def test_file_is_much_smaller_than_old_format(self):
+        d = _trained(n=200, lam=20, gens=15)
+        old_path = self.path + ".old.npz"
+        _save_old_format(d, old_path)
+        d.save_state(self.path)
+        self.assertLess(os.path.getsize(self.path), 0.4 * os.path.getsize(old_path))
 
 
 if __name__ == "__main__":

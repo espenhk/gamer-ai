@@ -1,0 +1,63 @@
+# One long sc2_cmaes run on CollectMineralShards for scripts/long_run.py (issue #486).
+# 500 generations x 40 x 2 episodes = 40,000 episodes.
+# See games/sc2/README.md ("Minigame benchmark").
+
+base_name: "long_cmaes_cms"
+game: sc2
+
+training_params:
+  map_name: CollectMineralShards
+  policy_type: sc2_cmaes
+  obs_spec_preset: minigame
+  n_sims: 500
+  population_size: 40
+  initial_sigma: 0.5
+  eval_episodes: 2
+  n_workers: 4
+  agent_race: terran
+  step_mul: 8
+  in_game_episode_s: 600.0      # wall-clock safety cap, not game time
+  screen_size: 64
+  minimap_size: 64
+  enable_belief: false
+  self_play: false
+  initial_extreme_random_fraction: 0.0
+  log_stats_every_n_sims: 50
+
+# Raw-score reward: everything except score_weight is zeroed so the merged
+# reward_config.yaml (master + these overrides) shapes nothing. These overrides
+# are layered on top of games/sc2/config/reward_config.yaml (ladder-tuned), so
+# every non-zero master key must be listed here.
+reward_params:
+  score_weight: 1.0
+  win_bonus: 0.0
+  loss_penalty: 0.0
+  step_penalty: 0.0
+  economy_weight: 0.0
+  resource_banking_penalty: 0.0
+  idle_worker_penalty: 0.0
+  new_action_unlock_bonus: 0.0
+  new_action_usage_bonus: 0.0
+  attack_bonus: 0.0
+  attack_move_bonus: 0.0
+  click_attack_bonus: 0.0
+  attack_friendly_penalty: 0.0
+  unit_loss_penalty: 0.0
+  damage_taken_penalty: 0.0
+  move_exploration_bonus: 0.0
+  move_repeat_penalty: 0.0
+  move_self_penalty: 0.0
+  idle_bonus: 0.0
+  idle_penalty: 0.0
+  small_selection_bonus: 0.0
+  supply_block_penalty: 0.0
+  supply_growth_bonus: 0.0
+  worker_growth_bonus: 0.0
+  army_growth_bonus: 0.0
+  tech_building_bonus: 0.0
+  expansion_bonus: 0.0
+  scout_bonus: 0.0
+  build_bonus: 0.0
+  build_repeat_penalty: 0.0
+  train_bonus: 0.0
+  train_repeat_penalty: 0.0

@@ -282,6 +282,10 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
     return _pysc2_id_to_fn_idx
 
 
+# Minigames whose objective (beacon, mineral shards) is player_relative NEUTRAL.
+_NEUTRAL_TARGET_MAPS = frozenset({"MoveToBeacon", "CollectMineralShards"})
+
+
 class SC2Client:
     """Manages a ``pysc2.env.sc2_env.SC2Env`` session.
 
@@ -995,6 +999,24 @@ class SC2Client:
     # Observation flattening
     # ------------------------------------------------------------------
 
+    def _neutral_target_features(
+        self, feat_screen: np.ndarray | None, feat_minimap: np.ndarray | None
+    ) -> dict[str, float]:
+        """``*_enemy_*`` obs values that also count neutral pixels as targets.
+
+        Only the observation vector uses these; reward shaping keeps the true
+        enemy values.
+        """
+        out: dict[str, float] = {}
+        for prefix, feat, screen in (("screen", feat_screen, True), ("minimap", feat_minimap, False)):
+            layer = self._extract_player_relative(feat, screen=screen)
+            if layer is None:
+                continue
+            mask = (layer == 3) | (layer == 4)
+            out[f"{prefix}_enemy_count"] = float(mask.sum())
+            out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = self._centroid(mask)
+        return out
+
     def _timestep_to_obs_info(self, timestep: Any) -> tuple[np.ndarray, dict]:
         """Convert a PySC2 TimeStep into ``(flat_obs, info)``.
 
@@ -1042,8 +1064,11 @@ class SC2Client:
         feats["game_loop"] = game_loop
 
         # Project feature dict → ordered ndarray driven by the active spec.
+        obs_feats = feats
+        if self._map_name in _NEUTRAL_TARGET_MAPS:
+            obs_feats = {**feats, **self._neutral_target_features(feat_screen, feat_minimap)}
         flat = np.array(
-            [float(feats.get(name, 0.0)) for name in self._obs_names],
+            [float(obs_feats.get(name, 0.0)) for name in self._obs_names],
             dtype=np.float32,
         )
 

@@ -6,6 +6,8 @@ No SC2 binary is needed: the grid is only expanded, never run.
 import dataclasses
 import os
 
+import pytest
+
 import grid_search
 from games.sc2.reward import SC2RewardConfig
 
@@ -86,6 +88,31 @@ def test_merged_reward_is_raw_score_only(tmp_path):
             and not f.name.endswith(_NON_WEIGHT_SUFFIXES)
         }
         assert nonzero == {"score_weight": 1.0}
+
+
+def test_cmaes_grid_matches_genetic_reward_and_cap():
+    cmaes = os.path.join(_CONFIG_DIR, "gs_minigame_benchmark_cmaes.yaml")
+    _, _, _, training, reward, _, _ = grid_search._load_grid_config(cmaes)
+    _, _, _, _, genetic_reward, _, _ = _load()
+    assert reward == genetic_reward
+    assert training["map_name"] == ["MoveToBeacon", "CollectMineralShards"]
+    assert training["policy_type"] == "sc2_cmaes"
+    assert training["in_game_episode_s"] * 0.25 >= 120.0
+    budgets = [training["n_sims"] * p * training["eval_episodes"] for p in training["population_size"]]
+    assert min(budgets) >= 2000
+
+
+@pytest.mark.parametrize("name", ["genetic_mtb", "genetic_cms", "cmaes_mtb", "cmaes_cms"])
+def test_long_run_configs_are_single_combo_raw_score(name):
+    path = os.path.join(_CONFIG_DIR, f"long_{name}.yaml")
+    base_name, _, _, training, reward, _, _ = grid_search._load_grid_config(path)
+    _, _, _, _, grid_reward, _, _ = _load()
+    combos, _ = grid_search._expand_grid(training, reward)
+    assert len(combos) == 1
+    assert base_name == f"long_{name}"
+    assert reward == grid_reward
+    assert training["policy_type"] == f"sc2_{name.split('_')[0]}"
+    assert training["map_name"] == {"mtb": "MoveToBeacon", "cms": "CollectMineralShards"}[name.split("_")[1]]
 
 
 def test_episode_cap_is_a_loose_wall_clock_cap():

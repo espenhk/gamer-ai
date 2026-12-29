@@ -17,8 +17,31 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- SC2 minigame benchmark tooling (#486): `python -m games.sc2.benchmark score|report` scores saved
+  champions headless and tabulates them against published scores
+  (`games/sc2/config/benchmark_references.yaml`), and `gs_minigame_benchmark_cmaes.yaml` adds a
+  `sc2_cmaes` sweep next to the `sc2_genetic` one, plus four single-run `long_*.yaml` configs.
+  Full-length results are still to be run.
+
+### Fixed
+
+- PySC2 4.0 now imports on Python 3.11+ (`games/sc2/pysc2_compat.py`); before, every SC2 run on
+  the project's supported Python failed at the first `reset()`.
+- SC2 `MoveToBeacon` / `CollectMineralShards` observations now include the beacon and mineral
+  shards. They are neutral units and only enemy pixels were counted, so policies could not see the
+  target. Champions trained on these two maps before this change still load, but their weights on
+  those dims were never trained: retrain them.
+- `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
+
 ### Changed
 
+- CMA-ES `trainer_state.npz` is much smaller: only the upper triangle of the covariance matrix is
+  stored, compressed, and the eigendecomposition is recomputed on load. For `sc2_cmaes` on a
+  minigame it fits under the long-run harness's default per-file cap, so `--max-file-mb` is no
+  longer needed there. Old files still load; code from before this change cannot load new ones.
+  (#571)
 - **Behaviour change for existing TMNF configs:** the episode limit and the reward's finish-time
   term now use the game's race clock instead of wall-clock time, so they no longer depend on
   `speed` or on the machine reaching it. Rewards are not comparable with earlier runs. The

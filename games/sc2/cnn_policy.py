@@ -40,6 +40,7 @@ from framework.cnn_policy import (
     CNNBackbone,
     _CNNESBase,
 )
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import register_policy
 from games.sc2.actions import DISCRETE_ACTIONS, FUNCTION_IDS, fn_ids_for_race
@@ -382,13 +383,14 @@ class SC2CNNEvolutionPolicy(_CNNESBase):
         """Save champion weights as a numpy .npz file."""
         if self._champion is not None:
             flat = self._champion.to_flat()
-            np.savez(
-                path.replace(".yaml", ".npz") if path.endswith(".yaml") else path,
-                flat=flat,
-                n_channels=np.int64(self._template._n_channels),
-                obs_dim=np.int64(self._obs_spec.dim),
-                flat_dim=np.int64(self._flat_dim),
-            )
+            with atomic_path(path.replace(".yaml", ".npz") if path.endswith(".yaml") else path) as tmp:
+                np.savez(
+                    tmp,
+                    flat=flat,
+                    n_channels=np.int64(self._template._n_channels),
+                    obs_dim=np.int64(self._obs_spec.dim),
+                    flat_dim=np.int64(self._flat_dim),
+                )
 
     @classmethod
     def _construct_or_resume(

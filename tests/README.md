@@ -31,6 +31,7 @@
   - [test\_reward.py — TMNF reward calculator + curiosity glue](#test_rewardpy--tmnf-reward-calculator--curiosity-glue)
   - [test\_train\_rl\_signature.py — public `train_rl()` API](#test_train_rl_signaturepy--public-train_rl-api)
   - [test\_tmnf\_canonical\_plots.py — TMNF canonical-score plots (issue #481)](#test_tmnf_canonical_plotspy--tmnf-canonical-score-plots-issue-481)
+  - [test\_tmnf\_race\_time.py — TMNF timing on the race clock (issue #567)](#test_tmnf_race_timepy--tmnf-timing-on-the-race-clock-issue-567)
   - [test\_tmnf\_obs\_spec.py — configurable lookahead observation (issue #493)](#test_tmnf_obs_specpy--configurable-lookahead-observation-issue-493)
   - [test\_new\_best\_logging.py — `_log_new_best_details` + `_print_episode_summary`](#test_new_best_loggingpy--_log_new_best_details--_print_episode_summary)
   - [test\_run\_episode\_speed\_steer\_trace.py — RunTrace telemetry: steer in throttle\_state, speed\_trace (issue #461)](#test_run_episode_speed_steer_tracepy--runtrace-telemetry-steer-in-throttle_state-speed_trace-issue-461)
@@ -406,6 +407,14 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
+
+### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
+- same race-time lap gives the same finish-time reward at speed 1 and 10
+- an episode on a machine slower than the requested speed is not cut short; the countdown does not count
+- respawned laps add up for the limit while the reward sees each lap's own time; `reset()` clears it
+- watchdog: a stalled race clock or no state at all truncates with `watchdog`; a long pause between steps does not
+- `make_env` and the probe phase take the limit in race seconds (not divided by `speed`)
+- Not tested: race-clock behaviour of a real TMNF/TMInterface
 
 ### test_tmnf_obs_spec.py — configurable lookahead observation (issue #493)
 - `build_lookahead_steps()`: defaults (both args `None`) reproduce the legacy `[10, 25, 50]` list; either arg switches to an evenly-spaced schedule, defaulting the other to its legacy-equivalent
@@ -1520,6 +1529,41 @@ real episode rollouts and goal-detection signals from the game process.
 - `save_experiment_results`: report contains the "Rocket League Plots" section with all four plots when data present; match-results plot still fires without obs_averages (termination_reason is always recorded); section omitted entirely without greedy sims
 
 ## CLI / misc
+
+### test_run_budget.py — bounded training chunks (issue #558)
+
+- `test_inert_without_progress_file` — ordinary runs are unaffected.
+- `test_stops_on_deadline_or_iteration_count` — wall-clock and iteration budgets.
+- `test_tick_flushes_when_due_and_next_chunk_continues` — timed state flush; progress carries over.
+- `test_unreadable_progress_starts_at_zero` — a half-written progress file is ignored.
+- `test_train_rl_in_chunks_matches_one_target` — two real CartPole chunks continue numbering up to `n_sims` (genetic, Q-learning).
+- `test_q_learning_keeps_champion_and_latest_learner_apart` — best weights and resume state are separate files.
+- `test_crash_after_a_new_best_...` / `test_es_search_centre_survives_a_chunk_boundary` — the champion score and the ES centre survive.
+- `test_empty_replay_buffer_defers_updates_without_compounding` — SB3 off-policy resume (fake algorithm).
+
+### test_snapshot.py — git snapshot branch (issue #558, local bare repos)
+
+- `test_round_trip_...` / `test_replay_buffer_opt_in_...` — push/restore, exclusions, gzip, size cap; checkout untouched.
+- `test_history_is_bounded` — only the newest `keep` commits remain.
+- `test_half_written_file_keeps_previous_version` — an unreadable file does not replace a good one.
+- `test_push_that_lands_but_errors_is_recognised_as_ours` — an ambiguous push is not a conflict.
+- `test_empty_or_truncated_resume_files_are_detected` — the integrity check.
+- `test_total_cap_drops_other_files_first_and_never_the_resume_state`.
+- `test_progress_record_is_staged_before_the_weights`, `test_replace_retries_a_briefly_locked_target`, `test_interrupted_sc2_save_keeps_the_old_weights`.
+- `test_snapshot_objects_stay_out_of_the_working_repository`, `test_remote_that_looks_like_an_option_is_rejected`.
+- `test_stale_runner_cannot_overwrite` / `test_refuses_branches_that_are_not_run_snapshots` / `test_unreachable_remote_...` — safety checks.
+
+### test_long_run.py — long-run harness (issue #558, fake training script)
+
+- `test_decide_restore`, `test_other_runner_active_...` — resume and live-runner decisions.
+- `test_unconfirmed_push_...`, `test_push_that_lands_but_errors_does_not_stop_or_rewind_the_run`, `test_unreadable_local_weights_are_restored_from_the_snapshot`.
+- `test_windows_lock_only_kills_an_identified_orphan` (mocked `kernel32` / `taskkill`), `test_stale_temp_dirs_of_dead_harnesses_are_removed`.
+- `test_lock_refuses_a_live_harness_and_stops_an_orphaned_trainer`, `test_stop_process_kills_the_whole_group` (POSIX).
+- `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
+- `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
+- `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
+
+Not tested here: SB3 resume through the harness (needs `deep_rl`), signals, and pushing to GitHub.
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
 

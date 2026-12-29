@@ -61,6 +61,7 @@ _REASONS = {
     "hard_crash": _PURPLE,
     "no_progress": _ORANGE,
     "timeout": _SKY,
+    "watchdog": _GREY,
 }
 
 # Outputs of this module, in report order.

@@ -17,9 +17,27 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- **Behaviour change for existing TMNF configs:** the episode limit and the reward's finish-time
+  term now use the game's race clock instead of wall-clock time, so they no longer depend on
+  `speed` or on the machine reaching it. Rewards are not comparable with earlier runs. The
+  finish-time term now sees the lap's real time (at `speed: 10` it saw about a tenth of it), so
+  with `par_time_s: 60` and `finish_time_weight: -5.0` the bonus for a fast lap is much smaller
+  and a lap slower than par is now penalised. The start countdown no longer counts towards
+  `in_game_episode_s`. A frozen game ends the episode after 60 s (`termination_reason:
+  watchdog`). (#567)
+
 ### Added
 - TMNF runs headless on Linux under Wine (#559): `scripts/tmnf_headless/install.sh` and `run.sh`; findings in `docs/research/tmnf-headless-linux.md`.
 
+- `scripts/long_run.py`: run a long training run in bounded chunks on a throwaway machine. It
+  restores the experiment from a `runs/<run-name>` git branch, trains for a wall-clock or
+  iteration budget, snapshots with a `STATUS.md`, and resumes on the next call. Runbook:
+  `docs/long_runs.md`. (#558)
+- Policy weight and trainer-state files are now written atomically (temp file, then rename), and
+  an off-policy SB3 run resumed with an empty replay buffer collects `learning_starts` steps
+  before updating again. (#558)
 - TMNF mega-replay tools: `games.tmnf.tools.mega_replay` merges many single-ghost replays of one
   map into one `.Replay.Gbx` with cars coloured red (early training) to green (late), plus the
   skin pack; `games.tmnf.tools.ghost_batch` prepares TMInterface 2.2+ files to save those ghost

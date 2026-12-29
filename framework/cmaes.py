@@ -22,6 +22,7 @@ from typing import Any, TypeVar
 
 import numpy as np
 
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy
 
@@ -186,19 +187,20 @@ class CMAESDistribution:
 
     def save_state(self, path: str) -> None:
         """Persist full distribution state to an .npz file."""
-        np.savez(
-            path,
-            mean=self._mean,
-            sigma=np.float64(self._sigma),
-            C=self._C,
-            B=self._B,
-            D=self._D,
-            invsqrtC=self._invsqrtC,
-            ps=self._ps,
-            pc=self._pc,
-            gen=np.int64(self._gen),
-            n=np.int64(self._n),
-        )
+        with atomic_path(path) as tmp:
+            np.savez(
+                tmp,
+                mean=self._mean,
+                sigma=np.float64(self._sigma),
+                C=self._C,
+                B=self._B,
+                D=self._D,
+                invsqrtC=self._invsqrtC,
+                ps=self._ps,
+                pc=self._pc,
+                gen=np.int64(self._gen),
+                n=np.int64(self._n),
+            )
 
     def load_state(self, path: str) -> None:
         """Restore distribution state from an .npz file.

@@ -411,8 +411,9 @@ _REASON_COLORS = {
     "crash": "#c0392b",
     "hard_crash": "#e74c3c",
     "timeout": "#f39c12",
+    "watchdog": "#8e44ad",
 }
-_REASON_ORDER = ["finish", "crash", "hard_crash", "timeout"]
+_REASON_ORDER = ["finish", "crash", "hard_crash", "timeout", "watchdog"]
 
 
 def plot_termination_reasons(data: ExperimentData, results_dir: str) -> None:

@@ -270,6 +270,12 @@ sizes) for each discovered grid search.
 
 ---
 
+## Long runs in a cloud session
+
+`python scripts/long_run.py <experiment> --game <game> --max-minutes 50` trains in bounded chunks
+and keeps the run on a `runs/<name>` git branch, so it survives the machine being thrown away.
+See [`docs/long_runs.md`](docs/long_runs.md).
+
 ## Distributed training
 
 Larger grid searches can saturate a single Windows box long before the sweep completes. When that happens, `grid_search.py --distribute` turns one machine into an HTTP coordinator that hands work items to any number of worker machines. Distribution is at the **experiment level** — each worker runs one full `train_rl()` at a time — so every worker still needs its own live TMInterface game session.

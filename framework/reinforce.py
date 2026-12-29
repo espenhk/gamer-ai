@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy
 
@@ -326,11 +327,8 @@ class REINFORCEPolicy(BasePolicy):
 
     def save_trainer_state(self, path: str) -> None:
         """Persist running-mean baseline and obs_dim to an .npz file."""
-        np.savez(
-            path,
-            baseline_val=np.float64(self._baseline_val),
-            obs_dim=np.int64(self._obs_dim),
-        )
+        with atomic_path(path) as tmp:
+            np.savez(tmp, baseline_val=np.float64(self._baseline_val), obs_dim=np.int64(self._obs_dim))
         logger.debug("[REINFORCEPolicy] trainer state saved → %s", path)
 
     def load_trainer_state(self, path: str) -> None:
@@ -712,7 +710,8 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         return obj
 
     def save_trainer_state(self, path: str) -> None:
-        np.savez(path, baseline_val=np.float64(self._baseline_val), obs_dim=np.int64(self._obs_dim))
+        with atomic_path(path) as tmp:
+            np.savez(tmp, baseline_val=np.float64(self._baseline_val), obs_dim=np.int64(self._obs_dim))
 
     def load_trainer_state(self, path: str) -> None:
         with np.load(path) as data:

@@ -270,8 +270,8 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 | `speed_weight` | 0.042 | Per-step bonus proportional to vehicle speed, scaled by n_ticks. Small enough to be a tie-breaker between otherwise equal trajectories rather than the driving objective. Pre-divided by ~1.2 for the same n_ticks reason as `centerline_weight`. |
 | `step_penalty` | −0.05 | Flat per-step time cost. Discourages spinning in place or looping. |
 | `finish_bonus` | 5000.0 | One-time reward when `track_progress >= 1.0`. |
-| `finish_time_weight` | −5.0 | Multiplied by `(elapsed_s − par_time_s)`. Negative means being slower than par costs reward; finishing faster than par earns a bonus. |
-| `par_time_s` | 60.0 | Reference lap time in seconds used by `finish_time_weight`. |
+| `finish_time_weight` | −5.0 | Multiplied by `(lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is that lap's race-clock time. Negative means being slower than par costs reward; finishing faster than par earns a bonus. |
+| `par_time_s` | 60.0 | Reference lap time in race seconds used by `finish_time_weight`. Set it near a realistic lap for the track. |
 | `accel_bonus` | 0.5 | Flat bonus per step when the throttle is pressed. Discourages coasting. |
 | `airborne_penalty` | −0.83 | Applied every step when ≤1 wheel is in contact with the ground AND vertical offset ≤ 0 (airborne below the centreline level). Scaled by n_ticks. Pre-divided by ~1.2 for the same reason as `centerline_weight`. |
 | `lidar_wall_weight` | −5.0 | Wall proximity penalty: `lidar_wall_weight × (1 − min_ray)²`. A ray value near 0 means a wall is very close. Set to 0.0 when LIDAR is disabled (`n_lidar_rays: 0`). |
@@ -828,7 +828,7 @@ are documented in the StarCraft 2 section below.
 |---|---|---|
 | `track` | `a03_centerline` | Stem of `.npy` file in `tracks/` |
 | `speed` | `10.0` | Game speed multiplier (TMInterface max 10×) |
-| `in_game_episode_s` | `30.0` | In-game seconds per episode |
+| `in_game_episode_s` | `30.0` | Race-clock seconds per episode, summed over respawned laps (start countdown excluded); independent of `speed` |
 | `n_sims` | `100` | Greedy simulations / generations |
 | `mutation_scale` | `0.05` | Std-dev of Gaussian noise per mutation |
 | `mutation_share` | `1.0` | Fraction of weights perturbed per mutation (1.0 = all) |
@@ -850,7 +850,7 @@ are documented in the StarCraft 2 section below.
 | `step_penalty` | `-0.05` | Per-tick time cost |
 | `finish_bonus` | `5000.0` | One-time bonus at `track_progress >= 1.0` |
 | `finish_time_weight` | `-5.0` | Penalty/bonus relative to `par_time_s` |
-| `par_time_s` | `60.0` | Reference lap time in seconds |
+| `par_time_s` | `60.0` | Reference lap time in race seconds |
 | `accel_bonus` | `0.5` | Flat reward per step when throttle pressed |
 | `airborne_penalty` | `-1.0` | Applied when ≤1 wheel contact AND `vertical_offset <= 0` |
 | `lidar_wall_weight` | `-5.0` | Wall proximity: `weight * (1 - min_ray)^2` |
@@ -904,7 +904,10 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 - **Finished:** `track_progress >= 1.0`
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
 - **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
-- **Truncated:** elapsed time exceeded
+- **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
+- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (and `step()` during an auto-respawn) still waits without limit, so unattended runs need an external supervisor
+
+All episode times are read from the game's race clock, so they do not depend on `speed` or on whether the machine reaches it.
 
 ### Episode Warmup
 

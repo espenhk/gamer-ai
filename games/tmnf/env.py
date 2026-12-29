@@ -39,7 +39,17 @@ Episode lifecycle
                or: |lateral_offset| > crash_threshold_m  (crashed)
                or: track_progress hasn't advanced for no_progress_patience_ticks
                    consecutive game ticks (opt-in, issue #492; 0 = disabled)
-  Truncated  when: elapsed_time > max_episode_time_s
+  Truncated  when: elapsed race time > max_episode_time_s
+               or: the race clock stops advancing for _STALL_TIMEOUT_S
+                   wall-clock seconds (hang guard, "watchdog")
+
+Time
+----
+Episode time is the game's race clock, never wall-clock time, so it does not
+depend on the game speed.  The start countdown (negative race time) does not
+count.  The clock restarts on every respawn: the time limit and
+info["elapsed_s"] sum over the episode's laps, while the reward's finish-time
+term gets the finished lap's own time (what par_time_s means).
 
 Notes on threading
 ------------------
@@ -51,6 +61,7 @@ Notes on threading
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import threading
@@ -78,6 +89,10 @@ from games.tmnf.reward import RewardCalculator, RewardConfig
 _DEFAULT_REWARD_CONFIG = os.path.join(os.path.dirname(__file__), "..", "..", "config", "reward_config.yaml")
 _DEFAULT_CENTERLINE = "tracks/a03_centerline.npy"
 
+# Wall-clock seconds without the race clock advancing before the episode is
+# truncated.  Only a hang guard; the episode limit itself is race time.
+_STALL_TIMEOUT_S = 60.0
+
 
 class TMNFEnv(BaseGameEnv):
     """
@@ -92,10 +107,14 @@ class TMNFEnv(BaseGameEnv):
     reward_config:
         RewardConfig instance.  If None, loaded from config/reward_config.yaml.
     max_episode_time_s:
-        Wall-clock seconds (at 1× game speed) before the episode is truncated.
+        Race-clock seconds, summed over respawned laps, before the episode is
+        truncated.
     """
 
     metadata = {"render_modes": []}
+
+    # probe_s is used as-is, not divided by the game speed (framework/training.py).
+    time_limit_in_game_seconds = True
 
     # Fastest lap of the current episode in race-clock seconds (issue #560).
     _best_lap_time_s: float | None = None
@@ -201,8 +220,12 @@ class TMNFEnv(BaseGameEnv):
         # Episode tracking
         self._prev_state = None
         self._prev_obs: np.ndarray | None = None
-        self._elapsed_s: float = 0.0
-        self._episode_start_s: float = 0.0
+        self._elapsed_s: float = 0.0  # race seconds this episode
+        self._prior_laps_s: float = 0.0  # race seconds of earlier laps
+        self._race_clock_ms: int = 0  # last race time seen in the current lap
+        self._clock_moved_s: float = 0.0  # time.monotonic() when it last changed
+        self._stale_ms: int = 0  # previous race's time still showing (see _start_race_clock)
+        self._last_step: StepState | None = None
         self._laps_completed: int = 0
 
         # Skip-event telemetry — reset each episode, printed at episode end.
@@ -238,7 +261,9 @@ class TMNFEnv(BaseGameEnv):
 
         self._prev_state = init_step.state_data
         self._elapsed_s = 0.0
-        self._episode_start_s = time.monotonic()
+        self._prior_laps_s = 0.0
+        self._start_race_clock(init_step.race_time_ms)
+        self._last_step = init_step
         self._laps_completed = 0
         self._best_lap_time_s = None
         self._ep_rl_steps = 0
@@ -259,12 +284,21 @@ class TMNFEnv(BaseGameEnv):
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
         self._client.set_action(action)
-        step = self._client.get_step_state()
+        step = self._client.get_step_state(timeout=_STALL_TIMEOUT_S)
+        hung = step is None
+        if step is None:
+            # No state from the game at all: close the episode on the last one.
+            assert self._last_step is not None
+            step = dataclasses.replace(self._last_step, ticks_this_step=0, finished=False, done=False)
+        self._last_step = step
 
         data = step.state_data
         finished = step.finished or (data.track_progress is not None and data.track_progress >= 1.0)
         crashed = data.lateral_offset is not None and abs(data.lateral_offset) > self._reward_config.crash_threshold_m
-        self._elapsed_s = time.monotonic() - self._episode_start_s
+        self._track_race_clock(step.race_time_ms)
+        lap_s = max(0, step.race_time_ms - self._stale_ms) / 1000.0
+        self._elapsed_s = self._prior_laps_s + lap_s
+        hung = hung or time.monotonic() - self._clock_moved_s > _STALL_TIMEOUT_S
         if finished:
             self._note_finish(step)
 
@@ -309,7 +343,7 @@ class TMNFEnv(BaseGameEnv):
             prev_state=self._prev_state,
             curr_state=data,
             finished=finished,
-            elapsed_s=self._elapsed_s,
+            elapsed_s=lap_s,  # par_time_s is a lap time
             info={
                 "accelerating": accelerating,
                 "lidar_rays": lidar_rays,
@@ -342,6 +376,9 @@ class TMNFEnv(BaseGameEnv):
                 self._laps_completed,
             )
             init_step = self._client.wait_episode_ready()
+            self._prior_laps_s += lap_s
+            self._start_race_clock(init_step.race_time_ms)
+            self._last_step = init_step
             self._prev_state = init_step.state_data
             obs = self._build_obs(init_step)
             self._prev_obs = obs
@@ -365,7 +402,9 @@ class TMNFEnv(BaseGameEnv):
 
         terminated = finished or crashed or no_progress
         # step.done signals a hard crash (>50 m off, handled by client safety net)
-        truncated = (step.done and not terminated) or time_over
+        truncated = (step.done and not terminated) or time_over or (hung and not terminated)
+        if hung:
+            logger.warning("[TMNFEnv] race clock stalled for %.0fs — is the game frozen?", _STALL_TIMEOUT_S)
 
         if finished or terminated or truncated:
             logger.debug(
@@ -391,6 +430,8 @@ class TMNFEnv(BaseGameEnv):
             termination_reason = "hard_crash"
         elif time_over:
             termination_reason = "timeout"
+        elif hung:
+            termination_reason = "watchdog"
         else:
             termination_reason = None
 
@@ -409,7 +450,7 @@ class TMNFEnv(BaseGameEnv):
         if mean_lat is not None:
             task_metrics["mean_lateral"] = f"{mean_lat:.2f}m"
         if finished:
-            task_metrics["finish_time"] = f"{self._elapsed_s:.1f}s"
+            task_metrics["finish_time"] = f"{lap_s:.1f}s"
         info = {
             "track_progress": data.track_progress or 0.0,
             "lateral_offset": data.lateral_offset or 0.0,
@@ -456,6 +497,28 @@ class TMNFEnv(BaseGameEnv):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _start_race_clock(self, race_time_ms: int) -> None:
+        """Start following the clock from the first state after a respawn.
+
+        give_up() can take effect a few ticks late, leaving the previous race's
+        time on the first states.  A new race starts at or below zero, so a
+        positive value is treated as such a leftover: time counts from it until
+        the clock goes back.
+        """
+        self._race_clock_ms = self._stale_ms = max(0, race_time_ms)
+        self._clock_moved_s = time.monotonic()
+
+    def _track_race_clock(self, race_time_ms: int) -> None:
+        """Follow the race clock, banking the old lap's time when it restarts."""
+        if race_time_ms < self._race_clock_ms:
+            if self._stale_ms:
+                self._stale_ms = 0  # the respawn took effect: nothing to bank
+            else:
+                self._prior_laps_s += max(0, self._race_clock_ms) / 1000.0
+        if race_time_ms != self._race_clock_ms:
+            self._race_clock_ms = race_time_ms
+            self._clock_moved_s = time.monotonic()
 
     def _note_finish(self, step: StepState) -> None:
         """Keep the fastest lap time; the race clock restarts on every respawn."""
@@ -559,8 +622,8 @@ def make_env(
     """
     Factory that wires up a TMNFEnv from an experiment directory.
 
-    Loads reward_config.yaml from *experiment_dir* and converts
-    *in_game_episode_s* to a wall-clock episode limit at the given speed.
+    Loads reward_config.yaml from *experiment_dir*.  *in_game_episode_s* is the
+    episode limit in race seconds, whatever *speed* is.
     The centerline path is read from reward_config.centerline_path so that
     different experiments can target different tracks without touching source code.
     *lookahead_steps* (issue #493), when given, overrides the legacy 3-point
@@ -573,7 +636,7 @@ def make_env(
         centerline_file=reward_config.centerline_path,
         speed=speed,
         reward_config=reward_config,
-        max_episode_time_s=in_game_episode_s / speed,
+        max_episode_time_s=in_game_episode_s,
         n_lidar_rays=n_lidar_rays,
         action_window_ticks=action_window_ticks,
         decision_offset_pct=decision_offset_pct,

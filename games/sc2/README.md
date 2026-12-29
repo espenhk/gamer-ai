@@ -485,7 +485,16 @@ python -m games.sc2.benchmark report experiments/sc2 --output benchmark_table.md
 
 **Cost.** Short runs did roughly 0.9–1.6 episodes per second with two workers on two shared CPU cores of a busy machine, so the two grids (192,000 episodes) are roughly 1.5–2.5 days at that throughput. More free cores should shorten it.
 
-**Long single runs.** `long_{genetic,cmaes}_{mtb,cms}.yaml` are single-combination versions (40,000 episodes, `n_workers: 4`; roughly 7–12 hours each at the throughput above) for the chunked long-run harness (`scripts/long_run.py`, issue #558; see `docs/long_runs.md` once merged). Without the harness, `grid_search.py` runs them as they are. Run the `mtb` ones; the `cms` ones cannot yet test the search (see the centroid limitation under Results).
+**Long single runs.** `long_{genetic,cmaes}_{mtb,cms}.yaml` are single-combination versions (40,000 episodes, `n_workers: 4`; roughly 7–12 hours each at the throughput above) for the chunked long-run harness ([`docs/long_runs.md`](../../docs/long_runs.md)):
+
+```bash
+python scripts/long_run.py --grid-config games/sc2/config/long_genetic_mtb.yaml --game sc2 \
+    --run-name sc2-genetic-mtb --max-minutes 50
+```
+
+The `cmaes` configs also need `--max-file-mb 90`: their `trainer_state.npz` is about 69 MB compressed, over the harness's 45 MB default, and without the flag no snapshot after the first is stored. Every snapshot then pushes that much (GitHub warns above 50 MB and rejects 100 MB), so consider `--keep 2 --snapshot-interval-min 30`.
+
+Without the harness, `grid_search.py` runs them as they are. Run the `mtb` ones; the `cms` ones cannot yet test the search (see the centroid limitation under Results).
 
 **Resuming.** Restarting a grid starts again from its first combination. A combination that already has `policy_weights.yaml` is seeded from that champion (CMA-ES also restores `trainer_state.npz`) and runs another `n_sims` generations; `experiment_data.json`, and so the reported training-episode count, covers only the latest run.
 

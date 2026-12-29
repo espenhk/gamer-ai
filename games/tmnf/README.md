@@ -133,6 +133,22 @@ You can also copy one of the pre-built grid configs in `games/tmnf/config/` (e.g
 | `games/tmnf/config/reward_config.yaml` | Reward weights |
 | `games/tmnf/config/grid_search_template.yaml` | Grid search starting point |
 
+## Episode recording
+
+Set `record_episodes: true` in the experiment's `training_params.yaml` to keep the
+inputs of training episodes for later ghost replays. Output goes to
+`<experiment dir>/recordings/`; the format, reader API, script export and known
+reproducibility limits are in
+[`docs/tmnf_recording_format.md`](../../docs/tmnf_recording_format.md).
+
+| Key | Default | Description |
+|---|---|---|
+| `record_episodes` | `false` | Turn recording on |
+| `record_every_n_episodes` | `10` | Sampling interval; episodes that improve best progress or finish time are always kept |
+| `record_trace_every_ticks` | `10` | Position/orientation sample interval in 100 Hz ticks (`10` = 10 Hz, `0` = no trace) |
+| `record_chunk_episodes` | `50` | Episodes per compressed file |
+| `record_max_mb` | `500` | Disk cap. Sampled chunks are thinned first (keeping the spread over the run), then the oldest improvement chunks; if nothing can go, new episodes are not written |
+
 ---
 
 ## Policy Guide

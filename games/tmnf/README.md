@@ -757,6 +757,22 @@ policy_params:
 
 ---
 
+## Mega-replay: all training runs in one replay
+
+Merge many per-episode ghost replays of one map into a single TMNF replay, cars coloured from
+red (start of training) to green (end of training):
+
+```bash
+python -m games.tmnf.tools.mega_replay <replay_or_experiment_dir> --output mega_out --cars 100
+```
+
+Copy `mega_out/Tracks` and `mega_out/Skins` into `Documents\TmForever`. Producing the
+per-episode replays (`games.tmnf.tools.ghost_batch`, TMInterface 2.2+), options, the in-game
+check and what is still unverified:
+[`docs/research/tmnf-mega-replay.md`](../../docs/research/tmnf-mega-replay.md).
+
+---
+
 ## Framework reference (moved from CLAUDE.md)
 
 TMNF-specific configuration, observation/action space, LIDAR and threading notes moved from `CLAUDE.md` (#539).

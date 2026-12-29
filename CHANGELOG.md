@@ -19,6 +19,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- TMNF mega-replay tools: `games.tmnf.tools.mega_replay` merges many single-ghost replays of one
+  map into one `.Replay.Gbx` with cars coloured red (early training) to green (late), plus the
+  skin pack; `games.tmnf.tools.ghost_batch` prepares TMInterface 2.2+ files to save those ghost
+  replays (untested against the game). Loading in TMNF is unverified. See
+  `docs/research/tmnf-mega-replay.md`. (#562)
 - TMNF episode recording for ghost replays, off by default (`record_episodes` in
   `training_params.yaml`): TMInterface input scripts, episode metadata and an optional
   position/orientation trace, with sampling and a disk cap. Format and reader API in

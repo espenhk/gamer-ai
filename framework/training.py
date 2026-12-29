@@ -21,6 +21,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -33,6 +34,7 @@ from framework.analytics import (
     ProbeResult,
     RunTrace,
     compute_canonical_score,
+    save_experiment_data_json,
 )
 from framework.live_monitor import make_live_monitor
 from framework.obs_spec import ObsSpec
@@ -45,6 +47,7 @@ from framework.policies import (
 from framework.policies import (
     trainer_state_path as _trainer_state_path_canonical,
 )
+from framework.run_budget import CHUNK_DATA_NAME, RunBudget
 from framework.run_config import GameSpec, ProbeAction, ProbeSpec, RunConfig, WarmupSpec
 from framework.version import code_version
 
@@ -1045,6 +1048,19 @@ def _discard_candidate_replay(candidate_path: str | None) -> None:
             pass
 
 
+def _save_resume_state(policy: Any, weights_file: str, *, weights: bool = False) -> None:
+    """Persist what a later invocation needs to continue from here (see run_budget)."""
+    if weights:
+        policy.save(weights_file)
+    policy.save_trainer_state(_trainer_state_path(weights_file))
+
+
+def _restore_champion_reward(policy: Any, budget: RunBudget) -> None:
+    """Carry the previous chunk's champion score so a worse candidate cannot replace it."""
+    if budget.best_reward > policy.champion_reward:
+        policy._champion_reward = budget.best_reward
+
+
 # ---------------------------------------------------------------------------
 # Greedy loops
 # ---------------------------------------------------------------------------
@@ -1066,14 +1082,17 @@ def _greedy_loop(
     patience: int = 0,
     log_stats_every_n_sims: int = 0,
     self_play_manager: Any = None,
+    budget: RunBudget | None = None,
 ) -> GreedyLoopResult:
     """ES gradient-estimation loop for WeightedLinearPolicy / NeuralNetPolicy."""
+    budget = budget or RunBudget()
     ADAPT_WINDOW = 20
     ADAPT_UP = 1.2
     ADAPT_DOWN = 0.85
     SCALE_MIN = 0.001
     SCALE_MAX = 1.0
-    current_scale = mutation_scale
+    current_scale = budget.mutation_scale or mutation_scale
+    best_reward = max(best_reward, budget.best_reward)
     improvement_history: deque[bool] = deque(maxlen=ADAPT_WINDOW)
 
     best_policy = policy
@@ -1090,7 +1109,9 @@ def _greedy_loop(
         best_info: dict = {}
         _stats_best[0] = None
         try:
-            for sim in range(1, n_sims + 1):
+            for sim in range(budget.done + 1, n_sims + 1):
+                if budget.exhausted(sim - 1):
+                    break
                 candidate = best_policy.mutated(scale=current_scale)
                 logger.info("--- Sim %d/%d ---", sim, n_sims)
                 if full_episode_time_s is not None:
@@ -1172,6 +1193,13 @@ def _greedy_loop(
                         game_extras=_game_extras_from_info(ep.info, improved),
                     )
                 )
+                budget.tick(
+                    sim,
+                    best_reward,
+                    target=n_sims,
+                    save=partial(_save_resume_state, best_policy, weights_file),
+                    mutation_scale=current_scale,
+                )
                 no_improve_streak = 0 if improved else no_improve_streak + 1
                 if patience > 0 and no_improve_streak >= patience:
                     logger.info(
@@ -1210,7 +1238,9 @@ def _greedy_loop(
     _stats_best[0] = None
 
     try:
-        for sim in range(1, n_sims + 1):
+        for sim in range(budget.done + 1, n_sims + 1):
+            if budget.exhausted(sim - 1):
+                break
             eps = rng.standard_normal(len(theta)).astype(np.float32) * current_scale
             policy_plus = best_policy.with_flat(theta + eps)
             policy_minus = best_policy.with_flat(theta - eps)
@@ -1332,6 +1362,13 @@ def _greedy_loop(
                     game_extras=_game_extras_from_info(best_ep.info, improved),
                 )
             )
+            budget.tick(
+                sim,
+                best_reward,
+                target=n_sims,
+                save=partial(_save_resume_state, best_policy, weights_file),
+                mutation_scale=current_scale,
+            )
             no_improve_streak = 0 if improved else no_improve_streak + 1
             if patience > 0 and no_improve_streak >= patience:
                 logger.info(
@@ -1426,6 +1463,7 @@ def _greedy_loop_cmaes(
     evaluator: Any = None,
     log_stats_every_n_sims: int = 0,
     self_play_manager: Any = None,
+    budget: RunBudget | None = None,
 ) -> GreedyLoopResult:
     """CMA-ES loop: sample λ offspring, evaluate each for eval_episodes episodes, update distribution.
 
@@ -1434,8 +1472,10 @@ def _greedy_loop_cmaes(
     (issue #229).  Evaluation stays generation-synchronous so the
     distribution update is byte-for-byte equivalent to the serial path.
     """
+    budget = budget or RunBudget()
     pop_size = policy.population_size
     eval_episodes = getattr(policy, "_eval_episodes", 1)
+    _restore_champion_reward(policy, budget)
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
@@ -1459,7 +1499,9 @@ def _greedy_loop_cmaes(
     try:
         best_info_logged: dict = {}
         _stats_best[0] = None
-        for gen in range(1, n_generations + 1):
+        for gen in range(budget.done + 1, n_generations + 1):
+            if budget.exhausted(gen - 1):
+                break
             scaled_t = (
                 _scaled_episode_time(gen, n_generations, full_episode_time_s)
                 if full_episode_time_s is not None
@@ -1586,6 +1628,13 @@ def _greedy_loop_cmaes(
                     game_extras=_game_extras_from_info(last_info, improved),
                 )
             )
+            budget.tick(
+                gen,
+                best_reward,
+                target=n_generations,
+                save=partial(_save_resume_state, policy, weights_file),
+                mutation_scale=getattr(policy, "mutation_scale", None),
+            )
             no_improve_streak = 0 if improved else no_improve_streak + 1
             if patience > 0 and no_improve_streak >= patience:
                 logger.info(
@@ -1621,9 +1670,11 @@ def _greedy_loop_q_learning(
     patience: int = 0,
     log_stats_every_n_sims: int = 0,
     self_play_manager: Any = None,
+    budget: RunBudget | None = None,
 ) -> GreedyLoopResult:
     """Q-learning greedy loop for epsilon_greedy and ucb_q policy types."""
-    best_reward = float("-inf")
+    budget = budget or RunBudget()
+    best_reward = budget.best_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
     baseline_len = _BaselineLength(full_episode_time_s)
@@ -1634,7 +1685,9 @@ def _greedy_loop_q_learning(
     try:
         best_info_logged: dict = {}
         _stats_best[0] = None
-        for episode in range(1, n_episodes + 1):
+        for episode in range(budget.done + 1, n_episodes + 1):
+            if budget.exhausted(episode - 1):
+                break
             if full_episode_time_s is not None:
                 episode_t = _scaled_episode_time(episode, n_episodes, full_episode_time_s)
                 env.set_episode_time_limit(episode_t)
@@ -1706,6 +1759,13 @@ def _greedy_loop_q_learning(
                     game_extras=_game_extras_from_info(ep.info, improved),
                 )
             )
+            # The learner itself is the state to resume, so save all of it (not only on a new best).
+            budget.tick(
+                episode,
+                best_reward,
+                target=n_episodes,
+                save=partial(_save_resume_state, policy, weights_file, weights=True),
+            )
             no_improve_streak = 0 if improved else no_improve_streak + 1
             if patience > 0 and no_improve_streak >= patience:
                 logger.info(
@@ -1743,6 +1803,7 @@ def _greedy_loop_genetic(
     evaluator: Any = None,
     log_stats_every_n_sims: int = 0,
     self_play_manager: Any = None,
+    budget: RunBudget | None = None,
 ) -> GreedyLoopResult:
     """Genetic algorithm loop: N_pop episodes per generation.
 
@@ -1756,6 +1817,7 @@ def _greedy_loop_genetic(
     (same heuristic as the hill-climbing loop): if the champion improved in
     more than 1/5 of the recent window, scale up; if less, scale down.
     """
+    budget = budget or RunBudget()
     ADAPT_WINDOW = 10
     ADAPT_UP = 1.2
     ADAPT_DOWN = 0.85
@@ -1765,6 +1827,9 @@ def _greedy_loop_genetic(
 
     pop_size = len(policy.population)
     eval_episodes = getattr(policy, "_eval_episodes", 1)
+    _restore_champion_reward(policy, budget)
+    if budget.mutation_scale:
+        policy.mutation_scale = budget.mutation_scale
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
     full_episode_time_s = env.get_episode_time_limit()
@@ -1788,7 +1853,9 @@ def _greedy_loop_genetic(
     try:
         best_info_logged: dict = {}
         _stats_best[0] = None
-        for gen in range(1, n_generations + 1):
+        for gen in range(budget.done + 1, n_generations + 1):
+            if budget.exhausted(gen - 1):
+                break
             scaled_t = (
                 _scaled_episode_time(gen, n_generations, full_episode_time_s)
                 if full_episode_time_s is not None
@@ -1925,6 +1992,13 @@ def _greedy_loop_genetic(
                     reward_components=last_info.get("episode_reward_components"),
                     game_extras=_game_extras_from_info(last_info, improved),
                 )
+            )
+            budget.tick(
+                gen,
+                best_reward,
+                target=n_generations,
+                save=partial(_save_resume_state, policy, weights_file),
+                mutation_scale=getattr(policy, "mutation_scale", None),
             )
             no_improve_streak = 0 if improved else no_improve_streak + 1
             if patience > 0 and no_improve_streak >= patience:
@@ -2214,6 +2288,10 @@ def train_rl(
 
     loop_type = best_policy.LOOP_TYPE
 
+    budget = RunBudget.from_env()
+    if budget.active and budget.done:
+        logger.info("Continuing from iteration %d (best reward %+.1f)", budget.done, budget.best_reward)
+
     # ── self-play opponent wiring ─────────────────────────────────────────────
     # When the env supports self-play (e.g. SC2 with self_play=True), build a
     # SelfPlayManager for the requested mode and inject the initial opponent.
@@ -2262,6 +2340,7 @@ def train_rl(
                 patience=patience,
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 self_play_manager=_self_play_manager,
+                budget=budget,
                 **kw,
             )
         elif loop_type == "q_learning":
@@ -2273,6 +2352,7 @@ def train_rl(
                 patience=patience,
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 self_play_manager=_self_play_manager,
+                budget=budget,
                 **kw,
             )
         elif loop_type == "cmaes":
@@ -2285,6 +2365,7 @@ def train_rl(
                 evaluator=evaluator,
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 self_play_manager=_self_play_manager,
+                budget=budget,
                 **kw,
             )
         elif loop_type == "genetic":
@@ -2298,6 +2379,7 @@ def train_rl(
                 evaluator=evaluator,
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 self_play_manager=_self_play_manager,
+                budget=budget,
                 **kw,  # type: ignore[arg-type]
             )
         elif loop_type == "sb3":
@@ -2312,6 +2394,7 @@ def train_rl(
                 obs_spec=obs_spec,
                 patience=patience,
                 log_stats_every_n_sims=log_stats_every_n_sims,
+                budget=budget,
                 **kw,
             )
         elif loop_type == "alphazero":
@@ -2332,6 +2415,8 @@ def train_rl(
     finally:
         if evaluator is not None:
             evaluator.close()
+
+    budget.flush(complete=True if loop.early_stopped else None)
 
     env.close()
     if live_monitor is not None:
@@ -2366,8 +2451,13 @@ def train_rl(
         code_version=code_version(),
     )
 
-    if save_results_fn is not None:
+    # A budgeted chunk that ran nothing must not overwrite the previous results.
+    if save_results_fn is not None and (loop.greedy_sims or not budget.active):
         experiment_dir = os.path.dirname(weights_file)
         save_results_fn(data, os.path.join(experiment_dir, "results"))
+
+    if budget.active and loop.greedy_sims:
+        # This chunk's per-iteration record, archived by scripts/long_run.py.
+        save_experiment_data_json(data, os.path.join(os.path.dirname(weights_file), "results"), CHUNK_DATA_NAME)
 
     return data.slim_for_summary()

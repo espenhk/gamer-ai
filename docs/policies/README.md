@@ -43,6 +43,9 @@ saved next to `policy_weights.yaml` as `*_sb3_model.zip`.  All SB3 policies are
 gated off SC2 (its multi-head `[fn_idx, x, y, queue]` action encoding is not a
 plain `Box`/`Discrete`) — use the `sc2_`-prefixed policies there.
 
+**Machines that disappear.** To keep a run alive across containers, see
+[`docs/long_runs.md`](../long_runs.md), which also covers resume for non-SB3 policies.
+
 **Crash-safe resume.** Every `total_timesteps` seen by `total_timesteps()` is
 an absolute target, not a per-invocation budget: re-running
 `python main.py <name> --game <game>` against an experiment that already has a

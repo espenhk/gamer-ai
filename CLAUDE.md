@@ -120,7 +120,7 @@ gamer-ai/
 ├── param_explorer.py       # Interactive weight/param exploration tool
 ├── batch_run.sh            # Run multiple experiments back-to-back
 ├── setup_and_run.ps1       # Windows bootstrap script
-├── scripts/                # Dev scripts (release.py, run_supervised.py, launch_assetto.*, show_replay_maps.py)
+├── scripts/                # Dev scripts (release.py, long_run.py, run_supervised.py, launch_assetto.*, show_replay_maps.py)
 ├── CHANGELOG.md            # Running log of user/developer-visible changes
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml
@@ -367,6 +367,9 @@ game's README (`## Rewards` table for `reward_config.yaml`). Reference material 
   intra-run parallel evaluation): "Framework reference" at the end of
   [`games/sc2/README.md`](games/sc2/README.md).
 - Grid search: [`docs/grid_search.md`](docs/grid_search.md).
+- Long runs in ephemeral containers (`scripts/long_run.py`, snapshot branches `runs/<name>`;
+  `framework/run_budget.py` makes `n_sims` / `total_timesteps` an absolute target across chunks):
+  [`docs/long_runs.md`](docs/long_runs.md).
 - Distributed training and Azure infrastructure: [`docs/distributed.md`](docs/distributed.md)
   (operational commands in `infrastructure/README.md`).
 - Analytics and `GameAnalytics` capability flags: [`docs/analytics.md`](docs/analytics.md).

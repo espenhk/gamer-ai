@@ -1,0 +1,144 @@
+"""Bounded-chunk training: stop on a budget and continue counting next time (issue #558).
+
+Inert unless ``$GAMER_AI_PROGRESS_FILE`` is set (``scripts/long_run.py`` sets
+it), so ordinary runs behave exactly as before.  With it set, the training
+loops
+
+* treat ``n_sims`` / ``total_timesteps`` as an absolute target and continue
+  numbering from the iterations recorded in the progress file,
+* keep the previous best reward, so a resumed run cannot overwrite its champion
+  with a worse candidate,
+* stop cleanly at ``$GAMER_AI_DEADLINE`` (epoch seconds) or at iteration
+  ``$GAMER_AI_STOP_AT`` (absolute count), and
+* flush learner state every ``$GAMER_AI_FLUSH_S`` seconds and when they stop,
+  not only on a new best.
+
+An "iteration" is a sim, generation or episode for the framework loops and an
+env timestep for SB3.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import time
+from collections.abc import Callable
+
+logger = logging.getLogger(__name__)
+
+PROGRESS_ENV = "GAMER_AI_PROGRESS_FILE"
+DEADLINE_ENV = "GAMER_AI_DEADLINE"
+STOP_AT_ENV = "GAMER_AI_STOP_AT"
+FLUSH_ENV = "GAMER_AI_FLUSH_S"
+
+#: Full ``ExperimentData`` of one chunk, written to ``<experiment>/results/``.
+CHUNK_DATA_NAME = "chunk_data.json"
+
+
+def read_progress(path: str) -> dict:
+    """Return the progress record at *path*, or ``{}`` when absent or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+class RunBudget:
+    """Progress and stop conditions for one ``train_rl`` call."""
+
+    def __init__(
+        self,
+        progress_file: str | None = None,
+        *,
+        deadline: float | None = None,
+        stop_at: int | None = None,
+        flush_s: float = 300.0,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.progress_file = progress_file
+        self.deadline = deadline
+        self.stop_at = stop_at
+        self.flush_s = flush_s
+        self._clock = clock
+        self._last_flush = clock()
+        self._save: Callable[[], None] | None = None
+        data = read_progress(progress_file) if progress_file else {}
+        self.done = int(data.get("iterations_done") or 0)
+        self.episodes = int(data.get("episodes") or 0)
+        self.best_reward = float(data["best_reward"]) if data.get("best_reward") is not None else -math.inf
+        self.mutation_scale: float | None = data.get("mutation_scale")
+        self.target: int | None = data.get("target")
+
+    @classmethod
+    def from_env(cls) -> RunBudget:
+        path = os.environ.get(PROGRESS_ENV)
+        if not path:
+            return cls()
+        deadline = os.environ.get(DEADLINE_ENV)
+        stop_at = os.environ.get(STOP_AT_ENV)
+        return cls(
+            path,
+            deadline=float(deadline) if deadline else None,
+            stop_at=int(stop_at) if stop_at else None,
+            flush_s=float(os.environ.get(FLUSH_ENV) or 300.0),
+        )
+
+    @property
+    def active(self) -> bool:
+        return self.progress_file is not None
+
+    def exhausted(self, done: int) -> bool:
+        """True when no further iteration should start after *done* iterations."""
+        if not self.active:
+            return False
+        if self.deadline is not None and self._clock() >= self.deadline:
+            return True
+        return self.stop_at is not None and done >= self.stop_at
+
+    def tick(
+        self,
+        done: int,
+        best_reward: float,
+        *,
+        target: int,
+        save: Callable[[], None] | None = None,
+        mutation_scale: float | None = None,
+    ) -> None:
+        """Record one finished iteration; flush when due or about to stop."""
+        if not self.active:
+            return
+        self.done, self.target, self._save = done, target, save
+        self.episodes += 1
+        self.best_reward = max(self.best_reward, best_reward)
+        if mutation_scale is not None:
+            self.mutation_scale = float(mutation_scale)
+        if self.exhausted(done) or done >= target or self._clock() - self._last_flush >= self.flush_s:
+            self.flush()
+
+    def flush(self, *, complete: bool | None = None) -> None:
+        """Run the state saver, then write the progress file (atomically)."""
+        path = self.progress_file
+        if path is None:
+            return
+        if self._save is not None:
+            self._save()
+        self._last_flush = self._clock()
+        if complete is None:
+            complete = self.target is not None and self.done >= self.target
+        record = {
+            "iterations_done": self.done,
+            "target": self.target,
+            "episodes": self.episodes,
+            "best_reward": self.best_reward if math.isfinite(self.best_reward) else None,
+            "mutation_scale": self.mutation_scale,
+            "complete": bool(complete),
+            "updated_at": self._clock(),
+        }
+        tmp = f"{path}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(record, fh)
+        os.replace(tmp, path)

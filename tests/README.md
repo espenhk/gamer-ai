@@ -1495,6 +1495,30 @@ real episode rollouts and goal-detection signals from the game process.
 
 ## CLI / misc
 
+### test_run_budget.py — bounded training chunks (issue #558)
+
+- `test_inert_without_progress_file` — ordinary runs are unaffected.
+- `test_stops_on_deadline_or_iteration_count` — wall-clock and iteration budgets.
+- `test_tick_flushes_when_due_and_next_chunk_continues` — timed state flush; progress carries over.
+- `test_unreadable_progress_starts_at_zero` — a half-written progress file is ignored.
+- `test_train_rl_in_chunks_matches_one_target` — two real CartPole chunks continue numbering up to `n_sims` (genetic, Q-learning).
+
+### test_snapshot.py — git snapshot branch (issue #558, local bare repos)
+
+- `test_round_trip_...` / `test_replay_buffer_opt_in_...` — push/restore, exclusions, gzip, size cap; checkout untouched.
+- `test_history_is_bounded` — only the newest `keep` commits remain.
+- `test_half_written_file_keeps_previous_version` — an unreadable file does not replace a good one.
+- `test_stale_runner_cannot_overwrite` / `test_refuses_branches_that_are_not_run_snapshots` / `test_unreachable_remote_...` — safety checks.
+
+### test_long_run.py — long-run harness (issue #558, fake training script)
+
+- `test_decide_restore`, `test_other_runner_active_...` — resume and live-runner decisions.
+- `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
+- `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
+- `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
+
+Not tested here: SB3 resume through the harness (needs `deep_rl`), signals, and pushing to GitHub.
+
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
 
 - `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.

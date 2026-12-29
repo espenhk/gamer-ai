@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/long_run.py`: run a long training run in bounded chunks on a throwaway machine. It
+  restores the experiment from a `runs/<run-name>` git branch, trains for a wall-clock or
+  iteration budget, snapshots with a `STATUS.md`, and resumes on the next call. Runbook:
+  `docs/long_runs.md`. (#558)
+
 ### Changed
 
 - The version now comes from git tags instead of `pyproject.toml` / `framework/version.py`

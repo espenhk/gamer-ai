@@ -492,7 +492,7 @@ python scripts/long_run.py --grid-config games/sc2/config/long_genetic_mtb.yaml 
     --run-name sc2-genetic-mtb --max-minutes 50
 ```
 
-The `cmaes` configs also need `--max-file-mb 90`: their `trainer_state.npz` is about 69 MB compressed, over the harness's 45 MB default, and without the flag no snapshot after the first is stored. Every snapshot then pushes that much (GitHub warns above 50 MB and rejects 100 MB), so consider `--keep 2 --snapshot-interval-min 30`.
+The `cmaes` configs need no extra flags: their `trainer_state.npz` is about 12 MB, under the harness's default 45 MB per-file cap.
 
 Without the harness, `grid_search.py` runs them as they are. Run the `mtb` ones; the `cms` ones cannot yet test the search (see the centroid limitation under Results).
 
@@ -628,7 +628,9 @@ policy_params:
   eval_episodes: 2
 ```
 
-The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`.
+The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`: only the upper
+triangle of the covariance, compressed (about 12 MB on a minigame); the eigendecomposition is
+recomputed on load.
 
 ---
 

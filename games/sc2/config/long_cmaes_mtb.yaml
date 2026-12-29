@@ -1,5 +1,5 @@
 # One long sc2_cmaes run on MoveToBeacon for scripts/long_run.py (issue #486).
-# 500 generations x 40 x 2 episodes = 40,000 episodes. long_run.py needs --max-file-mb 90.
+# 500 generations x 40 x 2 episodes = 40,000 episodes.
 # See games/sc2/README.md ("Minigame benchmark").
 
 base_name: "long_cmaes_mtb"

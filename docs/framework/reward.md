@@ -30,7 +30,7 @@ Returns the scalar reward for one RL step.
 | `prev_state` | `Any` | Game-specific state snapshot from the *previous* step. |
 | `curr_state` | `Any` | Game-specific state snapshot from the *current* step. |
 | `finished` | `bool` | `True` when the game signalled episode completion (finish line, reached goal, …). |
-| `elapsed_s` | `float` | Wall-clock seconds elapsed in the current episode. |
+| `elapsed_s` | `float` | Seconds elapsed, on a clock the env defines. TMNF passes the current lap's race time, which differs from `info["elapsed_s"]` (the episode's sum over laps). |
 | `info` | `dict` | The per-step metadata dict your env passes in. In practice this is usually the same data the env returns from `reset()` / `step()`, whether assembled directly there or via a helper such as `_get_game_info()`. **Read reward signals from here** rather than adding bespoke positional params. |
 | `n_ticks` | `int` | Number of game ticks covered by this RL step (`≥ 1`). Tick-rate-independent rewards should be scaled by `n_ticks`. |
 

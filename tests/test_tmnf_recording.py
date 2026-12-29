@@ -173,7 +173,7 @@ class TestEpisodeRoundTrip(unittest.TestCase):
             game.progress = 1.0
             game.tick()
             env.step(drive)  # lap: the env waits through the respawn
-            env._max_episode_time_s = 0.0
+            env._max_episode_time_s = -1.0  # time out now; this fake lap ends at race time <= 0
             game.tick()
             env.step(drive)
 

@@ -34,6 +34,7 @@ import logging
 import math
 import queue
 import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -249,13 +250,19 @@ class RLClient(PhaseAwareClient):
         with self._action_lock:
             self._pending_action = action
 
-    def get_step_state(self) -> StepState:
-        """Block until the game thread delivers the next state."""
+    def get_step_state(self, timeout: float | None = None) -> StepState | None:
+        """Block until the game thread delivers the next state.
+
+        Returns None if *timeout* wall-clock seconds pass without one.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
         while not self._stop_event.is_set():
+            wait = 1.0 if deadline is None else max(0.0, min(1.0, deadline - time.monotonic()))
             try:
-                return self._state_queue.get(timeout=1.0)
+                return self._state_queue.get(timeout=wait)
             except queue.Empty:
-                continue
+                if deadline is not None and time.monotonic() >= deadline:
+                    return None
         raise RuntimeError("RLClient stopped while waiting for step state")
 
     def request_respawn(self) -> None:

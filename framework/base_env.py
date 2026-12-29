@@ -67,12 +67,16 @@ class BaseGameEnv(gym.Env, ABC):
         """
         return {}
 
+    # True when the time limit is measured on the game's own clock, so in-game
+    # durations (probe_s) apply unchanged instead of being divided by ``speed``.
+    time_limit_in_game_seconds: bool = False
+
     # ------------------------------------------------------------------
     # Episode time limit (optional capability)
     # ------------------------------------------------------------------
 
     def get_episode_time_limit(self) -> float | None:
-        """Return the current per-episode wall-clock time limit in seconds.
+        """Return the current per-episode time limit in seconds.
 
         Returns None when the environment has no configurable time limit.
         The framework training loop reads this once at the start of each
@@ -81,7 +85,7 @@ class BaseGameEnv(gym.Env, ABC):
         return None
 
     def set_episode_time_limit(self, seconds: float) -> None:
-        """Set the per-episode wall-clock time limit.
+        """Set the per-episode time limit.
 
         The framework calls this each simulation to implement the 4-step
         progressive schedule (25% → 50% → 75% → 100% of the full limit).

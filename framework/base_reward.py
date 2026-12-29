@@ -42,7 +42,9 @@ class RewardCalculatorBase(ABC):
             True if the game signalled episode completion (e.g. crossed
             the finish line or reached the goal).
         elapsed_s:
-            Wall-clock seconds elapsed in the current episode.
+            Seconds elapsed, on a clock the env defines.  TMNF passes the
+            current lap's race time, which differs from ``info["elapsed_s"]``
+            (the episode's sum over laps).
         info:
             The info dict produced by env._get_game_info() for this step.
             Game-specific reward signals can read from here instead of

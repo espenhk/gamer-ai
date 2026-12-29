@@ -44,6 +44,7 @@ def _make_step_state(
     track_progress: float = 0.5,
     lateral_offset: float = 0.0,
     ticks_this_step: int = 1,
+    race_time_ms: int = 1000,
 ) -> MagicMock:
     """Build a minimal StepState mock covering all fields read by step()."""
     step = MagicMock()
@@ -51,6 +52,7 @@ def _make_step_state(
     step.done = done
     step.ticks_this_step = ticks_this_step
     step.yaw_error = 0.0
+    step.race_time_ms = race_time_ms
 
     sd = MagicMock()
     sd.track_progress = track_progress
@@ -95,8 +97,11 @@ def _make_env(
     env._prev_state.track_progress = prev_track_progress
     env._prev_obs = None
     env._elapsed_s = 0.0
-    # Place episode start 1 s in the past so elapsed_s is deterministically > 0.
-    env._episode_start_s = time.monotonic() - 1.0
+    env._prior_laps_s = 0.0
+    env._race_clock_ms = 0
+    env._stale_ms = 0
+    env._clock_moved_s = time.monotonic()
+    env._last_step = None
     env._laps_completed = 0
     env._ep_rl_steps = 0
     env._ep_total_ticks = 0
@@ -187,8 +192,7 @@ class TestLapTimes(unittest.TestCase):
     """Lap times survive the auto-respawn on finish (issue #560)."""
 
     def _finish(self, env: TMNFEnv, race_time_ms: int) -> dict:
-        step = _make_step_state(finished=True, track_progress=1.0)
-        step.race_time_ms = race_time_ms
+        step = _make_step_state(finished=True, track_progress=1.0, race_time_ms=race_time_ms)
         env._client.wait_episode_ready.return_value = _make_step_state(track_progress=0.0)
         return _do_step(env, step)[4]
 

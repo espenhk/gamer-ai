@@ -22,7 +22,7 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
-from framework.fsio import atomic_path
+from framework.fsio import atomic_path, replace
 from framework.run_budget import RunBudget
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def _atomic_save(save_fn: Callable[[str], None], final_path: str) -> None:
     tmp_path = f"{final_path}.tmp"
     try:
         save_fn(tmp_path)
-        os.replace(tmp_path, final_path)
+        replace(tmp_path, final_path)
     except BaseException:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)

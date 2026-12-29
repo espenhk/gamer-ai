@@ -216,3 +216,60 @@ def test_stop_process_kills_the_whole_group(tmp_path):
     lr.stop_process(proc, wait_s=0.5)
     time.sleep(0.5)
     assert lr.process_token(int(pid_file.read_text())) is None
+
+
+class _FakeKernel32:
+    """``kernel32`` as ``_windows_token`` uses it: one process with a creation time."""
+
+    def __init__(self, created: int | None) -> None:
+        def fn(impl):
+            def call(*args):
+                return impl(*args)
+
+            return call
+
+        def times(handle, creation, *rest):
+            creation._obj.dwLowDateTime = created
+            return 1
+
+        self.OpenProcess = fn(lambda *a: None if created is None else 7)
+        self.GetExitCodeProcess = fn(lambda handle, code: 0)
+        self.GetProcessTimes = fn(times)
+        self.CloseHandle = fn(lambda handle: 1)
+
+
+@pytest.mark.parametrize(
+    ("role", "recorded", "created", "acquired", "killed"),
+    [
+        ("trainer", "111", 111, True, True),  # our orphan
+        ("trainer", "111", 222, True, False),  # pid reused by another program
+        ("harness", "111", 222, True, False),
+        ("harness", "111", 111, False, False),
+        ("trainer", "111", None, False, False),  # access denied: identity unknown
+        ("trainer", None, 111, True, False),
+    ],
+)
+def test_windows_lock_only_kills_an_identified_orphan(tmp_path, monkeypatch, role, recorded, created, acquired, killed):
+    import ctypes
+
+    kills = []
+    monkeypatch.setattr(lr, "_IS_WINDOWS", True)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **kw: _FakeKernel32(created), raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    monkeypatch.setattr(lr.subprocess, "run", lambda cmd, **kw: kills.append(cmd))
+    lock = lr.RunLock(tmp_path / "exp")
+    lock.path.write_text(json.dumps({role: [4242, recorded]}))
+    assert lock.acquire() is acquired
+    assert bool(kills) is killed
+
+
+def test_stale_temp_dirs_of_dead_harnesses_are_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(lr.tempfile, "gettempdir", lambda: str(tmp_path))
+    dead = subprocess.Popen(["git", "--version"], stdout=subprocess.DEVNULL)
+    dead.wait()
+    stale = tmp_path / f"{lr.TEMP_PREFIX}{dead.pid}-abc"
+    live = tmp_path / f"{lr.TEMP_PREFIX}{os.getpid()}-abc"
+    stale.mkdir()
+    live.mkdir()
+    lr.remove_stale_temp_dirs()
+    assert not stale.exists() and live.exists()

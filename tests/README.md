@@ -1548,6 +1548,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_push_that_lands_but_errors_is_recognised_as_ours` — an ambiguous push is not a conflict.
 - `test_empty_or_truncated_resume_files_are_detected` — the integrity check.
 - `test_total_cap_drops_other_files_first_and_never_the_resume_state`.
+- `test_progress_record_is_staged_before_the_weights`, `test_replace_retries_a_briefly_locked_target`, `test_interrupted_sc2_save_keeps_the_old_weights`.
 - `test_snapshot_objects_stay_out_of_the_working_repository`, `test_remote_that_looks_like_an_option_is_rejected`.
 - `test_stale_runner_cannot_overwrite` / `test_refuses_branches_that_are_not_run_snapshots` / `test_unreachable_remote_...` — safety checks.
 
@@ -1555,6 +1556,7 @@ real episode rollouts and goal-detection signals from the game process.
 
 - `test_decide_restore`, `test_other_runner_active_...` — resume and live-runner decisions.
 - `test_unconfirmed_push_...`, `test_push_that_lands_but_errors_does_not_stop_or_rewind_the_run`, `test_unreadable_local_weights_are_restored_from_the_snapshot`.
+- `test_windows_lock_only_kills_an_identified_orphan` (mocked `kernel32` / `taskkill`), `test_stale_temp_dirs_of_dead_harnesses_are_removed`.
 - `test_lock_refuses_a_live_harness_and_stops_an_orphaned_trainer`, `test_stop_process_kills_the_whole_group` (POSIX).
 - `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.

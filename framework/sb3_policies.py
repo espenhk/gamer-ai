@@ -340,7 +340,8 @@ class _SB3Policy(BasePolicy):
             yaml.dump(self.to_cfg(), f, default_flow_style=False, sort_keys=False)
         if self._model is not None:
             zip_path = _model_zip_path(path)
-            self._model.save(zip_path)
+            with atomic_path(zip_path) as tmp:
+                self._model.save(tmp)
             logger.debug("[%s] saved SB3 model → %s", type(self).__name__, zip_path)
 
 

@@ -42,6 +42,8 @@ _ESSENTIAL_NAMES = ("run_progress.json", "es_theta.npy", "training_params.yaml",
 _ESSENTIAL_PREFIXES = ("policy_weights", "trainer_state")
 # Over the total cap, the other files are kept in this order of top-level directory.
 _KEEP_ORDER = {"chunks": 0, "results": 1, "recordings": 3, "replays": 4}
+#: Prefix of the temporary directory a store keeps; the owner's pid follows it.
+TEMP_PREFIX = "gamer-ai-snapshot-"
 # Drop the private object directory this often, so it cannot grow for ever.
 _PUSHES_PER_OBJECT_DIR = 20
 
@@ -122,12 +124,14 @@ class GitSnapshotStore:
         self.remote = remote
         self.branch = check_branch(branch)
         self.ref = f"refs/heads/{branch}"
-        self._objects = tempfile.TemporaryDirectory(prefix="gamer-ai-objects-")
+        self._temp = tempfile.TemporaryDirectory(prefix=f"{TEMP_PREFIX}{os.getpid()}-")
+        self._objects = Path(self._temp.name) / "objects"
+        self._objects.mkdir()
         self._object_env: dict[str, str] = {}
         self._pushes = 0
         main_objects = self._git("rev-parse", "--git-path", "objects").decode().strip()
         self._object_env = {
-            "GIT_OBJECT_DIRECTORY": self._objects.name,
+            "GIT_OBJECT_DIRECTORY": str(self._objects),
             "GIT_ALTERNATE_OBJECT_DIRECTORIES": str((self.repo_dir / main_objects).resolve()),
         }
         # A URL, not the remote's name: by name, git would leave tracking refs in the
@@ -229,7 +233,10 @@ class GitSnapshotStore:
         old = {e["path"]: e for e in previous.get("manifest", {}).get("files", [])}
         found: list[dict] = []  # entry, stored path, stored size, blob (reused), priority
         excluded: list[dict] = []
-        for source in sorted(p for p in exp_dir.rglob("*") if p.is_file() and not p.is_symlink()):
+        sources = (p for p in exp_dir.rglob("*") if p.is_file() and not p.is_symlink())
+        # The progress record is copied first: a new best landing mid-way then
+        # pairs newer weights with an older score, never the reverse.
+        for source in sorted(sources, key=lambda p: (p != exp_dir / "run_progress.json", p)):
             rel = source.relative_to(exp_dir).as_posix()
             if source.name == STATE_FILE or source.suffix in (".tmp", ".lock") or ".tmp" in source.suffixes[:-1]:
                 continue
@@ -368,7 +375,7 @@ class GitSnapshotStore:
             previous = {"sha": tip, "manifest": self.read_json(tip, MANIFEST)}
             if not previous["manifest"]:
                 raise SnapshotError(f"refusing to overwrite {self.branch}: it holds no run snapshot")
-        with tempfile.TemporaryDirectory(prefix="gamer-ai-snapshot-") as tmp:
+        with tempfile.TemporaryDirectory(dir=self._temp.name) as tmp:
             staging = Path(tmp) / "tree"
             staging.mkdir()
             reuse, files, excluded = self._collect(
@@ -413,6 +420,6 @@ class GitSnapshotStore:
             raise
         self._pushes += 1
         if self._pushes % _PUSHES_PER_OBJECT_DIR == 0:
-            for child in Path(self._objects.name).iterdir():
+            for child in self._objects.iterdir():
                 shutil.rmtree(child, ignore_errors=True)
         return sha, excluded

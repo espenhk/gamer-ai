@@ -96,7 +96,9 @@ default 10), plus for SB3 the steps since the last `checkpoint_freq` checkpoint.
 
 On the same machine, a lock file beside the experiment directory refuses a second harness
 (exit 3, `--takeover` included). If the harness died and left its trainer running, the next call
-stops that trainer and its workers first. A push whose outcome was never learnt (dropped
+stops that trainer and its workers first. Processes are identified by pid and start time; if
+that cannot be read, nothing is killed and the call exits 3 naming the pid and lock file (delete
+the file if the process is unrelated). A push whose outcome was never learnt (dropped
 connection) is recognised as this run's own. Local resume files that no longer read back are
 replaced by the snapshot's (the old directory is kept as `*.pre-restore-*`).
 

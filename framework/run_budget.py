@@ -26,6 +26,8 @@ import os
 import time
 from collections.abc import Callable
 
+from framework.fsio import replace
+
 logger = logging.getLogger(__name__)
 
 PROGRESS_ENV = "GAMER_AI_PROGRESS_FILE"
@@ -154,4 +156,4 @@ class RunBudget:
         tmp = f"{path}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(record, fh)
-        os.replace(tmp, path)
+        replace(tmp, path)

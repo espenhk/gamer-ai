@@ -30,6 +30,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ from framework import run_budget
 from framework.fsio import atomic_path
 from framework.snapshot import (
     STATE_FILE,
+    TEMP_PREFIX,
     GitSnapshotStore,
     SnapshotConflict,
     SnapshotError,
@@ -204,22 +206,68 @@ def status_markdown(status: dict) -> str:
     return out
 
 
-def process_token(pid: int) -> str | None:
-    """Identifies a live process (guards against a reused pid); None when it is gone."""
-    if os.name == "nt":
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
-        return "alive" if str(pid) in out.split() else None
+_IS_WINDOWS = os.name == "nt"
+#: A live process whose start time could not be read: never signal it.
+UNKNOWN = "unknown"
+
+
+def _windows_token(pid: int) -> str | None:
+    """Creation time of *pid* through the Win32 API."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None if ctypes.get_last_error() == 87 else UNKNOWN  # 87: no such process
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    except (OSError, IndexError):
-        if Path("/proc/self/stat").exists():
+        handle = wintypes.HANDLE(handle)
+        code = wintypes.DWORD()
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
             return None
-        try:  # no procfs (macOS)
-            os.kill(pid, 0)
-        except OSError:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return UNKNOWN
+        return str((times[0].dwHighDateTime << 32) | times[0].dwLowDateTime)
+    finally:
+        kernel32.CloseHandle(wintypes.HANDLE(getattr(handle, "value", handle)))
+
+
+def process_token(pid: int) -> str | None:
+    """Start time of a live process (tells a reused pid apart).
+
+    None when the process is gone, :data:`UNKNOWN` when it is alive but cannot
+    be identified.
+    """
+    if _IS_WINDOWS:
+        return _windows_token(pid)
+    if Path("/proc/self/stat").exists():
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
             return None
-        return "alive"
-    return None if fields[0] == "Z" else fields[19]  # state, start time
+        return None if fields[0] == "Z" else fields[19]  # state, start time
+    try:  # no procfs (macOS)
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except OSError:
+        return UNKNOWN
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return UNKNOWN
+    return out.stdout.strip() or UNKNOWN
+
+
+def remove_stale_temp_dirs() -> None:
+    """Delete snapshot scratch directories left by harnesses that were killed."""
+    for path in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*"):
+        pid = path.name[len(TEMP_PREFIX) :].split("-")[0]
+        if pid.isdigit() and process_token(int(pid)) is None:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def kill_group(pid: int, sig: int) -> None:
@@ -256,29 +304,58 @@ class RunLock:
     def __init__(self, exp_dir: Path) -> None:
         self.path = exp_dir.with_name(f".{exp_dir.name}.lock")
 
-    def _alive(self, record: dict, role: str) -> int | None:
+    def _holder(self, record: dict, role: str) -> tuple[int | None, bool]:
+        """``(pid, identified)`` of the live process recorded under *role*.
+
+        ``(None, False)`` when it is gone or the pid now belongs to another
+        process; ``identified`` is False when that cannot be told.
+        """
         pid, token = record.get(role) or (None, None)
-        return pid if pid and pid != os.getpid() and process_token(pid) == token else None
+        if not pid or pid == os.getpid() or token is None:
+            return None, False
+        current = process_token(pid)
+        if current is None:
+            return None, False
+        if UNKNOWN in (current, token):
+            return pid, False
+        return (pid, True) if current == token else (None, False)
 
     def acquire(self, wait_s: float = 120.0) -> bool:
-        """False when another harness is running here.  A trainer whose harness died is stopped."""
+        """False when the directory is in use.  A trainer whose harness died is stopped.
+
+        A process that cannot be identified is never signalled.
+        """
         record = run_budget.read_progress(str(self.path))
-        if self._alive(record, "harness"):
-            return False
-        orphan = self._alive(record, "trainer")
-        if orphan:
-            logger.warning("stopping trainer %d left behind by a dead harness", orphan)
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(orphan), "/T", "/F"], capture_output=True)
-            else:
-                kill_group(orphan, signal.SIGINT)
-                until = time.time() + wait_s
-                while process_token(orphan) and time.time() < until:
-                    time.sleep(0.5)
-                kill_group(orphan, signal.SIGKILL)
+        for role in ("harness", "trainer"):
+            pid, identified = self._holder(record, role)
+            if pid and not identified:
+                logger.error(
+                    "process %d may be the %s recorded in %s, but that cannot be verified. "
+                    "If it is not, delete the lock file and run again.",
+                    pid,
+                    role,
+                    self.path,
+                )
+                return False
+            if pid and role == "harness":
+                logger.error("harness %d is still running (lock: %s)", pid, self.path)
+                return False
+            if pid:
+                self._stop_orphan(pid, wait_s)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.record(None)
         return True
+
+    def _stop_orphan(self, pid: int, wait_s: float) -> None:
+        logger.warning("stopping trainer %d left behind by a dead harness", pid)
+        if _IS_WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+            return
+        kill_group(pid, signal.SIGINT)
+        until = time.time() + wait_s
+        while process_token(pid) and time.time() < until:
+            time.sleep(0.5)
+        kill_group(pid, signal.SIGKILL)
 
     def record(self, trainer: int | None) -> None:
         record = {"harness": [os.getpid(), process_token(os.getpid())]}
@@ -411,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
     exp_dir = rs.resolve_experiment_dir(
         game=args.game, experiment=args.experiment, grid_config=args.grid_config, track=args.track
     )
+    remove_stale_temp_dirs()
     lock = RunLock(exp_dir)
     if not lock.acquire():
         logger.error("another long_run.py is using %s on this machine", exp_dir)

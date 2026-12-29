@@ -185,3 +185,51 @@ def test_remote_that_looks_like_an_option_is_rejected(repos):
     store, _, _ = repos
     with pytest.raises(ValueError):
         GitSnapshotStore(store.repo_dir, "--upload-pack=true", BRANCH)
+
+
+def test_progress_record_is_staged_before_the_weights(repos, monkeypatch):
+    from framework import snapshot
+
+    store, exp, _ = repos
+    (exp / "run_progress.json").write_text("{}")
+    staged = []
+    real = snapshot._stage
+    monkeypatch.setattr(snapshot, "_stage", lambda src, dst, gz: (staged.append(src.name), real(src, dst, gz)))
+    push(store, exp, None)
+    assert staged[0] == "run_progress.json"
+
+
+def test_replace_retries_a_briefly_locked_target(tmp_path, monkeypatch):
+    from framework import fsio
+
+    real, failures = os.replace, [PermissionError(), PermissionError()]
+
+    def locked(src, dst):
+        if failures:
+            raise failures.pop()
+        real(src, dst)
+
+    monkeypatch.setattr(fsio.os, "replace", locked)
+    monkeypatch.setattr(fsio.time, "sleep", lambda s: None)
+    with fsio.atomic_path(tmp_path / "w.yaml") as tmp, open(tmp, "w") as fh:
+        fh.write("a: 1")
+    assert (tmp_path / "w.yaml").read_text() == "a: 1"
+
+
+@pytest.mark.parametrize("name", ["SC2MultiHeadLinearPolicy", "SC2HierarchicalLinearPolicy", "SC2LSTMPolicy"])
+def test_interrupted_sc2_save_keeps_the_old_weights(tmp_path, monkeypatch, name):
+    from games.sc2 import sc2_policies
+
+    def interrupted(data, fh, **kw):
+        fh.write("half: ")
+        raise KeyboardInterrupt
+
+    weights = tmp_path / "policy_weights.yaml"
+    weights.write_text("a: 1\n")
+    policy = object.__new__(getattr(sc2_policies, name))
+    monkeypatch.setattr(policy, "to_cfg", dict, raising=False)
+    monkeypatch.setattr(sc2_policies.yaml, "dump", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        policy.save(str(weights))
+    assert weights.read_text() == "a: 1\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["policy_weights.yaml"]

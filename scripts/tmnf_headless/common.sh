@@ -76,6 +76,22 @@ stop_game() {
     sleep 3
 }
 
+# Kill everything still running inside this chroot, whatever its parent. Matches
+# only the exact resolved chroot path, never the host root.
+kill_chroot_processes() {
+    local root signal proc
+    root="$(realpath -e -- "$CHROOT" 2>/dev/null)" || return 0
+    [ "$root" != / ] || return 0
+    for signal in TERM KILL; do
+        for proc in /proc/[0-9]*; do
+            if [ "$(readlink "$proc/root" 2>/dev/null)" = "$root" ]; then
+                kill -s "$signal" "${proc#/proc/}" 2>/dev/null || true
+            fi
+        done
+        sleep 1
+    done
+}
+
 game_running() {
     local pid
     for pid in $(pgrep -x TmForever.exe); do

@@ -374,6 +374,27 @@ class TestWaitEpisodeReady(unittest.TestCase):
         client._episode_ready.set()
         self.assertIs(client.wait_episode_ready(timeout=0.05), state)
 
+    def _timeout_used(self, client):
+        """The limit a default wait applies, read from its error on a fake clock."""
+        clock = iter(range(0, 10_000, 50))
+        with (
+            patch("games.tmnf.clients.rl_client.time.monotonic", side_effect=lambda: float(next(clock))),
+            patch.object(client._episode_ready, "wait", return_value=False),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            client.wait_episode_ready()
+        return str(ctx.exception)
+
+    def test_first_wait_gets_the_long_limit(self):
+        self.assertIn("after 600 s", self._timeout_used(_make_client()))
+
+    def test_later_waits_get_the_short_limit(self):
+        client = _make_client()
+        client._state_queue.put(MagicMock())
+        client._episode_ready.set()
+        client.wait_episode_ready()
+        self.assertIn("after 120 s", self._timeout_used(client))
+
 
 if __name__ == "__main__":
     unittest.main()

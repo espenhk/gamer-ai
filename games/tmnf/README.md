@@ -120,6 +120,11 @@ screen. Only the numpy policies have been run this way, not the SB3 ones.
    python main.py my_experiment --game tmnf
    ```
 
+Have a track loaded, or load one within 10 minutes: the run waits that long for
+the first race, then stops with an error. Once training has started, do not leave
+the game paused. A pause or freeze ends the run after about 3 minutes (60 s to cut
+the episode short, then 120 s waiting for the next one).
+
 Results are saved to `experiments/<track>/my_experiment/results/`.
 Start with `summary.md` and `long_run_dashboard.png`; the plots are described in
 [`docs/analytics.md`](../../docs/analytics.md). Regenerate them for a saved run with
@@ -911,7 +916,7 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
 - **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
-- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (or `step()` during an auto-respawn) then raises after 120 wall-clock seconds without a new episode, which ends the run
+- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (or `step()` during an auto-respawn) then raises after 120 wall-clock seconds without a new episode (600 for the first one of a session), which ends the run
 
 All episode times are read from the game's race clock, so they do not depend on `speed` or on whether the machine reaches it.
 

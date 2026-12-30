@@ -803,7 +803,7 @@ game itself are mocked.
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
 - decision_idx clamped ≥1 / ≤ window-1 / legacy window=1 commits every tick
 - window must be positive; decision_offset_pct bounds
-- `wait_episode_ready` raises when no episode arrives within its timeout, and returns the first state when one does
+- `wait_episode_ready` raises when no episode arrives within its timeout, and returns the first state when one does; by default the first wait of a session is limited to 600 s and later ones to 120 s
 
 ### test_tmnf_recording.py — episode input recording (issue #561)
 - `RLClient` + `TMNFEnv` driven by a fake game: the recorded script replays to the inputs applied on every tick; metadata and trace rows; an auto-respawn lap becomes a second race; nothing is captured between episodes

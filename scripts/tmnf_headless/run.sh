@@ -9,7 +9,8 @@
 #   TMNF_DRAW=0         1 keeps the game rendering (needed for LIDAR)
 #   TMNF_ROOT, TMNF_DISPLAY   see common.sh
 # Exit status is the command's, or non-zero if the game would not start, died or
-# froze. A freeze is detected by the TMNF client (no new episode within 120 s).
+# froze. A freeze is detected by the TMNF client: no new episode within 120 s
+# (600 s for the first one of a session).
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -25,10 +26,14 @@ enter_mount_namespace "$@"
 mount_chroot
 start_xvfb
 CMD_PID=
+clicker=
 cleanup() {
+    [ -n "$clicker" ] && kill "$clicker" 2>/dev/null
     [ -n "$CMD_PID" ] && kill "$CMD_PID" 2>/dev/null
     stop_game
     kill "$XVFB_PID" 2>/dev/null || true
+    # A client that was still starting survives the two kills above.
+    kill_chroot_processes
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -52,6 +57,7 @@ for attempt in 1 2 3 4 5; do
     fi
     kill "$clicker" 2>/dev/null || true
     wait "$clicker" 2>/dev/null || true
+    clicker=
     [ "$loaded" = 1 ] && break
     save_screenshot
     stop_game

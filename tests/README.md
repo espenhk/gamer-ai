@@ -573,6 +573,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Curiosity: ICM adds positive intrinsic / scales w/ n_ticks / skipped when obs missing / reset propagates / yaml accepts new keys
 - `compute_with_components`: scalar matches / sum=total / keys present / progress / centerline / finish-bonus / finish-time over-par / no-finish / step-penalty / accel-bonus / curiosity zero w/o module
 
+### test_tmnf_finish_reward.py — TMNF finish reward (#576)
+- master config takes `par_time_s` from the track registry (with and without the `_centerline` suffix); an explicit value overrides; an absent key resolves too
+- a track with no registry par falls back to 60 s and logs
+- `decorate_reward_cfg` writes the resolved par into the experiment's config, and a later registry change does not alter it
+- finish reward for representative a03 lap times; the penalty clip keeps a finishing step at least half of `finish_bonus`; no clip when `finish_bonus` is 0
+
 ### test_parallel_eval.py — intra-run parallel evaluator (issue #229)
 - `ParallelEvaluator` returns results sorted by `individual_idx` regardless of submission order
 - matches a serial-reference evaluation byte-for-byte on dummy env + dummy policy

@@ -33,6 +33,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- `scripts/long_run.py --runner <command>` starts the trainer through another command, so long
+  headless TMNF runs work: `--runner scripts/tmnf_headless/run.sh`. `run.sh` now passes the
+  run-budget variables into Wine, lets the trainer save on SIGINT/SIGTERM
+  (`long_run.py --stop-wait`, or `TMNF_STOP_WAIT` on its own), and refuses a `TMNF_ROOT` that is
+  in use. No training is restarted once `--max-minutes` has passed, a second Ctrl+C/SIGTERM no
+  longer cuts a stop short, `STATUS.md` counts relaunches, and a chunk that overran without
+  finishing an iteration is `failed`. Runbook: `docs/long_runs.md`. (#574)
 - SC2 `sc2_genetic` / `sc2_cmaes`: `policy_params.fn_subset` (preset `minigame_move` or a list)
   restricts the function-id head, cutting a minigame policy from 1,770 to 90 parameters (#578).
   Default unchanged. Weights or CMA-ES state that do not match the configured subset fail to load.
@@ -50,6 +57,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
   crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect
   late.
+- TMNF: a `give_up()` that takes effect late no longer starts the new episode on states of the old
+  race, which counted a finish (with its bonus) at the start when the car had stopped past the line
+  (#587). The game client now waits for the race clock to go back, for at most 300 game ticks.
 - TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
   longer lost when the training loop reads it two or more game ticks late (#577). The game client
   now holds the respawn back until the finish state has been read.
@@ -74,6 +84,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   filled in: existing `rich` champions still load but may behave differently, so retrain them.
   `function_call_to_action` no longer returns `None` for every call; SC2 replay behaviour cloning
   still does not run on a real install (#592).
+- TMNF: `games.tmnf.tools.build_centerline` no longer crashes when it adds the track to the registry
+  (#588). It now writes `games/tmnf/tracks/registry.yaml` from any directory, and rebuilding a
+  registered track keeps its `default_par_time_s`.
 
 ### Changed
 

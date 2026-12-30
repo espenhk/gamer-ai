@@ -9,7 +9,7 @@
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
-  - [test\_build\_centerline.py — `tracks/registry.json` builder](#test_build_centerlinepy--tracksregistryjson-builder)
+  - [test\_build\_centerline.py — `tracks/registry.yaml` builder](#test_build_centerlinepy--tracksregistryyaml-builder)
   - [test\_tmnf\_mega\_replay.py — TMNF mega-replay merge (issue #562)](#test_tmnf_mega_replaypy--tmnf-mega-replay-merge-issue-562)
   - [test\_consolidate.py — grid-search result consolidation](#test_consolidatepy--grid-search-result-consolidation)
   - [test\_cross\_grid\_report.py — recursive cross-grid summary collation](#test_cross_grid_reportpy--recursive-cross-grid-summary-collation)
@@ -65,7 +65,7 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
-  - [test\_tmnf\_missed\_finish.py — finish hand-off with a slow reader (issue #577)](#test_tmnf_missed_finishpy--finish-hand-off-with-a-slow-reader-issue-577)
+  - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
@@ -337,8 +337,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - initial encode all zero; update sets value+confidence; project decays confidence
 - scout-then-lose-sight then decay; reset clears; per-slot τ; encode shape
 
-### test_build_centerline.py — `tracks/registry.json` builder
+### test_build_centerline.py — `tracks/registry.yaml` builder
 - creates registry when absent; entry has expected fields; upsert overwrites; upsert preserves siblings; multi-track sorted keys
+- upsert keeps a track's `default_par_time_s`; `main()` run from another directory adds a track to a copy of the shipped registry and leaves the other entries unchanged (issue #588)
+- Not tested: reading a real ghost replay with `pygbx`
 
 ### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
 - Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)
@@ -821,16 +823,19 @@ game itself are mocked.
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
 
-### test_tmnf_missed_finish.py — finish hand-off with a slow reader (issue #577)
+### test_tmnf_missed_finish.py — finishes around a restart (issues #577, #587)
 - `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
 - a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
 - a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
-- known bug (#587): a `give_up()` two or more ticks late on a car stopped past the finish line counts a finish in the new episode
-- Not tested: real TMNF/TMInterface timing, concurrent game and RL threads
+- `give_up()` 0 to 50 ticks late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
+- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back the wait ends after 300 ticks with a warning
+- a respawn requested while a tick is declaring the episode ready discards that tick's state
+- a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
+- Not tested: real TMNF/TMInterface timing
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
 - real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish
-- Not tested: a car's real start position in TMNF, a late `give_up()` on a car already stopped past the line (#587)
+- Not tested: a car's real start position in TMNF
 
 ## TORCS
 
@@ -1600,7 +1605,13 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
-Not tested here: SB3 resume through the harness (needs `deep_rl`), signals, and pushing to GitHub.
+- `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).
+- `test_runner_is_relaunched_after_a_frozen_game_but_not_for_ever`, `test_no_relaunch_once_the_wall_clock_budget_is_spent`, `test_no_relaunch_when_the_restart_delay_crosses_the_deadline`.
+- `test_relaunches_are_counted_in_the_status`, `test_overrun_without_a_finished_iteration_fails_the_chunk`, `test_a_second_stop_signal_does_not_abandon_a_saving_trainer` (POSIX).
+- `test_overrunning_runner_is_asked_to_stop_with_sigterm`, `test_orphaned_runner_is_stopped_through_its_leader_only` (POSIX).
+- `test_tmnf_root_is_claimed_once_and_freed_by_a_dead_or_zombie_owner`, `test_budget_variables_reach_the_windows_python_but_the_webhook_does_not` — shell functions of `scripts/tmnf_headless/common.sh` (no Wine).
+
+Not tested here: SB3 resume through the harness (needs `deep_rl`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
 

@@ -1,7 +1,7 @@
 # One long sc2_cmaes run on MoveToBeacon for scripts/long_run.py (issue #486).
 # 625 generations x 32 x 2 episodes = 40,000 episodes. 90 parameters (fn_subset).
-# Not yet shown to learn: 1,920 episodes scored 0.09 (random 0.68). See the README before a full run.
-# See games/sc2/README.md ("Minigame benchmark").
+# One real-SC2 run (3,600 episodes): champion 18.2 over 100 episodes (random 0.68, hand-set 24.6),
+# but the distribution had not converged. One seed only. See games/sc2/README.md ("Minigame benchmark").
 
 base_name: "long_cmaes_mtb"
 game: sc2
@@ -28,7 +28,7 @@ training_params:
   initial_extreme_random_fraction: 0.0
   log_stats_every_n_sims: 50
 
-# Raw-score reward: everything except score_weight is zeroed so the merged
+# Raw score plus the distance term: everything else is zeroed so the merged
 # reward_config.yaml (master + these overrides) shapes nothing. These overrides
 # are layered on top of games/sc2/config/reward_config.yaml (ladder-tuned), so
 # every non-zero master key must be listed here.

@@ -1,7 +1,7 @@
 # One long sc2_genetic run on MoveToBeacon for scripts/long_run.py (issue #486).
 # 500 generations x 40 x 2 episodes = 40,000 episodes. 90 parameters (fn_subset).
-# Not yet shown to learn and never run on real SC2 (sc2_cmaes scored 0.09 after 1,920 episodes,
-# random 0.68). See games/sc2/README.md before a full run. See games/sc2/README.md ("Minigame benchmark").
+# Not yet shown to learn: only a 16-episode smoke run on real SC2. (sc2_cmaes with the same distance
+# term and shared seeds: champion 18.2 after 3,600 episodes.) See games/sc2/README.md ("Minigame benchmark").
 
 base_name: "long_genetic_mtb"
 game: sc2
@@ -30,7 +30,7 @@ training_params:
   initial_extreme_random_fraction: 0.0
   log_stats_every_n_sims: 50
 
-# Raw-score reward: everything except score_weight is zeroed so the merged
+# Raw score plus the distance term: everything else is zeroed so the merged
 # reward_config.yaml (master + these overrides) shapes nothing. These overrides
 # are layered on top of games/sc2/config/reward_config.yaml (ladder-tuned), so
 # every non-zero master key must be listed here.

@@ -1653,7 +1653,7 @@ Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only
 - `test_merged_reward_is_raw_score_only`: via the real `_setup_experiment_dir` + `SC2RewardConfig.from_yaml`, master `reward_config.yaml` + the grid's `reward_params` leaves `score_weight: 1.0` as the only non-zero reward weight, so reported reward equals the raw PySC2 score
 - `test_episode_cap_is_a_loose_wall_clock_cap`: `in_game_episode_s` (a wall-clock cap in SC2) is large enough that even the 25% scaled cap exceeds the 120 s map timer
 - `test_cmaes_grid_matches_genetic_reward_and_cap`: `gs_minigame_benchmark_cmaes.yaml` uses the same raw-score reward, maps and loose cap, with at least 2,000 episodes per run
-- `test_long_run_configs_are_single_combo_raw_score`: each `long_*.yaml` is one combination (what `scripts/long_run.py` needs) with the right map, policy and raw-score reward
+- `test_long_run_configs_are_single_combo`: each `long_*.yaml` is one combination (what `scripts/long_run.py` needs) with the right map and policy; raw-score reward, plus for the `mtb` ones the distance term and common episode seeds (issue #583)
 
 ### test_sc2_benchmark.py — SC2 benchmark scoring/report and PySC2 3.11+ shim (issue #486)
 

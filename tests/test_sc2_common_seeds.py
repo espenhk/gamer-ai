@@ -19,6 +19,8 @@ from framework.training import (
     _generation_seed,
     _greedy_loop_cmaes,
     _greedy_loop_genetic,
+    _split_champion_reward,
+    _with_champion,
 )
 from games.sc2.client import SC2Client
 from games.sc2.sc2_policies import SC2CMAESPolicy, SC2GeneticPolicy
@@ -159,17 +161,48 @@ def test_generation_seed_is_stable_nonzero_and_new_each_generation():
 def test_every_candidate_and_the_champion_play_the_generation_episodes(kind, tmp_path):
     policy, loop, dim = _make_policy(kind)
     env = _SeedEnv(dim)
-    had_champion = policy._champion is not None  # genetic starts with one, CMA-ES does not
+    saved: list = []  # one entry per replay the loop asked for
+    env.save_replay = lambda *args, **kwargs: saved.append(args)
 
-    loop(env, policy, _GENERATIONS, str(tmp_path / "weights.yaml"), episode_seed_base=5)
+    result = loop(env, policy, _GENERATIONS, str(tmp_path / "weights.yaml"), episode_seed_base=5)
 
     played = iter(env.played)
     for generation in range(1, _GENERATIONS + 1):
-        n_individuals = _POP + (1 if had_champion or generation > 1 else 0)
         seed = _generation_seed(5, generation)
-        for _ in range(n_individuals):
+        n_scored = result.greedy_sims[generation - 1].total_steps // _EVAL_EPISODES  # one step each
+        assert n_scored in (_POP, _POP + 1)
+        for _ in range(n_scored):
             assert [next(played) for _ in range(_EVAL_EPISODES)] == [(seed, e) for e in range(_EVAL_EPISODES)]
     assert next(played, None) is None
+    # The champion was scored again: as an extra candidate, or as an elite in the population.
+    assert policy._champion is not None
+    assert not saved
+    assert (tmp_path / "weights.yaml").exists()
+
+
+def test_champion_is_added_once_and_scored_on_the_shared_episodes():
+    champion, a, b = object(), object(), object()
+    policy = SimpleNamespace(_champion=champion, champion_reward=9.0)
+    policy._champion_reward = 9.0
+
+    assert _with_champion(policy, [a, b], 1) == [a, b, champion]
+    assert _with_champion(policy, [champion, b], 1) == [champion, b]
+    assert _with_champion(policy, [a, b], None) == [a, b]
+
+    assert _split_champion_reward(policy, [1.0, 2.0, 3.0], [a, b, champion], 2) == [1.0, 2.0]
+    assert policy._champion_reward == 3.0
+    assert _split_champion_reward(policy, [4.0, 5.0], [champion, b], 2) == [4.0, 5.0]
+    assert policy._champion_reward == 4.0
+
+
+def test_placeholder_champion_in_the_population_keeps_no_reward():
+    """The genetic loop starts with population[0] as champion; a tie must not block the first save."""
+    member = object()
+    policy = SimpleNamespace(_champion=member, champion_reward=float("-inf"), _champion_reward=float("-inf"))
+
+    _split_champion_reward(policy, [0.0], [member], 1)
+
+    assert policy._champion_reward == float("-inf")
 
 
 @pytest.mark.parametrize("kind", ["cmaes", "genetic"])

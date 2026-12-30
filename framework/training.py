@@ -1516,18 +1516,29 @@ def _with_champion(policy: Any, individuals: list, episode_seed: int | None) -> 
     """*individuals*, plus the champion when the generation shares episodes.
 
     Rewards from different episode sets are not comparable, so with a shared
-    seed the champion is scored on the same episodes as its challengers.
+    seed the champion is scored on the same episodes as its challengers.  A
+    champion that is already one of *individuals* is not added twice.
     """
     champion = getattr(policy, "_champion", None)
-    if episode_seed is None or champion is None:
+    if episode_seed is None or champion is None or any(champion is i for i in individuals):
         return list(individuals)
     return [*individuals, champion]
 
 
-def _split_champion_reward(policy: Any, rewards: list[float], n_individuals: int) -> list[float]:
-    """Take the champion's score (if appended by ``_with_champion``) off *rewards*."""
-    if len(rewards) > n_individuals and math.isfinite(rewards[n_individuals]):
-        policy._champion_reward = float(rewards[n_individuals])
+def _split_champion_reward(policy: Any, rewards: list[float], scored: list, n_individuals: int) -> list[float]:
+    """Set the champion's reward to its score on this generation's episodes.
+
+    *scored* is what :func:`_with_champion` returned; the first *n_individuals*
+    rewards are returned for selection.  A champion that is a population member
+    and has no reward yet (the genetic loop's starting placeholder) is left at
+    ``-inf``, so that the first generation still records one.
+    """
+    champion = getattr(policy, "_champion", None)
+    for idx, individual in enumerate(scored):
+        if individual is champion and math.isfinite(rewards[idx]):
+            if idx >= n_individuals or math.isfinite(policy.champion_reward):
+                policy._champion_reward = float(rewards[idx])
+            break
     return rewards[:n_individuals]
 
 
@@ -1660,13 +1671,15 @@ def _greedy_loop_cmaes(
                         last_info = ep_last.info
                         last_trace = ep_last.trace
                     # Save replay for this individual if it beats the current best
-                    # candidate.  Must happen before the next env.reset().
-                    if ind_avg > _gen_candidate_reward:
+                    # candidate.  Must happen before the next env.reset().  Not with
+                    # shared seeds: SC2 records no replay of a quickloaded game.
+                    if seed is None and ind_avg > _gen_candidate_reward:
                         _discard_candidate_replay(_gen_candidate)
                         _gen_candidate = _save_candidate_replay(env, weights_file)
                         _gen_candidate_reward = ind_avg
 
-            rewards = _split_champion_reward(policy, rewards, len(offspring))
+            if seed is not None:
+                rewards = _split_champion_reward(policy, rewards, individuals, len(offspring))
             improved = policy.update_distribution(rewards)
             gen_best = max(rewards)
             if gen_best > best_reward:
@@ -2018,13 +2031,15 @@ def _greedy_loop_genetic(
                         last_info = ep_last.info
                         last_trace = ep_last.trace
                     # Save replay for this individual if it beats the current best
-                    # candidate.  Must happen before the next env.reset().
-                    if ind_avg > _gen_candidate_reward:
+                    # candidate.  Must happen before the next env.reset().  Not with
+                    # shared seeds: SC2 records no replay of a quickloaded game.
+                    if seed is None and ind_avg > _gen_candidate_reward:
                         _discard_candidate_replay(_gen_candidate)
                         _gen_candidate = _save_candidate_replay(env, weights_file)
                         _gen_candidate_reward = ind_avg
 
-            rewards = _split_champion_reward(policy, rewards, len(policy.population))
+            if seed is not None:
+                rewards = _split_champion_reward(policy, rewards, individuals, len(policy.population))
             improved = policy.evaluate_and_evolve(rewards)
             gen_best = max(rewards)
             if gen_best > best_reward:

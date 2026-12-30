@@ -17,11 +17,37 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- **Behaviour change (TMNF):** faster laps are now worth noticeably more (#576). The master
+  `finish_time_weight` goes from -5.0 to -50.0 (1% of `finish_bonus` per second), and `par_time_s`
+  now defaults to `null`, which takes the track's `default_par_time_s` from `tracks/registry.yaml`
+  instead of 60 s everywhere. The registry par of `a03` drops from 60 s to 30 s, which at weight
+  -50 lowers the reward of an `a03` finish by 1500 (for laps up to 80 s; less above that, and
+  nothing from 110 s, where both pars hit the clip). The finish-time penalty is clipped at half of `finish_bonus`. The
+  TMNF grid-search configs use the new weight and no longer pin `par_time_s`. Rewards of finished
+  laps are not comparable with earlier runs. The resolved par is written into the experiment's
+  `reward_config.yaml`. Existing experiment directories continued with `main.py` keep their copied
+  60.0 / -5.0; re-running or resuming a grid search (local or distributed) rewrites their reward
+  config with the new values unless the grid file pins both keys.
+
 ### Added
 
 - Headless TMNF can train the SB3 policies (#575): `scripts/tmnf_headless/install.sh --sb3` adds CPU
   `torch` 2.13.0 and Stable-Baselines3 to the Wine Python. Only `sac` has been tried, at 20 to 30
   env steps per second on 4 shared cores. Headless commands now run with `OMP_NUM_THREADS=1` unless set.
+- `scripts/long_run.py --runner <command>` starts the trainer through another command, so long
+  headless TMNF runs work: `--runner scripts/tmnf_headless/run.sh`. `run.sh` now passes the
+  run-budget variables into Wine, lets the trainer save on SIGINT/SIGTERM
+  (`long_run.py --stop-wait`, or `TMNF_STOP_WAIT` on its own), and refuses a `TMNF_ROOT` that is
+  in use. No training is restarted once `--max-minutes` has passed, a second Ctrl+C/SIGTERM no
+  longer cuts a stop short, `STATUS.md` counts relaunches, and a chunk that overran without
+  finishing an iteration is `failed`. Runbook: `docs/long_runs.md`. (#574)
+- SC2 `sc2_genetic` / `sc2_cmaes`: `policy_params.fn_subset` (preset `minigame_move` or a list)
+  restricts the function-id head, cutting a minigame policy from 1,770 to 90 parameters (#578).
+  Default unchanged. Weights or CMA-ES state that do not match the configured subset fail to load.
+  `long_cmaes_mtb.yaml` and `long_genetic_mtb.yaml` use it (CMA-ES: population 32, 625 generations,
+  σ₀ 1.0), so a run started from the old `long_*_mtb` configs cannot be resumed with the new ones.
 - SC2 minigame benchmark tooling (#486): `python -m games.sc2.benchmark score|report` scores saved
   champions headless and tabulates them against published scores
   (`games/sc2/config/benchmark_references.yaml`), and `gs_minigame_benchmark_cmaes.yaml` adds a
@@ -30,9 +56,25 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
-- TMNF: curiosity now trains on observations divided by the `ObsSpec` scales (#575). On raw values
-  (`turning_rate` up to ±65536) the default ICM module diverged to NaN, which crashed `sac`. The size
-  of the curiosity reward changes accordingly.
+- **Behaviour change (TMNF):** curiosity now trains on observations divided by the `ObsSpec` scales
+  (#575). On raw values the default ICM module diverged to NaN, which crashed `sac`; the cause is
+  the metre offsets (lateral, vertical, lookahead: up to about 40 m in recorded A03 driving).
+  `curiosity_type: icm` with weight 0.01 is the shipped default, so this changes the reward of every
+  TMNF policy on the default config, on Windows too. Replaying 2,000 recorded steps (seed 42), the
+  weighted ICM reward before `n_ticks` went from non-finite at step 1143 (about 1e40 by then) to a
+  total of about 19; RND went from 281 to 11. Rewards, saved best scores and SAC/TD3 replay buffers
+  from earlier runs with curiosity on are not comparable with new ones. `curiosity_type: "none"`
+  removes the term.
+- TMNF: after a lap auto-respawn the car is projected from the start of the centreline again (#586).
+  The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
+  crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect
+  late.
+- TMNF: a `give_up()` that takes effect late no longer starts the new episode on states of the old
+  race, which counted a finish (with its bonus) at the start when the car had stopped past the line
+  (#587). The game client now waits for the race clock to go back, for at most 300 game ticks.
+- TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
+  longer lost when the training loop reads it two or more game ticks late (#577). The game client
+  now holds the respawn back until the finish state has been read.
 - TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
 - TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
 - `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.
@@ -44,6 +86,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   target. Champions trained on these two maps before this change still load, but their weights on
   those dims were never trained: retrain them.
 - `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
+- TMNF: `games.tmnf.tools.build_centerline` no longer crashes when it adds the track to the registry
+  (#588). It now writes `games/tmnf/tracks/registry.yaml` from any directory, and rebuilding a
+  registered track keeps its `default_par_time_s`.
 
 ### Changed
 

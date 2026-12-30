@@ -41,12 +41,45 @@ in_chroot() {
 }
 
 # Run Windows Python under Wine. It needs a valid stdin and a piped stdout.
+# The run budget (framework/run_budget.py) is passed on, and nothing else: the
+# variables end up on a command line.
 # OMP_NUM_THREADS: one by default, because the game needs the other cores; with
 # torch's own default (4 on 4 CPUs) SAC fell several times further behind.
 # Not set for the game itself.
 win_python() {
-    in_chroot env OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}" \
-        bash -o pipefail -c 'cd /root/repo && wine "$0" -u "$@" </dev/null 2>&1 | cat' "$PY" "$@"
+    local name vars=("OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
+    for name in GAMER_AI_PROGRESS_FILE GAMER_AI_DEADLINE GAMER_AI_STOP_AT GAMER_AI_FLUSH_S; do
+        [ -z "${!name+set}" ] || vars+=("$name=${!name}")
+    done
+    in_chroot env "${vars[@]}" bash -o pipefail -c \
+        'cd /root/repo && wine "$0" -u "$@" </dev/null 2>&1 | cat' "$PY" "$@"
+}
+
+# Ctrl+C for the Windows Python(s) of this chroot: Wine turns SIGINT into it.
+# Fails when there is none.
+interrupt_python() {
+    local pid sent=1
+    for pid in $(pgrep -x python.exe); do
+        [ "$(readlink "/proc/$pid/root")" = "$CHROOT" ] && kill -INT "$pid" 2>/dev/null && sent=0
+    done
+    return "$sent"
+}
+
+# Start time of a live process, to tell a reused pid apart. Nothing for a zombie.
+start_time() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1 != "Z" { print $20 }'; }
+
+# One install.sh or run.sh per TMNF_ROOT. Processes still running in the chroot
+# then belong to a run that was killed before it could clean up.
+claim_root() {
+    mkdir -p "$TMNF_ROOT"
+    (
+        flock 9
+        if read -r pid started 2>/dev/null <"$TMNF_ROOT/run.pid" && [ "$(start_time "$pid")" = "$started" ]; then
+            die "$TMNF_ROOT is in use by process $pid"
+        fi
+        echo "$$ $(start_time $$)" >"$TMNF_ROOT/run.pid"
+    ) 9>"$TMNF_ROOT/run.lock"
+    kill_chroot_processes
 }
 
 start_xvfb() {

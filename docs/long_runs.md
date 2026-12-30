@@ -7,21 +7,19 @@ multi-day run survives its container being reclaimed. Each invocation does
 
 Calling it again, from the same container or a fresh one, continues the run. It works for any
 game that can run on the machine: in a headless Linux cloud session that should mean e.g.
-`gym_classic`, `car_racing`, `gym_mujoco`, `atari` or `sc2`. TMNF also runs in a
-Linux container through `scripts/tmnf_headless/`
-([research note](research/tmnf-headless-linux.md)), but `long_run.py` has not been
-run that way: the Windows Python under Wine has no `git`. The same command works
+`gym_classic`, `car_racing`, `gym_mujoco`, `atari` or `sc2`. TMNF runs there too, under
+Wine: see [TMNF on headless Linux](#tmnf-on-headless-linux). The same command works
 on a Windows box.
 
 ## Not yet verified
 
-The harness has been exercised on `gym_classic` only, in short chunks, against local bare
-repositories. Never tried so far:
+The harness has been exercised in short chunks, mostly against local bare repositories, on
+`gym_classic`, SC2 and headless TMNF (`genetic`, a few minutes per chunk). Never tried so far:
 
 - pushing or force-pushing `runs/*` to GitHub from a cloud session;
 - multi-hour or multi-day runs;
 - a scheduled relaunch;
-- any game other than `gym_classic` (CarRacing, MuJoCo, Atari, SC2, TMNF) and Windows.
+- CarRacing, MuJoCo, Atari, Windows, and for TMNF any policy other than `genetic`.
 
 Do a short chunk of your own run first and check its `STATUS.md`.
 
@@ -77,6 +75,79 @@ schedule and `--max-minutes` + `--grace-minutes`, or lower the grace.
 Start long commands in the background: the session's foreground command limit is shorter than
 a useful chunk. A session that sits idle can be reclaimed, so prefer chunks that fit inside one
 scheduled session.
+
+## TMNF on headless Linux
+
+The harness stays in the host Python (it needs `git`) and `--runner` starts the trainer through
+[`scripts/tmnf_headless/run.sh`](../games/tmnf/README.md#headless-linux-wine), which launches
+the game and runs `main.py` / `grid_search.py` in the Windows Python under Wine.
+
+Once per machine: run `scripts/tmnf_headless/install.sh` as root, and `pip install numpy
+gymnasium pyyaml matplotlib` for the host. Then describe the run in a grid config inside the
+repository, with `n_lidar_rays: 0` and `speed: 5.0` or less:
+
+```yaml
+base_name: a03_long
+game: tmnf
+training_params:
+  track: a03_centerline
+  speed: 5.0
+  in_game_episode_s: 30.0
+  n_sims: 100000          # total generations over all chunks
+  mutation_scale: 0.05
+  probe_s: 15.0
+  cold_restarts: 20
+  cold_sims: 5
+  n_lidar_rays: 0
+  patience: 0
+  policy_type: genetic
+  policy_params:
+    population_size: 20
+    elite_k: 3
+reward_params: {}
+```
+
+```bash
+TMNF_MAP=A03-Race python scripts/long_run.py --grid-config my_tmnf.yaml --game tmnf \
+    --run-name tmnf-a03 --runner scripts/tmnf_headless/run.sh --max-minutes 50
+```
+
+`TMNF_MAP` must be the map that `track` belongs to. Run as root. Use a grid config rather than
+`<experiment>`: the latter starts from the master config, which has LIDAR on and `speed: 10`.
+
+- **The chunk budget includes the game launch**, normally 1 to 2 minutes. A launch sometimes
+  hangs on "Please wait..."; each hang costs about 3 minutes, and `run.sh` tries up to five times.
+  A budget under 10 minutes can be spent without training anything.
+- **A frozen game** is detected about 3 minutes after it stops answering. `run.sh` then exits
+  non-zero and the harness relaunches it within the same chunk, at most `--max-restarts` times
+  (default 3) and at most three attempts in a row shorter than 10 minutes. After that the chunk
+  is `failed`, with a snapshot; the next call tries again. Once `--max-minutes` has passed there
+  is no relaunch. `STATUS.md` counts the relaunches of each chunk.
+- **Stopping the harness** (Ctrl+C, SIGTERM, budget overrun) sends `run.sh` SIGTERM. It
+  interrupts the Windows Python as Ctrl+C would, gives it `--stop-wait` seconds (default 90, no upper limit;
+  `TMNF_STOP_WAIT` is ignored under the harness) to finish, and shuts the game down. The harness
+  kills `run.sh` only 60 s after that, then pushes the final snapshot. Further Ctrl+C or SIGTERM
+  while stopping is ignored.
+- **What an interrupt saves.** The greedy loops of `genetic`, `cmaes`, `q_learning` and
+  `hill_climbing` (and `neural_net`) catch it and save. SB3 does not: it goes back to its last
+  periodic checkpoint. `hill_climbing`'s probe and cold-start do not either, and do not look at
+  the budget, so there `--max-minutes` plus `--grace-minutes` should cover the whole cold start.
+- A chunk stopped for overrunning that finished no iteration is `failed`, with an alert.
+- **After `kill -9` of the harness** the trainer keeps running. The next call with `--takeover`
+  stops it the same way first.
+- One run at a time per `TMNF_ROOT`.
+- The experiment directory must be inside the repository, which is all the chroot sees.
+- `code_version` in the chunk data recorded under Wine lacks the commit (no `git` there);
+  `STATUS.md` has it.
+
+### Another runner
+
+`--runner` takes any command (split like a shell would). It replaces the Python interpreter:
+it gets `main.py ...` or `grid_search.py ...` as arguments, is started in the repository root,
+and gets paths relative to it. It must pass the run-budget variables
+(`GAMER_AI_PROGRESS_FILE`, `GAMER_AI_DEADLINE`, `GAMER_AI_STOP_AT`, `GAMER_AI_FLUSH_S`) to the
+trainer, stop it gracefully on SIGTERM within `GAMER_AI_STOP_WAIT_S` seconds, and exit with the
+trainer's status (non-zero to be relaunched).
 
 ## Monitor
 

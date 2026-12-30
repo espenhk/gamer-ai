@@ -31,6 +31,7 @@ done
 
 require_root
 enter_mount_namespace "$@"
+claim_root
 STAMPS="$TMNF_ROOT/stamps"
 mkdir -p "$STAMPS" "$TMNF_ROOT/downloads"
 

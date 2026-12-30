@@ -115,7 +115,10 @@ def _load_champion(weights_file: str, training_params: dict):
         # Loaded here rather than through _load_champion_policy to keep the
         # race action mask the champion was trained with.
         return SC2MultiHeadLinearPolicy.load(
-            weights_file, get_spec(map_name, preset=preset), race=training_params.get("agent_race", "random")
+            weights_file,
+            get_spec(map_name, preset=preset),
+            race=training_params.get("agent_race", "random"),
+            fn_ids=(training_params.get("policy_params") or {}).get("fn_subset"),
         )
     return _load_champion_policy(weights_file, map_name, obs_spec_preset=preset, enable_belief=enable_belief)
 

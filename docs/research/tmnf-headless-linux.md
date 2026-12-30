@@ -102,46 +102,92 @@ into a Wine client and a native Linux trainer was therefore not built.
 | torch's default of 4 threads competes with the game | `OMP_NUM_THREADS=1` for the command |
 
 One problem was not Wine's: the default ICM curiosity trained on raw
-observations (`turning_rate` up to ±65536), went to NaN, and SAC crashed with
+observations, went to NaN, and SAC crashed with
 `Expected parameter loc ... found invalid values: nan` soon after
-`learning_starts`. The divergence reproduces in native Python on random data of
-those scales. TMNF now gives curiosity observations divided by the `ObsSpec`
-scales.
+`learning_starts`. The cause is the metre offsets (lateral, vertical and the
+three lookahead offsets, up to about 40 m here). Replaying recorded A03
+transitions through ICM in native Python, 5 seeds: raw input turned non-finite
+between steps 1071 and 1844; scaling only those offsets kept every seed finite;
+scaling only `turning_rate` or only speed did not. TMNF now gives curiosity
+observations divided by the `ObsSpec` scales.
+
+Known problem, tracked separately: the `ObsSpec` scale of `turning_rate` is
+65536, the range of the steer input, while the observed value stays within
+[-1, 1] (at most 0.9995 over 4,000 recorded steps). Scaled, it is at most about
+1.5e-5, so neither the policies nor curiosity can see the steering state.
 
 ### Measured
 
-Settings: `n_lidar_rays: 0`, `speed: 5.0`, `action_window_ticks: 5`, 10 s
-episodes, `batch_size: 256`, default 2x256 networks, one gradient step per env
-step. 4 CPUs shared with other jobs (load average 3 to 13), so read the rates as
-rough. "Ticks per step" is game ticks covered by one env step; 5 is on time.
+Settings: `n_lidar_rays: 0`, `action_window_ticks: 5`, the default
+`decision_offset_pct: 0.75`, 10 s episodes, `batch_size: 256`, default 2x256
+networks, one gradient step per env step. 4 CPUs shared with other jobs (load
+average 3 to 13), so read the rates as rough.
 
-| Run | env steps/s | gradient updates/s | ticks per step |
-|---|---|---|---|
-| `genetic`, population 10 | 293 | none | 1.7 |
-| `sac`, 4 torch threads (two runs) | 6.4 to 6.8 | the same | 39 to 43 |
-| `sac`, 1 torch thread (three runs) | 20 to 30 | the same | 4 to 15 |
-| `sac`, 1 torch thread, `speed: 1.0` (one short run, load under 5) | 28 | the same | 4.6 |
+"Ticks per step" is the mean number of game ticks one env step covers. A policy
+that keeps up gets states on ticks 0, 1 and 2 of each window, so steps of 1, 1
+and 3 ticks: a mean of **1.67**, three decisions per window. A mean of 5 is one
+decision per window; above 5, some windows reuse a stale action. "Achieved speed"
+is game seconds per wall second, resets included.
 
-- Updates were confirmed from the checkpoint: 6000 after 6500 steps with
-  `learning_starts: 500`, 12000 after 12500.
+| Run | requested speed | achieved speed | env steps/s | ticks per step |
+|---|---|---|---|---|
+| `genetic`, population 10 | 5.0 | 5.0 | 293 | 1.7 |
+| `sac`, 4 torch threads (two runs) | 5.0 | 2.6 to 2.9 | 6.4 to 6.8 | 39 to 43 |
+| `sac`, 1 torch thread (four runs) | 5.0 | 1.1 to 3.0 | 20 to 30 | 3.8 to 15 |
+| `sac`, 1 torch thread (one run, load under 5) | 1.0 | 1.3 | 28 | 4.6 |
+
+- SAC takes one gradient update per env step, so updates/s equals steps/s once
+  past `learning_starts`. Confirmed from the checkpoint: 6000 updates after 6500
+  steps with `learning_starts: 500`, 12000 after 12500.
+- So SAC at 4 to 5 ticks per step gets about a third of the steps per game second
+  that `genetic` gets.
+- Requested speed 1.0 against 5.0 in one game launch (the PR review of #582, on
+  2 cores, 1,500 steps with updates each):
+
+  | requested speed | achieved speed | env steps/s | ticks per step: mean, p99, max |
+  |---|---|---|---|
+  | 1.0 | 0.90 | 23.7 | 3.80, 23, 70 |
+  | 5.0 | 0.84 | 22.6 | 3.71, 10, 39 |
+
+  With updates running the game is held back whatever is requested, so
+  `speed: 5.0` is not reached, and asking for 1.0 changed neither rate nor
+  timing. Speeds below 1.0 were not tried.
 - Resume: a second invocation loaded the model and the replay buffer and carried
   on from the saved step count.
 - Benchmark in Wine with no game, at load about 10: one SAC update took 10 ms
   with 1 thread and 20 ms with 4; a Python thread polling like the
   `tminterface` client added about 30%.
-- So at `speed: 5.0` the policy often acts less often than configured (up to
-  every 15 ticks, not 5). At a high step cost it also gets fewer steps per
-  episode than a Windows PC would give it. Use a lower `speed` for SAC.
-- At these rates, the 3M steps of `gs_sac_long_horizon.yaml` would take 28 to 42
-  hours. That config also asks for 16 LIDAR rays and `speed: 10.0`; neither
-  suits this setup.
-- The load hang was far more frequent than noted above: 13 of 22 launches in
-  these runs hung on "Please wait...", and one run failed all five attempts. The
-  hang is before the trainer (and torch) starts. A long unattended run needs to
-  retry `run.sh` itself.
+- The load hang can be much worse than noted above. 22 of 32 launches in these
+  runs failed to reach a race, mostly on "Please wait...", and two runs failed
+  all five attempts (the last 9 of 10 at load 13 to 17). In the
+  review, 15 of 18 failed, mostly while another game instance ran on the machine,
+  and two `run.sh` calls failed all five; one screenshot showed the 3D background
+  with no dialog, so there may be more than one kind of hang. The hang is before
+  the trainer (and torch) starts. An unattended run needs `run.sh` repeated, as
+  `long_run.py` does.
+
+### Limitation for learning: irregular step length
+
+One env step covers a varying amount of game time (single steps of several tens
+of ticks occur), while SAC discounts with a fixed `gamma` per step, the
+observation holds no step duration, and the per-tick reward terms scale with the
+number of ticks. The replay buffer therefore mixes transitions of different
+lengths. This may hurt learning; the effect is not measured, and #489 depends on
+it. Options, none implemented or tested:
+
+- Update at the end of each episode instead of after every step. Not available
+  from the config today: `gradient_steps` is not in `SACPolicy._ALGO_PARAMS`,
+  and a YAML list for `train_freq` is not the tuple SB3 checks for.
+- Pause the game during updates. Needs new code in the TMNF client.
+- Cheaper updates through `batch_size` or `hidden_sizes`, which are accepted
+  parameters. How far that shortens the long steps is unknown.
 
 ### Assumed or not measured
 
+- Extrapolation: at 20 to 30 steps/s, the 3M steps of `gs_sac_long_horizon.yaml`
+  would take 28 to 42 hours. This assumes the same step cost with 16 LIDAR rays,
+  a 750,000-transition buffer and hours of uptime, none of which were run. That
+  config also asks for 16 LIDAR rays and `speed: 10.0`; neither suits this setup.
 - That the split-process route would not be much faster: the update is CPU-bound
   work that would cost about the same on the same cores natively. Native Linux
   torch was not installed or timed. A split would pay off only together with an
@@ -195,8 +241,9 @@ PC copy is something the owner should decide on.
   minutes.
 - Runs longer than a few minutes, so memory and stability over hours are
   unknown.
-- `scripts/long_run.py` (snapshots on a git branch): the Windows Python under
-  Wine has no `git`, so it needs a way to drive the training from the host.
+- `scripts/long_run.py` over hours. Short chunks work, with the harness on the
+  host and `--runner scripts/tmnf_headless/run.sh`
+  ([runbook](../long_runs.md#tmnf-on-headless-linux)).
 - Tracks other than A03, several instances at once, and a fresh session built
   from an environment setup script.
 

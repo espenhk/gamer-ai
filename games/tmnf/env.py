@@ -348,8 +348,8 @@ class TMNFEnv(BaseGameEnv):
             info={
                 "accelerating": accelerating,
                 "lidar_rays": lidar_rays,
-                # Curiosity trains on these: raw values (turning_rate reaches
-                # ±65536) make its networks diverge to NaN.
+                # Curiosity trains on these: on raw values (metre offsets reach
+                # tens of metres) its networks diverge to NaN.
                 "prev_obs": None if self._prev_obs is None else self._prev_obs / self._obs_scales,
                 "curr_obs": curr_obs / self._obs_scales,
                 "action": action,

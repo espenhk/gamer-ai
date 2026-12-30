@@ -226,7 +226,7 @@ class TestLapTimes(unittest.TestCase):
 
 class TestCuriosityObservations(unittest.TestCase):
     def test_reward_gets_scaled_observations(self):
-        # turning_rate is raw ±65536; curiosity diverges to NaN on that (issue #575).
+        # Curiosity diverges to NaN on raw observations (issue #575).
         env = _make_env()
         env._obs_scales = np.full(21, 65536.0, dtype=np.float32)
         env._prev_obs = np.full(21, 65536.0, dtype=np.float32)

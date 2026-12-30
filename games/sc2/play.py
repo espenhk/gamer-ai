@@ -192,7 +192,7 @@ def _load_champion_policy(
     if policy_type in ("sc2_genetic", "sc2_cmaes"):
         from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
 
-        return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec)
+        return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec, fn_ids=cfg.get("fn_subset"))
 
     if policy_type == "sc2_neural_net":
         from games.sc2.sc2_policies import SC2NeuralNetPolicy
@@ -283,10 +283,10 @@ def _load_champion_policy(
     # SC2GeneticPolicy / SC2CMAESPolicy save via SC2MultiHeadLinearPolicy.save() →
     # fn_idx_0_weights keys, no policy_type tag.
     # Legacy CMA-ES saves via SC2LinearPolicy.save() → fn_idx_weights / x_weights.
-    if "fn_idx_0_weights" in cfg:
+    if "fn_idx_0_weights" in cfg or "fn_subset" in cfg:
         from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
 
-        return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec)
+        return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec, fn_ids=cfg.get("fn_subset"))
 
     from games.sc2.policies import SC2LinearPolicy
 

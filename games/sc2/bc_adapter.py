@@ -124,6 +124,7 @@ class SC2BCAdapter:
             n_channels=training_params.get("_n_channels", 1),
             n_bins=training_params.get("n_bins", 3),
             bc_lstm_hidden_size=training_params.get("bc_lstm_hidden_size", 64),
+            fn_subset=(training_params.get("policy_params") or {}).get("fn_subset"),
         )
 
 

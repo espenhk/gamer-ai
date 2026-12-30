@@ -83,6 +83,7 @@
   - [test\_sc2\_replay.py — SC2 replay saving on new-best events (issue #210)](#test_sc2_replaypy--sc2-replay-saving-on-new-best-events-issue-210)
   - [test\_sc2\_apm\_limiter.py — token-bucket APM limiter + SC2Env integration](#test_sc2_apm_limiterpy--token-bucket-apm-limiter--sc2env-integration)
   - [test\_sc2\_belief\_integration.py — fog-of-war belief system wired into SC2Env (issue #111)](#test_sc2_belief_integrationpy--fog-of-war-belief-system-wired-into-sc2env-issue-111)
+  - [test\_sc2\_fn\_subset.py — SC2 function subset for the linear policies (issue #578)](#test_sc2_fn_subsetpy--sc2-function-subset-for-the-linear-policies-issue-578)
   - [test\_sc2\_cmaes\_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)](#test_sc2_cmaes_policypy--sc2cmaespolicy-cma-es-over-multi-head-linear-policy)
   - [test\_sc2\_lstm\_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy` (thin framework subclass)](#test_sc2_lstm_policypy--sc2lstmpolicy--sc2lstmevolutionpolicy-thin-framework-subclass)
   - [test\_sc2\_genetic\_policy.py — `SC2MultiHeadLinearPolicy` + genetic trainer](#test_sc2_genetic_policypy--sc2multiheadlinearpolicy--genetic-trainer)
@@ -1069,6 +1070,19 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - step appends dims even when `minimap_vis` absent; enc non-zero + staleness drops after visible step
 - scout reward > 0 on first visit with fully-visible minimap; zero when no visible regions
 - `episode_reward_components` always contains `scout` key; accumulates across steps
+
+### test_sc2_fn_subset.py — SC2 function subset for the linear policies (issue #578)
+
+No SC2 binary. Training on the game with a subset is not tested.
+
+- Resolving `fn_subset`: default / `all`, preset, ids and names, invalid values rejected
+- Linear policy: parameter count, flat round trip, emitted function id, availability mask, `no_op` fallback, weight shape check
+- Weight files: default file identical to the pre-subset format; subset save/load; mismatch fails in both directions; `--play` loader follows the file, `benchmark` loader follows `training_params`
+- CMA-ES: dimension, candidates and parallel template follow the subset, resume; other subset, wrong-size trainer state and mismatched champion rejected
+- Genetic: population and `from_cfg` stay in the subset; full-head weights rejected on resume
+- Behaviour cloning fits only subset rows and drops other steps
+- Misconfiguration: top-level `fn_subset` and a subset with only `no_op` for the race are rejected
+- `long_{cmaes,genetic}_mtb.yaml` pass the preset through to `policy_params`
 
 ### test_sc2_cmaes_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)
 - Dimension: θ = (N_FUNCTION_IDS + N_SPATIAL_ROWS) × obs_dim for minigame and ladder obs specs

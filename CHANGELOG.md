@@ -19,6 +19,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- SC2 `sc2_genetic` / `sc2_cmaes`: `policy_params.fn_subset` (preset `minigame_move` or a list)
+  restricts the function-id head, cutting a minigame policy from 1,770 to 90 parameters (#578).
+  Default unchanged. Weights or CMA-ES state that do not match the configured subset fail to load.
+  `long_cmaes_mtb.yaml` and `long_genetic_mtb.yaml` use it (CMA-ES: population 32, 625 generations,
+  σ₀ 1.0), so a run started from the old `long_*_mtb` configs cannot be resumed with the new ones.
 - SC2 minigame benchmark tooling (#486): `python -m games.sc2.benchmark score|report` scores saved
   champions headless and tabulates them against published scores
   (`games/sc2/config/benchmark_references.yaml`), and `gs_minigame_benchmark_cmaes.yaml` adds a

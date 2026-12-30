@@ -525,6 +525,7 @@ def _run_inline_bc(
         n_bins=bc_cfg.get("n_bins", 3),
         bc_lstm_hidden_size=bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size", 64),
         hidden_sizes=bc_cfg.get("hidden_sizes"),
+        fn_subset=(training_spec.get("policy_params") or {}).get("fn_subset"),
     )
     logger.info("=== Inline BC pre-training complete → %s ===", bc_dir)
     return bc_dir

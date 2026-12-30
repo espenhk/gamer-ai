@@ -157,7 +157,20 @@ class TestLaggedFinish(unittest.TestCase):
             self.assertEqual((info["laps_completed"], len(game.races)), (0, restarts))
 
 
-_LATE = (0, 1, 2, 3, 5, 50)
+def _freeze_clock(game: _FakeGame) -> None:
+    """Hold the race clock until the race restarts; ticks keep coming."""
+    real_tick, held, races = game.tick, game.time_ms, len(game.races)
+
+    def _tick():
+        real_tick()
+        if len(game.races) == races:
+            game.time_ms = held
+
+    game.tick = _tick
+
+
+# 500: the longest delay measured on the real game.  The last one outlasts the wait.
+_LATE = (0, 1, 2, 3, 5, 50, 500, _RESTART_WAIT_TICKS + 50)
 
 
 class TestLateGiveUp(unittest.TestCase):
@@ -183,6 +196,21 @@ class TestLateGiveUp(unittest.TestCase):
                     info = env.step(_DRIVE)[4]
                     self.assertFalse(info["finished"])
                     self.assertLess(info["elapsed_s"], 0.5)
+
+    def test_unchanged_clock_is_not_a_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, game = _env(tmp)
+            _drive_to_finish(env, game)
+            env._auto_respawn_on_finish = env._client._auto_respawn_on_finish = False
+            env._client._finish_respawn_pending = False
+            env.step(_DRIVE)  # episode over, car stopped past the finish line
+
+            _freeze_clock(game)  # at 1010 ms
+            _delay_give_up(game, 3)
+            env.reset()
+
+            self.assertLessEqual(env._last_step.race_time_ms, 0)
+            self.assertEqual(env._last_step.state_data.track_progress, 0.0)
 
     def test_lap_respawn_counts_the_lap_once(self):
         for lag in _LATE:
@@ -210,7 +238,7 @@ def _client_and_game() -> tuple[RLClient, _FakeGame]:
 def _ticks_until_ready(client: RLClient, game: _FakeGame) -> int:
     """Request a restart and count the game ticks until the episode is ready."""
     client.request_respawn()
-    for ticks in range(1, 2 * _RESTART_WAIT_TICKS):
+    for ticks in range(1, 3 * _RESTART_WAIT_TICKS):
         game.tick()
         if client._episode_ready.is_set():
             return ticks
@@ -236,13 +264,27 @@ class TestRestartWait(unittest.TestCase):
                     self.assertLessEqual(state.race_time_ms, -150)
                     self.assertEqual(ticks, lag + 2)  # the give_up() tick and the first new one
 
-    def test_wait_is_bounded_when_the_clock_never_goes_back(self):
+    def test_give_up_is_repeated_when_the_clock_never_goes_back(self):
         client, game = _client_and_game()
         game.time_ms = -210  # give_up() on the first tick of a race
         with self.assertLogs("games.tmnf.clients.rl_client", "WARNING"):
             ticks = _ticks_until_ready(client, game)
-        self.assertEqual(ticks, _RESTART_WAIT_TICKS + 1)
-        client.wait_episode_ready()
+        self.assertEqual(ticks, _RESTART_WAIT_TICKS + 2)
+        self.assertEqual(client.wait_episode_ready().race_time_ms, -200)
+        self.assertEqual(game.iface.give_up.call_count, 2)
+
+    def test_old_race_is_never_handed_over_when_give_up_does_nothing(self):
+        client, game = _client_and_game()
+        game.time_ms = 1000
+        game.iface.give_up.side_effect = None
+        client.request_respawn()
+        with self.assertLogs("games.tmnf.clients.rl_client", "WARNING"):
+            for _ in range(2 * _RESTART_WAIT_TICKS + 5):
+                game.tick()
+        self.assertTrue(client._state_queue.empty())
+        self.assertEqual(game.iface.give_up.call_count, 3)
+        with self.assertRaises(RuntimeError):
+            client.wait_episode_ready(timeout=0.0)
 
     def test_respawn_requested_while_a_tick_is_declaring_ready(self):
         client, game = _client_and_game()
@@ -250,6 +292,40 @@ class TestRestartWait(unittest.TestCase):
         game.tick()
         self.assertFalse(client._episode_ready.is_set())
         self.assertTrue(client._state_queue.empty())
+
+
+class TestInputWhileWaiting(unittest.TestCase):
+    """No throttle or steering, and the brake only until the car stops (issue #600)."""
+
+    def _tick(self, client, game, speed: float) -> tuple:
+        data = make_state_data(speed=(speed, 0.0, 0.0))
+        with (
+            patch("games.tmnf.clients.rl_client.StateData", return_value=data),
+            patch.object(client, "_compute_yaw_error", return_value=0.0),
+        ):
+            client.on_run_step(game.iface, game.time_ms)
+        game.time_ms += 10
+        return tuple(game.input)
+
+    def test_neutral_until_the_restart_shows(self):
+        braking, neutral = (False, True, 0), (False, False, 0)
+        for recorder in (None, MagicMock()):
+            # Speeds during the wait, and the input expected after each tick.
+            for speeds, inputs in (
+                # stops, then rolls: the brake is not applied again
+                ((20.0, 10.0, 0.2, 3.0), (braking, braking, neutral, neutral)),
+                # already reversing: braking would speed it up
+                ((4.0, 5.0, 3.0), (braking, neutral, neutral)),
+            ):
+                with self.subTest(recorder=recorder is not None, speeds=speeds):
+                    client, game = _client_and_game()
+                    client.recorder = recorder
+                    game.iface.give_up.side_effect = None  # still pending
+                    game.time_ms, game.input = 1000, [True, False, 500]
+                    client.request_respawn()
+
+                    self.assertEqual(self._tick(client, game, speeds[0]), braking)  # the give_up() tick
+                    self.assertEqual(tuple(self._tick(client, game, v) for v in speeds), inputs)
 
 
 class _DrivingGame(_FakeGame):

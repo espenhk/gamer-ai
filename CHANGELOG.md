@@ -68,6 +68,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: after `give_up()`, a race clock equal to the one on the restart tick only counts as the new
+  race when it is zero or negative, so a clock standing still no longer starts an episode on the old
+  race (#594).
+- TMNF: the wait for a restart is now 1500 game ticks instead of 300, because `give_up()` was seen
+  to take effect up to 500 ticks late on the headless game (#598). When it runs out, the client calls
+  `give_up()` again instead of starting the episode on the old race.
+- TMNF: while waiting for a restart the client releases throttle and steering, and releases the brake
+  once the car has stopped, so the car no longer rolls backwards (#600).
 - **Behaviour change (TMNF):** curiosity now trains on observations divided by the `ObsSpec` scales
   (#575). On raw values the default ICM module diverged to NaN, which crashed `sac`; the cause is
   the metre offsets (lateral, vertical, lookahead: up to about 40 m in recorded A03 driving).
@@ -83,7 +91,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
   late.
 - TMNF: a `give_up()` that takes effect late no longer starts the new episode on states of the old
   race, which counted a finish (with its bonus) at the start when the car had stopped past the line
-  (#587). The game client now waits for the race clock to go back, for at most 300 game ticks.
+  (#587). The game client now waits for the race clock to go back.
 - TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
   longer lost when the training loop reads it two or more game ticks late (#577). The game client
   now holds the respawn back until the finish state has been read.

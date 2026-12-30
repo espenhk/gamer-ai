@@ -966,6 +966,7 @@ TMInterface callback-driven (`on_run_step`); RL loop step-driven (`env.step()`).
 - `_state_queue` (game thread → RL thread, maxsize=1; drain before put)
 - With auto-respawn, the game thread calls `give_up()` only after the RL thread has read the finish state, so it cannot be overwritten
 - `_episode_ready` event (signals env reset complete)
-- `give_up()` can take effect some ticks after the call: after a restart no episode starts until the race clock is back at or below its value on that tick (at most 300 ticks, then it starts anyway with a warning)
+- `give_up()` can take effect some ticks after the call (up to 500 on headless TMNF): no episode starts until the race clock is back below its value on that tick (or equal to it, at zero or during the countdown). After 1500 ticks `give_up()` is called again, with a warning
+- while waiting, the client holds no throttle or steering and brakes only until the car stops, because a brake held on a standing car makes it reverse
 
 Daemon keepalive thread keeps `iface.running` alive. `on_registered` sets event that `TMNFEnv.__init__` waits on before returning.

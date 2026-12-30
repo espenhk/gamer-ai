@@ -34,9 +34,16 @@ otherwise replace it in _state_queue and the finish would be lost (issue #577).
 Restart handling
 ----------------
 give_up() can take effect some ticks after the call, so the next ticks may still
-show the old race.  No new episode starts until the race clock is back at or
-below its value on the give_up() tick (issue #587).  If that never shows, the
-client stops waiting after _RESTART_WAIT_TICKS ticks.
+show the old race.  No new episode starts until the race clock is back below its
+value on the give_up() tick (issue #587), or equal to it when that value is zero
+or negative: a new race cannot show a positive value again that soon, so an equal
+positive clock is the old race standing still (issue #594).  If neither shows,
+the client calls give_up() again after _RESTART_WAIT_TICKS ticks; it never starts
+an episode on a clock that has not gone back.  If no restart ever shows,
+wait_episode_ready() raises.
+
+While it waits the client holds no throttle or steering, and brakes only until the
+car stops: brake held on a standing car makes it reverse (issue #600).
 """
 
 from __future__ import annotations
@@ -83,9 +90,13 @@ FIRST_EPISODE_TIMEOUT_S = 600.0
 EPISODE_READY_TIMEOUT_S = 120.0
 
 # Game ticks (10 ms of race time each) to wait for the race clock to go back
-# after give_up().  It never does if the restart was requested on the first tick
-# of a race and the new race is first seen a tick later, so the wait is bounded.
-_RESTART_WAIT_TICKS = 300
+# before calling give_up() again.  On headless TMNF (issue #598) the old race ran
+# on for up to 500 ticks after give_up(), and up to 979 after "press delete"
+# (not used here).  1500 is 3x and 1.5x those: 15 s of race time, so 15 s of wall
+# time at 1x speed, well inside EPISODE_READY_TIMEOUT_S.  The clock also never
+# goes back if give_up() was called on the first tick of a race and the new race
+# is first seen a tick later; the second give_up() covers that.
+_RESTART_WAIT_TICKS = 1500
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +240,9 @@ class RLClient(PhaseAwareClient):
         # restart has not shown yet (else None), and the ticks waited for it.
         self._restart_clock_ms: int | None = None
         self._restart_wait_ticks: int = 0
+        # Game thread only.  Braking of the car during that wait.
+        self._wait_brake_released = False
+        self._wait_min_speed = math.inf
 
         self._running = False  # False = braking to a stop, True = episode running
         self._registered_event = threading.Event()
@@ -446,14 +460,13 @@ class RLClient(PhaseAwareClient):
             )
 
         if not self._running:
-            restarted = self._restart_has_shown(_time)
-            if self.recorder is None:
-                iface.set_input_state(brake=True)
-            else:
-                # Send the whole state so no input left over from before the
-                # restart is applied without appearing in the recording.
-                iface.set_input_state(accelerate=False, brake=True, steer=0)
-                self.recorder.record_input(_time + TICK_MS, False, True, 0)
+            restarted = self._restart_has_shown(iface, _time)
+            # Always the whole state, so no input left over from before the
+            # restart stays applied (or is missing from the recording).
+            brake = self._brake_while_waiting(speed_ms)
+            iface.set_input_state(accelerate=False, brake=brake, steer=0)
+            if self.recorder is not None:
+                self.recorder.record_input(_time + TICK_MS, False, brake, 0)
             if restarted and speed_ms < VELOCITY_ZERO_THRESHOLD:
                 logger.debug("[RLClient] on_run_step t=%d: BRAKING_START → RUNNING (episode ready)", _time)
                 self._running = True
@@ -576,28 +589,45 @@ class RLClient(PhaseAwareClient):
 
     def _give_up(self, iface: TMInterface, race_time_ms: int) -> None:
         """Restart the race and start watching for the restart to show."""
+        # Also on this tick: the throttle must not stay held while give_up() is pending.
+        iface.set_input_state(accelerate=False, brake=True, steer=0)
         iface.give_up()
+        self._wait_brake_released = False
+        self._wait_min_speed = math.inf
         self._last_centerline_idx = None  # full scan on next tick after respawn
         self._restart_clock_ms = race_time_ms
         self._restart_wait_ticks = 0
 
-    def _restart_has_shown(self, race_time_ms: int) -> bool:
+    def _restart_has_shown(self, iface: TMInterface, race_time_ms: int) -> bool:
         """False while the states may still belong to the race before give_up()."""
         if self._restart_clock_ms is None:
             return True
         self._restart_wait_ticks += 1
-        if race_time_ms > self._restart_clock_ms:
-            if self._restart_wait_ticks < _RESTART_WAIT_TICKS:
-                return False
-            logger.warning(
-                "[RLClient] race clock did not go back within %d ticks of give_up() (t=%d, give_up at t=%d); "
-                "starting the episode anyway",
-                _RESTART_WAIT_TICKS,
-                race_time_ms,
-                self._restart_clock_ms,
-            )
+        # A positive race time cannot repeat within this wait: equal means unchanged.
+        if race_time_ms > self._restart_clock_ms or race_time_ms == self._restart_clock_ms > 0:
+            if self._restart_wait_ticks >= _RESTART_WAIT_TICKS:
+                logger.warning(
+                    "[RLClient] race clock did not go back within %d ticks of give_up() (t=%d, give_up at t=%d); "
+                    "calling give_up() again",
+                    _RESTART_WAIT_TICKS,
+                    race_time_ms,
+                    self._restart_clock_ms,
+                )
+                self._give_up(iface, race_time_ms)
+            return False
         self._restart_clock_ms = None
         return True
+
+    def _brake_while_waiting(self, speed_ms: float) -> bool:
+        """Brake until the car stops, then let go: a held brake reverses it.
+
+        A speed that rises under braking means it is already reversing (or
+        falling), so the brake is released then too.
+        """
+        if speed_ms < VELOCITY_ZERO_THRESHOLD or speed_ms > self._wait_min_speed + VELOCITY_ZERO_THRESHOLD:
+            self._wait_brake_released = True
+        self._wait_min_speed = min(self._wait_min_speed, speed_ms)
+        return not self._wait_brake_released
 
     def _drain_and_put(self, step_state: StepState) -> None:
         """Replace any unread state in the queue with the newest one.

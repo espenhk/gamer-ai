@@ -810,7 +810,7 @@ game itself are mocked.
 
 ### test_rl_client.py — `RLClient` (game-thread bridge, action windowing)
 - set_input_state called on tick / steer+accel+brake values / brake / full-left / clamped
-- not called when finish-respawn pending; finish-respawn resets running flag
+- only the neutral braking input on the `give_up()` tick of a finish respawn; finish-respawn resets running flag
 - shape+dtype; coast straight; decision_idx computed
 - action window: first tick commits / later ticks don't / observation phase emits states / transit phase drains+puts
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
@@ -829,8 +829,10 @@ game itself are mocked.
 - `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
 - a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
 - a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
-- `give_up()` 0 to 50 ticks late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
-- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back the wait ends after 300 ticks with a warning
+- `give_up()` 0 ticks to longer than the restart wait late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
+- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back `give_up()` is repeated after the wait, with a warning, and if it never takes effect no state is handed over
+- while waiting: no throttle or steering, the brake only until the car stops or speeds up, with and without a recorder (issue #600)
+- a race clock standing still at a positive time while `give_up()` is late is not taken for a restart (issue #594)
 - a respawn requested while a tick is declaring the episode ready discards that tick's state
 - a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
 - Not tested: real TMNF/TMInterface timing

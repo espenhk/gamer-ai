@@ -1065,6 +1065,79 @@ class TestSC2ClientResolveAndDefer(unittest.TestCase):
         self.assertFalse(self.client.last_was_extreme_random)
 
 
+class _KeyErrorFunctions:
+    """Like the real ``pysc2.lib.actions.FUNCTIONS``: unknown names raise KeyError."""
+
+    _ids = {"no_op": 0, "select_army": 7, "Move_screen": 331, "Train_Marine_quick": 477}
+
+    def __getattr__(self, name):
+        return _FakeFn(self._ids[name])
+
+
+class TestSC2ClientPartialIdMap(unittest.TestCase):
+    """Issue #581: names PySC2 does not know must not empty the whole id map."""
+
+    def setUp(self):
+        from unittest.mock import patch
+
+        import games.sc2.client as client_mod
+
+        module = type("_Actions", (), {"FUNCTIONS": _KeyErrorFunctions(), "FunctionCall": _FakeFunctionCall})
+        lib = type("_Lib", (), {"actions": module})
+        fake = {"pysc2": type("_P", (), {"lib": lib}), "pysc2.lib": lib, "pysc2.lib.actions": module}
+        for patcher in (
+            patch.dict("sys.modules", fake),
+            patch.object(client_mod, "_pysc2_id_to_fn_idx", None),
+            patch.object(
+                client_mod,
+                "action_to_function_call",
+                lambda a, *args: _FakeFunctionCall({2: 331, 7: 477}.get(int(a[0]), 0), []),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client_mod = client_mod
+        self.client = SC2Client(map_name="Simple64", agent_race="terran")
+
+    def test_known_names_are_mapped_and_skipped_names_logged_once(self):
+        with self.assertLogs("games.sc2.client", level="WARNING") as logs:
+            id_map = self.client_mod._get_pysc2_id_to_fn_idx()
+            self.client_mod._get_pysc2_id_to_fn_idx()
+        self.assertEqual(id_map, {0: 0, 7: 1, 331: 2, 477: 7})
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("Train_Viking_quick", logs.output[0])
+
+    def test_unavailable_action_is_masked_when_the_selection_is_satisfied(self):
+        self.client._available_actions = {0, 7}
+        self.client._selected_count = 1.0
+        self.client._selected_unit_types = frozenset({"Barracks"})
+        # Move_screen and Train_Marine are not offered; unknown names never are.
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 1})
+
+    def test_action_needing_a_selection_stays_in_the_mask(self):
+        """PySC2 only describes the current selection; the resolver can change it."""
+        self.client._available_actions = {0, 7}
+        self.client._selected_count = 0.0
+        self.client._selected_unit_types = frozenset()
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 1, 2, 7})
+
+    def test_any_unit_action_is_masked_when_nothing_can_be_selected(self):
+        """No army and no cached unit: the resolver could not make the selection."""
+        self.client._available_actions = {0}
+        self.client._selected_count = 0.0
+        self.client._selected_unit_types = frozenset()
+        # Move_screen (2) goes; Train_Marine (7) keeps the off-screen-producer trade-off.
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 7})
+        self.client._screen_xy_by_unit_type = {"Marine": (10, 10)}
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 2, 7})
+
+    def test_unavailable_chosen_action_is_replaced_with_no_op(self):
+        self.client._available_actions = {0, 7}
+        call = self.client._action_to_call(np.array([2, 0.5, 0.5, 0], dtype=np.float32))
+        self.assertEqual(call.function, 0)
+        self.assertEqual(self.client._last_fn_idx, 0)
+
+
 class TestSC2ClientAvailableFnIds(unittest.TestCase):
     """Tests for the info["available_fn_ids"] field added by _timestep_to_obs_info."""
 

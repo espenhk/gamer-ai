@@ -79,6 +79,9 @@ them. No online account is used.
 ```bash
 # once, about 10 minutes
 scripts/tmnf_headless/install.sh
+# for the SB3 policies (sac, td3, ppo, ...), add CPU torch and Stable-Baselines3
+# (about 0.7 GB more); safe on an existing install
+scripts/tmnf_headless/install.sh --sb3
 
 # loads A03, then runs the command with this repo as working directory
 scripts/tmnf_headless/run.sh main.py my_experiment --game tmnf --no-interrupt
@@ -89,23 +92,40 @@ masters):
 
 - `n_lidar_rays: 0`. The master default is 8, and LIDAR is unverified under Wine.
 - `speed: 5.0` or less. Higher speeds may not be reached.
+- With `sac` the requested speed is often not reached while updates run, and the
+  game does not wait for them, so steps cover a varying amount of game time.
+  Lowering `speed` to 1.0 did not change that; below 1.0 is untested (see the
+  research note).
 
 | Variable | Default | Description |
 |---|---|---|
 | `TMNF_MAP` | `A03-Race` | campaign A track to load; match it to `track` in the config |
 | `TMNF_DRAW` | `0` | `1` keeps the game rendering (needed for LIDAR) |
+| `TMNF_STOP_WAIT` | `90` | seconds the command gets to save after SIGINT or SIGTERM to `run.sh`; under `long_run.py`, its `--stop-wait` applies instead |
 | `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
 | `TMNF_DISPLAY` | `:77` | X display for Xvfb |
+| `OMP_NUM_THREADS` | `1` | torch and BLAS threads in the command |
 | `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
 
 A game that exits or freezes during a run ends `run.sh` with a non-zero status;
-a freeze takes about three minutes to detect. Nothing restarts it.
+a freeze takes about three minutes to detect. `run.sh` itself does not restart
+it. SIGINT or SIGTERM to `run.sh` during a run interrupts the command as Ctrl+C
+would, so that it can save, before the game is shut down.
 
-Run only one `install.sh` or `run.sh` per `TMNF_ROOT` at a time: each stops the
-Wine processes of that install when it finishes.
+Loading the track can hang on all five attempts, mostly seen with a busy machine
+or a second game instance. `run.sh` then fails without having run the command:
+start it again (`long_run.py` relaunches by itself).
+
+For long runs in chunks, with snapshots on a git branch and relaunch after a
+freeze, start it through `scripts/long_run.py --runner scripts/tmnf_headless/run.sh`:
+see [`docs/long_runs.md`](../../docs/long_runs.md#tmnf-on-headless-linux).
+
+Only one `install.sh` or `run.sh` can use a `TMNF_ROOT` at a time: a second one
+is refused. Processes left in the chroot by a run that was killed outright are
+stopped by the next one.
 
 If the game cannot be brought to a race, `failure.png` in `TMNF_ROOT` shows the
-screen. Only the numpy policies have been run this way, not the SB3 ones.
+screen. Of the SB3 policies only `sac` has been run this way, for a few minutes.
 
 ---
 
@@ -229,7 +249,7 @@ Every policy receives the same vector of numbers describing the car's current st
 | `pitch_rad` | Whether the nose is pointing up or down |
 | `roll_rad` | Whether the car is tilted left or right |
 | `track_progress` | What fraction of the lap is complete, 0 → 1 |
-| `turning_rate` | The current steering value from TMInterface |
+| `turning_rate` | The car's current steering angle, −1 (full left) to 1 (full right) |
 | `wheel_N_contact` | Whether each of the 4 wheels is touching the ground |
 | `angular_vel_x/y/z` | How fast the car is rotating around each axis |
 | `lookahead_{step}_lat` | Lateral offset of the centreline `step` points ahead (default: 3 points at steps 10, 25, 50) |
@@ -281,8 +301,8 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 | `speed_weight` | 0.042 | Per-step bonus proportional to vehicle speed, scaled by n_ticks. Small enough to be a tie-breaker between otherwise equal trajectories rather than the driving objective. Pre-divided by ~1.2 for the same n_ticks reason as `centerline_weight`. |
 | `step_penalty` | −0.05 | Flat per-step time cost. Discourages spinning in place or looping. |
 | `finish_bonus` | 5000.0 | One-time reward when `track_progress >= 1.0`. |
-| `finish_time_weight` | −5.0 | Multiplied by `(lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is that lap's race-clock time. Negative means being slower than par costs reward; finishing faster than par earns a bonus. |
-| `par_time_s` | 60.0 | Reference lap time in race seconds used by `finish_time_weight`. Set it near a realistic lap for the track. |
+| `finish_time_weight` | −50.0 | Adds `finish_time_weight × (lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is that lap's race-clock time. −50 is 1% of the default `finish_bonus` per second, so 10 s faster is worth 10% of finishing at all (−5 was 0.1% per second and barely rewarded faster laps). The penalty is clipped at `−0.5 × finish_bonus` (when `finish_bonus > 0`), so a finishing step always pays at least half the bonus; at the defaults the clip starts 50 s over par, and laps slower than that all score the same. With a negative weight the fast-lap bonus is bounded by `|finish_time_weight| × par_time_s`. |
+| `par_time_s` | `null` | Reference lap time in race seconds used by `finish_time_weight`. `null` (or an absent key) takes the track's `default_par_time_s` from `tracks/registry.yaml` (a01 30, a02 30, a03 30, a04 10, a05 25); a track without one gets 60 s and a warning. A number overrides the registry. The resolved number is written into the experiment's `reward_config.yaml`, so a run continued with `main.py` keeps the par it started with even if the registry changes; set it back to `null` to look it up again (for example after changing the experiment's track). Experiment directories created before this default carry `par_time_s: 60.0` and `finish_time_weight: -5.0`; continued with `main.py`, they keep 60 s and −5 on every track. Re-running or resuming a grid search (local or distributed) instead rewrites each experiment's reward config from the master plus the grid file, so it gets the new values (and the registry's current par) unless the grid file pins both `par_time_s` and `finish_time_weight`. |
 | `accel_bonus` | 0.5 | Flat bonus per step when the throttle is pressed. Discourages coasting. |
 | `airborne_penalty` | −0.83 | Applied every step when ≤1 wheel is in contact with the ground AND vertical offset ≤ 0 (airborne below the centreline level). Scaled by n_ticks. Pre-divided by ~1.2 for the same reason as `centerline_weight`. |
 | `lidar_wall_weight` | −5.0 | Wall proximity penalty: `lidar_wall_weight × (1 − min_ray)²`. A ray value near 0 means a wall is very close. Set to 0.0 when LIDAR is disabled (`n_lidar_rays: 0`). |
@@ -292,12 +312,16 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 
 ### Curiosity (intrinsic exploration)
 
-Optional intrinsic reward added on top of the extrinsic signal above. Both modules train online from experience — no replay buffer required. Set `curiosity_type: "none"` or `curiosity_weight: 0` to disable.
+Optional intrinsic reward added on top of the extrinsic signal above. **Off by default** (`curiosity_type: "none"`, issue #603): no network is built and the `curiosity` reward component stays 0. Set `curiosity_type: "icm"` or `"rnd"` to turn it on; `curiosity_weight: 0` also disables it. Both modules train online from experience — no replay buffer required.
+
+It is off because the term is small next to the progress reward and drifts as its network trains, which adds noise when comparing best rewards between runs and policies, and no run so far shows that it helps (all runs before issue #575 fed it raw observations). Turn it on to experiment with exploration, for example if a policy stalls at one spot on the track, and compare against a `"none"` baseline (`config/gs_curiosity_v1.yaml` does this sweep). A grid file that sweeps `curiosity_weight` must also set `curiosity_type`, otherwise the weight has no effect.
+
+Curiosity trains on observations divided by the `ObsSpec` scales (issue #575); on raw values its networks diverged to NaN. The former default (`icm`, weight 0.01) applied to every policy, so rewards, saved best scores and SAC/TD3 replay buffers from earlier runs with curiosity on are not comparable with new ones.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `curiosity_type` | `"icm"` | Module: `"icm"` (Intrinsic Curiosity Module, Pathak 2017), `"rnd"` (Random Network Distillation, Burda 2018), or `"none"`. |
-| `curiosity_weight` | 0.01 | Scale applied to the intrinsic reward before adding it to the extrinsic reward. Keep small (0.001–0.05) so exploration does not drown out the task signal. |
+| `curiosity_type` | `"none"` | Module: `"none"` (off), `"icm"` (Intrinsic Curiosity Module, Pathak 2017), or `"rnd"` (Random Network Distillation, Burda 2018). |
+| `curiosity_weight` | 0.01 | Scale applied to the intrinsic reward before adding it to the extrinsic reward (unused while `curiosity_type` is `"none"`). Keep small (0.001–0.05) so exploration does not drown out the task signal. |
 | `curiosity_feature_dim` | 8 | Dimensionality of the learned feature embedding shared by the ICM/RND networks. |
 | `curiosity_hidden_size` | 32 | Hidden-layer width of the ICM/RND networks. |
 | `curiosity_lr` | 0.001 | Online SGD learning rate for updating the curiosity networks each step. |
@@ -860,8 +884,8 @@ are documented in the StarCraft 2 section below.
 | `speed_weight` | `0.05` | Bonus per m/s (tie-breaker) |
 | `step_penalty` | `-0.05` | Per-tick time cost |
 | `finish_bonus` | `5000.0` | One-time bonus at `track_progress >= 1.0` |
-| `finish_time_weight` | `-5.0` | Penalty/bonus relative to `par_time_s` |
-| `par_time_s` | `60.0` | Reference lap time in race seconds |
+| `finish_time_weight` | `-50.0` | Penalty/bonus relative to `par_time_s`; penalty clipped at half of `finish_bonus` |
+| `par_time_s` | `null` | Reference lap time in race seconds; `null` = the track registry's par |
 | `accel_bonus` | `0.5` | Flat reward per step when throttle pressed |
 | `airborne_penalty` | `-1.0` | Applied when ≤1 wheel contact AND `vertical_offset <= 0` |
 | `lidar_wall_weight` | `-5.0` | Wall proximity: `weight * (1 - min_ray)^2` |
@@ -892,11 +916,13 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 | 4 | `pitch_rad` | 0.3 | Nose-up/down rotation |
 | 5 | `roll_rad` | 0.3 | Tilt left/right |
 | 6 | `track_progress` | 1.0 | Fraction of track completed, [0, 1] |
-| 7 | `turning_rate` | 65536.0 | Raw TMInterface steer value, ±65536 |
+| 7 | `turning_rate` | 1.0 | Game's current steering angle, [−1, 1] (not the ±65536 steer input) |
 | 8–11 | `wheel_N_contact` | 1.0 | Ground contact per wheel (0 or 1) |
 | 12–14 | `angular_vel_N` | 5.0 | Angular velocity x/y/z (rad/s) |
-| 15+ | `lookahead_{step}_lat` / `lookahead_{step}_yaw` | 5.0 / 3.14 | Lateral offset / heading change at each lookahead waypoint. Default: 3 points at centerline-index steps `[10, 25, 50]` (6 floats). Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (issue #493) — see `games/tmnf/obs_spec.py::build_lookahead_steps()`. |
+| 15+ | `lookahead_{step}_lat` / `lookahead_{step}_yaw` | max(5, step − 5) / 3.14 | Lateral offset / heading change at each lookahead waypoint. Default: 3 points at centerline-index steps `[10, 25, 50]` (6 floats), with lateral scales 5, 20 and 45 m. Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (issue #493) — see `games/tmnf/obs_spec.py::build_lookahead_steps()`. |
 | after lookahead | `lidar_i` | 1.0 | Wall distance rays ~[0, 1] (if `n_lidar_rays > 0`) |
+
+Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run.
 
 ### Action Space
 
@@ -940,6 +966,9 @@ Requires `mss`, `opencv-python`, `pywin32`. These are imported only when `n_lida
 TMInterface callback-driven (`on_run_step`); RL loop step-driven (`env.step()`). `RLClient` bridges with:
 - `_action` queue (RL thread → game thread)
 - `_state_queue` (game thread → RL thread, maxsize=1; drain before put)
+- With auto-respawn, the game thread calls `give_up()` only after the RL thread has read the finish state, so it cannot be overwritten
 - `_episode_ready` event (signals env reset complete)
+- `give_up()` can take effect some ticks after the call (up to 500 on headless TMNF): no episode starts until the race clock is back below its value on that tick (or equal to it, at zero or during the countdown). After 1500 ticks `give_up()` is called again, with a warning
+- while waiting, the client holds no throttle or steering and brakes only until the car stops, because a brake held on a standing car makes it reverse
 
 Daemon keepalive thread keeps `iface.running` alive. `on_registered` sets event that `TMNFEnv.__init__` waits on before returning.

@@ -9,7 +9,7 @@
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
-  - [test\_build\_centerline.py — `tracks/registry.json` builder](#test_build_centerlinepy--tracksregistryjson-builder)
+  - [test\_build\_centerline.py — `tracks/registry.yaml` builder](#test_build_centerlinepy--tracksregistryyaml-builder)
   - [test\_tmnf\_mega\_replay.py — TMNF mega-replay merge (issue #562)](#test_tmnf_mega_replaypy--tmnf-mega-replay-merge-issue-562)
   - [test\_consolidate.py — grid-search result consolidation](#test_consolidatepy--grid-search-result-consolidation)
   - [test\_cross\_grid\_report.py — recursive cross-grid summary collation](#test_cross_grid_reportpy--recursive-cross-grid-summary-collation)
@@ -65,6 +65,8 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
+  - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
+  - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
   - [test\_torcs\_client.py — TORCS state→obs and action mapping](#test_torcs_clientpy--torcs-stateobs-and-action-mapping)
@@ -336,8 +338,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - initial encode all zero; update sets value+confidence; project decays confidence
 - scout-then-lose-sight then decay; reset clears; per-slot τ; encode shape
 
-### test_build_centerline.py — `tracks/registry.json` builder
+### test_build_centerline.py — `tracks/registry.yaml` builder
 - creates registry when absent; entry has expected fields; upsert overwrites; upsert preserves siblings; multi-track sorted keys
+- upsert keeps a track's `default_par_time_s`; `main()` run from another directory adds a track to a copy of the shipped registry and leaves the other entries unchanged (issue #588)
+- Not tested: reading a real ghost replay with `pygbx`
 
 ### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
 - Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)
@@ -410,6 +414,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
+- the reward calculator (and so curiosity) gets observations divided by the `ObsSpec` scales; the policy still gets raw ones (issue #575)
+- curiosity off by default (issue #603): the master reward config says `none`; an env built from it (client mocked) builds no ICM/RND, adds no curiosity term and passes no observations to the reward; `icm` / `rnd` still work when set
 
 ### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
 - same race-time lap gives the same finish-time reward at speed 1 and 10
@@ -422,6 +428,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_tmnf_obs_spec.py — configurable lookahead observation (issue #493)
 - `build_lookahead_steps()`: defaults (both args `None`) reproduce the legacy `[10, 25, 50]` list; either arg switches to an evenly-spaced schedule, defaulting the other to its legacy-equivalent
 - `build_tmnf_obs_spec()` / `build_tmnf_obs_spec_from_steps()`: default matches the legacy 21-dim `TMNF_OBS_SPEC` (names + dim); custom schedule resizes `dim`/`names` correctly; scales stay finite and positive; `from_steps` and the equivalent `n`/`spacing` call agree; empty lookahead list drops to the 15-dim base
+- scales against real-game values (issue #595): `turning_rate` has scale 1; the recorded 99th percentile of every default feature lands in [0.05, 4] after normalisation; the lateral lookahead offsets on all five shipped tracks stay within 2.5 after normalisation
 - `StateData` lookahead wiring: default (`lookahead_steps=None`) calls `centerline.project_ahead()` with the legacy steps; a custom step list is passed through unchanged and populates `.lookahead` in order; no centerline still returns the right-length zero-tuple list
 
 ### test_game_adapter.py — TMNF/TORCS/SC2/BeamNG/AssettoCorsa/iRacing adapter abstractions
@@ -573,6 +580,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Track fields: default name / centerline path / custom / from yaml / backward-compat / default config back-compat
 - Curiosity: ICM adds positive intrinsic / scales w/ n_ticks / skipped when obs missing / reset propagates / yaml accepts new keys
 - `compute_with_components`: scalar matches / sum=total / keys present / progress / centerline / finish-bonus / finish-time over-par / no-finish / step-penalty / accel-bonus / curiosity zero w/o module
+
+### test_tmnf_finish_reward.py — TMNF finish reward (#576)
+- master config takes `par_time_s` from the track registry (with and without the `_centerline` suffix); an explicit value overrides; an absent key resolves too
+- a track with no registry par falls back to 60 s and logs
+- `decorate_reward_cfg` writes the resolved par into the experiment's config, and a later registry change does not alter it
+- finish reward for representative a03 lap times; the penalty clip keeps a finishing step at least half of `finish_bonus`; no clip when `finish_bonus` is 0
 
 ### test_parallel_eval.py — intra-run parallel evaluator (issue #229)
 - `ParallelEvaluator` returns results sorted by `individual_idx` regardless of submission order
@@ -799,7 +812,7 @@ game itself are mocked.
 
 ### test_rl_client.py — `RLClient` (game-thread bridge, action windowing)
 - set_input_state called on tick / steer+accel+brake values / brake / full-left / clamped
-- not called when finish-respawn pending; finish-respawn resets running flag
+- only the neutral braking input on the `give_up()` tick of a finish respawn; finish-respawn resets running flag
 - shape+dtype; coast straight; decision_idx computed
 - action window: first tick commits / later ticks don't / observation phase emits states / transit phase drains+puts
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
@@ -813,6 +826,22 @@ game itself are mocked.
 - `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
+
+### test_tmnf_missed_finish.py — finishes around a restart (issues #577, #587)
+- `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
+- a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
+- a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
+- `give_up()` 0 ticks to longer than the restart wait late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
+- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back `give_up()` is repeated after the wait, with a warning, and if it never takes effect no state is handed over
+- while waiting: no throttle or steering, the brake only until the car stops or speeds up, with and without a recorder (issue #600)
+- a race clock standing still at a positive time while `give_up()` is late is not taken for a restart (issue #594)
+- a respawn requested while a tick is declaring the episode ready discards that tick's state
+- a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
+- Not tested: real TMNF/TMInterface timing
+
+### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
+- real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish
+- Not tested: a car's real start position in TMNF
 
 ## TORCS
 
@@ -1016,6 +1045,7 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 ### test_sc2_client.py — PySC2 client wrapper
 - neutral-target info keys: `target_count` / `target_cx` / `target_cy` on the neutral-target minigames only (issue #583)
 - minigame flat obs shape; score-delta threading; player_relative centroid; terminal outcome recorded
+- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*`, except an any-unit action when the resolver has nothing to select; a chosen action PySC2 does not offer is replaced with `no_op`
 - shared obs extraction (#350): the per-block extractors (`_player_features`, `_score_features`, …) and `_timestep_to_obs_info`'s flat-obs half are now thin wrappers over the module-level `extract_flat_obs` / free extractor functions in `games/sc2/client.py` (single code path shared with the offline replay reader). These tests exercise the instance-method API unchanged, so they also cover the module-level functions by delegation; flat-obs values and info-dict contents are asserted identical to before the refactor.
 - ladder flat obs shape; visibility tracking; fogged ≠ visible; ladder terminal outcome; non-terminal = None
 - info dict includes unit-aware `self_attack_range_px` derived from visible friendly `feature_units` (uses max friendly range from curated PySC2 unit-range table)
@@ -1590,7 +1620,13 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
-Not tested here: SB3 resume through the harness (needs `deep_rl`), signals, and pushing to GitHub.
+- `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).
+- `test_runner_is_relaunched_after_a_frozen_game_but_not_for_ever`, `test_no_relaunch_once_the_wall_clock_budget_is_spent`, `test_no_relaunch_when_the_restart_delay_crosses_the_deadline`.
+- `test_relaunches_are_counted_in_the_status`, `test_overrun_without_a_finished_iteration_fails_the_chunk`, `test_a_second_stop_signal_does_not_abandon_a_saving_trainer` (POSIX).
+- `test_overrunning_runner_is_asked_to_stop_with_sigterm`, `test_orphaned_runner_is_stopped_through_its_leader_only` (POSIX).
+- `test_tmnf_root_is_claimed_once_and_freed_by_a_dead_or_zombie_owner`, `test_budget_variables_reach_the_windows_python_but_the_webhook_does_not` — shell functions of `scripts/tmnf_headless/common.sh` (no Wine).
+
+Not tested here: SB3 resume through the harness (needs `deep_rl`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
 

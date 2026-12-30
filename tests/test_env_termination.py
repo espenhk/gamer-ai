@@ -1,5 +1,6 @@
 """Unit tests for per-episode termination reason tracking in TMNFEnv.step()."""
 
+import os
 import sys
 import time
 import types
@@ -7,6 +8,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import yaml
 
 # tminterface, pywin32, mss and opencv are Windows-only / heavy TMNF deps that
 # games.tmnf.env imports at module level.  Stub whichever are missing (only
@@ -28,9 +30,12 @@ for _name in ("cv2", "win32", "win32.win32gui", "mss"):
         sys.modules[_name] = MagicMock()
 
 from framework.training import _finish_time_from_info, _task_outcome
+from games.tmnf.curiosity import ICM, RND
 from games.tmnf.env import TMNFEnv
 from games.tmnf.reward import RewardConfig
 from games.tmnf.state import Vec3
+
+_MASTER_REWARD_CONFIG = os.path.join(os.path.dirname(__file__), "..", "games", "tmnf", "config", "reward_config.yaml")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -96,6 +101,7 @@ def _make_env(
     env._prev_state = MagicMock()
     env._prev_state.track_progress = prev_track_progress
     env._prev_obs = None
+    env._obs_scales = np.ones(21, dtype=np.float32)
     env._elapsed_s = 0.0
     env._prior_laps_s = 0.0
     env._race_clock_ms = 0
@@ -221,6 +227,80 @@ class TestLapTimes(unittest.TestCase):
         self.assertIsNone(info["finish_time_s"])
         self.assertIsNone(_finish_time_from_info(info))
         self.assertEqual(_task_outcome(info), (0.5, False))
+
+
+class TestCuriosityObservations(unittest.TestCase):
+    def test_reward_gets_scaled_observations(self):
+        # Curiosity diverges to NaN on raw observations (issue #575).
+        env = _make_env()
+        env._obs_scales = np.full(21, 65536.0, dtype=np.float32)
+        env._prev_obs = np.full(21, 65536.0, dtype=np.float32)
+        raw = np.full(21, -65536.0, dtype=np.float32)
+        env._client.get_step_state.return_value = _make_step_state()
+        with patch.object(env, "_build_obs", return_value=raw):
+            obs = env.step(np.zeros(3, dtype=np.float32))[0]
+        info = env._reward_calc.compute_with_components.call_args.kwargs["info"]
+        np.testing.assert_array_equal(info["prev_obs"], np.ones(21))
+        np.testing.assert_array_equal(info["curr_obs"], -np.ones(21))
+        np.testing.assert_array_equal(obs, raw)  # the policy still gets raw values
+
+
+class TestDefaultCuriosityOff(unittest.TestCase):
+    """The shipped TMNF reward config has curiosity off (issue #603)."""
+
+    def _build_env(self, **overrides) -> TMNFEnv:
+        with open(_MASTER_REWARD_CONFIG) as f:
+            data = {**yaml.safe_load(f), **overrides}
+        with (
+            patch("games.tmnf.env.RLClient"),
+            patch("games.tmnf.env.TMInterface"),
+            patch.object(TMNFEnv, "_run_iface_loop"),
+        ):
+            return TMNFEnv(reward_config=RewardConfig(**data))
+
+    def _step_components(self, env: TMNFEnv) -> dict:
+        state = _make_step_state().state_data
+        env._prev_state = state
+        env._prev_obs = np.zeros(env.observation_space.shape, dtype=np.float32)
+        _, components = env._reward_calc.compute_with_components(
+            state,
+            state,
+            finished=False,
+            elapsed_s=0.0,
+            info={
+                "prev_obs": env._prev_obs,
+                "curr_obs": np.ones_like(env._prev_obs),
+                "action": np.array([0.5, 1.0, 0.0], dtype=np.float32),
+            },
+        )
+        return components
+
+    def test_master_config_has_curiosity_off(self):
+        cfg = RewardConfig.from_yaml(_MASTER_REWARD_CONFIG)
+        self.assertEqual(cfg.curiosity_type, "none")
+        self.assertEqual(cfg.curiosity_type, RewardConfig().curiosity_type)
+
+    def test_default_env_builds_no_module_and_adds_no_term(self):
+        with patch("games.tmnf.curiosity.ICM") as icm, patch("games.tmnf.curiosity.RND") as rnd:
+            env = self._build_env()
+        icm.assert_not_called()
+        rnd.assert_not_called()
+        self.assertIsNone(env._reward_calc.curiosity)
+        self.assertEqual(self._step_components(env)["curiosity"], 0.0)
+
+    def test_step_passes_no_observations_to_the_reward(self):
+        env = _make_env()
+        env._reward_calc.curiosity = None
+        _do_step(env, _make_step_state())
+        info = env._reward_calc.compute_with_components.call_args.kwargs["info"]
+        self.assertEqual(set(info), {"accelerating", "lidar_rays"})
+
+    def test_icm_and_rnd_still_work_when_set(self):
+        for kind, cls in (("icm", ICM), ("rnd", RND)):
+            with self.subTest(kind=kind):
+                env = self._build_env(curiosity_type=kind)
+                self.assertIsInstance(env._reward_calc.curiosity, cls)
+                self.assertGreater(self._step_components(env)["curiosity"], 0.0)
 
 
 class TestNoProgressTermination(unittest.TestCase):

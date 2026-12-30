@@ -68,7 +68,7 @@ _BASE_DIMS: list[ObsDim] = [
     ObsDim("pitch_rad", 0.3, "Nose-up/down rotation"),
     ObsDim("roll_rad", 0.3, "Tilt left/right"),
     ObsDim("track_progress", 1.0, "Fraction of track completed, [0, 1]"),
-    ObsDim("turning_rate", 65536.0, "Raw TMInterface steer value, ±65536"),
+    ObsDim("turning_rate", 1.0, "Game's current steering angle, [-1, 1] (not the ±65536 steer input)"),
     ObsDim("wheel_0_contact", 1.0, "Front-left wheel ground contact (0 or 1)"),
     ObsDim("wheel_1_contact", 1.0, "Front-right wheel ground contact (0 or 1)"),
     ObsDim("wheel_2_contact", 1.0, "Rear-left wheel ground contact (0 or 1)"),
@@ -79,12 +79,26 @@ _BASE_DIMS: list[ObsDim] = [
 ]
 
 
+def _lookahead_lat_scale(step: int) -> float:
+    """Scale in metres for the lateral offset *step* centreline points ahead.
+
+    The offset grows with the distance (issue #595): on the shipped tracks its
+    99th percentile is up to 9 m at 10 points and 84 m at 50 points.
+
+    The formula takes a number of points and returns metres, so it assumes the
+    2 m point spacing of the shipped tracks; a centreline built with another
+    ``build_centerline.py --spacing`` would need a different scale.
+    """
+    return max(5.0, step - 5.0)
+
+
 def _lookahead_dims(lookahead_steps: list[int]) -> list[ObsDim]:
     """Build the interleaved (lateral offset, heading change) ObsDim pairs
     for each entry in *lookahead_steps*, in order."""
     dims: list[ObsDim] = []
     for step in lookahead_steps:
-        dims.append(ObsDim(f"lookahead_{step}_lat", 5.0, f"Lateral offset {step} pts ahead (m)"))
+        lat_scale = _lookahead_lat_scale(step)
+        dims.append(ObsDim(f"lookahead_{step}_lat", lat_scale, f"Lateral offset {step} pts ahead (m)"))
         dims.append(ObsDim(f"lookahead_{step}_yaw", 3.14, f"Heading change {step} pts ahead (rad)"))
     return dims
 

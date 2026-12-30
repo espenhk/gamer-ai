@@ -26,6 +26,24 @@ car hits the final checkpoint. This keeps the game in run mode so on_run_step
 keeps firing past the finish line and iface.give_up() continues to work.
 Without this, TMInterface would enter replay-validation ("simulation") mode
 where give_up() is a documented no-op.
+
+With auto_respawn_on_finish the game thread does not restart the race until the
+RL thread has read the finish state.  The first state of the new race would
+otherwise replace it in _state_queue and the finish would be lost (issue #577).
+
+Restart handling
+----------------
+give_up() can take effect some ticks after the call, so the next ticks may still
+show the old race.  No new episode starts until the race clock is back below its
+value on the give_up() tick (issue #587), or equal to it when that value is zero
+or negative: a new race cannot show a positive value again that soon, so an equal
+positive clock is the old race standing still (issue #594).  If neither shows,
+the client calls give_up() again after _RESTART_WAIT_TICKS ticks; it never starts
+an episode on a clock that has not gone back.  If no restart ever shows,
+wait_episode_ready() raises.
+
+While it waits the client holds no throttle or steering, and brakes only until the
+car stops: brake held on a standing car makes it reverse (issue #600).
 """
 
 from __future__ import annotations
@@ -70,6 +88,15 @@ _FINISH_THRESHOLD = 0.98
 # means the game has frozen, was left paused, or is gone.
 FIRST_EPISODE_TIMEOUT_S = 600.0
 EPISODE_READY_TIMEOUT_S = 120.0
+
+# Game ticks (10 ms of race time each) to wait for the race clock to go back
+# before calling give_up() again.  On headless TMNF (issue #598) the old race ran
+# on for up to 500 ticks after give_up(), and up to 979 after "press delete"
+# (not used here).  1500 is 3x and 1.5x those: 15 s of race time, so 15 s of wall
+# time at 1x speed, well inside EPISODE_READY_TIMEOUT_S.  The clock also never
+# goes back if give_up() was called on the first tick of a race and the new race
+# is first seen a tick later; the second give_up() covers that.
+_RESTART_WAIT_TICKS = 1500
 
 
 # ---------------------------------------------------------------------------
@@ -207,14 +234,23 @@ class RLClient(PhaseAwareClient):
         self._respawn_event = threading.Event()
         self._episode_ready = threading.Event()
         self._had_episode = False  # selects the wait limit in wait_episode_ready
+        # Makes request_respawn() and the game thread's "episode ready" atomic.
+        self._ready_lock = threading.Lock()
+        # Game thread only.  Race time on the last give_up() tick while the
+        # restart has not shown yet (else None), and the ticks waited for it.
+        self._restart_clock_ms: int | None = None
+        self._restart_wait_ticks: int = 0
+        # Game thread only.  Braking of the car during that wait.
+        self._wait_brake_released = False
+        self._wait_min_speed = math.inf
 
         self._running = False  # False = braking to a stop, True = episode running
         self._registered_event = threading.Event()
         self._stop_event = threading.Event()
 
         # Set by game thread when a lap completes (auto-respawn path only).
-        # The game thread acts on it the following tick, so the finish step
-        # is delivered to the RL thread before the respawn is triggered.
+        # The game thread acts on it on the first later tick where the finish
+        # step has been read out of _state_queue.
         self._finish_respawn_pending: bool = False
 
         # Backwards-compatibility flag retained for older tests/code that
@@ -231,6 +267,7 @@ class RLClient(PhaseAwareClient):
         # (O(window)) instead of the full centerline (O(N)) every tick.
         # Reset to None on respawn so the first tick does a full scan.
         self._last_centerline_idx: int | None = None
+        self._last_race_time_ms: int = 0
 
     # ------------------------------------------------------------------
     # RL-thread API
@@ -281,8 +318,9 @@ class RLClient(PhaseAwareClient):
             self._finish_respawn_pending,
             self._state_queue.qsize(),
         )
-        self._episode_ready.clear()
-        self._respawn_event.set()
+        with self._ready_lock:
+            self._episode_ready.clear()
+            self._respawn_event.set()
 
     def wait_episode_ready(self, timeout: float | None = None) -> StepState:
         """
@@ -350,15 +388,42 @@ class RLClient(PhaseAwareClient):
                 self._running,
                 self._finish_respawn_pending,
             )
-            iface.give_up()
-            self._last_centerline_idx = None  # full scan on next tick after respawn
+            self._give_up(iface, _time)
+            self._running = False
+            self._window_tick = 0
+            self._force_commit_next_tick = True
+            self._pending_transit_ticks = 0
+            # A lap respawn still pending belongs to the episode being dropped.
+            self._finish_respawn_pending = False
+            if self.recorder is not None:
+                self.recorder.new_episode()
+            return
+
+        # Pending auto-respawn after a finished lap.  Nothing is emitted while it
+        # is pending, so a non-empty queue means the finish state is still
+        # unread: hold the restart back, or the new race's first state would
+        # replace it.  Returning here also keeps these ticks out of the recording.
+        if self._running and self._finish_respawn_pending:
+            if not self._state_queue.empty():
+                return
+            logger.debug("[RLClient] on_run_step t=%d: _finish_respawn_pending → give_up()", _time)
+            self._finish_respawn_pending = False
+            self._episode_ready.clear()
+            self._give_up(iface, _time)  # restart race from position zero
             self._running = False
             self._window_tick = 0
             self._force_commit_next_tick = True
             self._pending_transit_ticks = 0
             if self.recorder is not None:
-                self.recorder.new_episode()
+                self.recorder.new_race()
             return
+
+        # give_up() can take effect some ticks after the call, when the hint has
+        # already been set again from the old position: search the whole track
+        # when the race clock shows that the car has been moved to the start.
+        if _time < self._last_race_time_ms:
+            self._last_centerline_idx = None
+        self._last_race_time_ms = _time
 
         state = iface.get_simulation_state()
         data = StateData(
@@ -395,14 +460,14 @@ class RLClient(PhaseAwareClient):
             )
 
         if not self._running:
-            if self.recorder is None:
-                iface.set_input_state(brake=True)
-            else:
-                # Send the whole state so no input left over from before the
-                # restart is applied without appearing in the recording.
-                iface.set_input_state(accelerate=False, brake=True, steer=0)
-                self.recorder.record_input(_time + TICK_MS, False, True, 0)
-            if speed_ms < VELOCITY_ZERO_THRESHOLD:
+            restarted = self._restart_has_shown(iface, _time)
+            # Always the whole state, so no input left over from before the
+            # restart stays applied (or is missing from the recording).
+            brake = self._brake_while_waiting(speed_ms)
+            iface.set_input_state(accelerate=False, brake=brake, steer=0)
+            if self.recorder is not None:
+                self.recorder.record_input(_time + TICK_MS, False, brake, 0)
+            if restarted and speed_ms < VELOCITY_ZERO_THRESHOLD:
                 logger.debug("[RLClient] on_run_step t=%d: BRAKING_START → RUNNING (episode ready)", _time)
                 self._running = True
                 self._window_tick = 0
@@ -415,28 +480,12 @@ class RLClient(PhaseAwareClient):
                     race_time_ms=_time,
                     race_id=self.recorder.race_id if self.recorder is not None else 0,
                 )
-                self._drain_and_put(step_state)
-                self._episode_ready.set()
+                with self._ready_lock:
+                    # A respawn requested during this tick makes the state stale.
+                    if not self._respawn_event.is_set():
+                        self._drain_and_put(step_state)
+                        self._episode_ready.set()
         else:
-            # Pending auto-respawn from the previous tick's lap completion:
-            # act on it here so the finish step was already delivered first.
-            if self._finish_respawn_pending:
-                logger.debug(
-                    "[RLClient] on_run_step t=%d: _finish_respawn_pending → give_up() (queue_size=%d)",
-                    _time,
-                    self._state_queue.qsize(),
-                )
-                self._finish_respawn_pending = False
-                self._episode_ready.clear()
-                iface.give_up()  # restart race from position zero
-                self._running = False
-                self._window_tick = 0
-                self._force_commit_next_tick = True
-                self._pending_transit_ticks = 0
-                if self.recorder is not None:
-                    self.recorder.new_race()
-                return
-
             finished = data.track_progress is not None and data.track_progress >= _FINISH_THRESHOLD
             hard_crash = data.lateral_offset is not None and abs(data.lateral_offset) > _HARD_CRASH_THRESHOLD_M
 
@@ -537,6 +586,48 @@ class RLClient(PhaseAwareClient):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _give_up(self, iface: TMInterface, race_time_ms: int) -> None:
+        """Restart the race and start watching for the restart to show."""
+        # Also on this tick: the throttle must not stay held while give_up() is pending.
+        iface.set_input_state(accelerate=False, brake=True, steer=0)
+        iface.give_up()
+        self._wait_brake_released = False
+        self._wait_min_speed = math.inf
+        self._last_centerline_idx = None  # full scan on next tick after respawn
+        self._restart_clock_ms = race_time_ms
+        self._restart_wait_ticks = 0
+
+    def _restart_has_shown(self, iface: TMInterface, race_time_ms: int) -> bool:
+        """False while the states may still belong to the race before give_up()."""
+        if self._restart_clock_ms is None:
+            return True
+        self._restart_wait_ticks += 1
+        # A positive race time cannot repeat within this wait: equal means unchanged.
+        if race_time_ms > self._restart_clock_ms or race_time_ms == self._restart_clock_ms > 0:
+            if self._restart_wait_ticks >= _RESTART_WAIT_TICKS:
+                logger.warning(
+                    "[RLClient] race clock did not go back within %d ticks of give_up() (t=%d, give_up at t=%d); "
+                    "calling give_up() again",
+                    _RESTART_WAIT_TICKS,
+                    race_time_ms,
+                    self._restart_clock_ms,
+                )
+                self._give_up(iface, race_time_ms)
+            return False
+        self._restart_clock_ms = None
+        return True
+
+    def _brake_while_waiting(self, speed_ms: float) -> bool:
+        """Brake until the car stops, then let go: a held brake reverses it.
+
+        A speed that rises under braking means it is already reversing (or
+        falling), so the brake is released then too.
+        """
+        if speed_ms < VELOCITY_ZERO_THRESHOLD or speed_ms > self._wait_min_speed + VELOCITY_ZERO_THRESHOLD:
+            self._wait_brake_released = True
+        self._wait_min_speed = min(self._wait_min_speed, speed_ms)
+        return not self._wait_brake_released
 
     def _drain_and_put(self, step_state: StepState) -> None:
         """Replace any unread state in the queue with the newest one.

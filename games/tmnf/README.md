@@ -176,6 +176,9 @@ python main.py my_experiment --game tmnf --bc
 python main.py my_experiment --game tmnf
 ```
 
+`SimplePolicy` is a weak demonstrator: in the headless check of issue #601
+it did not finish a lap of A01, A02, A03 or A05.
+
 This replaces the legacy `do_pretrain: true` config knob (removed in
 issue #395).  `.Replay.Gbx` replay-file ingest is not currently
 supported — running without `--replay-dir` (SimplePolicy source) is
@@ -243,9 +246,9 @@ Every policy receives the same vector of numbers describing the car's current st
 | Feature | What it means |
 |---|---|
 | `speed_ms` | How fast the car is moving, in m/s |
-| `lateral_offset_m` | How far left/right the car is from the track centreline |
+| `lateral_offset_m` | How far left/right the car is from the track centreline (positive = right) |
 | `vertical_offset_m` | How far above/below the centreline (useful on banked sections) |
-| `yaw_error_rad` | The angle between the car's heading and the track direction |
+| `yaw_error_rad` | The angle between the car's heading and the track direction (positive = the car points right of the track) |
 | `pitch_rad` | Whether the nose is pointing up or down |
 | `roll_rad` | Whether the car is tilted left or right |
 | `track_progress` | What fraction of the lap is complete, 0 → 1 |
@@ -253,7 +256,7 @@ Every policy receives the same vector of numbers describing the car's current st
 | `wheel_N_contact` | Whether each of the 4 wheels is touching the ground |
 | `angular_vel_x/y/z` | How fast the car is rotating around each axis |
 | `lookahead_{step}_lat` | Lateral offset of the centreline `step` points ahead (default: 3 points at steps 10, 25, 50) |
-| `lookahead_{step}_yaw` | Heading change of the centreline `step` points ahead (same steps as `_lat`) |
+| `lookahead_{step}_yaw` | Heading change of the centreline `step` points ahead (same steps as `_lat`; positive = the track turns left) |
 
 The lookahead features are the car's "windshield view" — they tell it whether a curve is coming up and how sharp it is. They default to the legacy 3-point schedule (`[10, 25, 50]`, i.e. ~20/50/100 m ahead at the default 2 m centerline point spacing), but are configurable (issue #493) via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing`, which switch to an evenly-spaced schedule (`spacing, 2*spacing, ..., n*spacing`). External evidence (Linesight's 40-point, ~400 m lookahead — see [`docs/research/tmrl-linesight-reward-obs.md`](../../docs/research/tmrl-linesight-reward-obs.md)) suggests longer/denser schedules may help; sweep both keys in a grid search the same way `n_lidar_rays` is swept. Existing weight files auto-migrate to a changed lookahead schedule via the standard "missing key → 0.0" rule, so switching schedules is not a breaking change — but expect the champion to relearn from a poorer starting point since the affected weights reset to zero.
 
@@ -910,7 +913,7 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 | 0 | `speed_ms` | 50.0 | Vehicle speed in m/s |
 | 1 | `lateral_offset_m` | 5.0 | Metres from centreline (neg=left, pos=right) |
 | 2 | `vertical_offset_m` | 2.0 | Metres above (+) / below (-) centreline |
-| 3 | `yaw_error_rad` | π | Track heading minus car heading, [−π, π] |
+| 3 | `yaw_error_rad` | π | Track heading minus car heading, [−π, π]; positive = car points right of the track |
 | 4 | `pitch_rad` | 0.3 | Nose-up/down rotation |
 | 5 | `roll_rad` | 0.3 | Tilt left/right |
 | 6 | `track_progress` | 1.0 | Fraction of track completed, [0, 1] |
@@ -919,6 +922,8 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 | 12–14 | `angular_vel_N` | 5.0 | Angular velocity x/y/z (rad/s) |
 | 15+ | `lookahead_{step}_lat` / `lookahead_{step}_yaw` | max(5, step − 5) / 3.14 | Lateral offset / heading change at each lookahead waypoint. Default: 3 points at centerline-index steps `[10, 25, 50]` (6 floats), with lateral scales 5, 20 and 45 m. Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (issue #493) — see `games/tmnf/obs_spec.py::build_lookahead_steps()`. |
 | after lookahead | `lidar_i` | 1.0 | Wall distance rays ~[0, 1] (if `n_lidar_rays > 0`) |
+
+**Signs** (measured on the game, issue #601). A positive steer action turns the car right, a negative one left (as the game's left key does). `lateral_offset_m` and `lookahead_{step}_lat` are positive to the right. `yaw_error_rad` is positive when the car points right of the track, so correcting it needs negative (left) steer. `lookahead_{step}_yaw` is positive where the track turns left, the opposite side to the lateral features. `turning_rate` follows the steer action (positive = right).
 
 Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run.
 

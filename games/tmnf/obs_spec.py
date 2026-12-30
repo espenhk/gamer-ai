@@ -64,7 +64,7 @@ _BASE_DIMS: list[ObsDim] = [
     ObsDim("speed_ms", 50.0, "Vehicle speed in m/s"),
     ObsDim("lateral_offset_m", 5.0, "Metres from centreline (neg=left, pos=right)"),
     ObsDim("vertical_offset_m", 2.0, "Metres above (+) / below (-) centreline"),
-    ObsDim("yaw_error_rad", 3.14159, "Track heading minus car heading, [−π, π]"),
+    ObsDim("yaw_error_rad", 3.14159, "Track heading minus car heading, [−π, π] (pos=car points right of track)"),
     ObsDim("pitch_rad", 0.3, "Nose-up/down rotation"),
     ObsDim("roll_rad", 0.3, "Tilt left/right"),
     ObsDim("track_progress", 1.0, "Fraction of track completed, [0, 1]"),

@@ -37,6 +37,7 @@
   - [test\_run\_episode\_speed\_steer\_trace.py — RunTrace telemetry: steer in throttle\_state, speed\_trace (issue #461)](#test_run_episode_speed_steer_tracepy--runtrace-telemetry-steer-in-throttle_state-speed_trace-issue-461)
   - [test\_utils.py — math/state-extraction utils](#test_utilspy--mathstate-extraction-utils)
   - [test\_track.py — centreline geometry helpers](#test_trackpy--centreline-geometry-helpers)
+  - [test\_tmnf\_steering\_sign.py — TMNF steering sign convention (issue #601)](#test_tmnf_steering_signpy--tmnf-steering-sign-convention-issue-601)
   - [test\_version.py — git-tag version + `code_version()` reporting](#test_versionpy--git-tag-version--code_version-reporting)
   - [test\_next\_version.py — release-tag selection](#test_next_versionpy--release-tag-selection-githubscriptsnext_versionpy)
   - [test\_release\_script.py — `scripts/release.py`](#test_release_scriptpy--scriptsreleasepy)
@@ -625,6 +626,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - start / end / midpoint progress; nonzero lateral; on-centreline zero lateral; forward unit vector
 - lookahead: returns two floats / straight-track zero heading change / finite lateral / clamps at end / opposite sign across centreline
 - `resolve_centerline_path`: `aNN_centerline.npy` falls back to the shipped `aNN.npy`; existing and unknown paths are unchanged
+
+### test_tmnf_steering_sign.py — TMNF steering sign convention (issue #601)
+- synthetic poses on a straight centreline, through `StateData`, `RLClient._compute_yaw_error` and `TMNFEnv._build_obs`: signs of `yaw_error_rad` (car turned left / right) and `lateral_offset_m` (left / right of the line), and `SimplePolicy` / `PDHeadingController` steering back towards the track
+- lookahead signs on a bending centreline: `_yaw` positive for a left turn, `_lat` positive for a waypoint to the right
 
 ### test_version.py — git-tag version + `code_version()` reporting
 - `FALLBACK_VERSION` and `package_version()` are SemVer-shaped

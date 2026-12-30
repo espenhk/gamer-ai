@@ -17,6 +17,15 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed
+
+- **TMNF hand-written steering had the heading term the wrong way round (#601).** `SimplePolicy`
+  (the `--bc` demonstrator) and the unused `PDHeadingController` added `yaw_error_rad` to the steer
+  value; a positive yaw error means the car points right of the track, so they now subtract it.
+  Checked on the headless game. No observation is computed differently, so saved weights are not
+  affected. The `lookahead_{step}_yaw` docstring now says positive = left turn, which is what the
+  code has always returned.
+
 ### Changed
 
 - **Behaviour change (TMNF observation scales, #595):** existing TMNF champions and SB3 checkpoints

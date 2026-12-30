@@ -45,6 +45,7 @@ track: a03_centerline
 training_params:
   speed: 10.0
   in_game_episode_s: 60.0
+  n_sims: 1                  # unused: total_timesteps sets the length
   n_lidar_rays: 16
   policy_type: sac
   action_window_ticks: 5

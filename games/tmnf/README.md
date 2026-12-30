@@ -196,6 +196,152 @@ python grid_search.py games/tmnf/config/grid_search_template.yaml
 ```
 
 You can also copy one of the pre-built grid configs in `games/tmnf/config/` (e.g. `gs_cmaes.yaml`, `gs_genetic.yaml`, `gs_hill_climbing.yaml`) as a starting point.
+`gs_sac_long_horizon.yaml` (Windows, LIDAR) and `gs_sac_long_horizon_headless.yaml`
+([below](#long-sac-run-headless)) describe the long SAC run.
+
+### Long SAC run, headless
+
+`config/gs_sac_long_horizon_headless.yaml` is the 3,000,000-step SAC run on A03 (issue
+#489) for Linux under Wine. It needs `install.sh --sb3` ([above](#headless-linux-wine)),
+root, and `numpy gymnasium pyyaml matplotlib` in the host Python. From the repository root:
+
+```bash
+export TMNF_MAP=A03-Race OMP_NUM_THREADS=1
+# export TMNF_ROOT=/path/to/install   # if not /opt/tmnf-headless
+chunk=(python scripts/long_run.py
+    --grid-config games/tmnf/config/gs_sac_long_horizon_headless.yaml --game tmnf
+    --run-name tmnf-sac-a03 --runner scripts/tmnf_headless/run.sh
+    --max-minutes 110 --grace-minutes 10 --stop-wait 90 --snapshot-interval-min 30)
+
+"${chunk[@]}"      # one chunk; snapshots to the branch runs/tmnf-sac-a03 on origin
+```
+
+Unattended, in the same shell (start it under `nohup` or `tmux`):
+
+```bash
+trap 'exit 130' INT TERM
+marker=experiments/tmnf/sac/a03_centerline/gs_sac_long_horizon_headless/RUN_COMPLETE
+failures=0
+while [ "$failures" -lt 3 ]; do
+    "${chunk[@]}"
+    code=$?
+    case $code in
+        0)  failures=0
+            "${chunk[@]}" --status | grep -q '| State | complete |' && break
+            if [ -e "$marker" ]; then
+                echo "run complete here, but the branch does not say so" >&2
+                break
+            fi
+            sleep 60 ;;
+        2|3|4) sleep 600 ;;
+        *)  failures=$((failures + 1))
+            sleep 120 ;;
+    esac
+done
+```
+
+The loop relies on `long_run.py`'s exit codes: `0` chunk finished or nothing to do, `1`
+training failed, `2` branch unreadable, `3` another runner holds the run, `4` push failed.
+Only `1` and unexpected codes count towards the three failures. After `2`, `3` or `4` it waits
+10 minutes and tries again, for as long as it takes, so watch `STATUS.md` for a run that stops
+advancing (a refused push permission looks the same as an outage).
+
+A chunk whose final push failed leaves the branch at `running`, and the next calls exit `3`
+for about an hour (two snapshot intervals plus 2 minutes); the loop waits that out. A lost
+container looks the same from the branch: start with `--takeover` to skip the wait. Such a
+loss costs up to 30 minutes since the last snapshot, and up to 15,000 steps since the last
+checkpoint. If the final push of a *completed* run fails, `long_run.py` does not push it
+again: the loop stops with the message above, and the result is only on that machine.
+
+**Differences from `gs_sac_long_horizon.yaml`:**
+
+| Key | Headless | Was | Why |
+|---|---|---|---|
+| `n_lidar_rays` | 0 | 16 | LIDAR reads zero under Wine (observation is 21 values) |
+| `speed` | 5.0 | 10.0 | higher speeds may not be reached; with updates running the game is held below 1x anyway |
+| `learning_starts` | 5000 | 10000 | paid again on every resume without a replay buffer |
+| `checkpoint_freq` | 15000 | 20000 | a killed chunk loses at most 10 minutes at 25 steps/s (13 at 19) |
+| `no_progress_patience_ticks` | 600 | 0 (off) | ends a stuck episode; see below |
+| `no_progress_min_ticks` | 1000 | 0 | no such end before this tick |
+| `centerline_weight` | −0.001 | −0.083 | −0.005 before scaling; see below |
+| `progress_weight` | 2000 | 10000 | × 0.2 |
+| `speed_weight` | 0.0084 | 0.042 | × 0.2 |
+| `step_penalty` | −0.01 | −0.05 | × 0.2 |
+| `accel_bonus` | 0.1 | 0.5 | × 0.2 |
+| `airborne_penalty` | −0.166 | −0.83 | × 0.2 |
+| `finish_bonus` | 1000 | 5000 | × 0.2 |
+| `finish_time_weight` | −10 | −50 | × 0.2; the clip at half of `finish_bonus` still starts 50 s over par |
+| `lidar_wall_weight` | 0.0 | −5.0 | no rays |
+
+`total_timesteps`, `buffer_size`, `batch_size`, `tau`, `gamma`, `train_freq`, the episode
+length, action window, `centerline_exp` and `crash_threshold_m` are unchanged.
+
+**Centerline weight.** At the master's −0.083 the penalty cancels the driving reward 5 m off
+the line at 20 m/s, and 14 m off an untrained car does better standing at the start than
+driving into the first corner. −0.005 lets progress lead while the line still counts. It is a
+judgement, not a measurement: the progress-only comparison in issue #491 is still open.
+
+**Reward scale.** Every weight is 0.2 × the value meant for TMNF, to bring the per-step reward
+closer to what SAC has handled well elsewhere. **Rewards reported for this run are five times
+smaller than in other TMNF runs, and the centerline weight differs too, so they cannot be
+compared directly.** Do not change a weight during the run: stored transitions keep their old
+rewards.
+
+**Stuck episodes.** The crash limit (25 m off the line) is rarely reached: 16 of 17 episodes
+in an earlier trial ran the full 60 s. With the two keys above, an episode ends
+(`no_progress`, a terminal state for SAC) once `track_progress` has not risen from one step
+to the next for 600 game ticks (6 s) in a row, and at the earliest 1000 ticks into the
+episode. Both count from the episode's first state, so the start countdown is included: in
+recorded A03 episodes the car first moved 400 to 480 ticks in, so do not set the patience
+much lower. Any forward movement resets the count, so a car rocking against a wall escapes
+the rule.
+
+**Reward per step** at 4.4 ticks per step, from `RewardCalculator` with this config (car level
+with the line, wheels on the ground):
+
+| Case | Per step | Same state for 60 s |
+|---|---|---|
+| Standing on the line | −0.044 | −60 |
+| 10 m/s on the line (accelerating) | +0.90 (+1.34) | +1,228 (+1,828) |
+| 20 m/s on the line | +1.84 | +2,515 |
+| 5 m off, standing / 10 m/s / 20 m/s | −0.15 / +0.79 / +1.73 | −210 / +1,078 / +2,365 |
+| 15 m off, standing / 20 m/s | −1.03 / +0.85 | −1,410 / +1,165 |
+| Finishing step, lap of 30 / 45 / 60 s | +1,000 / +850 / +700, plus the terms above | |
+
+The "60 s" column extrapolates one state; a real lap ends when the car finishes.
+
+**Stop early if it is not learning.** After the first two chunks (about 250,000 steps,
+roughly 4 hours), stop the run if typical episodes still end near the first corner, about 5%
+progress. The median end progress of each chunk:
+
+```bash
+python -c "
+import gzip, json, statistics, sys
+for f in sorted(sys.argv[1:]):
+    sims = json.load(gzip.open(f))['greedy_sims']
+    print(f[-20:], len(sims), statistics.median(s['final_track_progress'] for s in sims))
+" experiments/tmnf/sac/a03_centerline/gs_sac_long_horizon_headless/chunks/*.json.gz
+```
+
+**Irregular step length.** Nothing in the config deals with it, and there is no setting
+that would. The game does not wait for updates, so one step covers a varying amount of game
+time (about 4.4 ticks on average in a trial run, about 1.6 during the initial random
+steps), while SAC discounts every step by the same `gamma`. See the
+[research note](../../docs/research/tmnf-headless-linux.md#limitation-for-learning-irregular-step-length).
+
+**Memory and the replay buffer.** A transition takes 192 bytes, so `buffer_size: 750000`
+is 144 MB of RAM once full, and a 144 MB file from the first checkpoint (288 MB of disk
+while it is rewritten). The trainer's peak memory in the trial was 0.9 GB, the game's
+0.7 GB. Do not add `--include-replay-buffer`: gzipped it was about 115 bytes per stored
+transition, which passes the 45 MB per-file cap after about 390,000 steps and would reach
+about 87 MB. On the same machine the local buffer is reused. On a new one the model and
+optimiser are restored, but the buffer starts empty: 5000 random steps, then updates from
+only what has been collected since.
+
+**Speed.** Two trial chunks on 4 CPUs shared with other training (load about 9) ran at
+19 steps/s with updates, which puts 3,000,000 steps at about 44 hours of training, plus 3
+to 4 minutes of launch per chunk. On a quieter machine 20 to 30 steps/s has been measured
+(28 to 42 hours).
 
 ---
 

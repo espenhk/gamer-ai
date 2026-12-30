@@ -17,6 +17,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — headless long-horizon SAC config for TMNF (issue #489)
+
+- `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under
+  Wine (no LIDAR, `speed: 5.0`, `learning_starts: 5000`, `checkpoint_freq: 15000`), with the
+  chunk and unattended-loop commands in the TMNF README. An episode with no progress for 600
+  game ticks ends (not before tick 1000). By the owner's choice of 2026-12-30 the run uses
+  `centerline_weight: -0.005` and scales every reward weight by 0.2 (so the file holds -0.001),
+  which makes its rewards not directly comparable with other TMNF runs.
+- Fixed: `gs_sac_long_horizon.yaml` stopped with `KeyError: 'n_sims'` before training.
+
 ### Fixed
 
 - **TMNF hand-written steering had the heading term the wrong way round (#601).** `SimplePolicy`

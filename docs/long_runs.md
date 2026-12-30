@@ -14,12 +14,12 @@ on a Windows box.
 ## Not yet verified
 
 The harness has been exercised in short chunks, mostly against local bare repositories, on
-`gym_classic`, SC2 and headless TMNF (`genetic`, a few minutes per chunk). Never tried so far:
+`gym_classic`, SC2 and headless TMNF (`genetic` and `sac`, a few minutes per chunk). Never tried so far:
 
 - pushing or force-pushing `runs/*` to GitHub from a cloud session;
 - multi-hour or multi-day runs;
 - a scheduled relaunch;
-- CarRacing, MuJoCo, Atari, Windows, and for TMNF any policy other than `genetic`.
+- CarRacing, MuJoCo, Atari, Windows, and for TMNF any policy other than `genetic` and `sac`.
 
 Do a short chunk of your own run first and check its `STATUS.md`.
 
@@ -139,6 +139,9 @@ TMNF_MAP=A03-Race python scripts/long_run.py --grid-config my_tmnf.yaml --game t
 - The experiment directory must be inside the repository, which is all the chroot sees.
 - `code_version` in the chunk data recorded under Wine lacks the commit (no `git` there);
   `STATUS.md` has it.
+
+The commands for the long SAC run on A03, including a loop that runs chunks unattended,
+are under [Long SAC run, headless](../games/tmnf/README.md#long-sac-run-headless).
 
 ### Another runner
 

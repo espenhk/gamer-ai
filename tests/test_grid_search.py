@@ -6,10 +6,16 @@ import glob
 import os
 import subprocess
 import tempfile
+from dataclasses import fields
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from framework.run_config import RunConfig
+from framework.sb3_policies import SACPolicy
+from games.tmnf.reward import RewardCalculator, RewardConfig
 from grid_search import (
     _ABBREV,
     _BC_COMPATIBLE_POLICY_TYPES,
@@ -891,3 +897,85 @@ class TestContinuousGameGridTemplates:
         _, _, _, _training, reward, _, _ = _load_grid_config(path)
         unknown = set(reward) - valid
         assert not unknown, f"unknown reward keys in {path}: {sorted(unknown)}"
+
+
+@pytest.mark.parametrize("name", ["gs_sac_long_horizon.yaml", "gs_sac_long_horizon_headless.yaml"])
+def test_tmnf_sac_long_horizon_configs_build_a_run_config(name):
+    root = Path(__file__).resolve().parent.parent / "games/tmnf/config"
+    _, game, track, training, reward, _, _ = _load_grid_config(str(root / name))
+    combos, varied = _expand_grid(training, reward)
+    assert (game, track, len(combos), varied) == ("tmnf", "a03_centerline", 1, [])
+    config = RunConfig.from_training_params(combos[0]["training_params"])
+    assert config.policy_type == "sac" and config.policy_params["total_timesteps"] == 3_000_000
+    assert set(reward) <= set(yaml.safe_load((root / "reward_config.yaml").read_text()))
+    assert set(config.policy_params) <= SACPolicy.VALID_POLICY_PARAMS
+    if "headless" in name:
+        assert training["n_lidar_rays"] == 0 and reward["lidar_wall_weight"] == 0.0
+        assert reward["no_progress_patience_ticks"] == 600 and reward["no_progress_min_ticks"] == 1000
+
+
+# The headless long run scales every reward weight by 0.2; the values before scaling.
+_UNSCALED_TMNF_WEIGHTS = {
+    "progress_weight": 10000.0,
+    "centerline_weight": -0.005,
+    "speed_weight": 0.042,
+    "step_penalty": -0.05,
+    "finish_bonus": 5000.0,
+    "finish_time_weight": -50.0,
+    "accel_bonus": 0.5,
+    "airborne_penalty": -0.83,
+    "lidar_wall_weight": 0.0,
+}
+_TMNF_NON_WEIGHTS = {
+    "centerline_exp",
+    "par_time_s",
+    "crash_threshold_m",
+    "no_progress_patience_ticks",
+    "no_progress_min_ticks",
+    "centerline_path",
+    "curiosity_type",
+    "curiosity_weight",
+    "curiosity_feature_dim",
+    "curiosity_hidden_size",
+    "curiosity_lr",
+    "curiosity_beta",
+    "curiosity_seed",
+}
+
+
+def _car(speed, lateral, progress, vertical=0.0, contact=True):
+    return SimpleNamespace(
+        track_progress=progress,
+        lateral_offset=lateral,
+        vertical_offset=vertical,
+        velocity=SimpleNamespace(magnitude=lambda: speed),
+        wheels=[SimpleNamespace(contact=contact)] * 4,
+    )
+
+
+def test_tmnf_headless_sac_reward_is_a_fifth_of_the_unscaled_one():
+    # A new reward key must be classified above, and scaled in the grid file if it is a weight.
+    assert {f.name for f in fields(RewardConfig)} - {"track_name"} == set(_UNSCALED_TMNF_WEIGHTS) | _TMNF_NON_WEIGHTS
+    root = Path(__file__).resolve().parent.parent / "games/tmnf/config"
+    master = yaml.safe_load((root / "reward_config.yaml").read_text())
+    reward = _load_grid_config(str(root / "gs_sac_long_horizon_headless.yaml"))[4]
+    resolved = {**master, **reward, "par_time_s": 30.0}
+    assert resolved["curiosity_type"] == "none"
+    unscaled = {**resolved, **_UNSCALED_TMNF_WEIGHTS}
+    scaled_calc, unscaled_calc = (
+        RewardCalculator(RewardConfig(**{f.name: cfg[f.name] for f in fields(RewardConfig) if f.name in cfg}))
+        for cfg in (resolved, unscaled)
+    )
+    steps = [  # (previous state, current state, finished, lap time)
+        (_car(0, 0, 0.5), _car(0, 0, 0.5), False, 0.0),
+        (_car(9, 0, 0.5), _car(10, 0, 0.503), False, 0.0),
+        (_car(20, 5, 0.5), _car(20, 5, 0.506), False, 0.0),
+        (_car(20, 15, 0.5), _car(20, 15, 0.506), False, 0.0),
+        (_car(10, 2, 0.5, -1.0, False), _car(10, 2, 0.501, -1.0, False), False, 0.0),
+        (_car(10, 0, 0.99), _car(10, 0, 1.0), True, 25.0),
+        (_car(10, 0, 0.99), _car(10, 0, 1.0), True, 45.0),
+        (_car(10, 0, 0.99), _car(10, 0, 1.0), True, 120.0),  # finish-time penalty clipped
+    ]
+    for prev, curr, finished, lap_s in steps:
+        args = (prev, curr, finished, lap_s, {"accelerating": True, "lidar_rays": [0.2]}, 4)
+        assert scaled_calc.compute(*args) == pytest.approx(0.2 * unscaled_calc.compute(*args))

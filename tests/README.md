@@ -556,6 +556,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - multi-map axis (`_extract_map_axis`): `map_name` list returns key+values / `track` list returns key+values / scalar `map_name` returns `(None, None)` / no map key returns `(None, None)` / `_MAP_AXIS_KEYS` contains expected keys / after extraction, inner `_expand_grid` does not include the map key in `varied_keys` / two maps × two inner values → 2 independent combo sets of 2 each / both map-axis keys list-valued raises `ValueError` / empty map-axis list raises `ValueError`
 - continuous-game templates (issue #446): each `gs_genetic` / `gs_cmaes` / `gs_hill_climbing` template for car_racing, beamng, iracing and assetto_corsa parses through `_load_grid_config`, expands to the combo count documented in its header, and sweeps ≥1 axis / every `reward_params` key is a valid field of that game's RewardConfig dataclass
 - sc2_neural_net template: every `reward_params` key in `gs_sc2_neural_net_template.yaml` is a valid `SC2RewardConfig` field (tuning values intentionally not pinned — they change between runs)
+- TMNF long-horizon SAC templates (issue #489, both files): parse and expand to one A03 combo, build a `RunConfig` (they need `n_sims`), use only master reward keys and accepted `sac` params; the headless one has no LIDAR rays or wall penalty and ends stuck episodes (600 / 1000 ticks)
+- TMNF headless SAC reward (issue #489): on synthetic steps, including the clipped finish-time penalty, the resolved config pays exactly 0.2 x the unscaled weights; every `RewardConfig` field must be classified as weight or not
 
 ### test_info_gain.py — staleness-based intrinsic reward
 - initial staleness all 1; never-observed = max; just-observed near zero; grows linearly

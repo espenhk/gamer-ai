@@ -84,6 +84,10 @@ def _lookahead_lat_scale(step: int) -> float:
 
     The offset grows with the distance (issue #595): on the shipped tracks its
     99th percentile is up to 9 m at 10 points and 84 m at 50 points.
+
+    The formula takes a number of points and returns metres, so it assumes the
+    2 m point spacing of the shipped tracks; a centreline built with another
+    ``build_centerline.py --spacing`` would need a different scale.
     """
     return max(5.0, step - 5.0)
 

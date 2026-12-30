@@ -372,7 +372,7 @@ class TestDoubleDQN(unittest.TestCase):
 
     def test_double_differs_from_vanilla_when_nets_disagree(self):
         # Seeded and already normalised: whether the two nets disagree depends on
-        # the input, so it must not hang on an unseeded draw or the obs scales.
+        # the input, so it must not hang on an unseeded draw.
         next_norm = np.random.default_rng(0).standard_normal((3, _N)).astype(np.float32)
         vanilla = self._make(double_dqn=False)
         vanilla._target["weights"] = [w + 0.5 for w in vanilla._online["weights"]]

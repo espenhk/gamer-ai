@@ -27,6 +27,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   dimension are unchanged, so weight files still load without any error or warning. Q-table keys, SB3
   replay buffers, saved optimiser state and the curiosity reward also depend on the scales, so do not resume an older TMNF
   run: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). To tell runs apart, check `code_version` in `experiment_data.json`.
+  For the tabular policies more than the keys change: `_discretize_obs` clips at 3x the scale, so
+  with the default 3 bins the far-lookahead offsets (25 and 50 points) fall only in the two sign
+  bins on recorded data, and a Q-table no longer sees how sharp a curve is at those distances
+  (acceptable for these baseline policies).
 - **Behaviour change (TMNF):** faster laps are now worth noticeably more (#576). The master
   `finish_time_weight` goes from -5.0 to -50.0 (1% of `finish_bonus` per second), and `par_time_s`
   now defaults to `null`, which takes the track's `default_par_time_s` from `tracks/registry.yaml`

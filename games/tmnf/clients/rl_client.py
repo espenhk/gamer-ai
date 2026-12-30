@@ -30,6 +30,13 @@ where give_up() is a documented no-op.
 With auto_respawn_on_finish the game thread does not restart the race until the
 RL thread has read the finish state.  The first state of the new race would
 otherwise replace it in _state_queue and the finish would be lost (issue #577).
+
+Restart handling
+----------------
+give_up() can take effect some ticks after the call, so the next ticks may still
+show the old race.  No new episode starts until the race clock is back at or
+below its value on the give_up() tick (issue #587).  If that never shows, the
+client stops waiting after _RESTART_WAIT_TICKS ticks.
 """
 
 from __future__ import annotations
@@ -74,6 +81,11 @@ _FINISH_THRESHOLD = 0.98
 # means the game has frozen, was left paused, or is gone.
 FIRST_EPISODE_TIMEOUT_S = 600.0
 EPISODE_READY_TIMEOUT_S = 120.0
+
+# Game ticks (10 ms of race time each) to wait for the race clock to go back
+# after give_up().  It never does if the restart was requested on the first tick
+# of a race and the new race is first seen a tick later, so the wait is bounded.
+_RESTART_WAIT_TICKS = 300
 
 
 # ---------------------------------------------------------------------------
@@ -211,6 +223,12 @@ class RLClient(PhaseAwareClient):
         self._respawn_event = threading.Event()
         self._episode_ready = threading.Event()
         self._had_episode = False  # selects the wait limit in wait_episode_ready
+        # Makes request_respawn() and the game thread's "episode ready" atomic.
+        self._ready_lock = threading.Lock()
+        # Game thread only.  Race time on the last give_up() tick while the
+        # restart has not shown yet (else None), and the ticks waited for it.
+        self._restart_clock_ms: int | None = None
+        self._restart_wait_ticks: int = 0
 
         self._running = False  # False = braking to a stop, True = episode running
         self._registered_event = threading.Event()
@@ -286,8 +304,9 @@ class RLClient(PhaseAwareClient):
             self._finish_respawn_pending,
             self._state_queue.qsize(),
         )
-        self._episode_ready.clear()
-        self._respawn_event.set()
+        with self._ready_lock:
+            self._episode_ready.clear()
+            self._respawn_event.set()
 
     def wait_episode_ready(self, timeout: float | None = None) -> StepState:
         """
@@ -355,8 +374,7 @@ class RLClient(PhaseAwareClient):
                 self._running,
                 self._finish_respawn_pending,
             )
-            iface.give_up()
-            self._last_centerline_idx = None  # full scan on next tick after respawn
+            self._give_up(iface, _time)
             self._running = False
             self._window_tick = 0
             self._force_commit_next_tick = True
@@ -377,8 +395,7 @@ class RLClient(PhaseAwareClient):
             logger.debug("[RLClient] on_run_step t=%d: _finish_respawn_pending → give_up()", _time)
             self._finish_respawn_pending = False
             self._episode_ready.clear()
-            iface.give_up()  # restart race from position zero
-            self._last_centerline_idx = None  # full scan on next tick after respawn
+            self._give_up(iface, _time)  # restart race from position zero
             self._running = False
             self._window_tick = 0
             self._force_commit_next_tick = True
@@ -429,6 +446,7 @@ class RLClient(PhaseAwareClient):
             )
 
         if not self._running:
+            restarted = self._restart_has_shown(_time)
             if self.recorder is None:
                 iface.set_input_state(brake=True)
             else:
@@ -436,7 +454,7 @@ class RLClient(PhaseAwareClient):
                 # restart is applied without appearing in the recording.
                 iface.set_input_state(accelerate=False, brake=True, steer=0)
                 self.recorder.record_input(_time + TICK_MS, False, True, 0)
-            if speed_ms < VELOCITY_ZERO_THRESHOLD:
+            if restarted and speed_ms < VELOCITY_ZERO_THRESHOLD:
                 logger.debug("[RLClient] on_run_step t=%d: BRAKING_START → RUNNING (episode ready)", _time)
                 self._running = True
                 self._window_tick = 0
@@ -449,8 +467,11 @@ class RLClient(PhaseAwareClient):
                     race_time_ms=_time,
                     race_id=self.recorder.race_id if self.recorder is not None else 0,
                 )
-                self._drain_and_put(step_state)
-                self._episode_ready.set()
+                with self._ready_lock:
+                    # A respawn requested during this tick makes the state stale.
+                    if not self._respawn_event.is_set():
+                        self._drain_and_put(step_state)
+                        self._episode_ready.set()
         else:
             finished = data.track_progress is not None and data.track_progress >= _FINISH_THRESHOLD
             hard_crash = data.lateral_offset is not None and abs(data.lateral_offset) > _HARD_CRASH_THRESHOLD_M
@@ -552,6 +573,31 @@ class RLClient(PhaseAwareClient):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _give_up(self, iface: TMInterface, race_time_ms: int) -> None:
+        """Restart the race and start watching for the restart to show."""
+        iface.give_up()
+        self._last_centerline_idx = None  # full scan on next tick after respawn
+        self._restart_clock_ms = race_time_ms
+        self._restart_wait_ticks = 0
+
+    def _restart_has_shown(self, race_time_ms: int) -> bool:
+        """False while the states may still belong to the race before give_up()."""
+        if self._restart_clock_ms is None:
+            return True
+        self._restart_wait_ticks += 1
+        if race_time_ms > self._restart_clock_ms:
+            if self._restart_wait_ticks < _RESTART_WAIT_TICKS:
+                return False
+            logger.warning(
+                "[RLClient] race clock did not go back within %d ticks of give_up() (t=%d, give_up at t=%d); "
+                "starting the episode anyway",
+                _RESTART_WAIT_TICKS,
+                race_time_ms,
+                self._restart_clock_ms,
+            )
+        self._restart_clock_ms = None
+        return True
 
     def _drain_and_put(self, step_state: StepState) -> None:
         """Replace any unread state in the queue with the newest one.

@@ -58,9 +58,15 @@ class TMNFAdapter:
         training_params: dict,
         track_override: str | None,
     ) -> None:
+        from games.tmnf.reward import track_par_time_s
+
         track = self.track_label(training_params, track_override)
         reward_cfg["track_name"] = track
         reward_cfg["centerline_path"] = f"games/tmnf/tracks/{track}.npy"
+        # Stored in the experiment's copy, so a later registry change does not
+        # alter the reward of a run resumed from it.
+        if reward_cfg.get("par_time_s") is None:
+            reward_cfg["par_time_s"] = track_par_time_s(track)
 
     # ------------------------------------------------------------------
     # GameSpec

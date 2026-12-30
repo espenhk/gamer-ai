@@ -17,6 +17,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- **Behaviour change (TMNF):** faster laps are now worth noticeably more (#576). The master
+  `finish_time_weight` goes from -5.0 to -50.0 (1% of `finish_bonus` per second), and `par_time_s`
+  now defaults to `null`, which takes the track's `default_par_time_s` from `tracks/registry.yaml`
+  instead of 60 s everywhere. The registry par of `a03` drops from 60 s to 30 s, which at weight
+  -50 lowers the reward of an `a03` finish by 1500 (for laps up to 80 s; less above that, and
+  nothing from 110 s, where both pars hit the clip). The finish-time penalty is clipped at half of `finish_bonus`. The
+  TMNF grid-search configs use the new weight and no longer pin `par_time_s`. Rewards of finished
+  laps are not comparable with earlier runs. The resolved par is written into the experiment's
+  `reward_config.yaml`. Existing experiment directories continued with `main.py` keep their copied
+  60.0 / -5.0; re-running or resuming a grid search (local or distributed) rewrites their reward
+  config with the new values unless the grid file pins both keys.
+
 ### Added
 
 - SC2 `sc2_genetic` / `sc2_cmaes`: `policy_params.fn_subset` (preset `minigame_move` or a list)
@@ -32,6 +46,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: after a lap auto-respawn the car is projected from the start of the centreline again (#586).
+  The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
+  crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect
+  late.
+- TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
+  longer lost when the training loop reads it two or more game ticks late (#577). The game client
+  now holds the respawn back until the finish state has been read.
 - TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
 - TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
 - `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.

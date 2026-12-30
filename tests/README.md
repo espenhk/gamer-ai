@@ -65,6 +65,8 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
+  - [test\_tmnf\_missed\_finish.py — finish hand-off with a slow reader (issue #577)](#test_tmnf_missed_finishpy--finish-hand-off-with-a-slow-reader-issue-577)
+  - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
   - [test\_torcs\_client.py — TORCS state→obs and action mapping](#test_torcs_clientpy--torcs-stateobs-and-action-mapping)
@@ -573,6 +575,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Curiosity: ICM adds positive intrinsic / scales w/ n_ticks / skipped when obs missing / reset propagates / yaml accepts new keys
 - `compute_with_components`: scalar matches / sum=total / keys present / progress / centerline / finish-bonus / finish-time over-par / no-finish / step-penalty / accel-bonus / curiosity zero w/o module
 
+### test_tmnf_finish_reward.py — TMNF finish reward (#576)
+- master config takes `par_time_s` from the track registry (with and without the `_centerline` suffix); an explicit value overrides; an absent key resolves too
+- a track with no registry par falls back to 60 s and logs
+- `decorate_reward_cfg` writes the resolved par into the experiment's config, and a later registry change does not alter it
+- finish reward for representative a03 lap times; the penalty clip keeps a finishing step at least half of `finish_bonus`; no clip when `finish_bonus` is 0
+
 ### test_parallel_eval.py — intra-run parallel evaluator (issue #229)
 - `ParallelEvaluator` returns results sorted by `individual_idx` regardless of submission order
 - matches a serial-reference evaluation byte-for-byte on dummy env + dummy policy
@@ -812,6 +820,17 @@ game itself are mocked.
 - `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
+
+### test_tmnf_missed_finish.py — finish hand-off with a slow reader (issue #577)
+- `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
+- a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
+- a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
+- known bug (#587): a `give_up()` two or more ticks late on a car stopped past the finish line counts a finish in the new episode
+- Not tested: real TMNF/TMInterface timing, concurrent game and RL threads
+
+### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
+- real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish
+- Not tested: a car's real start position in TMNF, a late `give_up()` on a car already stopped past the line (#587)
 
 ## TORCS
 

@@ -26,6 +26,10 @@ car hits the final checkpoint. This keeps the game in run mode so on_run_step
 keeps firing past the finish line and iface.give_up() continues to work.
 Without this, TMInterface would enter replay-validation ("simulation") mode
 where give_up() is a documented no-op.
+
+With auto_respawn_on_finish the game thread does not restart the race until the
+RL thread has read the finish state.  The first state of the new race would
+otherwise replace it in _state_queue and the finish would be lost (issue #577).
 """
 
 from __future__ import annotations
@@ -213,8 +217,8 @@ class RLClient(PhaseAwareClient):
         self._stop_event = threading.Event()
 
         # Set by game thread when a lap completes (auto-respawn path only).
-        # The game thread acts on it the following tick, so the finish step
-        # is delivered to the RL thread before the respawn is triggered.
+        # The game thread acts on it on the first later tick where the finish
+        # step has been read out of _state_queue.
         self._finish_respawn_pending: bool = False
 
         # Backwards-compatibility flag retained for older tests/code that
@@ -231,6 +235,7 @@ class RLClient(PhaseAwareClient):
         # (O(window)) instead of the full centerline (O(N)) every tick.
         # Reset to None on respawn so the first tick does a full scan.
         self._last_centerline_idx: int | None = None
+        self._last_race_time_ms: int = 0
 
     # ------------------------------------------------------------------
     # RL-thread API
@@ -356,9 +361,38 @@ class RLClient(PhaseAwareClient):
             self._window_tick = 0
             self._force_commit_next_tick = True
             self._pending_transit_ticks = 0
+            # A lap respawn still pending belongs to the episode being dropped.
+            self._finish_respawn_pending = False
             if self.recorder is not None:
                 self.recorder.new_episode()
             return
+
+        # Pending auto-respawn after a finished lap.  Nothing is emitted while it
+        # is pending, so a non-empty queue means the finish state is still
+        # unread: hold the restart back, or the new race's first state would
+        # replace it.  Returning here also keeps these ticks out of the recording.
+        if self._running and self._finish_respawn_pending:
+            if not self._state_queue.empty():
+                return
+            logger.debug("[RLClient] on_run_step t=%d: _finish_respawn_pending → give_up()", _time)
+            self._finish_respawn_pending = False
+            self._episode_ready.clear()
+            iface.give_up()  # restart race from position zero
+            self._last_centerline_idx = None  # full scan on next tick after respawn
+            self._running = False
+            self._window_tick = 0
+            self._force_commit_next_tick = True
+            self._pending_transit_ticks = 0
+            if self.recorder is not None:
+                self.recorder.new_race()
+            return
+
+        # give_up() can take effect some ticks after the call, when the hint has
+        # already been set again from the old position: search the whole track
+        # when the race clock shows that the car has been moved to the start.
+        if _time < self._last_race_time_ms:
+            self._last_centerline_idx = None
+        self._last_race_time_ms = _time
 
         state = iface.get_simulation_state()
         data = StateData(
@@ -418,25 +452,6 @@ class RLClient(PhaseAwareClient):
                 self._drain_and_put(step_state)
                 self._episode_ready.set()
         else:
-            # Pending auto-respawn from the previous tick's lap completion:
-            # act on it here so the finish step was already delivered first.
-            if self._finish_respawn_pending:
-                logger.debug(
-                    "[RLClient] on_run_step t=%d: _finish_respawn_pending → give_up() (queue_size=%d)",
-                    _time,
-                    self._state_queue.qsize(),
-                )
-                self._finish_respawn_pending = False
-                self._episode_ready.clear()
-                iface.give_up()  # restart race from position zero
-                self._running = False
-                self._window_tick = 0
-                self._force_commit_next_tick = True
-                self._pending_transit_ticks = 0
-                if self.recorder is not None:
-                    self.recorder.new_race()
-                return
-
             finished = data.track_progress is not None and data.track_progress >= _FINISH_THRESHOLD
             hard_crash = data.lateral_offset is not None and abs(data.lateral_offset) > _HARD_CRASH_THRESHOLD_M
 

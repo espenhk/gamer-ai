@@ -122,10 +122,17 @@ TMNF_MAP=A03-Race python scripts/long_run.py --grid-config my_tmnf.yaml --game t
   non-zero and the harness relaunches it within the same chunk, at most `--max-restarts` times
   (default 3) and at most three attempts in a row shorter than 10 minutes. After that the chunk
   is `failed`, with a snapshot; the next call tries again. Once `--max-minutes` has passed there
-  is no relaunch.
+  is no relaunch. `STATUS.md` counts the relaunches of each chunk.
 - **Stopping the harness** (Ctrl+C, SIGTERM, budget overrun) sends `run.sh` SIGTERM. It
-  interrupts the Windows Python, which saves as it would on Ctrl+C, gets `TMNF_STOP_WAIT`
-  seconds (default 90) to finish, and then the game is shut down and the final snapshot pushed.
+  interrupts the Windows Python as Ctrl+C would, gives it `--stop-wait` seconds (default 90;
+  `TMNF_STOP_WAIT` is ignored under the harness) to finish, and shuts the game down. The harness
+  kills `run.sh` only 60 s after that, then pushes the final snapshot. Further Ctrl+C or SIGTERM
+  while stopping is ignored.
+- **What an interrupt saves.** The greedy loops of `genetic`, `cmaes`, `q_learning` and
+  `hill_climbing` (and `neural_net`) catch it and save. SB3 does not: it goes back to its last
+  periodic checkpoint. `hill_climbing`'s probe and cold-start do not either, and do not look at
+  the budget, so there `--max-minutes` plus `--grace-minutes` must cover the whole cold start.
+- A chunk stopped for overrunning that finished no iteration is `failed`, with an alert.
 - **After `kill -9` of the harness** the trainer keeps running. The next call with `--takeover`
   stops it the same way first.
 - One run at a time per `TMNF_ROOT`.
@@ -137,9 +144,10 @@ TMNF_MAP=A03-Race python scripts/long_run.py --grid-config my_tmnf.yaml --game t
 
 `--runner` takes any command (split like a shell would). It replaces the Python interpreter:
 it gets `main.py ...` or `grid_search.py ...` as arguments, is started in the repository root,
-and gets paths relative to it. It must pass the `GAMER_AI_*` environment variables to the
-trainer, stop it gracefully on SIGTERM, and exit with the trainer's status (non-zero to be
-relaunched).
+and gets paths relative to it. It must pass the run-budget variables
+(`GAMER_AI_PROGRESS_FILE`, `GAMER_AI_DEADLINE`, `GAMER_AI_STOP_AT`, `GAMER_AI_FLUSH_S`) to the
+trainer, stop it gracefully on SIGTERM within `GAMER_AI_STOP_WAIT_S` seconds, and exit with the
+trainer's status (non-zero to be relaunched).
 
 ## Monitor
 

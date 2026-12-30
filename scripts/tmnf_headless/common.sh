@@ -40,11 +40,12 @@ in_chroot() {
 }
 
 # Run Windows Python under Wine. It needs a valid stdin and a piped stdout.
-# GAMER_AI_* variables (the run budget of scripts/long_run.py) are passed on.
+# The run budget (framework/run_budget.py) is passed on, and nothing else: the
+# variables end up on a command line.
 win_python() {
     local name vars=()
-    for name in $(compgen -e GAMER_AI_ || true); do
-        [ "$name" = GAMER_AI_ALERT_WEBHOOK ] || vars+=("$name=${!name}")
+    for name in GAMER_AI_PROGRESS_FILE GAMER_AI_DEADLINE GAMER_AI_STOP_AT GAMER_AI_FLUSH_S; do
+        [ -z "${!name+set}" ] || vars+=("$name=${!name}")
     done
     in_chroot env "${vars[@]}" bash -o pipefail -c \
         'cd /root/repo && wine "$0" -u "$@" </dev/null 2>&1 | cat' "$PY" "$@"

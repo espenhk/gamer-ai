@@ -325,6 +325,7 @@ def test_runner_is_relaunched_after_a_frozen_game_but_not_for_ever(harness):
     assert run(*_runner("--max-restarts", "1")) == 1
     assert status()["state"] == "failed"
     assert len(_calls()) == 4
+    assert status()["history"][-1]["relaunches"] == 1
 
 
 def test_grid_config_outside_the_repository_is_refused_with_a_runner(harness, tmp_path, capsys):
@@ -398,6 +399,65 @@ def test_orphaned_runner_is_stopped_through_its_leader_only(tmp_path):
         lr.kill_group(proc.pid, signal.SIGKILL)
 
 
+def test_no_relaunch_when_the_restart_delay_crosses_the_deadline(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "main.py").write_text("raise SystemExit(7)")
+    assert run(*_runner("--max-minutes", "0.05", "--restart-delay", "5")) == 1
+    assert len(_calls()) == 1
+    assert status()["state"] == "failed" and "code 7" in status()["note"]
+
+
+def test_relaunches_are_counted_in_the_status(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "freeze").write_text("2")
+    assert run(*_runner()) == 0
+    assert status()["history"][-1]["relaunches"] == 2
+    assert lr.status_markdown(status()).rstrip().endswith("| 3 | 3 | 2 |")
+
+
+def test_overrun_without_a_finished_iteration_fails_the_chunk(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "main.py").write_text("import time\ntime.sleep(60)\n")
+    assert run(*_runner("--max-minutes", "0.02", "--grace-minutes", "0")) == 1
+    assert status()["state"] == "failed" and "No iteration finished" in status()["note"]
+
+
+# Takes 2 s to "save" after SIGTERM; says when it is ready.
+_SLOW_SAVER = """
+import signal, sys, time
+def stop(*a):
+    open("stopping", "w").close()
+    time.sleep(2)
+    open("saved", "w").write(__import__("os").environ["GAMER_AI_STOP_WAIT_S"])
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+open("ready", "w").close()
+time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+def test_a_second_stop_signal_does_not_abandon_a_saving_trainer(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "saver.py").write_text(_SLOW_SAVER)
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+
+    def impatient():
+        for marker, sig in (("ready", signal.SIGTERM), ("stopping", signal.SIGINT), ("stopping", signal.SIGTERM)):
+            while not (lr.REPO_ROOT / marker).exists():
+                time.sleep(0.05)
+            os.kill(os.getpid(), sig)
+            time.sleep(0.3)
+
+    sender = threading.Thread(target=impatient, daemon=True)
+    sender.start()
+    assert run("--runner", shlex.join([sys.executable, "saver.py"]), "--stop-wait", "30") == 0
+    sender.join(10)
+    assert (lr.REPO_ROOT / "saved").read_text() == "30"
+    assert status()["state"] == "paused"
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
+
+
 # --- scripts/tmnf_headless/common.sh -------------------------------------------
 
 _COMMON = Path(__file__).resolve().parent.parent / "scripts" / "tmnf_headless" / "common.sh"
@@ -436,7 +496,8 @@ def test_budget_variables_reach_the_windows_python_but_the_webhook_does_not(tmp_
         tmp_path,
         GAMER_AI_STOP_AT="7",
         GAMER_AI_ALERT_WEBHOOK="https://secret.invalid",
+        GAMER_AI_FOO="canary",
     )
     assert out.returncode == 0, out.stderr
     assert "GAMER_AI_STOP_AT=7" in out.stdout.splitlines()
-    assert "secret.invalid" not in out.stdout
+    assert "secret.invalid" not in out.stdout and "canary" not in out.stdout

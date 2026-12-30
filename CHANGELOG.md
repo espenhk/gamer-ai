@@ -21,9 +21,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - `scripts/long_run.py --runner <command>` starts the trainer through another command, so long
   headless TMNF runs work: `--runner scripts/tmnf_headless/run.sh`. `run.sh` now passes the
-  `GAMER_AI_*` variables into Wine, lets the trainer save on SIGINT/SIGTERM
-  (`TMNF_STOP_WAIT`), and refuses a `TMNF_ROOT` that is in use. A chunk whose training fails
-  after `--max-minutes` is no longer restarted. Runbook: `docs/long_runs.md`. (#574)
+  run-budget variables into Wine, lets the trainer save on SIGINT/SIGTERM
+  (`long_run.py --stop-wait`, or `TMNF_STOP_WAIT` on its own), and refuses a `TMNF_ROOT` that is
+  in use. No training is restarted once `--max-minutes` has passed, a second Ctrl+C/SIGTERM no
+  longer cuts a stop short, `STATUS.md` counts relaunches, and a chunk that overran without
+  finishing an iteration is `failed`. Runbook: `docs/long_runs.md`. (#574)
 - SC2 minigame benchmark tooling (#486): `python -m games.sc2.benchmark score|report` scores saved
   champions headless and tabulates them against published scores
   (`games/sc2/config/benchmark_references.yaml`), and `gs_minigame_benchmark_cmaes.yaml` adds a

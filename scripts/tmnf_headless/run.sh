@@ -7,9 +7,10 @@
 # Environment:
 #   TMNF_MAP=A03-Race   campaign track (A01..A15) to load
 #   TMNF_DRAW=0         1 keeps the game rendering (needed for LIDAR)
-#   TMNF_STOP_WAIT=90   seconds the command gets to finish after SIGINT/SIGTERM
+#   TMNF_STOP_WAIT=90   seconds the command gets to finish after SIGINT/SIGTERM;
+#                       under scripts/long_run.py its --stop-wait is used instead
 #   TMNF_ROOT, TMNF_DISPLAY   see common.sh
-# GAMER_AI_* variables are passed to the command (scripts/long_run.py --runner).
+# The run-budget variables are passed to the command (scripts/long_run.py --runner).
 # Exit status is the command's, or non-zero if the game would not start, died or
 # froze. A freeze is detected by the TMNF client: no new episode within 120 s
 # (600 s for the first one of a session).
@@ -19,6 +20,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 MAP="${TMNF_MAP:-A03-Race}"
 DRAW=false
+# long_run.py kills this script a minute after GAMER_AI_STOP_WAIT_S, so that wins.
+STOP_WAIT="${GAMER_AI_STOP_WAIT_S:-${TMNF_STOP_WAIT:-90}}"
 [ "${TMNF_DRAW:-0}" = 1 ] && DRAW=true
 
 [ $# -gt 0 ] || die "usage: run.sh <python args...>"
@@ -90,8 +93,8 @@ while kill -0 "$CMD_PID" 2>/dev/null; do
         log "stop requested: interrupting the command"
         trap '' INT TERM
         interrupt_python || die "the command had not started yet; killing it"
-        for _ in $(seq 1 "${TMNF_STOP_WAIT:-90}"); do
-            kill -0 "$CMD_PID" 2>/dev/null || break
+        deadline=$((SECONDS + STOP_WAIT))
+        while kill -0 "$CMD_PID" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
             sleep 1
         done
         kill -0 "$CMD_PID" 2>/dev/null && die "the command did not stop; killing it"

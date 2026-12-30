@@ -94,7 +94,7 @@ masters):
 |---|---|---|
 | `TMNF_MAP` | `A03-Race` | campaign A track to load; match it to `track` in the config |
 | `TMNF_DRAW` | `0` | `1` keeps the game rendering (needed for LIDAR) |
-| `TMNF_STOP_WAIT` | `90` | seconds the command gets to save after SIGINT or SIGTERM to `run.sh` |
+| `TMNF_STOP_WAIT` | `90` | seconds the command gets to save after SIGINT or SIGTERM to `run.sh`; under `long_run.py`, its `--stop-wait` applies instead |
 | `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
 | `TMNF_DISPLAY` | `:77` | X display for Xvfb |
 | `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |

@@ -107,6 +107,7 @@ policy_params:
   eval_episodes: 2         # average fitness over 2 noisy episodes per individual
   mutation_scale: 0.1
   mutation_share: 0.3      # sparse mutation — mutate 30% of weights per individual
+  # fn_subset: minigame_move # sc2_genetic / sc2_cmaes only: limit the function head (see README)
 
 # Recommended sc2_reinforce hyperparams (uncomment policy_type: sc2_reinforce above):
 # policy_params:

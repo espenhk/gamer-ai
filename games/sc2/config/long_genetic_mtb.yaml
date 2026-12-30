@@ -1,5 +1,7 @@
 # One long sc2_genetic run on MoveToBeacon for scripts/long_run.py (issue #486).
-# 500 generations x 40 x 2 episodes = 40,000 episodes. See games/sc2/README.md ("Minigame benchmark").
+# 500 generations x 40 x 2 episodes = 40,000 episodes. 90 parameters (fn_subset).
+# Not yet shown to learn and never run on real SC2 (sc2_cmaes scored 0.09 after 1,920 episodes,
+# random 0.68). See games/sc2/README.md before a full run. See games/sc2/README.md ("Minigame benchmark").
 
 base_name: "long_genetic_mtb"
 game: sc2
@@ -15,6 +17,8 @@ training_params:
   mutation_share: 0.3
   eval_episodes: 2
   n_workers: 4
+  policy_params:
+    fn_subset: minigame_move    # no_op, select_army, Move_screen, Attack_screen
   agent_race: terran
   step_mul: 8
   in_game_episode_s: 600.0      # wall-clock safety cap, not game time

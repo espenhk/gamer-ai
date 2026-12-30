@@ -842,6 +842,7 @@ def _fit_bc_linear(
     obs_arr: np.ndarray,
     act_arr: np.ndarray,
     obs_spec: ObsSpec,
+    fn_subset: Any = None,
 ) -> tuple[Any, float]:
     """Closed-form least-squares BC fit into an SC2MultiHeadLinearPolicy.
 
@@ -850,8 +851,17 @@ def _fit_bc_linear(
 
     Returns (SC2MultiHeadLinearPolicy, normalised_residual).
     """
-    from games.sc2.actions import SPATIAL_FN_IDS
-    from games.sc2.sc2_policies import N_FUNCTION_IDS, N_SPATIAL_ROWS, SC2MultiHeadLinearPolicy
+    from games.sc2.actions import SPATIAL_FN_IDS, resolve_fn_subset
+    from games.sc2.sc2_policies import N_SPATIAL_ROWS, SC2MultiHeadLinearPolicy
+
+    # Demonstration steps that use a function outside the subset cannot be cloned.
+    fn_ids = resolve_fn_subset(fn_subset)
+    keep = np.isin(act_arr[:, 0].astype(int), fn_ids)
+    if not keep.any():
+        raise ValueError("No demonstration step uses a function in fn_subset; nothing to clone.")
+    if not keep.all():
+        logger.info("BC: dropped %d / %d steps outside fn_subset", int((~keep).sum()), len(keep))
+        obs_arr, act_arr = obs_arr[keep], act_arr[keep]
 
     scales = obs_spec.scales.astype(np.float64)
     X = obs_arr.astype(np.float64) / scales  # (N, D)
@@ -860,8 +870,8 @@ def _fit_bc_linear(
     N = len(X)
 
     # fn head: one-hot → lstsq → W_fn of shape (D, N_FN) → transpose to (N_FN, D)
-    Y_fn = np.zeros((N, N_FUNCTION_IDS), dtype=np.float64)
-    Y_fn[np.arange(N), fn_idx_arr] = 1.0
+    Y_fn = np.zeros((N, len(fn_ids)), dtype=np.float64)
+    Y_fn[np.arange(N), np.searchsorted(fn_ids, fn_idx_arr)] = 1.0
     W_fn, resid_fn, _, _ = np.linalg.lstsq(X, Y_fn, rcond=None)
     fn_weights = W_fn.T.astype(np.float32)  # (N_FN, D)
 
@@ -880,7 +890,7 @@ def _fit_bc_linear(
     fn_resid = float(resid_fn.mean()) if resid_fn.size > 0 else 0.0
     final_loss = fn_resid / max(N, 1) + sp_resid / max(sp_mask.sum(), 1)
 
-    policy = SC2MultiHeadLinearPolicy(obs_spec, fn_weights=fn_weights, spatial_weights=sp_weights)
+    policy = SC2MultiHeadLinearPolicy(obs_spec, fn_weights=fn_weights, spatial_weights=sp_weights, fn_ids=fn_ids)
     return policy, final_loss
 
 
@@ -893,6 +903,7 @@ def _fit_bc_cmaes(
     obs_arr: np.ndarray,
     act_arr: np.ndarray,
     obs_spec: ObsSpec,
+    fn_subset: Any = None,
 ) -> tuple[Any, float]:
     """BC warm-start for SC2CMAESPolicy via linear fit + champion seeding.
 
@@ -904,8 +915,8 @@ def _fit_bc_cmaes(
     """
     from games.sc2.sc2_policies import SC2CMAESPolicy
 
-    linear_policy, bc_loss = _fit_bc_linear(obs_arr, act_arr, obs_spec)
-    policy = SC2CMAESPolicy(obs_spec=obs_spec)
+    linear_policy, bc_loss = _fit_bc_linear(obs_arr, act_arr, obs_spec, fn_subset)
+    policy = SC2CMAESPolicy(obs_spec=obs_spec, fn_subset=fn_subset)
     policy.initialize_from_champion(linear_policy)
     return policy, bc_loss
 
@@ -1399,6 +1410,7 @@ def fit_bc(
     n_channels: int = 1,
     n_bins: int = 3,
     bc_lstm_hidden_size: int = 64,
+    fn_subset: Any = None,
 ) -> tuple[Any, float]:
     """Pre-train a policy on a demonstration dataset via behaviour cloning.
 
@@ -1455,6 +1467,9 @@ def fit_bc(
         (``"epsilon_greedy"`` / ``"ucb_q"`` only).
     bc_lstm_hidden_size :
         LSTM hidden state size (``"sc2_lstm"`` only).
+    fn_subset :
+        Function subset of the action head (``"sc2_genetic"`` / ``"sc2_cmaes"``
+        only); demonstration steps outside it are dropped.
 
     Returns
     -------
@@ -1516,10 +1531,10 @@ def fit_bc(
         raise ValueError("Empty dataset after filtering — no non-noop steps available for BC.")
 
     if target == "sc2_genetic":
-        return _fit_bc_linear(obs_arr, act_arr, obs_spec)
+        return _fit_bc_linear(obs_arr, act_arr, obs_spec, fn_subset)
 
     if target == "sc2_cmaes":
-        return _fit_bc_cmaes(obs_arr, act_arr, obs_spec)
+        return _fit_bc_cmaes(obs_arr, act_arr, obs_spec, fn_subset)
 
     if target == "sc2_neural_net":
         return _fit_bc_neural_net(
@@ -1591,6 +1606,7 @@ def run(
     n_channels: int = 1,
     n_bins: int = 3,
     bc_lstm_hidden_size: int = 64,
+    fn_subset: Any = None,
 ) -> dict:
     """Drive an SC2 BC run end to end.
 
@@ -1642,6 +1658,7 @@ def run(
         n_channels=n_channels,
         n_bins=n_bins,
         bc_lstm_hidden_size=bc_lstm_hidden_size,
+        fn_subset=fn_subset,
     )
 
     weights_path = str(experiment_dir / "policy_weights.yaml")

@@ -367,6 +367,48 @@ RACE_FUNCTION_IDS: dict[str, frozenset[int]] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Function-id subsets for the linear policies' action head (issue #578)
+# ---------------------------------------------------------------------------
+
+#: Named values for ``policy_params.fn_subset``.
+FN_SUBSET_PRESETS: dict[str, tuple[int, ...]] = {
+    # Single-group movement minigames (MoveToBeacon):
+    # no_op, select_army, Move_screen, Attack_screen.
+    "minigame_move": (0, 1, 2, 3),
+}
+
+
+def resolve_fn_subset(value: Any = None) -> tuple[int, ...]:
+    """Turn a ``fn_subset`` config value into a sorted tuple of fn_idx values.
+
+    Accepts ``None`` or ``"all"`` (every function), a name from
+    :data:`FN_SUBSET_PRESETS`, or a list of fn_idx values and/or function
+    names from :data:`FUNCTION_IDS`.
+    """
+    if value is None or value == "all":
+        return tuple(sorted(FUNCTION_IDS))
+    if isinstance(value, str):
+        if value in FN_SUBSET_PRESETS:
+            return FN_SUBSET_PRESETS[value]
+        raise ValueError(
+            f"Unknown fn_subset preset {value!r}. Use 'all', one of {sorted(FN_SUBSET_PRESETS)}, "
+            "or a list of function ids / names."
+        )
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError(f"fn_subset must be a preset name or a non-empty list, got {value!r}.")
+    by_name = {name: fn_idx for fn_idx, name in FUNCTION_IDS.items()}
+    ids: list[int] = []
+    for item in value:
+        fn_idx = by_name.get(item) if isinstance(item, str) else item
+        if isinstance(fn_idx, bool) or not isinstance(fn_idx, int) or fn_idx not in FUNCTION_IDS:
+            raise ValueError(f"fn_subset entry {item!r} is not a known function id or name.")
+        ids.append(fn_idx)
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"fn_subset contains duplicate entries: {value!r}.")
+    return tuple(sorted(ids))
+
+
 def fn_ids_for_race(race: str) -> frozenset[int]:
     """Return the fn_idx values applicable to *race*.
 

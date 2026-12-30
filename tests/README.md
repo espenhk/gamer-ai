@@ -9,7 +9,7 @@
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
-  - [test\_build\_centerline.py — `tracks/registry.json` builder](#test_build_centerlinepy--tracksregistryjson-builder)
+  - [test\_build\_centerline.py — `tracks/registry.yaml` builder](#test_build_centerlinepy--tracksregistryyaml-builder)
   - [test\_tmnf\_mega\_replay.py — TMNF mega-replay merge (issue #562)](#test_tmnf_mega_replaypy--tmnf-mega-replay-merge-issue-562)
   - [test\_consolidate.py — grid-search result consolidation](#test_consolidatepy--grid-search-result-consolidation)
   - [test\_cross\_grid\_report.py — recursive cross-grid summary collation](#test_cross_grid_reportpy--recursive-cross-grid-summary-collation)
@@ -65,6 +65,8 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
+  - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
+  - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
   - [test\_torcs\_client.py — TORCS state→obs and action mapping](#test_torcs_clientpy--torcs-stateobs-and-action-mapping)
@@ -83,6 +85,7 @@
   - [test\_sc2\_replay.py — SC2 replay saving on new-best events (issue #210)](#test_sc2_replaypy--sc2-replay-saving-on-new-best-events-issue-210)
   - [test\_sc2\_apm\_limiter.py — token-bucket APM limiter + SC2Env integration](#test_sc2_apm_limiterpy--token-bucket-apm-limiter--sc2env-integration)
   - [test\_sc2\_belief\_integration.py — fog-of-war belief system wired into SC2Env (issue #111)](#test_sc2_belief_integrationpy--fog-of-war-belief-system-wired-into-sc2env-issue-111)
+  - [test\_sc2\_fn\_subset.py — SC2 function subset for the linear policies (issue #578)](#test_sc2_fn_subsetpy--sc2-function-subset-for-the-linear-policies-issue-578)
   - [test\_sc2\_cmaes\_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)](#test_sc2_cmaes_policypy--sc2cmaespolicy-cma-es-over-multi-head-linear-policy)
   - [test\_sc2\_lstm\_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy` (thin framework subclass)](#test_sc2_lstm_policypy--sc2lstmpolicy--sc2lstmevolutionpolicy-thin-framework-subclass)
   - [test\_sc2\_genetic\_policy.py — `SC2MultiHeadLinearPolicy` + genetic trainer](#test_sc2_genetic_policypy--sc2multiheadlinearpolicy--genetic-trainer)
@@ -334,8 +337,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - initial encode all zero; update sets value+confidence; project decays confidence
 - scout-then-lose-sight then decay; reset clears; per-slot τ; encode shape
 
-### test_build_centerline.py — `tracks/registry.json` builder
+### test_build_centerline.py — `tracks/registry.yaml` builder
 - creates registry when absent; entry has expected fields; upsert overwrites; upsert preserves siblings; multi-track sorted keys
+- upsert keeps a track's `default_par_time_s`; `main()` run from another directory adds a track to a copy of the shipped registry and leaves the other entries unchanged (issue #588)
+- Not tested: reading a real ghost replay with `pygbx`
 
 ### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
 - Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)
@@ -571,6 +576,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Track fields: default name / centerline path / custom / from yaml / backward-compat / default config back-compat
 - Curiosity: ICM adds positive intrinsic / scales w/ n_ticks / skipped when obs missing / reset propagates / yaml accepts new keys
 - `compute_with_components`: scalar matches / sum=total / keys present / progress / centerline / finish-bonus / finish-time over-par / no-finish / step-penalty / accel-bonus / curiosity zero w/o module
+
+### test_tmnf_finish_reward.py — TMNF finish reward (#576)
+- master config takes `par_time_s` from the track registry (with and without the `_centerline` suffix); an explicit value overrides; an absent key resolves too
+- a track with no registry par falls back to 60 s and logs
+- `decorate_reward_cfg` writes the resolved par into the experiment's config, and a later registry change does not alter it
+- finish reward for representative a03 lap times; the penalty clip keeps a finishing step at least half of `finish_bonus`; no clip when `finish_bonus` is 0
 
 ### test_parallel_eval.py — intra-run parallel evaluator (issue #229)
 - `ParallelEvaluator` returns results sorted by `individual_idx` regardless of submission order
@@ -811,6 +822,20 @@ game itself are mocked.
 - `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
+
+### test_tmnf_missed_finish.py — finishes around a restart (issues #577, #587)
+- `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
+- a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
+- a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
+- `give_up()` 0 to 50 ticks late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
+- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back the wait ends after 300 ticks with a warning
+- a respawn requested while a tick is declaring the episode ready discards that tick's state
+- a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
+- Not tested: real TMNF/TMInterface timing
+
+### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
+- real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish
+- Not tested: a car's real start position in TMNF
 
 ## TORCS
 
@@ -1069,6 +1094,19 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - step appends dims even when `minimap_vis` absent; enc non-zero + staleness drops after visible step
 - scout reward > 0 on first visit with fully-visible minimap; zero when no visible regions
 - `episode_reward_components` always contains `scout` key; accumulates across steps
+
+### test_sc2_fn_subset.py — SC2 function subset for the linear policies (issue #578)
+
+No SC2 binary. Training on the game with a subset is not tested.
+
+- Resolving `fn_subset`: default / `all`, preset, ids and names, invalid values rejected
+- Linear policy: parameter count, flat round trip, emitted function id, availability mask, `no_op` fallback, weight shape check
+- Weight files: default file identical to the pre-subset format; subset save/load; mismatch fails in both directions; `--play` loader follows the file, `benchmark` loader follows `training_params`
+- CMA-ES: dimension, candidates and parallel template follow the subset, resume; other subset, wrong-size trainer state and mismatched champion rejected
+- Genetic: population and `from_cfg` stay in the subset; full-head weights rejected on resume
+- Behaviour cloning fits only subset rows and drops other steps
+- Misconfiguration: top-level `fn_subset` and a subset with only `no_op` for the race are rejected
+- `long_{cmaes,genetic}_mtb.yaml` pass the preset through to `policy_params`
 
 ### test_sc2_cmaes_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)
 - Dimension: θ = (N_FUNCTION_IDS + N_SPATIAL_ROWS) × obs_dim for minigame and ladder obs specs

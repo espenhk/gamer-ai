@@ -124,14 +124,14 @@ TMNF_MAP=A03-Race python scripts/long_run.py --grid-config my_tmnf.yaml --game t
   is `failed`, with a snapshot; the next call tries again. Once `--max-minutes` has passed there
   is no relaunch. `STATUS.md` counts the relaunches of each chunk.
 - **Stopping the harness** (Ctrl+C, SIGTERM, budget overrun) sends `run.sh` SIGTERM. It
-  interrupts the Windows Python as Ctrl+C would, gives it `--stop-wait` seconds (default 90;
+  interrupts the Windows Python as Ctrl+C would, gives it `--stop-wait` seconds (default 90, no upper limit;
   `TMNF_STOP_WAIT` is ignored under the harness) to finish, and shuts the game down. The harness
   kills `run.sh` only 60 s after that, then pushes the final snapshot. Further Ctrl+C or SIGTERM
   while stopping is ignored.
 - **What an interrupt saves.** The greedy loops of `genetic`, `cmaes`, `q_learning` and
   `hill_climbing` (and `neural_net`) catch it and save. SB3 does not: it goes back to its last
   periodic checkpoint. `hill_climbing`'s probe and cold-start do not either, and do not look at
-  the budget, so there `--max-minutes` plus `--grace-minutes` must cover the whole cold start.
+  the budget, so there `--max-minutes` plus `--grace-minutes` should cover the whole cold start.
 - A chunk stopped for overrunning that finished no iteration is `failed`, with an alert.
 - **After `kill -9` of the harness** the trainer keeps running. The next call with `--takeover`
   stops it the same way first.

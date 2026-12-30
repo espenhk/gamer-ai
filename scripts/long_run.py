@@ -750,7 +750,8 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
         state, note = "failed", f"Training exited with code {runner.late_failure or code}; see the session log."
     elif runner.overran and not advanced and not progress.get("complete"):
         state = "failed"
-        note = "No iteration finished within the budget plus grace period; the next chunk would repeat this."
+        note = "No iteration finished within the budget plus grace period; "
+        note += "the next chunk may repeat this (see the session log)."
     elif progress.get("complete"):
         state = "complete"
         marker.write_text(f"run '{run_name}' completed {now_iso()}\n", encoding="utf-8")

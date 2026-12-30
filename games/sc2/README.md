@@ -541,7 +541,7 @@ A linear policy of this size can solve the map, but 1,920 training episodes are 
 
 | Policy | Mean ± std | Note |
 |---|---|---|
-| `sc2_cmaes` champion | 18.2 ± 9.2 | 77 of 100 episodes scored 10 or more, 3 scored 0 |
+| `sc2_cmaes` champion | 18.2 ± 9.2 | 77 of 100 episodes scored 10 or more, 3 scored 0. A second 100 episodes, after the `available_actions` fix of #589, scored 17.5 ± 8.7 |
 | Mean of the final CMA-ES distribution | 0.19 ± 0.42 | |
 
 So the settings can produce a champion that follows the beacon, where 1,920 episodes without them scored 0.09. It is not converged: the champion is one candidate sampled at generation 48, later generations' candidates still scored far below it, and the distribution mean does not follow the beacon. One seed, and the run does not separate the effect of the distance term from that of the shared seeds.

@@ -13,7 +13,7 @@ from tests.helpers import make_state_data
 
 _TMNF = Path(__file__).resolve().parents[1] / "games" / "tmnf"
 _MASTER = _TMNF / "config" / "reward_config.yaml"
-_REGISTRY_PARS = {"a01": 30.0, "a02": 30.0, "a03": 60.0, "a04": 10.0, "a05": 25.0}
+_REGISTRY_PARS = {"a01": 30.0, "a02": 30.0, "a03": 30.0, "a04": 10.0, "a05": 25.0}
 
 
 def _finish_reward(cfg: RewardConfig, lap_s: float) -> float:
@@ -56,7 +56,7 @@ def test_track_without_par_falls_back_and_logs(tmp_path, caplog, registry):
 
 @pytest.mark.parametrize(
     "lap_s, expected",
-    [(20.0, 7000.0), (50.0, 5500.0), (60.0, 5000.0), (70.0, 4500.0), (110.0, 2500.0), (600.0, 2500.0)],
+    [(20.0, 5500.0), (30.0, 5000.0), (40.0, 4500.0), (60.0, 3500.0), (80.0, 2500.0), (600.0, 2500.0)],
 )
 def test_finish_reward_on_a03(tmp_path, lap_s, expected):
     assert _finish_reward(_master_config(tmp_path, track_name="a03_centerline"), lap_s) == pytest.approx(expected)

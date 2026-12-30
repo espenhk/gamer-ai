@@ -22,7 +22,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - **Behaviour change (TMNF):** faster laps are now worth noticeably more (#576). The master
   `finish_time_weight` goes from -5.0 to -50.0 (1% of `finish_bonus` per second), and `par_time_s`
   now defaults to `null`, which takes the track's `default_par_time_s` from `tracks/registry.yaml`
-  instead of 60 s everywhere. The finish-time penalty is clipped at half of `finish_bonus`. The
+  instead of 60 s everywhere. The registry par of `a03` drops from 60 s to 30 s, which at weight
+  -50 lowers the reward of an `a03` finish by 1500 (for laps up to 80 s; less above that, and
+  nothing from 110 s, where both pars hit the clip). The finish-time penalty is clipped at half of `finish_bonus`. The
   TMNF grid-search configs use the new weight and no longer pin `par_time_s`. Rewards of finished
   laps are not comparable with earlier runs. The resolved par is written into the experiment's
   `reward_config.yaml`. Existing experiment directories continued with `main.py` keep their copied

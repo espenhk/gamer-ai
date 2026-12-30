@@ -356,7 +356,7 @@ Up to `cold_restarts` rounds of random-init hill-climbing, `cold_sims` simulatio
 
 With `training_params.common_episode_seeds: true` (genetic / CMA-ES loops; SC2 minigames only) every candidate and
 the champion play the same episodes, new each generation, through the env's `set_episode_seed()`, and the champion
-is re-scored each generation. See [`games/sc2/README.md`](games/sc2/README.md).
+is re-scored each generation; `adaptive_mutation` is then off. See [`games/sc2/README.md`](games/sc2/README.md).
 
 ---
 

@@ -58,7 +58,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
   every candidate of a generation, and the champion, on the same episodes, new each generation; works with
   `n_workers > 1`. SC2 minigames only (`SC2Env.set_episode_seed`). `long_cmaes_mtb.yaml` and
   `long_genetic_mtb.yaml` enable both, so a run of the earlier configs continued with these changes its
-  fitness function (#583).
+  fitness function (#583). With it on, `sc2_genetic` turns `adaptive_mutation` off.
 - Headless TMNF can train the SB3 policies (#575): `scripts/tmnf_headless/install.sh --sb3` adds CPU
   `torch` 2.13.0 and Stable-Baselines3 to the Wine Python. Only `sac` has been tried, at 20 to 30
   env steps per second on 4 shared cores. Headless commands now run with `OMP_NUM_THREADS=1` unless set.

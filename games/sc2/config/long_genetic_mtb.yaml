@@ -1,7 +1,7 @@
 # One long sc2_genetic run on MoveToBeacon for scripts/long_run.py (issue #486).
 # 500 generations x 40 x 2 episodes = 40,000 episodes. 90 parameters (fn_subset).
-# Not yet shown to learn: only a 16-episode smoke run on real SC2. (sc2_cmaes with the same distance
-# term and shared seeds: champion 18.2 after 3,600 episodes.) See games/sc2/README.md ("Minigame benchmark").
+# Not yet shown to learn: only a 16-episode smoke run on real SC2. adaptive_mutation is off under
+# common_episode_seeds. See games/sc2/README.md ("Minigame benchmark").
 
 base_name: "long_genetic_mtb"
 game: sc2

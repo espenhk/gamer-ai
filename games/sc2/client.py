@@ -296,6 +296,11 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
 # Minigames whose objective (beacon, mineral shards) is player_relative NEUTRAL.
 _NEUTRAL_TARGET_MAPS = frozenset({"MoveToBeacon", "CollectMineralShards"})
 
+# Restarts between consecutive episodes of one seed.  A restart moves the game's
+# random stream on by only a marine start and a first beacon, so neighbouring
+# restarts share nearly all their beacons; this many clears a whole episode.
+EPISODE_SEED_STRIDE = 30
+
 
 class SC2Client:
     """Manages a ``pysc2.env.sc2_env.SC2Env`` session.
@@ -516,18 +521,45 @@ class SC2Client:
             self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1])
         return self._timestep_to_obs_info(timesteps[0])
 
+    def check_episode_seed_support(self) -> None:
+        """Raise ``ValueError`` if :meth:`set_episode_seed` cannot work here.
+
+        Launches nothing, so it can run in the parent process before any
+        worker is spawned.
+        """
+        if self._is_ladder or self._play_mode or self._self_play:
+            raise ValueError("Episode seeds are only supported for single-agent minigames.")
+        try:
+            from pysc2.env import sc2_env  # type: ignore[import-untyped]
+            from pysc2.lib import remote_controller  # type: ignore[import-untyped]
+            from s2clientprotocol import sc2api_pb2 as sc_pb  # type: ignore[import-untyped]
+
+            create_join = sc2_env.SC2Env._create_join
+            supported = (
+                "_controllers" in create_join.__code__.co_names
+                and hasattr(remote_controller.RemoteController, "restart")
+                and hasattr(sc_pb, "RequestQuickSave")
+                and hasattr(sc_pb, "RequestQuickLoad")
+            )
+        except (ImportError, AttributeError) as exc:
+            raise ValueError(f"Episode seeds need PySC2 4.0: {exc}") from exc
+        if not supported:
+            raise ValueError("Episode seeds need the PySC2 4.0 internals, which this version does not have.")
+
     def set_episode_seed(self, seed: int, episode: int = 0) -> None:
         """Make the next :meth:`reset` play episode number *episode* of *seed*.
 
-        The same ``(seed, episode)`` gives the same start position and target
-        sequence in every process, however earlier episodes were played.
-        Single-agent minigames only.
+        The same ``(seed, episode)`` gives the same start position and first
+        targets in every process, however earlier episodes were played; the
+        episodes of one seed do not share targets.  Single-agent minigames
+        only.
 
         PySC2 takes a seed only when a game is created (seconds), and its
         ``reset()`` is an in-game restart whose random state depends on how
         the previous episode went.  So a game is created once per seed and
-        quicksaved; each call quickloads it (~0.1 s) and restarts *episode*
-        times without playing, and ``reset()`` restarts once more.
+        quicksaved; each call quickloads it and restarts
+        ``episode * EPISODE_SEED_STRIDE`` times without playing, and
+        ``reset()`` restarts once more.
         """
         if self._is_ladder or self._play_mode or self._self_play:
             raise ValueError("Episode seeds are only supported for single-agent minigames.")
@@ -545,7 +577,7 @@ class SC2Client:
             controller._client.send(quick_save=sc_pb.RequestQuickSave())
             self._anchor_seed = seed
         controller._client.send(quick_load=sc_pb.RequestQuickLoad())
-        for _ in range(episode):
+        for _ in range(episode * EPISODE_SEED_STRIDE):
             controller.restart()
         # Non-zero makes PySC2's reset() restart the game rather than reuse it.
         self._sc2_env._episode_count = 1

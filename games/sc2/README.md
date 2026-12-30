@@ -498,7 +498,11 @@ python scripts/long_run.py --grid-config games/sc2/config/long_genetic_mtb.yaml 
 The `mtb` configs use [`fn_subset: minigame_move`](#function-subset-fn_subset) (90 parameters), [`beacon_distance_weight: 1.0`](#rewards) and [`common_episode_seeds: true`](#common-episode-seeds-minigames); the `cms` configs keep all functions and use neither. A run of the earlier `mtb` configs can be resumed, but its champion reward was on another fitness.
 
 - `long_cmaes_mtb`: `population_size: 32`, 625 generations, `initial_sigma: 1.0`. The standard default population for n = 90 is 4 + ⌊3 ln 90⌋ = 17; 32 is about double because a two-episode fitness is noisy and the larger rank-μ update averages that out. Over 625 generations the covariance learning rates (about 0.002 per generation) add up to roughly one time constant, so the covariance does adapt. σ₀ = 1.0 because the spatial head has no bias term (the near-constant `selected_avg_hp` stands in for one) and needs weights of a few units to follow the beacon.
-- `long_genetic_mtb`: population, elites and mutation settings are unchanged.
+- `long_genetic_mtb`: population, elites and mutation settings are as before, but `adaptive_mutation` is
+  [off under common episode seeds](#common-episode-seeds-minigames). Not yet shown to learn on real SC2.
+
+For `long_cmaes_mtb`, check at about 200 generations before spending the rest: score both the champion and the
+distribution mean (they can differ widely, see Results).
 
 The `cmaes` configs need no extra flags: `trainer_state.npz` is about 12 MB with all functions and tens of kB with the subset, under the harness's default 45 MB per-file cap.
 
@@ -544,7 +548,7 @@ A linear policy of this size can solve the map, but 1,920 training episodes are 
 | `sc2_cmaes` champion | 18.2 ± 9.2 | 77 of 100 episodes scored 10 or more, 3 scored 0. A second 100 episodes, after the `available_actions` fix of #589, scored 17.5 ± 8.7 |
 | Mean of the final CMA-ES distribution | 0.19 ± 0.42 | |
 
-So the settings can produce a champion that follows the beacon, where 1,920 episodes without them scored 0.09. It is not converged: the champion is one candidate sampled at generation 48, later generations' candidates still scored far below it, and the distribution mean does not follow the beacon. One seed, and the run does not separate the effect of the distance term from that of the shared seeds.
+So the settings can produce a champion that follows the beacon, where 1,920 episodes without them scored 0.09. It is not converged: the champion is one candidate sampled at generation 48, and later generations' candidates still scored far below it. The distribution mean follows the beacon too, but misses by a constant offset: it issues `Move_screen`, its target is within a few pixels of the beacon in `x` but about 7 px off in `y`, and the marine parks just outside the scoring radius. Moving the target back by 7 px raised its score from 0.2 to 3.8 (10 episodes; 6.4 in a second measurement). The policy can represent the correction: the spatial head has no bias input, but near-constant observations (`selected_avg_hp`, `screen_enemy_count`) supply one, and the champion and hand-set weights use them. So this is a search that had not converged, not a limit of the policy. One seed, and the run does not separate the effect of the distance term from that of the shared seeds. It predates the stride between episodes, so its two episodes per generation shared most beacons.
 
 **Only `MoveToBeacon` is currently a test of the search.** The `minigame` preset gives the centroid and pixel count of all mineral shards, never the position of any one shard. A scripted `Move_screen` to that centroid scores 26.5 on `MoveToBeacon` but 3.35 on `CollectMineralShards` (20 episodes each): the marines park mid-field. A low `CollectMineralShards` score therefore does not separate "the search does not converge" from "the input lacks the target"; a nearest-shard observation is needed first.
 
@@ -559,18 +563,33 @@ If `sc2_genetic` cannot approach the reference range at the full budget on `Move
 same episodes, each generation gets new ones, and `n_workers > 1` sees the same ones in every worker. The champion is
 re-scored on each generation's episodes and keeps the title only if no candidate beats it there, so
 `champion_reward` is the champion's latest score, not the best ever seen. `episode_seed_base` (default 0) picks the
-sequence. Ladder maps, self-play and other games are rejected.
+sequence. Ladder maps, self-play, play mode and other games are rejected before any worker starts.
+
+Two other things change with it:
+
+- `sc2_genetic` turns `adaptive_mutation` off, so `mutation_scale` stays at its configured value. Its 1/5 success
+  rule would read "a candidate beat the champion on this generation's two episodes" as success, which noise alone
+  achieves in most generations, and drive the scale to its cap.
+- The champion is replaced as soon as one candidate beats it on `eval_episodes` episodes, and `policy_weights.yaml`
+  keeps no earlier copy, so a lucky weaker candidate can take the title for good. There is no confirmation step
+  yet: **score the CMA-ES distribution mean as well as the final champion** (the mean is in `trainer_state.npz`).
+
+In the training records, a generation's `reward`, info and reward components are those of its best candidate; the
+champion's score on the same episodes is `champion_reward` in that record's `weights`.
 
 How it works, as measured on SC2 4.10 `MoveToBeacon`:
 
-- PySC2 takes a seed only when a game is *created* (`SC2Env(random_seed=...)`). The same seed gave the same marine
-  start and beacon positions, in another process and under another policy.
+- PySC2 takes a seed only when a game is *created* (`SC2Env(random_seed=...)`). One seed and episode gives the same
+  marine start and at least the first 9 beacons to every policy, in every process (scores 8 to 31 tested). Later
+  beacons come from the same list, but play can make one policy skip a beacon that others get.
 - `env.reset()` is an in-game restart. It is cheap, but the random state of the next episode depends on how the
   previous one was played, so from the second restart on, candidates would see different beacons.
 - So each worker creates one game per seed and quicksaves it (seconds, once per generation). For episode `k` of a
-  candidate it quickloads and restarts `k + 1` times without playing in between (about 0.1 s).
-- Within an episode the first few beacons matched between very different policies. That every later beacon of an
-  episode stays identical, however the marine moves, was not verified.
+  candidate it quickloads and restarts `30 k + 1` times without playing in between.
+- The stride of 30 is there because one restart moves the random stream on by little more than a marine start and a
+  first beacon: with neighbouring restarts, episode 1 was episode 0 with its first beacons skipped. With the stride,
+  two episodes of a seed shared beacon positions only as often as episodes of unrelated seeds do (8%), and no two
+  consecutive beacons. Rewinding to episode 1 takes about 0.5 s, to episode 0 about 0.1 s.
 - SC2 records no replay of a quickloaded game, so training with common seeds saves no new-best replays
   (parallel runs never did). `--eval` is unaffected.
 - The client uses PySC2 internals for this (`_create_join`, the protocol client's quicksave/quickload), tied to

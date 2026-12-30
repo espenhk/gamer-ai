@@ -1,7 +1,7 @@
 # One long sc2_cmaes run on MoveToBeacon for scripts/long_run.py (issue #486).
 # 625 generations x 32 x 2 episodes = 40,000 episodes. 90 parameters (fn_subset).
 # One real-SC2 run (3,600 episodes): champion 18.2 over 100 episodes (random 0.68, hand-set 24.6),
-# but the distribution had not converged. One seed only. See games/sc2/README.md ("Minigame benchmark").
+# but not converged; one seed. Score champion AND mean at ~200 generations. See games/sc2/README.md.
 
 base_name: "long_cmaes_mtb"
 game: sc2

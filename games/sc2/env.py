@@ -557,6 +557,10 @@ class SC2Env(BaseGameEnv):
         self._prev_obs = obs
         return obs, reward, terminated, truncated, info
 
+    def check_episode_seed_support(self) -> None:
+        """Raise ``ValueError`` if :meth:`set_episode_seed` cannot work here."""
+        self._client.check_episode_seed_support()
+
     def set_episode_seed(self, seed: int, episode: int = 0) -> None:
         """Make the next :meth:`reset` play episode *episode* of *seed* (common random numbers)."""
         self._client.set_episode_seed(seed, episode)

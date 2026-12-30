@@ -10,7 +10,7 @@ a02:
 
 a03:
   centerline_path: tracks/a03_centerline.npy
-  default_par_time_s: 60.0
+  default_par_time_s: 30.0
   source_replay: replays/a03_centerline.Replay.Gbx
 
 a04:

@@ -1604,7 +1604,13 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
-Not tested here: SB3 resume through the harness (needs `deep_rl`), signals, and pushing to GitHub.
+- `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).
+- `test_runner_is_relaunched_after_a_frozen_game_but_not_for_ever`, `test_no_relaunch_once_the_wall_clock_budget_is_spent`, `test_no_relaunch_when_the_restart_delay_crosses_the_deadline`.
+- `test_relaunches_are_counted_in_the_status`, `test_overrun_without_a_finished_iteration_fails_the_chunk`, `test_a_second_stop_signal_does_not_abandon_a_saving_trainer` (POSIX).
+- `test_overrunning_runner_is_asked_to_stop_with_sigterm`, `test_orphaned_runner_is_stopped_through_its_leader_only` (POSIX).
+- `test_tmnf_root_is_claimed_once_and_freed_by_a_dead_or_zombie_owner`, `test_budget_variables_reach_the_windows_python_but_the_webhook_does_not` — shell functions of `scripts/tmnf_headless/common.sh` (no Wine).
+
+Not tested here: SB3 resume through the harness (needs `deep_rl`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
 

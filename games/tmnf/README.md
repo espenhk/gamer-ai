@@ -94,15 +94,23 @@ masters):
 |---|---|---|
 | `TMNF_MAP` | `A03-Race` | campaign A track to load; match it to `track` in the config |
 | `TMNF_DRAW` | `0` | `1` keeps the game rendering (needed for LIDAR) |
+| `TMNF_STOP_WAIT` | `90` | seconds the command gets to save after SIGINT or SIGTERM to `run.sh`; under `long_run.py`, its `--stop-wait` applies instead |
 | `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
 | `TMNF_DISPLAY` | `:77` | X display for Xvfb |
 | `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
 
 A game that exits or freezes during a run ends `run.sh` with a non-zero status;
-a freeze takes about three minutes to detect. Nothing restarts it.
+a freeze takes about three minutes to detect. `run.sh` itself does not restart
+it. SIGINT or SIGTERM to `run.sh` during a run interrupts the command as Ctrl+C
+would, so that it can save, before the game is shut down.
 
-Run only one `install.sh` or `run.sh` per `TMNF_ROOT` at a time: each stops the
-Wine processes of that install when it finishes.
+For long runs in chunks, with snapshots on a git branch and relaunch after a
+freeze, start it through `scripts/long_run.py --runner scripts/tmnf_headless/run.sh`:
+see [`docs/long_runs.md`](../../docs/long_runs.md#tmnf-on-headless-linux).
+
+Only one `install.sh` or `run.sh` can use a `TMNF_ROOT` at a time: a second one
+is refused. Processes left in the chroot by a run that was killed outright are
+stopped by the next one.
 
 If the game cannot be brought to a race, `failure.png` in `TMNF_ROOT` shows the
 screen. Only the numpy policies have been run this way, not the SB3 ones.

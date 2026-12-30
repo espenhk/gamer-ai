@@ -6,7 +6,12 @@ import gzip
 import importlib.util
 import json
 import os
+import shlex
+import shutil
+import signal
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -93,8 +98,6 @@ def harness(tmp_path, monkeypatch):
 
 
 def test_resumes_after_the_experiment_directory_is_lost(harness):
-    import shutil
-
     run, status, exp = harness
     assert run() == 0
     assert (status()["state"], status()["iterations_done"]) == ("paused", 3)
@@ -131,8 +134,6 @@ def test_unreachable_remote_does_not_start_training(harness, tmp_path):
 
 
 def test_chunk_runner_stops_an_overrunning_child(tmp_path):
-    import sys
-
     runner = lr.ChunkRunner(env=dict(os.environ), hard_deadline=time.time() + 0.5, interval_s=999, snapshot=None)
     result = runner([sys.executable, "-c", "import time; time.sleep(60)"])
     assert runner.overran and result.returncode == 0
@@ -173,8 +174,6 @@ def test_unreadable_local_weights_are_restored_from_the_snapshot(harness):
 
 @pytest.mark.skipif(os.name != "posix", reason="process groups")
 def test_lock_refuses_a_live_harness_and_stops_an_orphaned_trainer(tmp_path):
-    import sys
-
     lock = lr.RunLock(tmp_path / "exp")
     trainer = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
     harness = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -200,8 +199,6 @@ def test_lock_refuses_a_live_harness_and_stops_an_orphaned_trainer(tmp_path):
 
 @pytest.mark.skipif(os.name != "posix", reason="process groups")
 def test_stop_process_kills_the_whole_group(tmp_path):
-    import sys
-
     pid_file = tmp_path / "pid"
     code = (
         "import signal, subprocess, sys, time\n"
@@ -273,3 +270,234 @@ def test_stale_temp_dirs_of_dead_harnesses_are_removed(tmp_path, monkeypatch):
     live.mkdir()
     lr.remove_stale_temp_dirs()
     assert not stale.exists() and live.exists()
+
+
+# --- --runner: a trainer launched through another command (issue #574) ---------
+
+# Stands in for scripts/tmnf_headless/run.sh: notes what it was given, then runs
+# the trainer.  It "freezes" (exit 1) while a file named `freeze` holds a count.
+_FAKE_RUNNER = """
+import json, os, subprocess, sys
+from pathlib import Path
+env = {k: v for k, v in os.environ.items() if k.startswith("GAMER_AI")}
+with open("calls.jsonl", "a") as fh:
+    fh.write(json.dumps({"argv": sys.argv[1:], "env": env, "cwd": os.getcwd()}) + "\\n")
+freeze = Path("freeze")
+left = int(freeze.read_text()) if freeze.exists() else 0
+if left:
+    freeze.write_text(str(left - 1))
+    sys.exit(1)
+sys.exit(subprocess.run([sys.executable, *sys.argv[1:]]).returncode)
+"""
+
+
+def _runner(*extra):
+    path = lr.REPO_ROOT / "runner.py"
+    path.write_text(_FAKE_RUNNER)
+    return ("--runner", shlex.join([sys.executable, "runner.py"]), "--restart-delay", "0", *extra)
+
+
+def _calls():
+    return [json.loads(line) for line in (lr.REPO_ROOT / "calls.jsonl").read_text().splitlines()]
+
+
+def test_runner_gets_repository_relative_paths_and_resumes(harness):
+    run, status, exp = harness
+    assert run(*_runner()) == 0
+    shutil.rmtree(exp)
+    assert run(*_runner()) == 0
+    assert (status()["state"], status()["iterations_done"]) == ("complete", 5)
+    call = _calls()[0]
+    assert call["argv"] == ["main.py", "e", "--game", "gym_classic", "--no-interrupt"]
+    assert call["env"][lr.run_budget.PROGRESS_ENV] == f"experiments/e/{lr.PROGRESS_FILE}"
+    assert call["env"][lr.run_budget.STOP_AT_ENV] == "3"
+    assert Path(call["cwd"]) == lr.REPO_ROOT.resolve()
+
+
+def test_runner_is_relaunched_after_a_frozen_game_but_not_for_ever(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "freeze").write_text("1")
+    assert run(*_runner()) == 0
+    assert (status()["state"], status()["iterations_done"]) == ("paused", 3)
+    assert len(_calls()) == 2
+
+    (lr.REPO_ROOT / "freeze").write_text("99")
+    assert run(*_runner("--max-restarts", "1")) == 1
+    assert status()["state"] == "failed"
+    assert len(_calls()) == 4
+    assert status()["history"][-1]["relaunches"] == 1
+
+
+def test_grid_config_outside_the_repository_is_refused_with_a_runner(harness, tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        lr.main(
+            ["--grid-config", str(tmp_path / "grid.yaml"), "--game", "gym_classic", "--max-iterations", "1"]
+            + ["--remote", str(tmp_path / "remote.git"), "--runner", "x"]
+        )
+    assert "must be inside the repository" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("progresses", "state", "code"), [(True, "paused", 0), (False, "failed", 1)])
+def test_no_relaunch_once_the_wall_clock_budget_is_spent(harness, progresses, state, code):
+    run, status, exp = harness
+    body = _FAKE_MAIN if progresses else ""
+    (lr.REPO_ROOT / "main.py").write_text(f"import time\n{body}\ntime.sleep(2)\nraise SystemExit(5)\n")
+    assert run(*_runner("--max-minutes", "0.02", "--grace-minutes", "5")) == code
+    assert status()["state"] == state
+    assert "code 5" in status()["note"]
+    assert len(_calls()) == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+def test_overrunning_runner_is_asked_to_stop_with_sigterm(tmp_path):
+    ready, stopped = tmp_path / "ready", tmp_path / "stopped"
+    code = (
+        "import signal, sys, time\n"
+        "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        f"signal.signal(signal.SIGTERM, lambda *a: (open({str(stopped)!r}, 'w').close(), sys.exit(0)))\n"
+        f"open({str(ready)!r}, 'w').close()\n"
+        "time.sleep(60)\n"
+    )
+    runner = lr.ChunkRunner(
+        env=dict(os.environ),
+        hard_deadline=time.time() + 3,
+        interval_s=999,
+        snapshot=None,
+        stop_signal=signal.SIGTERM,
+    )
+    runner([sys.executable, "-c", code])
+    assert ready.exists() and stopped.exists() and runner.overran
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+def test_orphaned_runner_is_stopped_through_its_leader_only(tmp_path):
+    pid_file, log = tmp_path / "pid", tmp_path / "log"
+    child = (
+        "import signal, sys, time\n"
+        f"signal.signal(signal.SIGINT, lambda *a: open({str(log)!r}, 'a').write('child signalled;'))\n"
+        "print(flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    code = (
+        "import signal, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {child!r}], stdout=subprocess.PIPE)\n"
+        "child.stdout.readline()\n"
+        f"signal.signal(signal.SIGTERM, lambda *a: (open({str(log)!r}, 'a').write('leader;'), sys.exit(0)))\n"
+        f"open({str(pid_file)!r}, 'w').write('ok')\n"
+        "time.sleep(60)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+    try:
+        while not pid_file.exists():
+            time.sleep(0.05)
+        lock = lr.RunLock(tmp_path / "exp")
+        lock.path.write_text(json.dumps({"runner": True, "trainer": [proc.pid, lr.process_token(proc.pid)]}))
+        threading.Thread(target=proc.wait, daemon=True).start()
+        assert lock.acquire(wait_s=10)
+        assert log.read_text() == "leader;"
+    finally:
+        lr.kill_group(proc.pid, signal.SIGKILL)
+
+
+def test_no_relaunch_when_the_restart_delay_crosses_the_deadline(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "main.py").write_text("raise SystemExit(7)")
+    assert run(*_runner("--max-minutes", "0.05", "--restart-delay", "5")) == 1
+    assert len(_calls()) == 1
+    assert status()["state"] == "failed" and "code 7" in status()["note"]
+
+
+def test_relaunches_are_counted_in_the_status(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "freeze").write_text("2")
+    assert run(*_runner()) == 0
+    assert status()["history"][-1]["relaunches"] == 2
+    assert lr.status_markdown(status()).rstrip().endswith("| 3 | 3 | 2 |")
+
+
+def test_overrun_without_a_finished_iteration_fails_the_chunk(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "main.py").write_text("import time\ntime.sleep(60)\n")
+    assert run(*_runner("--max-minutes", "0.02", "--grace-minutes", "0")) == 1
+    assert status()["state"] == "failed" and "No iteration finished" in status()["note"]
+
+
+# Takes 2 s to "save" after SIGTERM; says when it is ready.
+_SLOW_SAVER = """
+import signal, sys, time
+def stop(*a):
+    open("stopping", "w").close()
+    time.sleep(2)
+    open("saved", "w").write(__import__("os").environ["GAMER_AI_STOP_WAIT_S"])
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+open("ready", "w").close()
+time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+def test_a_second_stop_signal_does_not_abandon_a_saving_trainer(harness):
+    run, status, exp = harness
+    (lr.REPO_ROOT / "saver.py").write_text(_SLOW_SAVER)
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+
+    def impatient():
+        for marker, sig in (("ready", signal.SIGTERM), ("stopping", signal.SIGINT), ("stopping", signal.SIGTERM)):
+            while not (lr.REPO_ROOT / marker).exists():
+                time.sleep(0.05)
+            os.kill(os.getpid(), sig)
+            time.sleep(0.3)
+
+    sender = threading.Thread(target=impatient, daemon=True)
+    sender.start()
+    assert run("--runner", shlex.join([sys.executable, "saver.py"]), "--stop-wait", "30") == 0
+    sender.join(10)
+    assert (lr.REPO_ROOT / "saved").read_text() == "30"
+    assert status()["state"] == "paused"
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
+
+
+# --- scripts/tmnf_headless/common.sh -------------------------------------------
+
+_COMMON = Path(__file__).resolve().parent.parent / "scripts" / "tmnf_headless" / "common.sh"
+
+
+def _bash(script: str, tmp_path, **env):
+    return subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", f'source "{_COMMON}"\n{script}'],
+        env={**os.environ, "TMNF_ROOT": str(tmp_path), **env},
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.skipif(not shutil.which("flock"), reason="Linux shell tools")
+def test_tmnf_root_is_claimed_once_and_freed_by_a_dead_or_zombie_owner(tmp_path):
+    owner = subprocess.Popen(["sleep", "60"])
+    try:
+        (tmp_path / "run.pid").write_text(f"{owner.pid} {lr.process_token(owner.pid)}\n")
+        refused = _bash("claim_root", tmp_path)
+        assert refused.returncode != 0 and "in use" in refused.stderr
+        owner.kill()
+        while lr.process_token(owner.pid) is not None:  # not reaped yet: a zombie
+            time.sleep(0.05)
+        claimed = _bash("claim_root", tmp_path)
+        assert claimed.returncode == 0, claimed.stderr
+    finally:
+        owner.kill()
+        owner.wait()
+
+
+@pytest.mark.skipif(not shutil.which("bash") or os.name != "posix", reason="bash")
+def test_budget_variables_reach_the_windows_python_but_the_webhook_does_not(tmp_path):
+    out = _bash(
+        'in_chroot() { printf "%s\\n" "$@"; }\nwin_python main.py x',
+        tmp_path,
+        GAMER_AI_STOP_AT="7",
+        GAMER_AI_ALERT_WEBHOOK="https://secret.invalid",
+        GAMER_AI_FOO="canary",
+    )
+    assert out.returncode == 0, out.stderr
+    assert "GAMER_AI_STOP_AT=7" in out.stdout.splitlines()
+    assert "secret.invalid" not in out.stdout and "canary" not in out.stdout

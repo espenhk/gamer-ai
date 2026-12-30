@@ -33,6 +33,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- `scripts/long_run.py --runner <command>` starts the trainer through another command, so long
+  headless TMNF runs work: `--runner scripts/tmnf_headless/run.sh`. `run.sh` now passes the
+  run-budget variables into Wine, lets the trainer save on SIGINT/SIGTERM
+  (`long_run.py --stop-wait`, or `TMNF_STOP_WAIT` on its own), and refuses a `TMNF_ROOT` that is
+  in use. No training is restarted once `--max-minutes` has passed, a second Ctrl+C/SIGTERM no
+  longer cuts a stop short, `STATUS.md` counts relaunches, and a chunk that overran without
+  finishing an iteration is `failed`. Runbook: `docs/long_runs.md`. (#574)
 - SC2 `sc2_genetic` / `sc2_cmaes`: `policy_params.fn_subset` (preset `minigame_move` or a list)
   restricts the function-id head, cutting a minigame policy from 1,770 to 90 parameters (#578).
   Default unchanged. Weights or CMA-ES state that do not match the configured subset fail to load.

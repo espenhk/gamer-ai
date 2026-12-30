@@ -292,9 +292,16 @@ class SC2RewardConfig:
         always unpenalised; any intervening non-train action resets the
         counter.  A weight of ``-train_bonus`` makes repeated train spam
         net-zero.  Default ``0.0`` — opt-in.
+    beacon_distance_weight :
+        Training-only dense signal for ``MoveToBeacon``: reward per step for
+        the reduction in marine-to-beacon distance, as a fraction of the screen
+        width (moving away costs the same, so oscillating earns nothing).  The
+        step on which the score rises is skipped, since the beacon has moved.
+        Default ``0.0``.
     """
 
     score_weight: float = 1.0
+    beacon_distance_weight: float = 0.0
     win_bonus: float = 100.0
     loss_penalty: float = -100.0
     step_penalty: float = -0.001
@@ -375,6 +382,8 @@ class SC2RewardCalculator(RewardCalculatorBase):
         ``screen_self_cx`` / ``screen_self_cy`` / ``screen_enemy_cx`` /
             ``screen_enemy_cy`` — centroids in screen pixels
         ``screen_size`` — screen feature-layer side length (default 64)
+        ``target_count`` / ``target_cx`` / ``target_cy`` — neutral target
+            (beacon) pixel count and centroid, for the distance term
         ``self_attack_range_px`` — optional estimated max friendly attack
             range in pixels (from SC2 client feature_units)
         ``prev_army_count`` / ``army_count`` — friendly army counts for the
@@ -469,6 +478,7 @@ class SC2RewardCalculator(RewardCalculatorBase):
         self._max_townhalls: int | None = None
         self._last_build_fn_idx: int | None = None
         self._last_train_fn_idx: int | None = None
+        self._target_distance: float | None = None
 
     def reset(self) -> None:
         """Clear per-episode state at the start of a new episode."""
@@ -491,6 +501,23 @@ class SC2RewardCalculator(RewardCalculatorBase):
         self._max_townhalls = None
         self._last_build_fn_idx = None
         self._last_train_fn_idx = None
+        self._target_distance = None
+
+    def _beacon_distance(self, info: dict, *, reached: bool) -> float:
+        """Potential-based reward for closing in on the beacon."""
+        weight = self.config.beacon_distance_weight
+        if weight == 0.0:
+            return 0.0
+        if reached:
+            # The beacon has jumped: distances before and after do not compare.
+            self._target_distance = None
+        if not (info.get("target_count", 0.0) > 0 and info.get("screen_self_count", 0.0) > 0):
+            return 0.0  # marine or beacon hidden: keep the last distance
+        dx = float(info["screen_self_cx"]) - float(info["target_cx"])
+        dy = float(info["screen_self_cy"]) - float(info["target_cy"])
+        distance = (dx * dx + dy * dy) ** 0.5 / float(info.get("screen_size", 64))
+        previous, self._target_distance = self._target_distance, distance
+        return 0.0 if previous is None else float(weight * (previous - distance))
 
     def compute(
         self,
@@ -532,7 +559,8 @@ class SC2RewardCalculator(RewardCalculatorBase):
         ``damage_taken``, ``passive_under_fire``, ``small_selection``,
         ``resource_banking``, ``supply_block``, ``supply_growth``,
         ``worker_growth``, ``army_growth``, ``tech_building``, ``expansion``,
-        ``scout_explore``, ``step_penalty`` and ``terminal`` separately.
+        ``scout_explore``, ``beacon_distance``, ``step_penalty`` and ``terminal``
+        separately.
         """
         cfg = self.config
         components: dict[str, float] = {}
@@ -554,6 +582,7 @@ class SC2RewardCalculator(RewardCalculatorBase):
         prev_score = info.get("prev_score", 0.0)
         curr_score = info.get("score", 0.0)
         components["score"] = float(cfg.score_weight * (curr_score - prev_score))
+        components["beacon_distance"] = self._beacon_distance(info, reached=curr_score > prev_score)
 
         # Economy delta (optional — typically 0 for pure-combat minigames).
         if cfg.economy_weight != 0.0:

@@ -557,6 +557,10 @@ class SC2Env(BaseGameEnv):
         self._prev_obs = obs
         return obs, reward, terminated, truncated, info
 
+    def set_episode_seed(self, seed: int, episode: int = 0) -> None:
+        """Make the next :meth:`reset` play episode *episode* of *seed* (common random numbers)."""
+        self._client.set_episode_seed(seed, episode)
+
     def close(self) -> None:
         self._client.close()
 

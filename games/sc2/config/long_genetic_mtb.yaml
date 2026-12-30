@@ -16,6 +16,7 @@ training_params:
   mutation_scale: 0.15
   mutation_share: 0.3
   eval_episodes: 2
+  common_episode_seeds: true    # every candidate of a generation plays the same episodes
   n_workers: 4
   policy_params:
     fn_subset: minigame_move    # no_op, select_army, Move_screen, Attack_screen
@@ -35,6 +36,7 @@ training_params:
 # every non-zero master key must be listed here.
 reward_params:
   score_weight: 1.0
+  beacon_distance_weight: 1.0   # training-only; the benchmark scores the native minigame score
   win_bonus: 0.0
   loss_penalty: 0.0
   step_penalty: 0.0

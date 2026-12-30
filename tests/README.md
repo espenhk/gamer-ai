@@ -84,6 +84,7 @@
   - [test\_sc2\_apm\_limiter.py — token-bucket APM limiter + SC2Env integration](#test_sc2_apm_limiterpy--token-bucket-apm-limiter--sc2env-integration)
   - [test\_sc2\_belief\_integration.py — fog-of-war belief system wired into SC2Env (issue #111)](#test_sc2_belief_integrationpy--fog-of-war-belief-system-wired-into-sc2env-issue-111)
   - [test\_sc2\_fn\_subset.py — SC2 function subset for the linear policies (issue #578)](#test_sc2_fn_subsetpy--sc2-function-subset-for-the-linear-policies-issue-578)
+  - [test\_sc2\_common\_seeds.py — common episode seeds (issue #583)](#test_sc2_common_seedspy--common-episode-seeds-issue-583)
   - [test\_sc2\_cmaes\_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)](#test_sc2_cmaes_policypy--sc2cmaespolicy-cma-es-over-multi-head-linear-policy)
   - [test\_sc2\_lstm\_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy` (thin framework subclass)](#test_sc2_lstm_policypy--sc2lstmpolicy--sc2lstmevolutionpolicy-thin-framework-subclass)
   - [test\_sc2\_genetic\_policy.py — `SC2MultiHeadLinearPolicy` + genetic trainer](#test_sc2_genetic_policypy--sc2multiheadlinearpolicy--genetic-trainer)
@@ -1010,8 +1011,10 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - resource_banking_penalty (issue #372): disabled by default; default thresholds mineral=300/gas=200; zero when both resources below threshold; zero at exact thresholds; fires proportionally for excess minerals only; fires proportionally for excess gas only; accumulates both resources; n_ticks scaling; zero when info keys absent; appears in components dict; zero in components when disabled; components sum equals total; custom thresholds honoured
 - macro-progression rewards: supply_block fires when capped (food_used≥food_cap, cap<200) and is skipped at the 200 hard cap / when supply slack exists; supply/worker/army growth reward only increases (delta-based, first step is baseline, decreases ignored); tech_building one-shot per newly-seen structure type; expansion fires on a new running-max town-hall count (starting base not rewarded, not paid twice for the same count, temporary drops ignored); `scout_explore` rewards `minimap_explored_frac` increases and ignores decreases (named distinctly from the belief system's `scout` component to avoid collision); all new components present and zero when disabled; components sum equals total with the full progression block enabled
 - components sum: new terms included in total (extended sum test)
+- beacon distance term (issue #583): first observation is the baseline, approach positive / retreat negative; oscillating nets zero; the step the score rises (beacon jumped) is not penalised; hidden marine keeps the last distance, but not the distance to a beacon already scored; reset clears it; off by default
 
 ### test_sc2_client.py — PySC2 client wrapper
+- neutral-target info keys: `target_count` / `target_cx` / `target_cy` on the neutral-target minigames only (issue #583)
 - minigame flat obs shape; score-delta threading; player_relative centroid; terminal outcome recorded
 - shared obs extraction (#350): the per-block extractors (`_player_features`, `_score_features`, …) and `_timestep_to_obs_info`'s flat-obs half are now thin wrappers over the module-level `extract_flat_obs` / free extractor functions in `games/sc2/client.py` (single code path shared with the offline replay reader). These tests exercise the instance-method API unchanged, so they also cover the module-level functions by delegation; flat-obs values and info-dict contents are asserted identical to before the refactor.
 - ladder flat obs shape; visibility tracking; fogged ≠ visible; ladder terminal outcome; non-terminal = None
@@ -1083,6 +1086,13 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Behaviour cloning fits only subset rows and drops other steps
 - Misconfiguration: top-level `fn_subset` and a subset with only `no_op` for the race are rejected
 - `long_{cmaes,genetic}_mtb.yaml` pass the preset through to `policy_params`
+
+### test_sc2_common_seeds.py — common episode seeds (issue #583)
+- `SC2Client.set_episode_seed` against a mocked PySC2 env: one game created and quicksaved per seed, quickload plus `k` restarts for episode `k`, `close()` forgets the save; ladder, self-play and human-play games rejected
+- genetic and CMA-ES loops: every candidate and the champion play the generation's episodes, new ones each generation; the champion's reward is replaced by its new score; no seeding by default
+- parallel worker seeds each episode of a candidate
+
+**Not tested.** That SC2 itself replays an episode for a seed (checked by hand on SC2 4.10 `MoveToBeacon`; no test needs the binary).
 
 ### test_sc2_cmaes_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)
 - Dimension: θ = (N_FUNCTION_IDS + N_SPATIAL_ROWS) × obs_dim for minigame and ladder obs specs

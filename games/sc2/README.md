@@ -349,6 +349,7 @@ Configured in `games/sc2/config/reward_config.yaml`.
 | Parameter | Default | Description |
 |---|---|---|
 | `score_weight` | 0.0 | Multiplied by the PySC2 cumulative-score delta each step. `0.0` for ladder (rely on `economy_weight`, the progression block, and terminal bonuses); raise to ~`0.05–1.0` for minigames where the cumulative score is the task signal. |
+| `beacon_distance_weight` | 0.0 | Training-only dense signal for `MoveToBeacon`. Each step pays `beacon_distance_weight × (previous − current marine-to-beacon distance) / screen size`; moving away costs the same, so oscillating earns nothing. The step on which the score rises is skipped (the beacon has jumped), as is a step where the marine or beacon is not visible (the next visible step is compared with the last one). It changes the training reward, and so champion selection and the training curves, but not the score reported by `python -m games.sc2.benchmark score`. The `long_*_mtb` configs use `1.0`: closing in on a typical beacon is worth about 0.4, against 1 for reaching it. On `CollectMineralShards` the target is the centroid of all shards, so leave it at `0.0` there. |
 | `win_bonus` | 100.0 | One-time reward when `player_outcome > 0` (win). Only fires on ladder maps — minigames never set `player_outcome`. |
 | `loss_penalty` | −100.0 | One-time penalty when `player_outcome < 0` (loss). Only fires on ladder maps. Always active regardless of `score_weight`. |
 | `step_penalty` | −0.002 | Flat per-step time cost. |
@@ -537,6 +538,30 @@ A linear policy of this size can solve the map, but 1,920 training episodes are 
 **Only `MoveToBeacon` is currently a test of the search.** The `minigame` preset gives the centroid and pixel count of all mineral shards, never the position of any one shard. A scripted `Move_screen` to that centroid scores 26.5 on `MoveToBeacon` but 3.35 on `CollectMineralShards` (20 episodes each): the marines park mid-field. A low `CollectMineralShards` score therefore does not separate "the search does not converge" from "the input lacks the target"; a nearest-shard observation is needed first.
 
 If `sc2_genetic` cannot approach the reference range at the full budget on `MoveToBeacon`, the SC2 evolutionary search itself needs fixing before further ladder reward work. A working config/threshold found here is a candidate baseline for #484.
+
+---
+
+## Common episode seeds (minigames)
+
+`training_params.common_episode_seeds: true` (default `false`) gives common random numbers to the population loops
+(`sc2_genetic`, `sc2_cmaes`, `sc2_hierarchical`, `sc2_lstm`, `sc2_cnn`): every candidate of a generation plays the
+same episodes, each generation gets new ones, and `n_workers > 1` sees the same ones in every worker. The champion is
+re-scored on each generation's episodes and keeps the title only if no candidate beats it there, so
+`champion_reward` is the champion's latest score, not the best ever seen. `episode_seed_base` (default 0) picks the
+sequence. Ladder maps, self-play and other games are rejected.
+
+How it works, as measured on SC2 4.10 `MoveToBeacon`:
+
+- PySC2 takes a seed only when a game is *created* (`SC2Env(random_seed=...)`). The same seed gave the same marine
+  start and beacon positions, in another process and under another policy.
+- `env.reset()` is an in-game restart. It is cheap, but the random state of the next episode depends on how the
+  previous one was played, so from the second restart on, candidates would see different beacons.
+- So each worker creates one game per seed and quicksaves it (seconds, once per generation). For episode `k` of a
+  candidate it quickloads and restarts `k + 1` times without playing in between (about 0.1 s).
+- Within an episode the first few beacons matched between very different policies. That every later beacon of an
+  episode stays identical, however the marine moves, was not verified.
+- The client uses PySC2 internals for this (`_create_join`, the protocol client's quicksave/quickload), tied to
+  the pinned `pysc2` 4.0.
 
 ---
 

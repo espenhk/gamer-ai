@@ -672,7 +672,10 @@ class TestSC2ClientFeatureExtractors(unittest.TestCase):
             for name, value in expected.items():
                 self.assertAlmostEqual(flat[names.index(name)], value, places=3)
             self.assertEqual(info["screen_enemy_count"], 0.0)
-        flat, _ = SC2Client(map_name="DefeatRoaches")._timestep_to_obs_info(_FakeTimeStep(ob))
+            # The distance reward term reads the target from info (issue #583).
+            self.assertEqual((info["target_count"], info["target_cx"], info["target_cy"]), (1.0, 10.0, 30.0))
+        flat, info = SC2Client(map_name="DefeatRoaches")._timestep_to_obs_info(_FakeTimeStep(ob))
+        self.assertNotIn("target_count", info)
         for name in expected:
             self.assertEqual(flat[names.index(name)], 0.0)
 

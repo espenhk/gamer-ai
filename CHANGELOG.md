@@ -74,6 +74,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
   target. Champions trained on these two maps before this change still load, but their weights on
   those dims were never trained: retrain them.
 - `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
+- SC2: the PySC2 `available_actions` filter is now applied on real installs (#581). Four unknown
+  function names (`Train_Viking_quick`, `Train_Ravager_quick`, `Train_BroodLord_quick`,
+  `Train_Lurker_quick`) left the whole id map empty; they are now logged once and masked out.
+  Behaviour change for real-SC2 runs, mainly with the full 116-function head: policies and the
+  random-exploration phase are no longer offered actions the current selection cannot run (actions
+  that still need a `select_*` stay offered and are queued as before, unless any unit would do and
+  there is none to select). The `rich` preset's `available_fn_*` inputs, always 0 until now, are
+  filled in: existing `rich` champions still load but may behave differently, so retrain them.
+  `function_call_to_action` no longer returns `None` for every call; SC2 replay behaviour cloning
+  still does not run on a real install (#592).
 - TMNF: `games.tmnf.tools.build_centerline` no longer crashes when it adds the track to the registry
   (#588). It now writes `games/tmnf/tracks/registry.yaml` from any directory, and rebuilding a
   registered track keeps its `default_par_time_s`.

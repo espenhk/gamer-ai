@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 
 from framework.obs_spec import ObsSpec
-from games.sc2.actions import FUNCTION_IDS, action_to_function_call, fn_ids_for_race
+from games.sc2.actions import FUNCTION_IDS, action_to_function_call, fn_ids_for_race, pysc2_function
 from games.sc2.obs_spec import get_spec
 from games.sc2.tech_tree import (
     GEYSER_NAMES,
@@ -38,6 +38,11 @@ from games.sc2.tech_tree import (
 # vespene geyser; the client snaps their target coordinates onto the nearest
 # one before calling PySC2 (issue #402).
 REFINERY_FN_IDS: frozenset[int] = frozenset({22, 51, 82})
+
+# fn_ids that any selected unit can run.
+_ANY_UNIT_FN_IDS: frozenset[int] = frozenset(
+    i for i, pre in PRECONDITIONS.items() if pre.required_selection == SelectionReq.ANY_UNIT
+)
 
 logger = logging.getLogger(__name__)
 
@@ -273,10 +278,16 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
             from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
 
             _pysc2_id_to_fn_idx = {}
+            skipped: list[str] = []
             for fn_idx, name in FUNCTION_IDS.items():
-                fn_obj = getattr(pysc2_actions.FUNCTIONS, name, None)
-                if fn_obj is not None:
+                fn_obj = pysc2_function(pysc2_actions.FUNCTIONS, name)
+                if fn_obj is None:
+                    skipped.append(name)
+                else:
                     _pysc2_id_to_fn_idx[int(fn_obj.id)] = fn_idx
+            if skipped:
+                # Logged once: the map is cached for the life of the process.
+                logger.warning("PySC2 has no function named %s; masked out of the action set.", ", ".join(skipped))
         except Exception:
             _pysc2_id_to_fn_idx = {}
     return _pysc2_id_to_fn_idx
@@ -781,23 +792,18 @@ class SC2Client:
         Returns ``(executed_action, deferred_action_or_None)``.
         """
         fn_idx = int(action[0])
-        pre = PRECONDITIONS.get(fn_idx)
-        if pre is None or pre.required_selection == SelectionReq.NONE:
+        if not self._needs_selection(fn_idx):
             return action, None
+        pre = PRECONDITIONS[fn_idx]
 
         # ANY_UNIT — any non-building unit selected is fine.
         if pre.required_selection == SelectionReq.ANY_UNIT:
-            if self._selected_count >= 1.0:
-                return action, None
             selector = self._pick_any_unit_selector()
             if selector is None:
                 return action, None  # no recourse; PySC2 will no-op it
             return selector, action
 
         # OF_TYPE — selection must contain at least one type in selection_target.
-        if self._selected_unit_types & pre.selection_target:
-            return action, None
-
         selector = self._pick_typed_selector(pre.selection_target)
         if selector is None:
             # Mask should have prevented this. Fall through to the action;
@@ -810,6 +816,15 @@ class SC2Client:
             )
             return action, None
         return selector, action
+
+    def _needs_selection(self, fn_idx: int) -> bool:
+        """True when *fn_idx* cannot run until something else is selected."""
+        pre = PRECONDITIONS.get(fn_idx)
+        if pre is None or pre.required_selection == SelectionReq.NONE:
+            return False
+        if pre.required_selection == SelectionReq.ANY_UNIT:
+            return self._selected_count < 1.0
+        return not (self._selected_unit_types & pre.selection_target)
 
     def _pick_any_unit_selector(self) -> np.ndarray | None:
         """Return a ``select_*`` action that picks any visible friendly unit.
@@ -1499,7 +1514,9 @@ class SC2Client:
         Order:
           1. Race mask (configured race; falls back to inferred race when
              configured is "random").
-          2. PySC2 ``available_actions`` (mapped to internal fn_idx).
+          2. PySC2 ``available_actions`` (mapped to internal fn_idx).  It
+             describes the *current* selection only, so it is not applied to
+             actions whose selection :meth:`_resolve_action` still has to make.
           3. Tech-tree filter: building prereqs, upgrade prereqs,
              selection-type requirements, and resource costs (see
              :func:`games.sc2.tech_tree.fn_idx_satisfied`).
@@ -1526,7 +1543,17 @@ class SC2Client:
             if id_map:
                 pysc2_mapped = {id_map[pid] for pid in self._available_actions if pid in id_map}
 
-        candidate = race_set if pysc2_mapped is None else race_set & pysc2_mapped
+        if pysc2_mapped is None:
+            candidate = race_set
+        else:
+            # Names PySC2 does not know would only ever execute as no_op.
+            known = race_set & set(id_map.values())
+            can_select_any = self._pick_any_unit_selector() is not None
+            candidate = {
+                i
+                for i in known
+                if i in pysc2_mapped or (self._needs_selection(i) and (can_select_any or i not in _ANY_UNIT_FN_IDS))
+            }
 
         # Tech-tree + resource filter — exact game-state check.  Skipped when
         # the unit-type lookup is empty (PySC2 unavailable, e.g. unit tests):

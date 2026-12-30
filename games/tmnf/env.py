@@ -10,7 +10,7 @@ Observation space  (15 + 2*len(lookahead_steps) + n_lidar_rays floats, dtype flo
     [0]  speed_ms          — vehicle speed in m/s
     [1]  lateral_offset_m  — metres from centreline (neg=left, pos=right)
     [2]  vertical_offset_m — metres above (+) / below (-) centreline
-    [3]  yaw_error_rad     — signed heading error vs track direction, [-π, π]
+    [3]  yaw_error_rad     — track heading minus car heading, [-π, π] (pos = car points right of track)
     [4]  pitch_rad         — nose-up/down rotation
     [5]  roll_rad          — tilt left/right
     [6]  track_progress    — fraction of track completed, [0, 1]

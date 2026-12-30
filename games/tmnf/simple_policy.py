@@ -13,6 +13,10 @@ class SimplePolicy:
     steering value; always accelerates without braking.
 
     The D term approximates lateral velocity as Δlateral_offset per tick.
+
+    Signs (measured on the game, issue #601): positive steer turns right,
+    positive lateral offset is right of the centreline, and positive yaw error
+    means the car points right of the track, so every term is subtracted.
     """
 
     LATERAL_GAIN = 16.0  # P: steer per metre off-centre (normalised)
@@ -31,6 +35,6 @@ class SimplePolicy:
 
         # Compute a signed steer value in units of "steer%" ÷ 100
         # (LATERAL_GAIN is tuned for the old steer_pct range, so divide by 100)
-        steer_pct = -lateral * self.LATERAL_GAIN - lateral_vel * self.DERIVATIVE_GAIN + yaw * self.HEADING_GAIN
+        steer_pct = -lateral * self.LATERAL_GAIN - lateral_vel * self.DERIVATIVE_GAIN - yaw * self.HEADING_GAIN
         steer = float(np.clip(steer_pct / 100.0, -1.0, 1.0))
         return np.array([steer, 1.0, 0.0], dtype=np.float32)  # always accelerate

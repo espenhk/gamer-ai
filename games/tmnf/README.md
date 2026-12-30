@@ -79,6 +79,9 @@ them. No online account is used.
 ```bash
 # once, about 10 minutes
 scripts/tmnf_headless/install.sh
+# for the SB3 policies (sac, td3, ppo, ...), add CPU torch and Stable-Baselines3
+# (about 0.7 GB more); safe on an existing install
+scripts/tmnf_headless/install.sh --sb3
 
 # loads A03, then runs the command with this repo as working directory
 scripts/tmnf_headless/run.sh main.py my_experiment --game tmnf --no-interrupt
@@ -89,6 +92,10 @@ masters):
 
 - `n_lidar_rays: 0`. The master default is 8, and LIDAR is unverified under Wine.
 - `speed: 5.0` or less. Higher speeds may not be reached.
+- With `sac` the requested speed is often not reached while updates run, and the
+  game does not wait for them, so steps cover a varying amount of game time.
+  Lowering `speed` to 1.0 did not change that; below 1.0 is untested (see the
+  research note).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -97,12 +104,17 @@ masters):
 | `TMNF_STOP_WAIT` | `90` | seconds the command gets to save after SIGINT or SIGTERM to `run.sh`; under `long_run.py`, its `--stop-wait` applies instead |
 | `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
 | `TMNF_DISPLAY` | `:77` | X display for Xvfb |
+| `OMP_NUM_THREADS` | `1` | torch and BLAS threads in the command |
 | `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
 
 A game that exits or freezes during a run ends `run.sh` with a non-zero status;
 a freeze takes about three minutes to detect. `run.sh` itself does not restart
 it. SIGINT or SIGTERM to `run.sh` during a run interrupts the command as Ctrl+C
 would, so that it can save, before the game is shut down.
+
+Loading the track can hang on all five attempts, mostly seen with a busy machine
+or a second game instance. `run.sh` then fails without having run the command:
+start it again (`long_run.py` relaunches by itself).
 
 For long runs in chunks, with snapshots on a git branch and relaunch after a
 freeze, start it through `scripts/long_run.py --runner scripts/tmnf_headless/run.sh`:
@@ -113,7 +125,7 @@ is refused. Processes left in the chroot by a run that was killed outright are
 stopped by the next one.
 
 If the game cannot be brought to a race, `failure.png` in `TMNF_ROOT` shows the
-screen. Only the numpy policies have been run this way, not the SB3 ones.
+screen. Of the SB3 policies only `sac` has been run this way, for a few minutes.
 
 ---
 
@@ -301,6 +313,8 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 ### Curiosity (intrinsic exploration)
 
 Optional intrinsic reward added on top of the extrinsic signal above. Both modules train online from experience — no replay buffer required. Set `curiosity_type: "none"` or `curiosity_weight: 0` to disable.
+
+Curiosity trains on observations divided by the `ObsSpec` scales (issue #575); on raw values its networks diverged to NaN. The default (`icm`, weight 0.01) applies to every policy, so rewards, saved best scores and SAC/TD3 replay buffers from earlier runs with curiosity on are not comparable with new ones.
 
 | Parameter | Default | Description |
 |---|---|---|

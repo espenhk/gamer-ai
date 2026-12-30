@@ -942,5 +942,6 @@ TMInterface callback-driven (`on_run_step`); RL loop step-driven (`env.step()`).
 - `_state_queue` (game thread → RL thread, maxsize=1; drain before put)
 - With auto-respawn, the game thread calls `give_up()` only after the RL thread has read the finish state, so it cannot be overwritten
 - `_episode_ready` event (signals env reset complete)
+- `give_up()` can take effect some ticks after the call: after a restart no episode starts until the race clock is back at or below its value on that tick (at most 300 ticks, then it starts anyway with a warning)
 
 Daemon keepalive thread keeps `iface.running` alive. `on_registered` sets event that `TMNFEnv.__init__` waits on before returning.

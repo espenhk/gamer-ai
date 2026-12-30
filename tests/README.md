@@ -65,7 +65,7 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
-  - [test\_tmnf\_missed\_finish.py — finish hand-off with a slow reader (issue #577)](#test_tmnf_missed_finishpy--finish-hand-off-with-a-slow-reader-issue-577)
+  - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
@@ -821,16 +821,19 @@ game itself are mocked.
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
 
-### test_tmnf_missed_finish.py — finish hand-off with a slow reader (issue #577)
+### test_tmnf_missed_finish.py — finishes around a restart (issues #577, #587)
 - `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
 - a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
 - a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
-- known bug (#587): a `give_up()` two or more ticks late on a car stopped past the finish line counts a finish in the new episode
-- Not tested: real TMNF/TMInterface timing, concurrent game and RL threads
+- `give_up()` 0 to 50 ticks late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
+- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back the wait ends after 300 ticks with a warning
+- a respawn requested while a tick is declaring the episode ready discards that tick's state
+- a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
+- Not tested: real TMNF/TMInterface timing
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
 - real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish
-- Not tested: a car's real start position in TMNF, a late `give_up()` on a car already stopped past the line (#587)
+- Not tested: a car's real start position in TMNF
 
 ## TORCS
 

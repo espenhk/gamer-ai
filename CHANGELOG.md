@@ -50,6 +50,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
   crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect
   late.
+- TMNF: a `give_up()` that takes effect late no longer starts the new episode on states of the old
+  race, which counted a finish (with its bonus) at the start when the car had stopped past the line
+  (#587). The game client now waits for the race clock to go back, for at most 300 game ticks.
 - TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
   longer lost when the training loop reads it two or more game ticks late (#577). The game client
   now holds the respawn back until the finish state has been read.

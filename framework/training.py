@@ -1544,6 +1544,17 @@ def _split_champion_reward(policy: Any, rewards: list[float], scored: list, n_in
     return rewards[:n_individuals]
 
 
+def _with_champion_score(extras: dict | None, policy: Any, episode_seed: int | None) -> dict | None:
+    """Add the champion's score on this generation's episodes to *extras*.
+
+    The record describes the generation's best candidate; with a shared seed the
+    champion is scored beside it and may be far ahead.
+    """
+    if episode_seed is None or not math.isfinite(policy.champion_reward):
+        return extras
+    return {**(extras or {}), "champion_reward": float(policy.champion_reward)}
+
+
 def _greedy_loop_cmaes(
     env,
     policy,  # CMAESPolicy duck type: sample_population / update_distribution
@@ -1734,7 +1745,7 @@ def _greedy_loop_cmaes(
                     finish_time_s=_finish_time_from_info(last_info),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
-                    game_extras=_game_extras_from_info(last_info, improved),
+                    game_extras=_with_champion_score(_game_extras_from_info(last_info, improved), policy, seed),
                 )
             )
             budget.tick(
@@ -2124,7 +2135,7 @@ def _greedy_loop_genetic(
                     finish_time_s=_finish_time_from_info(last_info),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
-                    game_extras=_game_extras_from_info(last_info, improved),
+                    game_extras=_with_champion_score(_game_extras_from_info(last_info, improved), policy, seed),
                 )
             )
             budget.tick(

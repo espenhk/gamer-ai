@@ -575,7 +575,7 @@ Two other things change with it:
   yet: **score the CMA-ES distribution mean as well as the final champion** (the mean is in `trainer_state.npz`).
 
 In the training records, a generation's `reward`, info and reward components are those of its best candidate; the
-champion's score on the same episodes is `champion_reward` in that record's `weights`.
+champion's score on the same episodes is kept beside them as `game_extras["champion_reward"]`.
 
 How it works, as measured on SC2 4.10 `MoveToBeacon`:
 

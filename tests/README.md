@@ -1121,7 +1121,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `SC2Client.set_episode_seed` against a mocked PySC2 env: one game created and quicksaved per seed, quickload plus `k × EPISODE_SEED_STRIDE` restarts for episode `k`, `close()` forgets the save; ladder, self-play and human-play games rejected, as is a PySC2 without the internals; `train_rl` rejects ladder and self-play before any worker is spawned
 - genetic and CMA-ES loops: every candidate and the champion play the generation's episodes, new ones each generation; the champion's reward is replaced by its new score; no seeding by default
 - parallel worker seeds each episode of a candidate
-- the per-generation record's reward and reward components describe the same individual when a champion outside the generation beats all of it (serial and parallel)
+- the per-generation record's reward and reward components describe the same individual when a champion outside the generation beats all of it (serial and parallel), with the champion's score in `game_extras` only under shared seeds
 - the genetic loop leaves `mutation_scale` fixed under shared seeds, and adapts it without them
 
 **Not tested.** That SC2 itself replays an episode for a seed (checked by hand on SC2 4.10 `MoveToBeacon`; no test needs the binary).

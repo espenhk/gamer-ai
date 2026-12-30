@@ -311,6 +311,7 @@ def test_record_describes_the_individual_whose_reward_it_holds(kind, parallel, t
     assert sim.reward < 100.0
     assert sim.reward_components["score"] == sim.reward
     assert policy.champion_reward == 100.0 and policy._champion is champion
+    assert sim.game_extras["champion_reward"] == 100.0
 
 
 @pytest.mark.parametrize("seed_base", [None, 0], ids=["unseeded", "seeded"])
@@ -372,9 +373,10 @@ def test_loops_do_not_seed_by_default(kind, tmp_path):
     policy, loop, dim = _make_policy(kind)
     env = _SeedEnv(dim)
 
-    loop(env, policy, 2, str(tmp_path / "weights.yaml"))
+    result = loop(env, policy, 2, str(tmp_path / "weights.yaml"))
 
     assert env.played == [None] * (2 * _POP * _EVAL_EPISODES)
+    assert all("champion_reward" not in (s.game_extras or {}) for s in result.greedy_sims)
 
 
 def test_parallel_worker_seeds_each_episode_of_a_candidate(monkeypatch):

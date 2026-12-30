@@ -438,3 +438,11 @@ budget logic, but keep `n_steps` a bit shorter (`128–1024`) so the recurrent
 state updates more often. `batch_size: 64–256`, `n_epochs: 4–10`,
 `gae_lambda: 0.95–0.99`, and `clip_range: 0.1–0.3` are sensible override
 ranges.
+
+## SC2 linear policies (`sc2_genetic`, `sc2_cmaes`)
+
+These take the parameters of `GeneticPolicy` / `CMAESPolicy` above (with their own defaults, see the
+[SC2 README](../../games/sc2/README.md#supported-policies)) plus `fn_subset`, which limits the
+function-id head to a named preset (`minigame_move`) or an explicit list of ids / names; unset means
+all functions. Details and the matching rules for saved weights:
+[Function subset](../../games/sc2/README.md#function-subset-fn_subset).

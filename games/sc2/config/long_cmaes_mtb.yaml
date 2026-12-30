@@ -1,5 +1,5 @@
 # One long sc2_cmaes run on MoveToBeacon for scripts/long_run.py (issue #486).
-# 500 generations x 40 x 2 episodes = 40,000 episodes.
+# 625 generations x 32 x 2 episodes = 40,000 episodes. 90 parameters (fn_subset).
 # See games/sc2/README.md ("Minigame benchmark").
 
 base_name: "long_cmaes_mtb"
@@ -9,11 +9,13 @@ training_params:
   map_name: MoveToBeacon
   policy_type: sc2_cmaes
   obs_spec_preset: minigame
-  n_sims: 500
-  population_size: 40
-  initial_sigma: 0.5
+  n_sims: 625
+  population_size: 32
+  initial_sigma: 1.0
   eval_episodes: 2
   n_workers: 4
+  policy_params:
+    fn_subset: minigame_move    # no_op, select_army, Move_screen, Attack_screen
   agent_race: terran
   step_mul: 8
   in_game_episode_s: 600.0      # wall-clock safety cap, not game time

@@ -3,8 +3,9 @@
 SC2MultiHeadLinearPolicy
     Multi-output linear policy for SC2.  Two weight matrices are maintained:
 
-    * **fn_idx head** — shape ``(N_FUNCTION_IDS, obs_dim)`` → one score per
-      function ID.  ``argmax`` gives the selected function.
+    * **fn_idx head** — shape ``(len(fn_ids), obs_dim)`` → one score per
+      function ID in the configured ``fn_subset`` (all ``N_FUNCTION_IDS`` by
+      default).  ``argmax`` gives the selected function.
     * **spatial head** — shape ``(2, obs_dim)`` → two scalar scores fed
       through a sigmoid to produce continuous ``(x, y) ∈ [0, 1]²`` screen
       coordinates (issue #122).  Continuous output lets the policy target
@@ -29,6 +30,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+from typing import Any
 
 import numpy as np
 import yaml
@@ -50,6 +53,7 @@ from games.sc2.actions import (
     N_CATEGORIES,
     build_available_actions_mask,
     fn_ids_for_race,
+    resolve_fn_subset,
 )
 from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
 
@@ -76,6 +80,7 @@ N_GRID_CELLS: int = N_SPATIAL_ROWS
 _FN_HEAD_NAMES: list[str] = [f"fn_idx_{i}" for i in range(N_FUNCTION_IDS)]
 _SPATIAL_HEAD_NAMES: list[str] = ["x", "y"]
 _ALL_ROW_NAMES: list[str] = _FN_HEAD_NAMES + _SPATIAL_HEAD_NAMES
+_FN_ROW_KEY = re.compile(r"fn_idx_(\d+)_weights")
 
 # Head names for SC2HierarchicalLinearPolicy (issue #388).
 _META_HEAD_NAMES: list[str] = [f"meta_{i}" for i in range(N_CATEGORIES)]
@@ -88,6 +93,45 @@ N_QUEUE_ROWS: int = 1
 def _sigmoid(x: float) -> float:
     """Stable scalar sigmoid."""
     return 1.0 / (1.0 + float(np.exp(-np.clip(x, -20.0, 20.0))))
+
+
+def _fn_row_mask(fn_ids: tuple[int, ...], race_fn_ids: frozenset[int], available: set[int] | None) -> np.ndarray:
+    """One bool per fn-head row: allowed for the race and currently available."""
+    return np.array([i in race_fn_ids and (available is None or i in available) for i in fn_ids], dtype=bool)
+
+
+def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
+    """Raise if a weights dict was saved for a different function subset.
+
+    With all functions configured, files without a ``fn_subset`` key load as
+    before (missing rows default to zero).
+    """
+    saved = cfg.get("fn_subset")
+    if saved is not None:
+        found = resolve_fn_subset(saved)
+    elif len(fn_ids) < N_FUNCTION_IDS:
+        found = tuple(sorted(int(m.group(1)) for m in map(_FN_ROW_KEY.fullmatch, cfg) if m))
+    else:
+        return
+    if found != fn_ids:
+        raise ValueError(
+            f"saved weights have {len(found)} function rows ({_fmt_ids(found)}) but the configured "
+            f"fn_subset has {len(fn_ids)} ({_fmt_ids(fn_ids)}). Set policy_params.fn_subset to match "
+            "the weights, or retrain with --re-initialize."
+        )
+
+
+def _fmt_ids(fn_ids: tuple[int, ...]) -> str:
+    return "all" if len(fn_ids) == N_FUNCTION_IDS else f"ids {list(fn_ids[:12])}{' ...' if len(fn_ids) > 12 else ''}"
+
+
+def _check_champion_subset(champion: Any, fn_ids: tuple[int, ...]) -> None:
+    """Reject seeding from a champion whose action head covers other functions."""
+    found = getattr(champion, "_fn_ids", None)
+    if found is not None and found != fn_ids:
+        raise ValueError(
+            f"champion covers {_fmt_ids(found)} but the configured fn_subset is {_fmt_ids(fn_ids)}; they must match."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +147,7 @@ class SC2MultiHeadLinearPolicy:
     obs_spec :
         Observation spec describing feature names and normalisation scales.
     fn_weights :
-        Weight matrix of shape ``(N_FUNCTION_IDS, obs_dim)``.  If *None* a
+        Weight matrix of shape ``(len(fn_ids), obs_dim)``.  If *None* a
         random initialisation is used.
     spatial_weights :
         Weight matrix of shape ``(N_SPATIAL_ROWS, obs_dim)`` whose rows are
@@ -114,6 +158,10 @@ class SC2MultiHeadLinearPolicy:
         ``"random"``).  fn_ids outside the race's applicable set are
         permanently masked to ``-inf`` so the policy never selects them.
         Defaults to ``"random"`` (all fn_ids enabled).
+    fn_ids :
+        Function ids the fn_idx head covers: ``None`` (all), a preset name or
+        a list (see :func:`games.sc2.actions.resolve_fn_subset`).  Rows of
+        ``fn_weights`` follow the ids in ascending order.
     """
 
     def __init__(
@@ -122,15 +170,22 @@ class SC2MultiHeadLinearPolicy:
         fn_weights: np.ndarray | None = None,
         spatial_weights: np.ndarray | None = None,
         race: str = "random",
+        fn_ids: Any = None,
     ) -> None:
         self._obs_spec = obs_spec
         obs_dim = obs_spec.dim
         rng = np.random.default_rng()
+        self._fn_ids: tuple[int, ...] = resolve_fn_subset(fn_ids)
 
+        if fn_weights is not None and fn_weights.shape != (len(self._fn_ids), obs_dim):
+            raise ValueError(
+                f"fn_weights shape {fn_weights.shape} does not match the configured fn_subset "
+                f"({len(self._fn_ids)} functions x {obs_dim} observations)."
+            )
         self._fn_weights: np.ndarray = (
             fn_weights.astype(np.float32)
             if fn_weights is not None
-            else rng.standard_normal((N_FUNCTION_IDS, obs_dim)).astype(np.float32)
+            else rng.standard_normal((len(self._fn_ids), obs_dim)).astype(np.float32)
         )
         self._sp_weights: np.ndarray = (
             spatial_weights.astype(np.float32)
@@ -166,20 +221,20 @@ class SC2MultiHeadLinearPolicy:
             and ``y`` are continuous in ``[0, 1]`` (sigmoid-encoded), so the
             policy can target arbitrary screen pixels.
         """
+        return self._act(obs, self._race_fn_ids, self._available_fn_ids)
+
+    def _act(self, obs: np.ndarray, race_fn_ids: frozenset[int], available: set[int] | None) -> np.ndarray:
+        """Masked argmax over the fn head plus the sigmoid spatial head."""
         norm_obs = obs / self._obs_spec.scales
-        fn_scores = self._fn_weights @ norm_obs  # (N_FUNCTION_IDS,)
+        fn_scores = self._fn_weights @ norm_obs  # (len(self._fn_ids),)
         sp_scores = self._sp_weights @ norm_obs  # (2,) — raw x and y logits
 
         # Apply permanent race mask and per-step availability mask.
-        for i in range(N_FUNCTION_IDS):
-            if i not in self._race_fn_ids or (self._available_fn_ids is not None and i not in self._available_fn_ids):
-                fn_scores[i] = -np.inf
+        mask = _fn_row_mask(self._fn_ids, race_fn_ids, available)
+        fn_scores[~mask] = -np.inf
         # If all masked (e.g. race set is empty or nothing available), fall
         # back to no_op (idx 0) which is always a valid PySC2 action.
-        if not np.any(np.isfinite(fn_scores)):
-            fn_scores[0] = 0.0
-
-        fn_idx = int(np.argmax(fn_scores))
+        fn_idx = self._fn_ids[int(np.argmax(fn_scores))] if mask.any() else 0
         x = _sigmoid(float(sp_scores[0]))
         y = _sigmoid(float(sp_scores[1]))
         return np.array([fn_idx, x, y, 0.0], dtype=np.float32)
@@ -199,14 +254,17 @@ class SC2MultiHeadLinearPolicy:
             x_weights:        {obs_name_0: float, ...}
             y_weights:        {obs_name_0: float, ...}
 
-        Every key ends with ``_weights``, so
+        Every weight key ends with ``_weights``, so
         :meth:`framework.policies.GeneticPolicy._crossover` works without
-        modification.
+        modification.  With an ``fn_subset`` only its ``fn_idx_{id}`` rows are
+        written, plus a ``fn_subset`` list naming them.
         """
         names = self._obs_spec.names
         cfg: dict = {}
-        for i, row_name in enumerate(_FN_HEAD_NAMES):
-            cfg[f"{row_name}_weights"] = {n: float(self._fn_weights[i, j]) for j, n in enumerate(names)}
+        if len(self._fn_ids) < N_FUNCTION_IDS:
+            cfg["fn_subset"] = list(self._fn_ids)
+        for i, fn_id in enumerate(self._fn_ids):
+            cfg[f"fn_idx_{fn_id}_weights"] = {n: float(self._fn_weights[i, j]) for j, n in enumerate(names)}
         for i, row_name in enumerate(_SPATIAL_HEAD_NAMES):
             cfg[f"{row_name}_weights"] = {n: float(self._sp_weights[i, j]) for j, n in enumerate(names)}
         return cfg
@@ -222,6 +280,7 @@ class SC2MultiHeadLinearPolicy:
         cfg: dict,
         obs_spec: ObsSpec,
         race: str = "random",
+        fn_ids: Any = None,
     ) -> SC2MultiHeadLinearPolicy:
         """Reconstruct a policy from a ``to_cfg()`` dict.
 
@@ -237,15 +296,20 @@ class SC2MultiHeadLinearPolicy:
         it does not affect which weights are loaded (all rows are always
         restored from the file so the champion can be evaluated under any race
         without losing weights).
+
+        *fn_ids* is the configured function subset; a file saved with a
+        different one raises ``ValueError``.
         """
         names = obs_spec.names
         obs_dim = obs_spec.dim
+        ids = resolve_fn_subset(fn_ids)
+        _check_fn_rows(cfg, ids)
 
-        fn_weights = np.zeros((N_FUNCTION_IDS, obs_dim), dtype=np.float32)
+        fn_weights = np.zeros((len(ids), obs_dim), dtype=np.float32)
         sp_weights = np.zeros((N_SPATIAL_ROWS, obs_dim), dtype=np.float32)
 
-        for i, row_name in enumerate(_FN_HEAD_NAMES):
-            row_cfg = cfg.get(f"{row_name}_weights", {})
+        for i, fn_id in enumerate(ids):
+            row_cfg = cfg.get(f"fn_idx_{fn_id}_weights", {})
             for j, n in enumerate(names):
                 fn_weights[i, j] = float(row_cfg.get(n, 0.0))
 
@@ -254,7 +318,7 @@ class SC2MultiHeadLinearPolicy:
             for j, n in enumerate(names):
                 sp_weights[i, j] = float(row_cfg.get(n, 0.0))
 
-        return cls(obs_spec, fn_weights=fn_weights, spatial_weights=sp_weights, race=race)
+        return cls(obs_spec, fn_weights=fn_weights, spatial_weights=sp_weights, race=race, fn_ids=ids)
 
     @classmethod
     def load(
@@ -262,11 +326,15 @@ class SC2MultiHeadLinearPolicy:
         path: str,
         obs_spec: ObsSpec,
         race: str = "random",
+        fn_ids: Any = None,
     ) -> SC2MultiHeadLinearPolicy:
         """Load from a YAML file written by :meth:`save`."""
         with open(path) as f:
             cfg = yaml.safe_load(f) or {}
-        return cls.from_cfg(cfg, obs_spec, race=race)
+        try:
+            return cls.from_cfg(cfg, obs_spec, race=race, fn_ids=fn_ids)
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
 
     # ------------------------------------------------------------------
     # Flat-weight interface (for CMA-ES interoperability)
@@ -275,18 +343,19 @@ class SC2MultiHeadLinearPolicy:
     def to_flat(self) -> np.ndarray:
         """Return all weights as a single ``float32`` vector.
 
-        Layout: ``[fn_row_0 | … | fn_row_5 | x_row | y_row]``.
-        Total length: ``(N_FUNCTION_IDS + N_SPATIAL_ROWS) × obs_dim``.
+        Layout: ``[fn_row_0 | … | fn_row_k | x_row | y_row]``.
+        Total length: ``(len(fn_ids) + N_SPATIAL_ROWS) × obs_dim``.
         """
         return np.concatenate([self._fn_weights.ravel(), self._sp_weights.ravel()]).astype(np.float32)
 
     def with_flat(self, flat: np.ndarray) -> SC2MultiHeadLinearPolicy:
         """Return a new policy whose weights are set from a flat vector."""
         obs_dim = self._obs_spec.dim
-        fn_size = N_FUNCTION_IDS * obs_dim
-        fn_weights = flat[:fn_size].reshape(N_FUNCTION_IDS, obs_dim).astype(np.float32)
+        n_rows = len(self._fn_ids)
+        fn_size = n_rows * obs_dim
+        fn_weights = flat[:fn_size].reshape(n_rows, obs_dim).astype(np.float32)
         sp_weights = flat[fn_size:].reshape(N_SPATIAL_ROWS, obs_dim).astype(np.float32)
-        return SC2MultiHeadLinearPolicy(self._obs_spec, fn_weights, sp_weights, race=self._race)
+        return SC2MultiHeadLinearPolicy(self._obs_spec, fn_weights, sp_weights, race=self._race, fn_ids=self._fn_ids)
 
     # ------------------------------------------------------------------
     # Mutation
@@ -378,6 +447,9 @@ class SC2GeneticPolicy(GeneticPolicy):
         Fraction of weights perturbed per mutation (sparse mutation).
     eval_episodes :
         Episodes per individual per generation; fitness is the average reward.
+    fn_subset :
+        Function ids the action head covers (preset name or list); ``None``
+        means all.
     """
 
     POLICY_TYPE = "sc2_genetic"
@@ -389,6 +461,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             "mutation_scale",
             "mutation_share",
             "eval_episodes",
+            "fn_subset",
         }
     )
 
@@ -410,12 +483,14 @@ class SC2GeneticPolicy(GeneticPolicy):
         mutation_share: float = 0.3,
         eval_episodes: int = 2,
         race: str = "random",
+        fn_subset: Any = None,
     ) -> None:
+        self._fn_ids = resolve_fn_subset(fn_subset)
         # Pass the flat row-names as head_names so the parent's
         # initialize_random() builds the correct {row_name}_weights keys.
         super().__init__(
             obs_spec=obs_spec,
-            head_names=_ALL_ROW_NAMES,
+            head_names=[f"fn_idx_{i}" for i in self._fn_ids] + _SPATIAL_HEAD_NAMES,
             population_size=population_size,
             elite_k=elite_k,
             mutation_scale=mutation_scale,
@@ -430,7 +505,11 @@ class SC2GeneticPolicy(GeneticPolicy):
 
     def _make_member(self, cfg: dict) -> SC2MultiHeadLinearPolicy:  # type: ignore[override]
         """Build an SC2MultiHeadLinearPolicy from a ``to_cfg()`` dict."""
-        return SC2MultiHeadLinearPolicy.from_cfg(cfg, self._obs_spec, race=self._race)
+        return SC2MultiHeadLinearPolicy.from_cfg(cfg, self._obs_spec, race=self._race, fn_ids=self._fn_ids)
+
+    def initialize_from_champion(self, champion: SC2MultiHeadLinearPolicy) -> None:
+        _check_champion_subset(champion, self._fn_ids)
+        super().initialize_from_champion(champion)
 
     # ------------------------------------------------------------------
     # Population seed from a saved champion file
@@ -438,7 +517,7 @@ class SC2GeneticPolicy(GeneticPolicy):
 
     def initialize_from_file(self, path: str) -> None:
         """Load champion from YAML and seed the population by mutation."""
-        champion = SC2MultiHeadLinearPolicy.load(path, self._obs_spec, race=self._race)
+        champion = SC2MultiHeadLinearPolicy.load(path, self._obs_spec, race=self._race, fn_ids=self._fn_ids)
         self.initialize_from_champion(champion)
         logger.info("[SC2GeneticPolicy] seeded population from champion at %s", path)
 
@@ -449,6 +528,8 @@ class SC2GeneticPolicy(GeneticPolicy):
     def to_cfg(self) -> dict:
         cfg = super().to_cfg()
         cfg["policy_type"] = "sc2_genetic"
+        if len(self._fn_ids) < N_FUNCTION_IDS:
+            cfg["fn_subset"] = list(self._fn_ids)
         return cfg
 
     def save(self, path: str) -> None:
@@ -480,10 +561,11 @@ class SC2GeneticPolicy(GeneticPolicy):
             mutation_share=float(cfg.get("mutation_share", 0.3)),
             eval_episodes=int(cfg.get("eval_episodes", 2)),
             race=cfg.get("race", "random"),
+            fn_subset=cfg.get("fn_subset"),
         )
         champion_cfg = cfg.get("champion_weights")
         if champion_cfg and isinstance(champion_cfg, dict):
-            policy._champion = SC2MultiHeadLinearPolicy.from_cfg(champion_cfg, obs_spec, race=policy._race)
+            policy._champion = policy._make_member(champion_cfg)
             policy._champion_reward = float(cfg.get("champion_reward", float("-inf")))
         return policy
 
@@ -499,6 +581,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             mutation_scale=float(pp.get("mutation_scale", 0.1)),
             mutation_share=float(pp.get("mutation_share", 0.3)),
             eval_episodes=int(pp.get("eval_episodes", 2)),
+            fn_subset=pp.get("fn_subset"),
             race=pp.get("_agent_race", "random"),
         )
         if os.path.exists(weights_file) and not re_initialize:
@@ -1498,7 +1581,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
 
     POLICY_TYPE = "sc2_cmaes"
     LOOP_TYPE = "cmaes"
-    VALID_POLICY_PARAMS = frozenset({"population_size", "initial_sigma", "eval_episodes"})
+    VALID_POLICY_PARAMS = frozenset({"population_size", "initial_sigma", "eval_episodes", "fn_subset"})
 
     def __init__(
         self,
@@ -1508,12 +1591,13 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         eval_episodes: int = 2,
         seed: int | None = None,
         race: str = "random",
+        fn_subset: Any = None,
     ) -> None:
-        _tpl = SC2MultiHeadLinearPolicy(obs_spec)
-        n_params = len(_tpl.to_flat())
+        fn_ids = resolve_fn_subset(fn_subset)
+        n_params = len(SC2MultiHeadLinearPolicy(obs_spec, fn_ids=fn_ids).to_flat())
 
         def _factory(flat: np.ndarray, spec: ObsSpec) -> SC2MultiHeadLinearPolicy:
-            return SC2MultiHeadLinearPolicy(spec).with_flat(flat.astype(np.float32))
+            return SC2MultiHeadLinearPolicy(spec, fn_ids=fn_ids).with_flat(flat.astype(np.float32))
 
         super().__init__(
             obs_spec,
@@ -1526,33 +1610,24 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         )
         # Parallel evaluation (n_workers > 1) rebuilds candidates in the
         # workers via ``_template.with_flat``.
-        self._template = SC2MultiHeadLinearPolicy(obs_spec)
+        self._template = SC2MultiHeadLinearPolicy(obs_spec, fn_ids=fn_ids)
+        self._fn_ids = fn_ids
         self._race: str = race
         self._race_fn_ids: frozenset[int] = fn_ids_for_race(race)
         self._available_fn_ids: set[int] | None = None
 
+    def initialize_from_champion(self, champion: SC2MultiHeadLinearPolicy) -> None:
+        _check_champion_subset(champion, self._fn_ids)
+        super().initialize_from_champion(champion)
+
     def _build_fn_mask(self, available_fn_ids: set[int] | None) -> np.ndarray:
-        mask = np.ones(N_FUNCTION_IDS, dtype=bool)
-        for i in range(N_FUNCTION_IDS):
-            if i not in self._race_fn_ids or (available_fn_ids is not None and i not in available_fn_ids):
-                mask[i] = False
-        if not mask.any():
-            mask[0] = True
-        return mask
+        """Mask over the fn-head rows (the ``fn_subset`` ids), as applied at inference."""
+        return _fn_row_mask(self._fn_ids, self._race_fn_ids, available_fn_ids)
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
         if self._champion is None:
             raise RuntimeError("SC2CMAESPolicy: no champion yet — run at least one generation first.")
-        norm_obs = obs / self._obs_spec.scales
-        fn_scores = self._champion._fn_weights @ norm_obs
-        fn_mask = self._build_fn_mask(self._available_fn_ids)
-        masked = fn_scores.copy().astype(np.float64)
-        masked[~fn_mask] = -np.inf
-        fn_idx = int(np.argmax(masked))
-        sp_scores = self._champion._sp_weights @ norm_obs
-        x = _sigmoid(float(sp_scores[0]))
-        y = _sigmoid(float(sp_scores[1]))
-        return np.array([fn_idx, x, y, 0.0], dtype=np.float32)
+        return self._champion._act(obs, self._race_fn_ids, self._available_fn_ids)
 
     def on_episode_start(self, **kwargs) -> None:
         info = kwargs.get("info") or {}
@@ -1583,6 +1658,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             "obs_dim": self._obs_spec.dim,
             "eval_episodes": self._eval_episodes,
             "champion_reward": float(self._champion_reward),
+            **({"fn_subset": list(self._fn_ids)} if len(self._fn_ids) < N_FUNCTION_IDS else {}),
         }
 
     @classmethod
@@ -1592,6 +1668,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         pp = policy_params
         policy = cls(
             obs_spec=obs_spec,
+            fn_subset=pp.get("fn_subset"),
             population_size=pp.get("population_size", 30),
             initial_sigma=pp.get("initial_sigma", 0.5),
             eval_episodes=pp.get("eval_episodes", 2),
@@ -1601,7 +1678,10 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             if isinstance(cfg, dict):
-                champion = SC2MultiHeadLinearPolicy.from_cfg(cfg, obs_spec)
+                try:
+                    champion = SC2MultiHeadLinearPolicy.from_cfg(cfg, obs_spec, fn_ids=policy._fn_ids)
+                except ValueError as exc:
+                    raise ValueError(f"{weights_file}: {exc}") from exc
                 policy.initialize_from_champion(champion)
             ts = trainer_state_path(weights_file)
             if os.path.exists(ts):
@@ -1609,6 +1689,10 @@ class SC2CMAESPolicy(_FrameworkCMAES):
                     policy.load_trainer_state(ts)
                     logger.info("[SC2CMAESPolicy] loaded trainer state from %s", ts)
                 except (ValueError, KeyError) as exc:
+                    if isinstance(exc, ValueError) and len(policy._fn_ids) < N_FUNCTION_IDS:
+                        raise ValueError(
+                            f"{ts} does not fit the configured fn_subset ({_fmt_ids(policy._fn_ids)}): {exc}"
+                        ) from exc
                     logger.warning(
                         "[SC2CMAESPolicy] could not load trainer state — %s; continuing.",
                         exc,

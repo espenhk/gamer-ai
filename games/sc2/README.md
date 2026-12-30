@@ -492,7 +492,12 @@ python scripts/long_run.py --grid-config games/sc2/config/long_genetic_mtb.yaml 
     --run-name sc2-genetic-mtb --max-minutes 50
 ```
 
-The `cmaes` configs need no extra flags: their `trainer_state.npz` is about 12 MB, under the harness's default 45 MB per-file cap.
+The `mtb` configs use [`fn_subset: minigame_move`](#function-subset-fn_subset) (90 parameters); the `cms` configs keep all functions.
+
+- `long_cmaes_mtb`: `population_size: 32`, 625 generations, `initial_sigma: 1.0`. The standard default population for n = 90 is 4 + ⌊3 ln 90⌋ = 17; 32 is about double because a two-episode fitness is noisy and the larger rank-μ update averages that out. Over 625 generations the covariance learning rates (about 0.002 per generation) add up to roughly one time constant, so the covariance does adapt. σ₀ = 1.0 because the spatial head has no bias term (the near-constant `selected_avg_hp` stands in for one) and needs weights of a few units to follow the beacon.
+- `long_genetic_mtb`: population, elites and mutation settings are unchanged.
+
+The `cmaes` configs need no extra flags: `trainer_state.npz` is about 12 MB with all functions and tens of kB with the subset, under the harness's default 45 MB per-file cap.
 
 Without the harness, `grid_search.py` runs them as they are. Run the `mtb` ones; the `cms` ones cannot yet test the search (see the centroid limitation under Results).
 
@@ -517,6 +522,17 @@ Sources: [SC2LE](https://arxiv.org/abs/1708.04782) Table 1 (Random, FullyConv, G
 | `CollectMineralShards` | 2.9 ± 3.0 | 4.9 ± 3.2 | 14.22 ± 2.66 | 102.8 |
 
 These champions show no learning: all four score below uniform random play through the same env (a random choice among the available functions with random `x`/`y`).
+
+**With `fn_subset: minigame_move` (90 parameters, `MoveToBeacon`, also preliminary).**
+
+| Policy | Mean ± std | Episodes scored |
+|---|---|---|
+| Uniform random choice among the subset's functions, random `x`/`y` | 0.68 ± 0.85 | 100 |
+| Random standard-normal weights, new policy each episode | 0.04 ± 0.20 | 100 |
+| Hand-set linear weights in the same 90-parameter space (move to the beacon centroid) | 24.6 ± 4.8 | 30 |
+| `sc2_cmaes` champion after 30 generations (1,920 episodes) | 0.09 ± 0.29 | 100 |
+
+A linear policy of this size can solve the map, but 1,920 training episodes are too few: the champion sends the marine to one screen corner whatever the beacon position. Almost every candidate scores 0 or 1 until its target already follows the beacon, so the search starts on a near-flat fitness landscape. In a crude non-SC2 simulation of the map (used only to compare search settings), CMA-ES with these settings learned the task within 40,000 episodes in 4 of 8 seeds, a default population of 17 in 2 of 8, and the `long_genetic_mtb` settings in 1 of 6. Expect a long run to need more than one seed.
 
 **Only `MoveToBeacon` is currently a test of the search.** The `minigame` preset gives the centroid and pixel count of all mineral shards, never the position of any one shard. A scripted `Move_screen` to that centroid scores 26.5 on `MoveToBeacon` but 3.35 on `CollectMineralShards` (20 episodes each): the marines park mid-field. A low `CollectMineralShards` score therefore does not separate "the search does not converge" from "the input lacks the target"; a nearest-shard observation is needed first.
 
@@ -550,10 +566,10 @@ Policy-specific hyperparameters go under `policy_params:` in `training_params.ya
 
 An SC2-optimised variant of the genetic algorithm. Unlike the generic `genetic` policy (which uses a single linear head per output), `sc2_genetic` maintains a population of `SC2MultiHeadLinearPolicy` individuals, each with:
 
-- **fn_idx head** — 6×obs_dim weight matrix; `argmax` selects the SC2 function ID.
+- **fn_idx head** — n_functions×obs_dim weight matrix; `argmax` selects the SC2 function ID.
 - **spatial head** — 2×obs_dim weight matrix; sigmoid produces continuous `(x, y) ∈ [0, 1]²` screen coordinates (issue #122).
 
-This gives each individual **(6+2) × obs_dim = 8 × obs_dim** parameters (120 for minigames, 368 for ladder maps), compared to the 4 × obs_dim from the generic `genetic` policy.
+This gives each individual **(n_functions + 2) × obs_dim** parameters: with all 116 functions (the default) 1,770 for minigames; with `fn_subset: minigame_move`, 90. See [Function subset](#function-subset-fn_subset).
 
 ```yaml
 policy_type: sc2_genetic
@@ -629,8 +645,39 @@ policy_params:
 ```
 
 The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`: only the upper
-triangle of the covariance, compressed (about 12 MB on a minigame); the eigendecomposition is
-recomputed on load.
+triangle of the covariance, compressed (about 12 MB on a minigame with all functions, far less with
+an `fn_subset`); the eigendecomposition is recomputed on load.
+
+### Function subset (`fn_subset`)
+
+`sc2_genetic` and `sc2_cmaes` take `policy_params.fn_subset`, which limits the fn_idx head to the
+functions a map needs. It changes the action head only; observations are unaffected.
+
+| Value | Functions | Parameters (`minigame` obs, 15 dims) |
+|---|---|---|
+| unset or `all` (default) | all 116 | 1,770 |
+| `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` | 90 |
+| a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
+
+```yaml
+policy_type: sc2_cmaes
+policy_params:
+  fn_subset: minigame_move
+```
+
+`minigame_move` is meant for `MoveToBeacon`. On a real 4.10 `MoveToBeacon` game, PySC2 offers only
+`no_op`, `move_camera` and the `select_*` functions before the marine is selected; after
+`select_army` it adds `Move_*`, `Attack_*`, `Stop_quick`, `HoldPosition_quick`, `Smart_*` and
+`Patrol_*`. The preset keeps one way to select, the two ways to send the marine to a screen point,
+and `no_op`. `CollectMineralShards` can use it too.
+
+- Set it under `policy_params`, not at the top level of `training_params` (a list there is a grid axis).
+- Weights saved with a subset hold only its `fn_idx_{id}` rows plus a `fn_subset` list. Loading
+  weights (or a CMA-ES `trainer_state.npz`) that do not match the configured subset raises an
+  error; retrain with `--re-initialize` or set the matching value. `--play` / `--eval` follow the
+  file; `benchmark score` follows the experiment's `training_params.yaml`.
+- `--bc` fits only the subset's rows and drops demonstration steps that use other functions.
+- If none of the subset is available, the policy emits `no_op`.
 
 ---
 

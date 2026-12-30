@@ -426,6 +426,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_tmnf_obs_spec.py — configurable lookahead observation (issue #493)
 - `build_lookahead_steps()`: defaults (both args `None`) reproduce the legacy `[10, 25, 50]` list; either arg switches to an evenly-spaced schedule, defaulting the other to its legacy-equivalent
 - `build_tmnf_obs_spec()` / `build_tmnf_obs_spec_from_steps()`: default matches the legacy 21-dim `TMNF_OBS_SPEC` (names + dim); custom schedule resizes `dim`/`names` correctly; scales stay finite and positive; `from_steps` and the equivalent `n`/`spacing` call agree; empty lookahead list drops to the 15-dim base
+- scales against real-game values (issue #595): `turning_rate` has scale 1; the recorded 99th percentile of every default feature lands in [0.05, 4] after normalisation; the lateral lookahead offsets on all five shipped tracks stay within 2.5 after normalisation
 - `StateData` lookahead wiring: default (`lookahead_steps=None`) calls `centerline.project_ahead()` with the legacy steps; a custom step list is passed through unchanged and populates `.lookahead` in order; no centerline still returns the right-length zero-tuple list
 
 ### test_game_adapter.py — TMNF/TORCS/SC2/BeamNG/AssettoCorsa/iRacing adapter abstractions

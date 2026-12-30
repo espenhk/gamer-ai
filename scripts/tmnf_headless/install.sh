@@ -69,7 +69,8 @@ fi
 
 mkdir -p "$CHROOT/root/dl"
 start_xvfb
-trap 'stop_game; kill "$XVFB_PID" 2>/dev/null || true; kill_chroot_processes' EXIT
+# set +e and ignored signals: nothing may cut the cleanup short.
+trap 'set +e; trap "" INT TERM; stop_game; kill "$XVFB_PID" 2>/dev/null; kill_chroot_processes' EXIT
 
 if step prefix; then
     in_chroot bash -c 'wineboot -i >/dev/null 2>&1; wineserver -w'

@@ -28,8 +28,12 @@ start_xvfb
 CMD_PID=
 clicker=
 cleanup() {
-    [ -n "$clicker" ] && kill "$clicker" 2>/dev/null
-    [ -n "$CMD_PID" ] && kill "$CMD_PID" 2>/dev/null
+    # Nothing may cut this short: not set -e (`timeout` signals the whole process
+    # group, so the PIDs below may already be gone) and not a second signal.
+    set +e
+    trap '' INT TERM
+    [ -n "$clicker" ] && kill "$clicker" 2>/dev/null || true
+    [ -n "$CMD_PID" ] && kill "$CMD_PID" 2>/dev/null || true
     stop_game
     kill "$XVFB_PID" 2>/dev/null || true
     # A client that was still starting survives the two kills above.

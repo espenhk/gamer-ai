@@ -101,7 +101,7 @@ into a Wine client and a native Linux trainer was therefore not built.
 | torch's OpenMP runtime aborts: `GetNumaNodeProcessorMaskEx() failed` | `KMP_AFFINITY=disabled` |
 | torch's default of 4 threads competes with the game | `OMP_NUM_THREADS=1` for the command |
 
-One problem was not Wine's: the default ICM curiosity trained on raw
+One problem was not Wine's: the then-default ICM curiosity trained on raw
 observations, went to NaN, and SAC crashed with
 `Expected parameter loc ... found invalid values: nan` soon after
 `learning_starts`. The cause is the metre offsets (lateral, vertical and the

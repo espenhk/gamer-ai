@@ -19,6 +19,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- **Behaviour change (TMNF observation scales, #595):** existing TMNF champions and SB3 checkpoints
+  were trained with the steering-rate input scaled to near zero; they will act differently and should
+  be retrained. The `turning_rate` scale goes from 65536 to 1 (the game reports it in [-1, 1]), and
+  the lateral lookahead offsets from a flat 5 m to `max(5, step - 5)` m (5, 20 and 45 m for the
+  default points; on the shipped tracks the old scale gave values up to 17). Feature names, order and
+  dimension are unchanged, so weight files still load without any error or warning. Q-table keys, SB3
+  replay buffers and saved optimiser state also depend on the scales, so do not resume an older TMNF
+  run: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). To tell runs apart, check `code_version` in `experiment_data.json`.
 - **Behaviour change (TMNF):** faster laps are now worth noticeably more (#576). The master
   `finish_time_weight` goes from -5.0 to -50.0 (1% of `finish_bonus` per second), and `par_time_s`
   now defaults to `null`, which takes the track's `default_par_time_s` from `tracks/registry.yaml`

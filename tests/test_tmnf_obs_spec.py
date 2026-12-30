@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 
 from games.tmnf.obs_spec import (
     LOOKAHEAD_STEPS,
@@ -11,7 +12,8 @@ from games.tmnf.obs_spec import (
     build_tmnf_obs_spec,
     build_tmnf_obs_spec_from_steps,
 )
-from games.tmnf.state import StateData
+from games.tmnf.state import StateData, Vec3
+from games.tmnf.track import Centerline
 from tests.helpers import make_game_state
 
 
@@ -69,6 +71,57 @@ class TestBuildTmnfObsSpec:
         spec = build_tmnf_obs_spec_from_steps([])
         assert spec.dim == 15
         assert not any(n.startswith("lookahead_") for n in spec.names)
+
+
+#: 99th percentile of |raw value| on the real game (TMInterface 1.4.3 under Wine,
+#: issue #595): 6,000 env steps on A03, and speed from 73,000 ticks on A01.
+#: Offsets, attitude and lookahead count only steps with all wheels down and the
+#: car within 8 m / 2 m of the centreline, so off-track tumbling is left out.
+_REAL_P99 = {
+    "speed_ms": 79.9,
+    "lateral_offset_m": 7.5,
+    "vertical_offset_m": 0.20,
+    "yaw_error_rad": 2.31,
+    "pitch_rad": 0.065,
+    "roll_rad": 0.036,
+    "track_progress": 1.0,  # a full lap; the recorded runs stopped early
+    "turning_rate": 0.99,
+    "wheel_0_contact": 1.0,
+    "wheel_1_contact": 1.0,
+    "wheel_2_contact": 1.0,
+    "wheel_3_contact": 1.0,
+    "angular_vel_x": 1.26,
+    "angular_vel_y": 1.51,
+    "angular_vel_z": 1.63,
+    "lookahead_10_lat": 9.5,
+    "lookahead_10_yaw": 0.37,
+    "lookahead_25_lat": 20.0,
+    "lookahead_25_yaw": 0.50,
+    "lookahead_50_lat": 36.3,
+    "lookahead_50_yaw": 0.47,
+}
+
+
+class TestScalesAgainstRealRanges:
+    def test_turning_rate_is_already_normalised(self):
+        assert TMNF_OBS_SPEC.scales[TMNF_OBS_SPEC.names.index("turning_rate")] == 1.0
+
+    def test_every_feature_lands_in_a_sane_band(self):
+        assert list(_REAL_P99) == TMNF_OBS_SPEC.names
+        normalised = np.array(list(_REAL_P99.values())) / TMNF_OBS_SPEC.scales
+        outside = {n: float(v) for n, v in zip(TMNF_OBS_SPEC.names, normalised) if not 0.05 <= v <= 4.0}
+        assert outside == {}
+
+    @pytest.mark.parametrize("track", ["a01", "a02", "a03", "a04", "a05"])
+    def test_lookahead_offsets_on_shipped_tracks(self, track):
+        steps = [10, 25, 50, 100]
+        spec = build_tmnf_obs_spec_from_steps(steps)
+        centerline = Centerline(f"games/tmnf/tracks/{track}.npy")
+        points = centerline._points
+        for step in steps:
+            lat = [centerline.project_ahead(Vec3(*map(float, points[i])), i, step)[0] for i in range(len(points) - 2)]
+            scale = spec.scales[spec.names.index(f"lookahead_{step}_lat")]
+            assert 0.05 <= np.percentile(np.abs(lat), 99) / scale <= 2.5, step
 
 
 class TestStateDataLookaheadWiring:

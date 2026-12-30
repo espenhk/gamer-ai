@@ -237,7 +237,7 @@ Every policy receives the same vector of numbers describing the car's current st
 | `pitch_rad` | Whether the nose is pointing up or down |
 | `roll_rad` | Whether the car is tilted left or right |
 | `track_progress` | What fraction of the lap is complete, 0 → 1 |
-| `turning_rate` | The current steering value from TMInterface |
+| `turning_rate` | The car's current steering angle, −1 (full left) to 1 (full right) |
 | `wheel_N_contact` | Whether each of the 4 wheels is touching the ground |
 | `angular_vel_x/y/z` | How fast the car is rotating around each axis |
 | `lookahead_{step}_lat` | Lateral offset of the centreline `step` points ahead (default: 3 points at steps 10, 25, 50) |
@@ -900,11 +900,13 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 | 4 | `pitch_rad` | 0.3 | Nose-up/down rotation |
 | 5 | `roll_rad` | 0.3 | Tilt left/right |
 | 6 | `track_progress` | 1.0 | Fraction of track completed, [0, 1] |
-| 7 | `turning_rate` | 65536.0 | Raw TMInterface steer value, ±65536 |
+| 7 | `turning_rate` | 1.0 | Game's current steering angle, [−1, 1] (not the ±65536 steer input) |
 | 8–11 | `wheel_N_contact` | 1.0 | Ground contact per wheel (0 or 1) |
 | 12–14 | `angular_vel_N` | 5.0 | Angular velocity x/y/z (rad/s) |
-| 15+ | `lookahead_{step}_lat` / `lookahead_{step}_yaw` | 5.0 / 3.14 | Lateral offset / heading change at each lookahead waypoint. Default: 3 points at centerline-index steps `[10, 25, 50]` (6 floats). Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (issue #493) — see `games/tmnf/obs_spec.py::build_lookahead_steps()`. |
+| 15+ | `lookahead_{step}_lat` / `lookahead_{step}_yaw` | max(5, step − 5) / 3.14 | Lateral offset / heading change at each lookahead waypoint. Default: 3 points at centerline-index steps `[10, 25, 50]` (6 floats), with lateral scales 5, 20 and 45 m. Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (issue #493) — see `games/tmnf/obs_spec.py::build_lookahead_steps()`. |
 | after lookahead | `lidar_i` | 1.0 | Wall distance rays ~[0, 1] (if `n_lidar_rays > 0`) |
+
+Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run.
 
 ### Action Space
 

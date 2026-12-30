@@ -9,7 +9,7 @@
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
-  - [test\_build\_centerline.py — `tracks/registry.json` builder](#test_build_centerlinepy--tracksregistryjson-builder)
+  - [test\_build\_centerline.py — `tracks/registry.yaml` builder](#test_build_centerlinepy--tracksregistryyaml-builder)
   - [test\_tmnf\_mega\_replay.py — TMNF mega-replay merge (issue #562)](#test_tmnf_mega_replaypy--tmnf-mega-replay-merge-issue-562)
   - [test\_consolidate.py — grid-search result consolidation](#test_consolidatepy--grid-search-result-consolidation)
   - [test\_cross\_grid\_report.py — recursive cross-grid summary collation](#test_cross_grid_reportpy--recursive-cross-grid-summary-collation)
@@ -337,8 +337,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - initial encode all zero; update sets value+confidence; project decays confidence
 - scout-then-lose-sight then decay; reset clears; per-slot τ; encode shape
 
-### test_build_centerline.py — `tracks/registry.json` builder
+### test_build_centerline.py — `tracks/registry.yaml` builder
 - creates registry when absent; entry has expected fields; upsert overwrites; upsert preserves siblings; multi-track sorted keys
+- upsert keeps a track's `default_par_time_s`; `main()` run from another directory adds a track to a copy of the shipped registry and leaves the other entries unchanged (issue #588)
+- Not tested: reading a real ghost replay with `pygbx`
 
 ### test_tmnf_mega_replay.py — TMNF mega-replay merge (issue #562)
 - Gbx: unmodified rewrite of each fixture replay keeps the body byte-exact; non-replay rejected; LZO1X literal encoder and decoder round-trip (python-lzo cross-check when installed)

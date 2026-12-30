@@ -33,6 +33,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- Headless TMNF can train the SB3 policies (#575): `scripts/tmnf_headless/install.sh --sb3` adds CPU
+  `torch` 2.13.0 and Stable-Baselines3 to the Wine Python. Only `sac` has been tried, at 20 to 30
+  env steps per second on 4 shared cores. Headless commands now run with `OMP_NUM_THREADS=1` unless set.
 - `scripts/long_run.py --runner <command>` starts the trainer through another command, so long
   headless TMNF runs work: `--runner scripts/tmnf_headless/run.sh`. `run.sh` now passes the
   run-budget variables into Wine, lets the trainer save on SIGINT/SIGTERM
@@ -56,13 +59,27 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - TMNF: after `give_up()`, a race clock equal to the one on the restart tick only counts as the new
   race when it is zero or negative, so a clock standing still no longer starts an episode on the old
   race (#594).
+- TMNF: the wait for a restart is now 1500 game ticks instead of 300, because `give_up()` was seen
+  to take effect up to 500 ticks late on the headless game (#598). When it runs out, the client calls
+  `give_up()` again instead of starting the episode on the old race.
+- TMNF: while waiting for a restart the client releases throttle and steering, and releases the brake
+  once the car has stopped, so the car no longer rolls backwards (#600).
+- **Behaviour change (TMNF):** curiosity now trains on observations divided by the `ObsSpec` scales
+  (#575). On raw values the default ICM module diverged to NaN, which crashed `sac`; the cause is
+  the metre offsets (lateral, vertical, lookahead: up to about 40 m in recorded A03 driving).
+  `curiosity_type: icm` with weight 0.01 is the shipped default, so this changes the reward of every
+  TMNF policy on the default config, on Windows too. Replaying 2,000 recorded steps (seed 42), the
+  weighted ICM reward before `n_ticks` went from non-finite at step 1143 (about 1e40 by then) to a
+  total of about 19; RND went from 281 to 11. Rewards, saved best scores and SAC/TD3 replay buffers
+  from earlier runs with curiosity on are not comparable with new ones. `curiosity_type: "none"`
+  removes the term.
 - TMNF: after a lap auto-respawn the car is projected from the start of the centreline again (#586).
   The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
   crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect
   late.
 - TMNF: a `give_up()` that takes effect late no longer starts the new episode on states of the old
   race, which counted a finish (with its bonus) at the start when the car had stopped past the line
-  (#587). The game client now waits for the race clock to go back, for at most 300 game ticks.
+  (#587). The game client now waits for the race clock to go back.
 - TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
   longer lost when the training loop reads it two or more game ticks late (#577). The game client
   now holds the respawn back until the finish state has been read.
@@ -77,6 +94,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
   target. Champions trained on these two maps before this change still load, but their weights on
   those dims were never trained: retrain them.
 - `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
+- SC2: the PySC2 `available_actions` filter is now applied on real installs (#581). Four unknown
+  function names (`Train_Viking_quick`, `Train_Ravager_quick`, `Train_BroodLord_quick`,
+  `Train_Lurker_quick`) left the whole id map empty; they are now logged once and masked out.
+  Behaviour change for real-SC2 runs, mainly with the full 116-function head: policies and the
+  random-exploration phase are no longer offered actions the current selection cannot run (actions
+  that still need a `select_*` stay offered and are queued as before, unless any unit would do and
+  there is none to select). The `rich` preset's `available_fn_*` inputs, always 0 until now, are
+  filled in: existing `rich` champions still load but may behave differently, so retrain them.
+  `function_call_to_action` no longer returns `None` for every call; SC2 replay behaviour cloning
+  still does not run on a real install (#592).
 - TMNF: `games.tmnf.tools.build_centerline` no longer crashes when it adds the track to the registry
   (#588). It now writes `games/tmnf/tracks/registry.yaml` from any directory, and rebuilding a
   registered track keeps its `default_par_time_s`.

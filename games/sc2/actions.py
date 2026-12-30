@@ -641,6 +641,18 @@ N_CATEGORIES: int = len(CATEGORY_NAMES)
 FN_IDX_TO_CATEGORY: dict[int, str] = {fn_idx: cat for cat, fn_idxs in ACTION_CATEGORIES.items() for fn_idx in fn_idxs}
 
 
+def pysc2_function(functions, name: str):
+    """Return ``functions.<name>``, or None when PySC2 has no such function.
+
+    ``pysc2.lib.actions.FUNCTIONS`` raises KeyError, not AttributeError, for an
+    unknown name, so ``getattr(functions, name, None)`` is not enough (#581).
+    """
+    try:
+        return getattr(functions, name)
+    except (AttributeError, KeyError):
+        return None
+
+
 def pysc2_ids_to_internal_fn_idx(pysc2_available_ids: set[int]) -> set[int]:
     """Convert a set of raw PySC2 function IDs to internal fn_idx values.
 
@@ -658,7 +670,7 @@ def pysc2_ids_to_internal_fn_idx(pysc2_available_ids: set[int]) -> set[int]:
         return set(FUNCTION_IDS.keys())
     result: set[int] = set()
     for fn_idx, name in FUNCTION_IDS.items():
-        fn = getattr(_pysc2_actions.FUNCTIONS, name, None)
+        fn = pysc2_function(_pysc2_actions.FUNCTIONS, name)
         if fn is not None and int(fn.id) in pysc2_available_ids:
             result.add(fn_idx)
     return result

@@ -133,13 +133,13 @@ class TestSetInputStateCalled(unittest.TestCase):
             steer=-65536,
         )
 
-    def test_set_input_state_not_called_when_finish_respawn_pending(self):
-        """When _finish_respawn_pending=True, give_up fires and set_input_state does not."""
+    def test_neutral_input_when_finish_respawn_pending(self):
+        """When _finish_respawn_pending=True, give_up fires and the input is the neutral braking one."""
         self.client._finish_respawn_pending = True
         iface = self._iface()
         self._run_step(iface, _DEFAULT_ACTION.copy())
         iface.give_up.assert_called_once()
-        iface.set_input_state.assert_not_called()
+        iface.set_input_state.assert_called_once_with(accelerate=False, brake=True, steer=0)
 
     def test_finish_respawn_resets_running_flag(self):
         """After the respawn path fires, _running must become False."""

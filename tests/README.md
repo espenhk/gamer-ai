@@ -413,6 +413,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
 - no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
+- the reward calculator (and so curiosity) gets observations divided by the `ObsSpec` scales; the policy still gets raw ones (issue #575)
 
 ### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
 - same race-time lap gives the same finish-time reward at speed 1 and 10
@@ -808,7 +809,7 @@ game itself are mocked.
 
 ### test_rl_client.py — `RLClient` (game-thread bridge, action windowing)
 - set_input_state called on tick / steer+accel+brake values / brake / full-left / clamped
-- not called when finish-respawn pending; finish-respawn resets running flag
+- only the neutral braking input on the `give_up()` tick of a finish respawn; finish-respawn resets running flag
 - shape+dtype; coast straight; decision_idx computed
 - action window: first tick commits / later ticks don't / observation phase emits states / transit phase drains+puts
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
@@ -827,8 +828,9 @@ game itself are mocked.
 - `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
 - a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
 - a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
-- `give_up()` 0 to 50 ticks late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
-- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back the wait ends after 300 ticks with a warning
+- `give_up()` 0 ticks to longer than the restart wait late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
+- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back `give_up()` is repeated after the wait, with a warning, and if it never takes effect no state is handed over
+- while waiting: no throttle or steering, the brake only until the car stops or speeds up, with and without a recorder (issue #600)
 - a race clock standing still at a positive time while `give_up()` is late is not taken for a restart (issue #594)
 - a respawn requested while a tick is declaring the episode ready discards that tick's state
 - a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
@@ -1038,6 +1040,7 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 
 ### test_sc2_client.py — PySC2 client wrapper
 - minigame flat obs shape; score-delta threading; player_relative centroid; terminal outcome recorded
+- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*`, except an any-unit action when the resolver has nothing to select; a chosen action PySC2 does not offer is replaced with `no_op`
 - shared obs extraction (#350): the per-block extractors (`_player_features`, `_score_features`, …) and `_timestep_to_obs_info`'s flat-obs half are now thin wrappers over the module-level `extract_flat_obs` / free extractor functions in `games/sc2/client.py` (single code path shared with the offline replay reader). These tests exercise the instance-method API unchanged, so they also cover the module-level functions by delegation; flat-obs values and info-dict contents are asserted identical to before the refactor.
 - ladder flat obs shape; visibility tracking; fogged ≠ visible; ladder terminal outcome; non-terminal = None
 - info dict includes unit-aware `self_attack_range_px` derived from visible friendly `feature_units` (uses max friendly range from curated PySC2 unit-range table)

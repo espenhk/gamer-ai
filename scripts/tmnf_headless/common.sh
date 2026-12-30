@@ -33,17 +33,21 @@ mount_chroot() {
 }
 
 # Run a command inside the chroot with a clean environment.
+# KMP_AFFINITY: torch's OpenMP runtime aborts on Wine's NUMA stubs without it.
 in_chroot() {
     chroot "$CHROOT" /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin \
         LANG=C.UTF-8 DISPLAY="$TMNF_DISPLAY" WINEPREFIX=/root/pfx WINEDEBUG="${WINEDEBUG:--all}" \
-        XDG_RUNTIME_DIR=/tmp PYTHONUTF8=1 "$@"
+        XDG_RUNTIME_DIR=/tmp PYTHONUTF8=1 KMP_AFFINITY=disabled "$@"
 }
 
 # Run Windows Python under Wine. It needs a valid stdin and a piped stdout.
 # The run budget (framework/run_budget.py) is passed on, and nothing else: the
 # variables end up on a command line.
+# OMP_NUM_THREADS: one by default, because the game needs the other cores; with
+# torch's own default (4 on 4 CPUs) SAC fell several times further behind.
+# Not set for the game itself.
 win_python() {
-    local name vars=()
+    local name vars=("OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
     for name in GAMER_AI_PROGRESS_FILE GAMER_AI_DEADLINE GAMER_AI_STOP_AT GAMER_AI_FLUSH_S; do
         [ -z "${!name+set}" ] || vars+=("$name=${!name}")
     done

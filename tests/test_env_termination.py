@@ -96,6 +96,7 @@ def _make_env(
     env._prev_state = MagicMock()
     env._prev_state.track_progress = prev_track_progress
     env._prev_obs = None
+    env._obs_scales = np.ones(21, dtype=np.float32)
     env._elapsed_s = 0.0
     env._prior_laps_s = 0.0
     env._race_clock_ms = 0
@@ -221,6 +222,22 @@ class TestLapTimes(unittest.TestCase):
         self.assertIsNone(info["finish_time_s"])
         self.assertIsNone(_finish_time_from_info(info))
         self.assertEqual(_task_outcome(info), (0.5, False))
+
+
+class TestCuriosityObservations(unittest.TestCase):
+    def test_reward_gets_scaled_observations(self):
+        # Curiosity diverges to NaN on raw observations (issue #575).
+        env = _make_env()
+        env._obs_scales = np.full(21, 65536.0, dtype=np.float32)
+        env._prev_obs = np.full(21, 65536.0, dtype=np.float32)
+        raw = np.full(21, -65536.0, dtype=np.float32)
+        env._client.get_step_state.return_value = _make_step_state()
+        with patch.object(env, "_build_obs", return_value=raw):
+            obs = env.step(np.zeros(3, dtype=np.float32))[0]
+        info = env._reward_calc.compute_with_components.call_args.kwargs["info"]
+        np.testing.assert_array_equal(info["prev_obs"], np.ones(21))
+        np.testing.assert_array_equal(info["curr_obs"], -np.ones(21))
+        np.testing.assert_array_equal(obs, raw)  # the policy still gets raw values
 
 
 class TestNoProgressTermination(unittest.TestCase):

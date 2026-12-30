@@ -17,6 +17,8 @@ from scipy.interpolate import splev, splprep
 
 logger = logging.getLogger(__name__)
 
+TRACK_REGISTRY = Path(__file__).resolve().parents[1] / "tracks" / "registry.yaml"
+
 
 def extract_positions(gbx_path: str) -> np.ndarray:
     from pygbx import Gbx, GbxType
@@ -62,12 +64,16 @@ def resample_centerline(positions: np.ndarray, spacing: float) -> np.ndarray:
 
 
 def update_registry(registry_path: Path, track_name: str, output_path: Path, replay_path: str) -> None:
-    """Upsert an entry for *track_name* in *registry_path*."""
+    """Upsert an entry for *track_name* in *registry_path*.
 
-    registry = yaml.safe_load(registry_path.read_text()) if registry_path.exists() else {}
+    A track that already has a ``default_par_time_s`` keeps it.
+    """
+
+    registry = (yaml.safe_load(registry_path.read_text()) or {}) if registry_path.exists() else {}
+    previous = registry.get(track_name) or {}
     registry[track_name] = {
         "centerline_path": output_path.as_posix(),
-        "default_par_time_s": None,  # user fills in manually
+        "default_par_time_s": previous.get("default_par_time_s"),  # None: user fills in manually
         "source_replay": replay_path,
     }
     registry_path.write_text(yaml.dump(registry, sort_keys=True))
@@ -117,7 +123,7 @@ def main() -> None:
     np.save(args.output, centerline)
     logger.info("Saved centerline to %r  shape=%s", args.output, centerline.shape)
 
-    update_registry(Path("tracks/registry.yaml").as_posix(), track_name, output_path.as_posix(), args.replay)
+    update_registry(TRACK_REGISTRY, track_name, output_path, args.replay)
 
 
 if __name__ == "__main__":

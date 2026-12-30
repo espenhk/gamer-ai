@@ -64,6 +64,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   target. Champions trained on these two maps before this change still load, but their weights on
   those dims were never trained: retrain them.
 - `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
+- TMNF: `games.tmnf.tools.build_centerline` no longer crashes when it adds the track to the registry
+  (#588). It now writes `games/tmnf/tracks/registry.yaml` from any directory, and rebuilding a
+  registered track keeps its `default_par_time_s`.
 
 ### Changed
 

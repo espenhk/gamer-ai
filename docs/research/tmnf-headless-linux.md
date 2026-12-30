@@ -111,10 +111,11 @@ between steps 1071 and 1844; scaling only those offsets kept every seed finite;
 scaling only `turning_rate` or only speed did not. TMNF now gives curiosity
 observations divided by the `ObsSpec` scales.
 
-Known problem, tracked separately: the `ObsSpec` scale of `turning_rate` is
-65536, the range of the steer input, while the observed value stays within
-[-1, 1] (at most 0.9995 over 4,000 recorded steps). Scaled, it is at most about
-1.5e-5, so neither the policies nor curiosity can see the steering state.
+The same runs showed that the `ObsSpec` scale of `turning_rate` was 65536, the
+range of the steer input, while the observed value stays within [-1, 1] (at most
+0.9995 over 4,000 recorded steps). Fixed in issue #595: the scale is now 1, and
+the lateral lookahead scales grew with their distance. The measurements here
+were taken with the old scales.
 
 ### Measured
 

@@ -210,9 +210,6 @@ class RLClient(PhaseAwareClient):
         self._state_queue: queue.Queue[StepState] = queue.Queue(maxsize=1)
         self._respawn_event = threading.Event()
         self._episode_ready = threading.Event()
-        # Set while a finish that will be auto-respawned sits unread in
-        # _state_queue; the game thread holds the respawn back until then.
-        self._finish_unread = threading.Event()
         self._had_episode = False  # selects the wait limit in wait_episode_ready
 
         self._running = False  # False = braking to a stop, True = episode running
@@ -220,8 +217,8 @@ class RLClient(PhaseAwareClient):
         self._stop_event = threading.Event()
 
         # Set by game thread when a lap completes (auto-respawn path only).
-        # The game thread acts on it on the first later tick where the RL
-        # thread has read the finish step (see _finish_unread).
+        # The game thread acts on it on the first later tick where the finish
+        # step has been read out of _state_queue.
         self._finish_respawn_pending: bool = False
 
         # Backwards-compatibility flag retained for older tests/code that
@@ -238,6 +235,7 @@ class RLClient(PhaseAwareClient):
         # (O(window)) instead of the full centerline (O(N)) every tick.
         # Reset to None on respawn so the first tick does a full scan.
         self._last_centerline_idx: int | None = None
+        self._last_race_time_ms: int = 0
 
     # ------------------------------------------------------------------
     # RL-thread API
@@ -274,10 +272,7 @@ class RLClient(PhaseAwareClient):
         while not self._stop_event.is_set():
             wait = 1.0 if deadline is None else max(0.0, min(1.0, deadline - time.monotonic()))
             try:
-                step_state = self._state_queue.get(timeout=wait)
-                if step_state.finished:
-                    self._finish_unread.clear()
-                return step_state
+                return self._state_queue.get(timeout=wait)
             except queue.Empty:
                 if deadline is not None and time.monotonic() >= deadline:
                     return None
@@ -368,15 +363,36 @@ class RLClient(PhaseAwareClient):
             self._pending_transit_ticks = 0
             # A lap respawn still pending belongs to the episode being dropped.
             self._finish_respawn_pending = False
-            self._finish_unread.clear()
             if self.recorder is not None:
                 self.recorder.new_episode()
             return
 
-        # The env has not read the finish yet: leave the race running (and
-        # emit and record nothing) so that the state is not overwritten.
-        if self._running and self._finish_respawn_pending and self._finish_unread.is_set():
+        # Pending auto-respawn after a finished lap.  Nothing is emitted while it
+        # is pending, so a non-empty queue means the finish state is still
+        # unread: hold the restart back, or the new race's first state would
+        # replace it.  Returning here also keeps these ticks out of the recording.
+        if self._running and self._finish_respawn_pending:
+            if not self._state_queue.empty():
+                return
+            logger.debug("[RLClient] on_run_step t=%d: _finish_respawn_pending → give_up()", _time)
+            self._finish_respawn_pending = False
+            self._episode_ready.clear()
+            iface.give_up()  # restart race from position zero
+            self._last_centerline_idx = None  # full scan on next tick after respawn
+            self._running = False
+            self._window_tick = 0
+            self._force_commit_next_tick = True
+            self._pending_transit_ticks = 0
+            if self.recorder is not None:
+                self.recorder.new_race()
             return
+
+        # give_up() can take effect some ticks after the call, when the hint has
+        # already been set again from the old position: search the whole track
+        # when the race clock shows that the car has been moved to the start.
+        if _time < self._last_race_time_ms:
+            self._last_centerline_idx = None
+        self._last_race_time_ms = _time
 
         state = iface.get_simulation_state()
         data = StateData(
@@ -436,25 +452,6 @@ class RLClient(PhaseAwareClient):
                 self._drain_and_put(step_state)
                 self._episode_ready.set()
         else:
-            # Pending auto-respawn from the previous tick's lap completion:
-            # act on it here so the finish step was already delivered first.
-            if self._finish_respawn_pending:
-                logger.debug(
-                    "[RLClient] on_run_step t=%d: _finish_respawn_pending → give_up() (queue_size=%d)",
-                    _time,
-                    self._state_queue.qsize(),
-                )
-                self._finish_respawn_pending = False
-                self._episode_ready.clear()
-                iface.give_up()  # restart race from position zero
-                self._running = False
-                self._window_tick = 0
-                self._force_commit_next_tick = True
-                self._pending_transit_ticks = 0
-                if self.recorder is not None:
-                    self.recorder.new_race()
-                return
-
             finished = data.track_progress is not None and data.track_progress >= _FINISH_THRESHOLD
             hard_crash = data.lateral_offset is not None and abs(data.lateral_offset) > _HARD_CRASH_THRESHOLD_M
 
@@ -502,8 +499,6 @@ class RLClient(PhaseAwareClient):
 
             if finished and self._auto_respawn_on_finish:
                 self._finish_respawn_pending = True
-                # Before the put below, so the reader cannot clear it too early.
-                self._finish_unread.set()
                 done = False
                 logger.info("[RLClient] on_run_step t=%d: auto-respawn pending set", _time)
             else:

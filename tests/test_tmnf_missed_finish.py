@@ -109,6 +109,34 @@ class TestLaggedFinish(unittest.TestCase):
             game.tick()
             self.assertEqual(len(game.races), 2)
 
+    def test_finish_read_by_wait_episode_ready_releases_the_hold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, game = _env(tmp)
+            client = env._client
+            client.request_respawn()
+            while not client._episode_ready.is_set():
+                game.tick()
+            game.time_ms, game.progress = 1000, 1.0
+            game.tick()  # the finish replaces the unread first state
+            self.assertTrue(client.wait_episode_ready().finished)
+            restarts = len(game.races)
+            for _ in range(1000):
+                game.tick()
+            self.assertEqual(len(game.races), restarts + 1)
+
+    def test_held_ticks_are_not_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, game = _env(tmp)
+            _drive_to_finish(env, game)
+            for _ in range(500):
+                game.tick()
+            env.step(_DRIVE)
+            env._max_episode_time_s = -1.0
+            game.tick()
+            env.step(_DRIVE)
+            (episode,) = list(iter_episodes(tmp))
+            self.assertEqual(episode.races[0].end_time_ms, 1000)
+
     def test_reset_with_an_unread_finish_respawns(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, game = _env(tmp)
@@ -123,7 +151,7 @@ class TestLaggedFinish(unittest.TestCase):
 
 
 class TestStaleSecondFinish(unittest.TestCase):
-    """Documents current behaviour (not fixed here): see issue #577."""
+    """Known bug, not fixed here (issue #587): the ``(2, True)`` case is wrong."""
 
     def test_late_give_up_on_a_car_stopped_past_the_line_counts_a_finish(self):
         for lag, counted in ((0, False), (1, False), (2, True)):

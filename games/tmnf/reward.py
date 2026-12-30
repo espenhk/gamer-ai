@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, fields
+from pathlib import Path
 
 import numpy as np
 import yaml
@@ -8,6 +10,35 @@ import yaml
 from framework.base_reward import RewardCalculatorBase
 from games.tmnf.curiosity import CuriosityModule
 from games.tmnf.state import StateData
+
+logger = logging.getLogger(__name__)
+
+_TRACK_REGISTRY = Path(__file__).parent / "tracks" / "registry.yaml"
+_FALLBACK_PAR_TIME_S = 60.0
+# The finish-time penalty never takes away more than this share of finish_bonus.
+_MAX_FINISH_TIME_PENALTY_FRACTION = 0.5
+
+
+def track_par_time_s(track_name: str, registry_path: Path = _TRACK_REGISTRY) -> float:
+    """Return the registry's ``default_par_time_s`` for *track_name*.
+
+    Accepts ``a03`` and ``a03_centerline``.  Falls back to 60 s, with a log
+    line, when the registry has no par for the track.
+    """
+    with open(registry_path) as f:
+        registry = yaml.safe_load(f) or {}
+    for name in (track_name, track_name.removesuffix("_centerline")):
+        par = (registry.get(name) or {}).get("default_par_time_s")
+        if par is not None:
+            logger.info("par_time_s not set: using %.1f s from the track registry (%s)", par, name)
+            return float(par)
+    logger.warning(
+        "par_time_s not set and track %r has no default_par_time_s in %s: using %.1f s",
+        track_name,
+        registry_path,
+        _FALLBACK_PAR_TIME_S,
+    )
+    return _FALLBACK_PAR_TIME_S
 
 
 @dataclass
@@ -44,9 +75,13 @@ class RewardConfig:
         One-time bonus when track_progress reaches 1.0.
     finish_time_weight:
         Additional bonus/penalty relative to par_time_s.
-        Negative weight means slower = more negative reward.
+        Negative weight means slower = more negative reward.  When
+        finish_bonus is positive, the penalty is clipped to half of it, so a
+        slow finish still pays more than not finishing.
     par_time_s:
         Reference lap time in seconds for the finish_time_weight calculation.
+        ``None`` (default) takes the track's ``default_par_time_s`` from
+        tracks/registry.yaml; it is resolved on construction.
     accel_bonus:
         Flat reward every step the throttle is pressed AND the car's speed
         actually increased (curr speed > prev speed).  Prevents the policy
@@ -91,7 +126,7 @@ class RewardConfig:
     step_penalty: float = -0.01
     finish_bonus: float = 100.0
     finish_time_weight: float = -0.1
-    par_time_s: float = 60.0
+    par_time_s: float | None = None
     accel_bonus: float = 0.5
     airborne_penalty: float = -1.0
     lidar_wall_weight: float = 0.0
@@ -109,6 +144,10 @@ class RewardConfig:
     curiosity_lr: float = 1e-3
     curiosity_beta: float = 0.2  # ICM only
     curiosity_seed: int = 0
+
+    def __post_init__(self) -> None:
+        if self.par_time_s is None:
+            self.par_time_s = track_par_time_s(self.track_name)
 
     @classmethod
     def from_yaml(cls, path: str) -> RewardConfig:
@@ -211,6 +250,8 @@ class RewardCalculator(RewardCalculatorBase):
             finish_bonus = cfg.finish_bonus
             over_par = elapsed_s - cfg.par_time_s
             finish_time = cfg.finish_time_weight * over_par  # negative if slow
+            if cfg.finish_bonus > 0.0:
+                finish_time = max(finish_time, -_MAX_FINISH_TIME_PENALTY_FRACTION * cfg.finish_bonus)
         components["finish_bonus"] = finish_bonus
         components["finish_time"] = finish_time
 

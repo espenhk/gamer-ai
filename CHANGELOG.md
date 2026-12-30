@@ -17,6 +17,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed
+
+- **Behaviour change (TMNF):** faster laps are now worth noticeably more (#576). The master
+  `finish_time_weight` goes from -5.0 to -50.0 (1% of `finish_bonus` per second), and `par_time_s`
+  now defaults to `null`, which takes the track's `default_par_time_s` from `tracks/registry.yaml`
+  instead of 60 s everywhere. The finish-time penalty is clipped at half of `finish_bonus`. The
+  TMNF grid-search configs use the new weight and no longer pin `par_time_s`. Rewards of finished
+  laps are not comparable with earlier runs. Existing experiment directories keep their copied
+  60.0 / -5.0; re-running a grid search into an existing directory rewrites its reward config with
+  the new values.
+
 ### Added
 
 - SC2 `sc2_genetic` / `sc2_cmaes`: `policy_params.fn_subset` (preset `minigame_move` or a list)

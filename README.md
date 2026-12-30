@@ -584,7 +584,7 @@ A cloud-init / custom-script extension that fully automates per-VM setup (includ
 
 ### Episode length vs finish signals
 
-`in_game_episode_s = 13.0` with `par_time_s = 60.0` means the finish line is unreachable in a normal episode. `finish_bonus` and `finish_time_weight` have no effect until `in_game_episode_s` is increased to cover the full track. This is intentional during early training (focus on the track start), but should be revisited once the policy is competent for the first section.
+`in_game_episode_s = 13.0` on a track with a 60 s par (`a03`) means the finish line is unreachable in a normal episode. `finish_bonus` and `finish_time_weight` have no effect until `in_game_episode_s` is increased to cover the full track. This is intentional during early training (focus on the track start), but should be revisited once the policy is competent for the first section.
 
 ---
 

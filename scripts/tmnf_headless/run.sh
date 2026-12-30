@@ -7,6 +7,7 @@
 # Environment:
 #   TMNF_MAP=A03-Race   campaign track (A01..A15) to load
 #   TMNF_DRAW=0         1 keeps the game rendering (needed for LIDAR)
+#   OMP_NUM_THREADS=1   torch/BLAS threads in the command
 #   TMNF_ROOT, TMNF_DISPLAY   see common.sh
 # Exit status is the command's, or non-zero if the game would not start, died or
 # froze. A freeze is detected by the TMNF client: no new episode within 120 s

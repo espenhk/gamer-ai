@@ -5,7 +5,8 @@
 # Running this accepts the TrackMania Nations Forever and TMInterface licences
 # on your behalf (silent install): read them first.
 #
-#   scripts/tmnf_headless/install.sh
+#   scripts/tmnf_headless/install.sh          # numpy policies
+#   scripts/tmnf_headless/install.sh --sb3    # also torch + SB3 (sac, ppo, ...)
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -19,6 +20,14 @@ PY_SHA=9283876d58c017e0e846f95b490da3bca0fc0a6ee1134b2870677cfb7eec3c67
 MIRROR="${TMNF_UBUNTU_MIRROR:-https://archive.ubuntu.com/ubuntu/}"
 # Extra CA bundle for TLS-intercepting proxies.
 CA_BUNDLE="${TMNF_CA_BUNDLE:-${SSL_CERT_FILE:-}}"
+
+SB3=0
+for arg in "$@"; do
+    case "$arg" in
+        --sb3) SB3=1 ;;
+        *) die "usage: install.sh [--sb3]" ;;
+    esac
+done
 
 require_root
 enter_mount_namespace "$@"
@@ -157,11 +166,25 @@ if step python; then
     finished python
 fi
 
-if step pip; then
-    cp "$REPO_DIR/scripts/tmnf_headless/requirements-wine.txt" "$CHROOT/root/dl/"
+pip_install() { # requirements files in scripts/tmnf_headless
+    local file args=()
+    for file in "$@"; do
+        cp "$REPO_DIR/scripts/tmnf_headless/$file" "$CHROOT/root/dl/"
+        args+=(-r "Z:\\root\\dl\\$file")
+    done
     in_chroot env "${PIP_ENV[@]}" bash -o pipefail -c \
-        'wine "$0" -m pip install -r "Z:\root\dl\requirements-wine.txt" </dev/null 2>&1 | cat' "$PY"
+        'wine "$0" -m pip install --no-cache-dir "$@" </dev/null 2>&1 | cat' "$PY" "${args[@]}"
+}
+
+if step pip; then
+    pip_install requirements-wine.txt
     finished pip
+fi
+
+if [ "$SB3" = 1 ] && step pip-sb3; then
+    # Together with the base set, so that nothing there is moved.
+    pip_install requirements-wine.txt requirements-wine-sb3.txt
+    finished pip-sb3
 fi
 
 log "installed in $TMNF_ROOT"

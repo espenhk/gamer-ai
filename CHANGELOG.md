@@ -19,6 +19,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- Headless TMNF can train the SB3 policies (#575): `scripts/tmnf_headless/install.sh --sb3` adds CPU
+  `torch` 2.13.0 and Stable-Baselines3 to the Wine Python. Only `sac` has been tried, at 20 to 30
+  env steps per second on 4 shared cores. Headless commands now run with `OMP_NUM_THREADS=1` unless set.
 - SC2 minigame benchmark tooling (#486): `python -m games.sc2.benchmark score|report` scores saved
   champions headless and tabulates them against published scores
   (`games/sc2/config/benchmark_references.yaml`), and `gs_minigame_benchmark_cmaes.yaml` adds a
@@ -27,6 +30,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: curiosity now trains on observations divided by the `ObsSpec` scales (#575). On raw values
+  (`turning_rate` up to ±65536) the default ICM module diverged to NaN, which crashed `sac`. The size
+  of the curiosity reward changes accordingly.
 - TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
 - TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
 - `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.

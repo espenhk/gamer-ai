@@ -159,6 +159,7 @@ class TMNFEnv(BaseGameEnv):
         self._lookahead_steps = lookahead_steps if lookahead_steps is not None else list(LOOKAHEAD_STEPS)
         base_obs_dim = build_tmnf_obs_spec_from_steps(self._lookahead_steps).dim
         obs_dim = base_obs_dim + n_lidar_rays
+        self._obs_scales = build_tmnf_obs_spec_from_steps(self._lookahead_steps).with_lidar(n_lidar_rays).scales
 
         # Optional curiosity module (issue #24).  Disabled by default.
         cfg = self._reward_config
@@ -347,8 +348,10 @@ class TMNFEnv(BaseGameEnv):
             info={
                 "accelerating": accelerating,
                 "lidar_rays": lidar_rays,
-                "prev_obs": self._prev_obs,
-                "curr_obs": curr_obs,
+                # Curiosity trains on these: raw values (turning_rate reaches
+                # ±65536) make its networks diverge to NaN.
+                "prev_obs": None if self._prev_obs is None else self._prev_obs / self._obs_scales,
+                "curr_obs": curr_obs / self._obs_scales,
                 "action": action,
             },
             n_ticks=step.ticks_this_step,

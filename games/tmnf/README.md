@@ -79,6 +79,9 @@ them. No online account is used.
 ```bash
 # once, about 10 minutes
 scripts/tmnf_headless/install.sh
+# for the SB3 policies (sac, td3, ppo, ...), add CPU torch and Stable-Baselines3
+# (about 0.7 GB more); safe on an existing install
+scripts/tmnf_headless/install.sh --sb3
 
 # loads A03, then runs the command with this repo as working directory
 scripts/tmnf_headless/run.sh main.py my_experiment --game tmnf --no-interrupt
@@ -89,6 +92,9 @@ masters):
 
 - `n_lidar_rays: 0`. The master default is 8, and LIDAR is unverified under Wine.
 - `speed: 5.0` or less. Higher speeds may not be reached.
+- For `sac`/`td3`: a lower `speed` still. The game does not wait for the
+  gradient update after each step, so at high speed one step covers more game
+  time than `action_window_ticks` asks for (measurements in the research note).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -96,6 +102,7 @@ masters):
 | `TMNF_DRAW` | `0` | `1` keeps the game rendering (needed for LIDAR) |
 | `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
 | `TMNF_DISPLAY` | `:77` | X display for Xvfb |
+| `OMP_NUM_THREADS` | `1` | torch and BLAS threads in the command |
 | `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
 
 A game that exits or freezes during a run ends `run.sh` with a non-zero status;
@@ -105,7 +112,7 @@ Run only one `install.sh` or `run.sh` per `TMNF_ROOT` at a time: each stops the
 Wine processes of that install when it finishes.
 
 If the game cannot be brought to a race, `failure.png` in `TMNF_ROOT` shows the
-screen. Only the numpy policies have been run this way, not the SB3 ones.
+screen. Of the SB3 policies only `sac` has been run this way, for a few minutes.
 
 ---
 
@@ -292,7 +299,7 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 
 ### Curiosity (intrinsic exploration)
 
-Optional intrinsic reward added on top of the extrinsic signal above. Both modules train online from experience — no replay buffer required. Set `curiosity_type: "none"` or `curiosity_weight: 0` to disable.
+Optional intrinsic reward added on top of the extrinsic signal above. Both modules train online from experience — no replay buffer required. Set `curiosity_type: "none"` or `curiosity_weight: 0` to disable. Curiosity trains on observations divided by the `ObsSpec` scales; on raw values its networks diverged to NaN.
 
 | Parameter | Default | Description |
 |---|---|---|

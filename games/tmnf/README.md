@@ -193,6 +193,78 @@ python grid_search.py games/tmnf/config/grid_search_template.yaml
 ```
 
 You can also copy one of the pre-built grid configs in `games/tmnf/config/` (e.g. `gs_cmaes.yaml`, `gs_genetic.yaml`, `gs_hill_climbing.yaml`) as a starting point.
+`gs_sac_long_horizon.yaml` (Windows, LIDAR) and `gs_sac_long_horizon_headless.yaml`
+([below](#long-sac-run-headless)) describe the long SAC run.
+
+### Long SAC run, headless
+
+`config/gs_sac_long_horizon_headless.yaml` is the 3,000,000-step SAC run on A03 (issue
+#489) for Linux under Wine. It needs `install.sh --sb3` ([above](#headless-linux-wine)),
+root, and `numpy gymnasium pyyaml matplotlib` in the host Python. From the repository root:
+
+```bash
+export TMNF_MAP=A03-Race OMP_NUM_THREADS=1
+# export TMNF_ROOT=/path/to/install   # if not /opt/tmnf-headless
+chunk=(python scripts/long_run.py
+    --grid-config games/tmnf/config/gs_sac_long_horizon_headless.yaml --game tmnf
+    --run-name tmnf-sac-a03 --runner scripts/tmnf_headless/run.sh
+    --max-minutes 110 --grace-minutes 10 --stop-wait 90 --snapshot-interval-min 30)
+
+"${chunk[@]}"      # one chunk; snapshots to the branch runs/tmnf-sac-a03 on origin
+```
+
+Unattended, in the same shell (start it under `nohup` or `tmux`):
+
+```bash
+trap 'exit 130' INT TERM
+failures=0
+while [ "$failures" -lt 3 ]; do
+    if "${chunk[@]}"; then
+        failures=0
+        "${chunk[@]}" --status | grep -q '| State | complete |' && break
+    else
+        failures=$((failures + 1))
+        sleep 120
+    fi
+done
+```
+
+A lost container that was mid-chunk leaves the status at `running`; the next call refuses
+for about an hour (two snapshot intervals) unless given `--takeover`. Such a loss costs up to
+30 minutes since the last snapshot, and up to 15,000 steps since the last checkpoint.
+
+**Differences from `gs_sac_long_horizon.yaml`:**
+
+| Key | Headless | Was | Why |
+|---|---|---|---|
+| `n_lidar_rays` | 0 | 16 | LIDAR reads zero under Wine (observation is 21 values) |
+| `speed` | 5.0 | 10.0 | higher speeds may not be reached; with updates running the game is held below 1x anyway |
+| `lidar_wall_weight` | 0.0 | −5.0 | no rays |
+| `learning_starts` | 5000 | 10000 | paid again on every resume without a replay buffer |
+| `checkpoint_freq` | 15000 | 20000 | a killed chunk loses at most 10 minutes at 25 steps/s (13 at 19) |
+
+`total_timesteps`, `buffer_size`, `batch_size`, `tau`, `gamma`, `train_freq`, the
+episode length, action window and the other reward weights are unchanged.
+
+**Irregular step length.** Nothing in the config deals with it, and there is no setting
+that would. The game does not wait for updates, so one step covers a varying amount of game
+time (about 4.4 ticks on average in a trial run, about 1.6 during the initial random
+steps), while SAC discounts every step by the same `gamma`. See the
+[research note](../../docs/research/tmnf-headless-linux.md#limitation-for-learning-irregular-step-length).
+
+**Memory and the replay buffer.** A transition takes 192 bytes, so `buffer_size: 750000`
+is 144 MB of RAM once full, and a 144 MB file from the first checkpoint (288 MB of disk
+while it is rewritten). The trainer's peak memory in the trial was 0.9 GB, the game's
+0.7 GB. Do not add `--include-replay-buffer`: gzipped it was about 115 bytes per stored
+transition, which passes the 45 MB per-file cap after about 390,000 steps and would reach
+about 87 MB. On the same machine the local buffer is reused. On a new one the model and
+optimiser are restored, but the buffer starts empty: 5000 random steps, then updates from
+only what has been collected since.
+
+**Speed.** Two trial chunks on 4 CPUs shared with other training (load about 9) ran at
+19 steps/s with updates, which puts 3,000,000 steps at about 44 hours of training, plus 3
+to 4 minutes of launch per chunk. On a quieter machine 20 to 30 steps/s has been measured
+(28 to 42 hours).
 
 ---
 

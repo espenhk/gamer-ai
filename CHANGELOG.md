@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — headless long-horizon SAC config for TMNF (issue #489)
+
+- `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under
+  Wine (no LIDAR, `speed: 5.0`, `learning_starts: 5000`, `checkpoint_freq: 15000`), with the
+  chunk and unattended-loop commands in the TMNF README.
+- Fixed: `gs_sac_long_horizon.yaml` stopped with `KeyError: 'n_sims'` before training.
+
 ### Changed
 
 - **Behaviour change (TMNF, #603):** curiosity is off by default (`curiosity_type: "none"` in

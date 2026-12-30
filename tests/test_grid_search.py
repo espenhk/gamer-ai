@@ -6,10 +6,13 @@ import glob
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 
 import pytest
 import yaml
 
+from framework.run_config import RunConfig
+from framework.sb3_policies import SACPolicy
 from grid_search import (
     _ABBREV,
     _BC_COMPATIBLE_POLICY_TYPES,
@@ -891,3 +894,17 @@ class TestContinuousGameGridTemplates:
         _, _, _, _training, reward, _, _ = _load_grid_config(path)
         unknown = set(reward) - valid
         assert not unknown, f"unknown reward keys in {path}: {sorted(unknown)}"
+
+
+@pytest.mark.parametrize("name", ["gs_sac_long_horizon.yaml", "gs_sac_long_horizon_headless.yaml"])
+def test_tmnf_sac_long_horizon_configs_build_a_run_config(name):
+    root = Path(__file__).resolve().parent.parent / "games/tmnf/config"
+    _, game, track, training, reward, _, _ = _load_grid_config(str(root / name))
+    combos, varied = _expand_grid(training, reward)
+    assert (game, track, len(combos), varied) == ("tmnf", "a03_centerline", 1, [])
+    config = RunConfig.from_training_params(combos[0]["training_params"])
+    assert config.policy_type == "sac" and config.policy_params["total_timesteps"] == 3_000_000
+    assert set(reward) <= set(yaml.safe_load((root / "reward_config.yaml").read_text()))
+    assert set(config.policy_params) <= SACPolicy.VALID_POLICY_PARAMS
+    if "headless" in name:
+        assert training["n_lidar_rays"] == 0 and reward["lidar_wall_weight"] == 0.0

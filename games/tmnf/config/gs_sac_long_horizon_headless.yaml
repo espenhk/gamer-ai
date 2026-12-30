@@ -1,0 +1,36 @@
+# TMNF long-horizon SAC under Wine (#489). See games/tmnf/README.md, "Long SAC run, headless".
+base_name: "gs_sac_long_horizon_headless"
+track: a03_centerline
+
+training_params:
+  speed: 5.0
+  in_game_episode_s: 60.0
+  n_sims: 1                  # unused: total_timesteps sets the length
+  patience: 0
+  n_lidar_rays: 0
+  policy_type: sac
+  action_window_ticks: 5
+  decision_offset_pct: 0.75
+
+  policy_params:
+    total_timesteps: 3000000
+    buffer_size: 750000
+    batch_size: 256
+    learning_starts: 5000
+    train_freq: 1
+    tau: 0.005
+    gamma: 0.99
+    checkpoint_freq: 15000
+
+reward_params:
+  progress_weight: 10000.0
+  centerline_weight: -0.083
+  centerline_exp: 2.0
+  speed_weight: 0.042
+  step_penalty: -0.05
+  finish_bonus: 5000.0
+  finish_time_weight: -50.0
+  accel_bonus: 0.5
+  airborne_penalty: -0.83
+  lidar_wall_weight: 0.0
+  crash_threshold_m: 25.0

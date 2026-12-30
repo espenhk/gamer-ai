@@ -126,6 +126,8 @@ _ABBREV = {
     "initial_sigma": "sigma",
     # shared genetic/cmaes policy params
     "eval_episodes": "evep",
+    "common_episode_seeds": "ces",
+    "episode_seed_base": "esb",
     # epsilon-greedy params
     "epsilon": "eps",
     "epsilon_decay": "ed",
@@ -142,6 +144,7 @@ _ABBREV = {
     "centerline_exp": "ce",
     "centerline_path": "cp",
     "score_weight": "scw",
+    "beacon_distance_weight": "bdw",
     "speed_weight": "sw",
     "step_penalty": "sp",
     "finish_bonus": "fb",

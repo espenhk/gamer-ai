@@ -103,14 +103,17 @@ def test_cmaes_grid_matches_genetic_reward_and_cap():
 
 
 @pytest.mark.parametrize("name", ["genetic_mtb", "genetic_cms", "cmaes_mtb", "cmaes_cms"])
-def test_long_run_configs_are_single_combo_raw_score(name):
+def test_long_run_configs_are_single_combo(name):
     path = os.path.join(_CONFIG_DIR, f"long_{name}.yaml")
     base_name, _, _, training, reward, _, _ = grid_search._load_grid_config(path)
     _, _, _, _, grid_reward, _, _ = _load()
     combos, _ = grid_search._expand_grid(training, reward)
     assert len(combos) == 1
     assert base_name == f"long_{name}"
-    assert reward == grid_reward
+    mtb = name.endswith("_mtb")
+    # MoveToBeacon runs add the distance term and shared episode seeds (issue #583).
+    assert reward == ({**grid_reward, "beacon_distance_weight": 1.0} if mtb else grid_reward)
+    assert training.get("common_episode_seeds", False) is mtb
     assert training["policy_type"] == f"sc2_{name.split('_')[0]}"
     assert training["map_name"] == {"mtb": "MoveToBeacon", "cms": "CollectMineralShards"}[name.split("_")[1]]
 

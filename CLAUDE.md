@@ -354,6 +354,10 @@ Up to `cold_restarts` rounds of random-init hill-climbing, `cold_sims` simulatio
 **3. Greedy optimisation**
 `n_sims` iterations (or generations for `genetic`). Best weights saved after each improvement.
 
+With `training_params.common_episode_seeds: true` (genetic / CMA-ES loops; SC2 minigames only) every candidate and
+the champion play the same episodes, new each generation, through the env's `set_episode_seed()`, and the champion
+is re-scored each generation; `adaptive_mutation` is then off. See [`games/sc2/README.md`](games/sc2/README.md).
+
 ---
 
 ## Configuration and per-game reference

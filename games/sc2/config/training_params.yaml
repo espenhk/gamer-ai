@@ -101,6 +101,12 @@ apm_burst_s: 2.0    # max burst window in seconds (default 2.0)
 # worker_warmup_timeout_s: 90.0  # per-worker SC2 binary startup budget
 # worker_base_seed: 0            # worker i is seeded with base_seed + i
 
+# Common random numbers (SC2 minigames, sc2_genetic / sc2_cmaes-style loops):
+# every candidate of a generation, and the champion, plays the same episodes;
+# each generation gets new ones. See games/sc2/README.md.
+# common_episode_seeds: false
+# episode_seed_base: 0           # changes which episode sequence the run draws
+
 policy_params:
   population_size: 30      # larger search space needs bigger population
   elite_k: 5

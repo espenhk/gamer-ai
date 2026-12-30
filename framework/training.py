@@ -1469,6 +1469,8 @@ def _evaluate_with_evaluator(
     warmup_action: np.ndarray | None,
     warmup_steps: int,
     episode_time_limit_s: float | None,
+    episode_seed: int | None = None,
+    n_ranked: int | None = None,
 ) -> EvaluatorBatch:
     """Score *individuals* in parallel via ParallelEvaluator (issue #229).
 
@@ -1484,6 +1486,7 @@ def _evaluate_with_evaluator(
             individual_idx=idx,
             flat_weights=ind.to_flat(),
             eval_episodes=eval_episodes,
+            episode_seed=episode_seed,
         )
         for idx, ind in enumerate(individuals)
     ]
@@ -1495,13 +1498,61 @@ def _evaluate_with_evaluator(
     )
     rewards = [r.reward for r in results]
     total_steps = sum(r.total_steps for r in results)
-    best_i = int(np.argmax(rewards))
+    # Only the first n_ranked are the generation: an appended champion is not.
+    best_i = int(np.argmax(rewards[:n_ranked]))
     return EvaluatorBatch(
         rewards=rewards,
         total_steps=total_steps,
         info=results[best_i].info,
         trace=results[best_i].trace,
     )
+
+
+def _generation_seed(seed_base: int, generation: int) -> int:
+    """Episode seed shared by every candidate of *generation* (never 0)."""
+    state = np.random.SeedSequence([seed_base, generation]).generate_state(1)
+    return int(state[0]) % (2**31 - 1) + 1
+
+
+def _with_champion(policy: Any, individuals: list, episode_seed: int | None) -> list:
+    """*individuals*, plus the champion when the generation shares episodes.
+
+    Rewards from different episode sets are not comparable, so with a shared
+    seed the champion is scored on the same episodes as its challengers.  A
+    champion that is already one of *individuals* is not added twice.
+    """
+    champion = getattr(policy, "_champion", None)
+    if episode_seed is None or champion is None or any(champion is i for i in individuals):
+        return list(individuals)
+    return [*individuals, champion]
+
+
+def _split_champion_reward(policy: Any, rewards: list[float], scored: list, n_individuals: int) -> list[float]:
+    """Set the champion's reward to its score on this generation's episodes.
+
+    *scored* is what :func:`_with_champion` returned; the first *n_individuals*
+    rewards are returned for selection.  A champion that is a population member
+    and has no reward yet (the genetic loop's starting placeholder) is left at
+    ``-inf``, so that the first generation still records one.
+    """
+    champion = getattr(policy, "_champion", None)
+    for idx, individual in enumerate(scored):
+        if individual is champion and math.isfinite(rewards[idx]):
+            if idx >= n_individuals or math.isfinite(policy.champion_reward):
+                policy._champion_reward = float(rewards[idx])
+            break
+    return rewards[:n_individuals]
+
+
+def _with_champion_score(extras: dict | None, policy: Any, episode_seed: int | None) -> dict | None:
+    """Add the champion's score on this generation's episodes to *extras*.
+
+    The record describes the generation's best candidate; with a shared seed the
+    champion is scored beside it and may be far ahead.
+    """
+    if episode_seed is None or not math.isfinite(policy.champion_reward):
+        return extras
+    return {**(extras or {}), "champion_reward": float(policy.champion_reward)}
 
 
 def _greedy_loop_cmaes(
@@ -1517,6 +1568,7 @@ def _greedy_loop_cmaes(
     log_stats_every_n_sims: int = 0,
     self_play_manager: Any = None,
     budget: RunBudget | None = None,
+    episode_seed_base: int | None = None,
 ) -> GreedyLoopResult:
     """CMA-ES loop: sample λ offspring, evaluate each for eval_episodes episodes, update distribution.
 
@@ -1562,7 +1614,8 @@ def _greedy_loop_cmaes(
             )
             if scaled_t is not None:
                 env.set_episode_time_limit(scaled_t)
-                if baseline_len.stale(scaled_t) and math.isfinite(policy.champion_reward):
+                length_changed = baseline_len.stale(scaled_t)
+                if length_changed and episode_seed_base is None and math.isfinite(policy.champion_reward):
                     best_reward = _rescore_champion(
                         env,
                         policy,
@@ -1574,6 +1627,9 @@ def _greedy_loop_cmaes(
                         live_monitor=live_monitor,
                     )
             offspring = policy.sample_population()
+            seed = None if episode_seed_base is None else _generation_seed(episode_seed_base, gen)
+            individuals = _with_champion(policy, offspring, seed)
+            n_ranked = len(offspring)
             ep_last: EpisodeResult | None = None
             last_info: dict = {}
             last_trace: RunTrace | None = None
@@ -1591,11 +1647,13 @@ def _greedy_loop_cmaes(
                 # run are still available via `python main.py --eval`.
                 eval_batch: EvaluatorBatch = _evaluate_with_evaluator(
                     evaluator,
-                    offspring,
+                    individuals,
                     eval_episodes,
                     warmup_action=warmup_action,
                     warmup_steps=warmup_steps,
                     episode_time_limit_s=scaled_t,
+                    episode_seed=seed,
+                    n_ranked=n_ranked,
                 )
                 rewards = eval_batch.rewards
                 total_steps = eval_batch.total_steps
@@ -1604,9 +1662,11 @@ def _greedy_loop_cmaes(
             else:
                 rewards = []
                 total_steps = 0
-                for individual in offspring:
+                for individual in individuals:
                     ep_rewards: list[float] = []
-                    for _ in range(eval_episodes):
+                    for episode in range(eval_episodes):
+                        if seed is not None:
+                            env.set_episode_seed(seed, episode)
                         obs, reset_info = env.reset()
                         ep: EpisodeResult = _run_episode(
                             env,
@@ -1622,16 +1682,23 @@ def _greedy_loop_cmaes(
                         ep_last = ep
                     ind_avg = sum(ep_rewards) / len(ep_rewards)
                     rewards.append(ind_avg)
-                    if ep_last is not None:
+                    # With shared seeds the record's info and trace are those of
+                    # the individual whose reward it holds, never an appended
+                    # champion's.
+                    described = seed is None or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
+                    if ep_last is not None and described:
                         last_info = ep_last.info
                         last_trace = ep_last.trace
                     # Save replay for this individual if it beats the current best
-                    # candidate.  Must happen before the next env.reset().
-                    if ind_avg > _gen_candidate_reward:
+                    # candidate.  Must happen before the next env.reset().  Not with
+                    # shared seeds: SC2 records no replay of a quickloaded game.
+                    if seed is None and ind_avg > _gen_candidate_reward:
                         _discard_candidate_replay(_gen_candidate)
                         _gen_candidate = _save_candidate_replay(env, weights_file)
                         _gen_candidate_reward = ind_avg
 
+            if seed is not None:
+                rewards = _split_champion_reward(policy, rewards, individuals, len(offspring))
             improved = policy.update_distribution(rewards)
             gen_best = max(rewards)
             if gen_best > best_reward:
@@ -1678,7 +1745,7 @@ def _greedy_loop_cmaes(
                     finish_time_s=_finish_time_from_info(last_info),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
-                    game_extras=_game_extras_from_info(last_info, improved),
+                    game_extras=_with_champion_score(_game_extras_from_info(last_info, improved), policy, seed),
                 )
             )
             budget.tick(
@@ -1859,6 +1926,7 @@ def _greedy_loop_genetic(
     log_stats_every_n_sims: int = 0,
     self_play_manager: Any = None,
     budget: RunBudget | None = None,
+    episode_seed_base: int | None = None,
 ) -> GreedyLoopResult:
     """Genetic algorithm loop: N_pop episodes per generation.
 
@@ -1867,12 +1935,19 @@ def _greedy_loop_genetic(
     (issue #229).  The remaining single-process step (selection +
     breeding via ``evaluate_and_evolve``) is unchanged.
 
-    When *adaptive_mutation* is True, the population's mutation scale is
+    With shared episode seeds (*episode_seed_base*) *adaptive_mutation* is
+    ignored.  Otherwise, when *adaptive_mutation* is True, the population's mutation scale is
     adjusted every ``ADAPT_WINDOW`` generations using a 1/5 success rule
     (same heuristic as the hill-climbing loop): if the champion improved in
     more than 1/5 of the recent window, scale up; if less, scale down.
     """
     budget = budget or RunBudget()
+    if adaptive_mutation and episode_seed_base is not None:
+        # "Improved" then means beating the champion on one generation's
+        # episodes, which noise alone does most generations: the 1/5 rule
+        # would push mutation_scale to its cap.
+        adaptive_mutation = False
+        logger.info("[Genetic] common_episode_seeds is on: adaptive_mutation off, mutation_scale stays fixed.")
     ADAPT_WINDOW = 10
     ADAPT_UP = 1.2
     ADAPT_DOWN = 0.85
@@ -1918,7 +1993,8 @@ def _greedy_loop_genetic(
             )
             if scaled_t is not None:
                 env.set_episode_time_limit(scaled_t)
-                if baseline_len.stale(scaled_t) and math.isfinite(policy.champion_reward):
+                length_changed = baseline_len.stale(scaled_t)
+                if length_changed and episode_seed_base is None and math.isfinite(policy.champion_reward):
                     best_reward = _rescore_champion(
                         env,
                         policy,
@@ -1932,6 +2008,9 @@ def _greedy_loop_genetic(
             ep_last: EpisodeResult | None = None
             last_info: dict = {}
             last_trace: RunTrace | None = None
+            seed = None if episode_seed_base is None else _generation_seed(episode_seed_base, gen)
+            individuals = _with_champion(policy, policy.population, seed)
+            n_ranked = len(policy.population)
             # Track the replay for the best individual seen this generation.
             _gen_candidate: str | None = None
             _gen_candidate_reward: float = policy.champion_reward
@@ -1941,11 +2020,13 @@ def _greedy_loop_genetic(
                 # is bypassed when episodes run in worker SC2 binaries.
                 eval_batch: EvaluatorBatch = _evaluate_with_evaluator(
                     evaluator,
-                    policy.population,
+                    individuals,
                     eval_episodes,
                     warmup_action=warmup_action,
                     warmup_steps=warmup_steps,
                     episode_time_limit_s=scaled_t,
+                    episode_seed=seed,
+                    n_ranked=n_ranked,
                 )
                 rewards = eval_batch.rewards
                 total_steps = eval_batch.total_steps
@@ -1954,9 +2035,11 @@ def _greedy_loop_genetic(
             else:
                 rewards = []
                 total_steps = 0
-                for idx, individual in enumerate(policy.population):
+                for individual in individuals:
                     ep_rewards: list[float] = []
-                    for _ in range(eval_episodes):
+                    for episode in range(eval_episodes):
+                        if seed is not None:
+                            env.set_episode_seed(seed, episode)
                         obs, reset_info = env.reset()
                         ep: EpisodeResult = _run_episode(
                             env,
@@ -1972,16 +2055,23 @@ def _greedy_loop_genetic(
                         ep_last = ep
                     ind_avg = sum(ep_rewards) / len(ep_rewards)
                     rewards.append(ind_avg)
-                    if ep_last is not None:
+                    # With shared seeds the record's info and trace are those of
+                    # the individual whose reward it holds, never an appended
+                    # champion's.
+                    described = seed is None or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
+                    if ep_last is not None and described:
                         last_info = ep_last.info
                         last_trace = ep_last.trace
                     # Save replay for this individual if it beats the current best
-                    # candidate.  Must happen before the next env.reset().
-                    if ind_avg > _gen_candidate_reward:
+                    # candidate.  Must happen before the next env.reset().  Not with
+                    # shared seeds: SC2 records no replay of a quickloaded game.
+                    if seed is None and ind_avg > _gen_candidate_reward:
                         _discard_candidate_replay(_gen_candidate)
                         _gen_candidate = _save_candidate_replay(env, weights_file)
                         _gen_candidate_reward = ind_avg
 
+            if seed is not None:
+                rewards = _split_champion_reward(policy, rewards, individuals, len(policy.population))
             improved = policy.evaluate_and_evolve(rewards)
             gen_best = max(rewards)
             if gen_best > best_reward:
@@ -2045,7 +2135,7 @@ def _greedy_loop_genetic(
                     finish_time_s=_finish_time_from_info(last_info),
                     mean_abs_lateral_offset=last_info.get("mean_abs_lateral_offset"),
                     reward_components=last_info.get("episode_reward_components"),
-                    game_extras=_game_extras_from_info(last_info, improved),
+                    game_extras=_with_champion_score(_game_extras_from_info(last_info, improved), policy, seed),
                 )
             )
             budget.tick(
@@ -2165,6 +2255,28 @@ def _select_template_policy(policy: Any) -> Any:
         f"(Note: sampling from .sample_population() would advance internal "
         f"state, so it's not used as a fallback.)"
     )
+
+
+def _resolve_episode_seed_base(
+    env: Any, training_params: dict, loop_type: str, policy_type: str, game_name: str
+) -> int | None:
+    """``episode_seed_base`` when ``common_episode_seeds`` is on, else None.
+
+    Raises ``ValueError`` for anything that cannot replay episodes.  This has
+    to happen here, on the main env: a worker that raises dies, and the parent
+    then waits for results that never come.
+    """
+    if not training_params.get("common_episode_seeds"):
+        return None
+    if loop_type not in _PARALLEL_EVAL_LOOPS or not hasattr(env, "set_episode_seed"):
+        raise ValueError(
+            "common_episode_seeds needs a genetic / cmaes policy and an env with set_episode_seed() "
+            f"(SC2 minigames); got policy_type={policy_type!r} on game={game_name!r}."
+        )
+    check = getattr(env, "check_episode_seed_support", None)
+    if check is not None:
+        check()
+    return int(training_params.get("episode_seed_base", 0))
 
 
 # ---------------------------------------------------------------------------
@@ -2375,6 +2487,9 @@ def train_rl(
             _sp_mode,
         )
 
+    # ── common random numbers (issue #583) ────────────────────────────────────
+    episode_seed_base = _resolve_episode_seed_base(env, training_params, loop_type, policy_type, game_name)
+
     # ── intra-run parallel evaluation (issue #229) ────────────────────────────
     evaluator = _maybe_build_evaluator(
         n_workers=int(training_params.get("n_workers", 1) or 1),
@@ -2426,6 +2541,7 @@ def train_rl(
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 self_play_manager=_self_play_manager,
                 budget=budget,
+                episode_seed_base=episode_seed_base,
                 **kw,
             )
         elif loop_type == "genetic":
@@ -2440,6 +2556,7 @@ def train_rl(
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 self_play_manager=_self_play_manager,
                 budget=budget,
+                episode_seed_base=episode_seed_base,
                 **kw,  # type: ignore[arg-type]
             )
         elif loop_type == "sb3":

@@ -671,13 +671,14 @@ policy_params:
 `Patrol_*`. The preset keeps one way to select, the two ways to send the marine to a screen point,
 and `no_op`. `CollectMineralShards` can use it too.
 
-- Set it under `policy_params`, not at the top level of `training_params` (a list there is a grid axis).
+- Set it under `policy_params`. At the top level of `training_params` the run stops with an error (a list there would be a grid axis).
 - Weights saved with a subset hold only its `fn_idx_{id}` rows plus a `fn_subset` list. Loading
   weights (or a CMA-ES `trainer_state.npz`) that do not match the configured subset raises an
   error; retrain with `--re-initialize` or set the matching value. `--play` / `--eval` follow the
   file; `benchmark score` follows the experiment's `training_params.yaml`.
 - `--bc` fits only the subset's rows and drops demonstration steps that use other functions.
-- If none of the subset is available, the policy emits `no_op`.
+- A subset with nothing but `no_op` for `agent_race` is rejected. If none of the subset is
+  available at a given step, the policy emits `no_op`.
 
 ---
 

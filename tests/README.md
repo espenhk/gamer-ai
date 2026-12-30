@@ -1081,6 +1081,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - CMA-ES: dimension, candidates and parallel template follow the subset, resume; other subset, wrong-size trainer state and mismatched champion rejected
 - Genetic: population and `from_cfg` stay in the subset; full-head weights rejected on resume
 - Behaviour cloning fits only subset rows and drops other steps
+- Misconfiguration: top-level `fn_subset` and a subset with only `no_op` for the race are rejected
 - `long_{cmaes,genetic}_mtb.yaml` pass the preset through to `policy_params`
 
 ### test_sc2_cmaes_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)

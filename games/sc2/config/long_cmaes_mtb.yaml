@@ -1,5 +1,6 @@
 # One long sc2_cmaes run on MoveToBeacon for scripts/long_run.py (issue #486).
 # 625 generations x 32 x 2 episodes = 40,000 episodes. 90 parameters (fn_subset).
+# Not yet shown to learn: 1,920 episodes scored 0.09 (random 0.68). See the README before a full run.
 # See games/sc2/README.md ("Minigame benchmark").
 
 base_name: "long_cmaes_mtb"

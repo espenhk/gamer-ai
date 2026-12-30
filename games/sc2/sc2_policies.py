@@ -125,6 +125,15 @@ def _fmt_ids(fn_ids: tuple[int, ...]) -> str:
     return "all" if len(fn_ids) == N_FUNCTION_IDS else f"ids {list(fn_ids[:12])}{' ...' if len(fn_ids) > 12 else ''}"
 
 
+def _check_race_subset(fn_ids: tuple[int, ...], race: str) -> None:
+    """Reject a subset that leaves the race nothing but ``no_op`` to do."""
+    if not (set(fn_ids) & fn_ids_for_race(race)) - {0}:
+        raise ValueError(
+            f"fn_subset ({_fmt_ids(fn_ids)}) has no function besides no_op for agent_race {race!r}; "
+            "the policy could only ever emit no_op."
+        )
+
+
 def _check_champion_subset(champion: Any, fn_ids: tuple[int, ...]) -> None:
     """Reject seeding from a champion whose action head covers other functions."""
     found = getattr(champion, "_fn_ids", None)
@@ -486,6 +495,7 @@ class SC2GeneticPolicy(GeneticPolicy):
         fn_subset: Any = None,
     ) -> None:
         self._fn_ids = resolve_fn_subset(fn_subset)
+        _check_race_subset(self._fn_ids, race)
         # Pass the flat row-names as head_names so the parent's
         # initialize_random() builds the correct {row_name}_weights keys.
         super().__init__(
@@ -1594,6 +1604,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         fn_subset: Any = None,
     ) -> None:
         fn_ids = resolve_fn_subset(fn_subset)
+        _check_race_subset(fn_ids, race)
         n_params = len(SC2MultiHeadLinearPolicy(obs_spec, fn_ids=fn_ids).to_flat())
 
         def _factory(flat: np.ndarray, spec: ObsSpec) -> SC2MultiHeadLinearPolicy:

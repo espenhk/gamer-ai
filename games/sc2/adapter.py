@@ -136,6 +136,11 @@ class SC2Adapter:
         from games.sc2.actions import DISCRETE_ACTIONS
         from games.sc2.analytics import save_experiment_results
 
+        if "fn_subset" in training_params:
+            # It would be ignored here (and a list would expand as a grid axis).
+            raise ValueError(
+                "fn_subset must be set under training_params.policy_params, not at the top level of training_params."
+            )
         map_name = self._map_name(training_params, track_override)
         obs_spec_preset = training_params.get("obs_spec_preset")
         enable_belief = training_params.get("enable_belief", False)

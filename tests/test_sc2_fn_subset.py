@@ -201,6 +201,24 @@ class TestGeneticSubset(unittest.TestCase):
                 )
 
 
+class TestSilentMisconfiguration(unittest.TestCase):
+    def test_top_level_fn_subset_is_rejected(self):
+        from games.sc2.adapter import SC2Adapter
+
+        for value in ("minigame_move", 2):  # 2: one combo of a list expanded as a grid axis
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "policy_params"):
+                SC2Adapter().build_game_spec("x", "x", "w.yaml", "r.yaml", {"fn_subset": value}, None)
+
+    def test_subset_without_a_function_for_the_race_is_rejected(self):
+        protoss_only = ["no_op", "Build_Nexus_screen"]
+        for cls in (SC2CMAESPolicy, SC2GeneticPolicy):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(ValueError, "no_op"):
+                    cls(obs_spec=OBS_SPEC, race="terran", fn_subset=protoss_only)
+                cls(obs_spec=OBS_SPEC, race="protoss", fn_subset=protoss_only)
+                cls(obs_spec=OBS_SPEC, race="random", fn_subset=protoss_only)
+
+
 class TestBehaviourCloningSubset(unittest.TestCase):
     def test_fit_follows_subset_and_drops_other_functions(self):
         from games.sc2.replay_bc import fit_bc

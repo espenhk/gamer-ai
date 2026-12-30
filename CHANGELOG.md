@@ -53,6 +53,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: after `give_up()`, a race clock equal to the one on the restart tick only counts as the new
+  race when it is zero or negative, so a clock standing still no longer starts an episode on the old
+  race (#594).
 - TMNF: after a lap auto-respawn the car is projected from the start of the centreline again (#586).
   The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
   crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect

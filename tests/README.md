@@ -829,6 +829,7 @@ game itself are mocked.
 - a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
 - `give_up()` 0 to 50 ticks late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
 - restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back the wait ends after 300 ticks with a warning
+- a race clock standing still at a positive time while `give_up()` is late is not taken for a restart (issue #594)
 - a respawn requested while a tick is declaring the episode ready discards that tick's state
 - a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
 - Not tested: real TMNF/TMInterface timing

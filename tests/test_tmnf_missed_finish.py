@@ -157,6 +157,18 @@ class TestLaggedFinish(unittest.TestCase):
             self.assertEqual((info["laps_completed"], len(game.races)), (0, restarts))
 
 
+def _freeze_clock(game: _FakeGame) -> None:
+    """Hold the race clock until the race restarts; ticks keep coming."""
+    real_tick, held, races = game.tick, game.time_ms, len(game.races)
+
+    def _tick():
+        real_tick()
+        if len(game.races) == races:
+            game.time_ms = held
+
+    game.tick = _tick
+
+
 _LATE = (0, 1, 2, 3, 5, 50)
 
 
@@ -183,6 +195,21 @@ class TestLateGiveUp(unittest.TestCase):
                     info = env.step(_DRIVE)[4]
                     self.assertFalse(info["finished"])
                     self.assertLess(info["elapsed_s"], 0.5)
+
+    def test_unchanged_clock_is_not_a_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, game = _env(tmp)
+            _drive_to_finish(env, game)
+            env._auto_respawn_on_finish = env._client._auto_respawn_on_finish = False
+            env._client._finish_respawn_pending = False
+            env.step(_DRIVE)  # episode over, car stopped past the finish line
+
+            _freeze_clock(game)  # at 1010 ms
+            _delay_give_up(game, 3)
+            env.reset()
+
+            self.assertLessEqual(env._last_step.race_time_ms, 0)
+            self.assertEqual(env._last_step.state_data.track_progress, 0.0)
 
     def test_lap_respawn_counts_the_lap_once(self):
         for lag in _LATE:

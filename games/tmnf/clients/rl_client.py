@@ -34,9 +34,11 @@ otherwise replace it in _state_queue and the finish would be lost (issue #577).
 Restart handling
 ----------------
 give_up() can take effect some ticks after the call, so the next ticks may still
-show the old race.  No new episode starts until the race clock is back at or
-below its value on the give_up() tick (issue #587).  If that never shows, the
-client stops waiting after _RESTART_WAIT_TICKS ticks.
+show the old race.  No new episode starts until the race clock is back below its
+value on the give_up() tick (issue #587), or equal to it when that value is zero
+or negative: a new race cannot show a positive value again that soon, so an equal
+positive clock is the old race standing still (issue #594).  If neither shows,
+the client stops waiting after _RESTART_WAIT_TICKS ticks.
 """
 
 from __future__ import annotations
@@ -586,7 +588,8 @@ class RLClient(PhaseAwareClient):
         if self._restart_clock_ms is None:
             return True
         self._restart_wait_ticks += 1
-        if race_time_ms > self._restart_clock_ms:
+        # A positive race time cannot repeat within this wait: equal means unchanged.
+        if race_time_ms > self._restart_clock_ms or race_time_ms == self._restart_clock_ms > 0:
             if self._restart_wait_ticks < _RESTART_WAIT_TICKS:
                 return False
             logger.warning(

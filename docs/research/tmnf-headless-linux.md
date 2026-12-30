@@ -130,8 +130,9 @@ PC copy is something the owner should decide on.
   were run.
 - Runs longer than a few minutes, so memory and stability over hours are
   unknown.
-- `scripts/long_run.py` (snapshots on a git branch): the Windows Python under
-  Wine has no `git`, so it needs a way to drive the training from the host.
+- `scripts/long_run.py` over hours. Short chunks work, with the harness on the
+  host and `--runner scripts/tmnf_headless/run.sh`
+  ([runbook](../long_runs.md#tmnf-on-headless-linux)).
 - Tracks other than A03, several instances at once, and a fresh session built
   from an environment setup script.
 

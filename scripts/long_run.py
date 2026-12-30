@@ -11,6 +11,13 @@ again (from the same container or a fresh one) continues the run.  See
     python scripts/long_run.py myrun --game gym_classic --max-minutes 50
     python scripts/long_run.py --grid-config my_sac.yaml --game car_racing --max-minutes 50
     python scripts/long_run.py myrun --game gym_classic --status
+    python scripts/long_run.py --grid-config my_tmnf.yaml --runner scripts/tmnf_headless/run.sh --max-minutes 50
+
+``--runner`` replaces the Python interpreter that starts ``main.py`` /
+``grid_search.py``, for a trainer that has to run somewhere else (TMNF's
+Windows Python under Wine).  A runner is started in the repository root and gets
+repository-relative paths; it must hand the ``GAMER_AI_*`` variables on to the
+trainer, stop it gracefully on SIGTERM, and exit with its status.
 
 Exit codes: 0 chunk finished (or nothing to do), 1 training failed, 2 the
 snapshot branch could not be read, 3 another runner owns the run, 4 the final
@@ -26,6 +33,7 @@ import importlib.util
 import json
 import logging
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -276,12 +284,16 @@ def kill_group(pid: int, sig: int) -> None:
         os.killpg(pid, sig)
 
 
-def stop_process(proc: subprocess.Popen, wait_s: float = 120.0) -> None:
-    """Ask the training process to stop (it saves on Ctrl+C), then kill its whole group."""
+def stop_process(proc: subprocess.Popen, wait_s: float = 120.0, sig: int = signal.SIGINT) -> None:
+    """Ask the training process to stop (it saves on Ctrl+C), then kill its whole group.
+
+    *sig* is what asks: a ``--runner`` script gets SIGTERM, which a shell can
+    trap even when this harness was started in the background.
+    """
     if proc.poll() is None:
         try:
             if os.name == "posix":
-                proc.send_signal(signal.SIGINT)
+                proc.send_signal(sig)
             else:
                 proc.terminate()
             proc.wait(wait_s)
@@ -341,24 +353,28 @@ class RunLock:
                 logger.error("harness %d is still running (lock: %s)", pid, self.path)
                 return False
             if pid:
-                self._stop_orphan(pid, wait_s)
+                self._stop_orphan(pid, wait_s, runner=bool(record.get("runner")))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.record(None)
         return True
 
-    def _stop_orphan(self, pid: int, wait_s: float) -> None:
+    def _stop_orphan(self, pid: int, wait_s: float, *, runner: bool = False) -> None:
         logger.warning("stopping trainer %d left behind by a dead harness", pid)
         if _IS_WINDOWS:
             subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
             return
-        kill_group(pid, signal.SIGINT)
+        if runner:  # it shuts its own children down in order; signalling them all would not
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGTERM)
+        else:
+            kill_group(pid, signal.SIGINT)
         until = time.time() + wait_s
         while process_token(pid) and time.time() < until:
             time.sleep(0.5)
         kill_group(pid, signal.SIGKILL)
 
-    def record(self, trainer: int | None) -> None:
-        record = {"harness": [os.getpid(), process_token(os.getpid())]}
+    def record(self, trainer: int | None, *, runner: bool = False) -> None:
+        record = {"harness": [os.getpid(), process_token(os.getpid())], "runner": runner}
         if trainer:
             record["trainer"] = [trainer, process_token(trainer)]
         with atomic_path(self.path) as tmp:
@@ -371,8 +387,22 @@ class RunLock:
 class ChunkRunner:
     """``run`` callable for ``supervise``: trains while snapshotting periodically."""
 
-    def __init__(self, *, env: dict, hard_deadline: float | None, interval_s: float, snapshot, on_start=None) -> None:
+    def __init__(
+        self,
+        *,
+        env: dict,
+        hard_deadline: float | None,
+        interval_s: float,
+        snapshot,
+        on_start=None,
+        deadline: float | None = None,
+        stop_signal: int = signal.SIGINT,
+    ) -> None:
         self.env = env
+        self.deadline = deadline
+        self.stop_signal = stop_signal
+        #: Exit code of an attempt that failed with no budget left to relaunch in.
+        self.late_failure: int | None = None
         self.hard_deadline = hard_deadline
         self.interval_s = interval_s
         self.snapshot = snapshot
@@ -391,7 +421,7 @@ class ChunkRunner:
                 if self.hard_deadline is not None and time.time() > self.hard_deadline:
                     logger.warning("chunk overran its budget plus grace period; stopping training")
                     self.overran = True
-                    stop_process(proc)
+                    stop_process(proc, sig=self.stop_signal)
                     return subprocess.CompletedProcess(cmd, 0)
                 if time.time() >= self._next:
                     self._next = time.time() + self.interval_s
@@ -399,13 +429,32 @@ class ChunkRunner:
                         self.snapshot()
                     except SnapshotConflict as exc:
                         self.conflict = exc
-                        stop_process(proc)
+                        stop_process(proc, sig=self.stop_signal)
                         return subprocess.CompletedProcess(cmd, 0)
                     except (SnapshotError, OSError, subprocess.TimeoutExpired) as exc:
                         logger.warning("periodic snapshot failed, will retry: %s", exc)
         finally:
-            stop_process(proc)
+            stop_process(proc, sig=self.stop_signal)
+        if proc.returncode != 0 and self.deadline is not None and time.time() >= self.deadline:
+            logger.warning("training exited with code %d and the budget is spent; not relaunching", proc.returncode)
+            self.late_failure = proc.returncode
+            return subprocess.CompletedProcess(cmd, 0)
         return subprocess.CompletedProcess(cmd, proc.returncode)
+
+
+def trainer_path(path: Path, runner: str | None) -> str:
+    """*path* as the trainer is told it.
+
+    A runner may see the repository at another place (a chroot, a Wine drive),
+    so it gets paths relative to the repository root, which is its working
+    directory.  Raises ValueError for a path outside the repository.
+    """
+    if runner is None:
+        return str(path)
+    try:
+        return path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+    except ValueError:
+        raise ValueError(f"with --runner, {path} must be inside the repository ({REPO_ROOT})") from None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -414,6 +463,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--grid-config", type=Path, default=None, help="single-combo grid-search YAML to run")
     p.add_argument("--game", default="tmnf")
     p.add_argument("--track", default=None, help="track/map override")
+    p.add_argument(
+        "--runner",
+        default=None,
+        help="command that runs the trainer instead of this Python, e.g. scripts/tmnf_headless/run.sh",
+    )
     p.add_argument("--run-name", default=None, help="name of the run (default: <game>-<experiment>)")
     p.add_argument("--branch", default=None, help="snapshot branch, under a runs/ prefix (default: runs/<run-name>)")
     p.add_argument("--remote", default="origin", help="git remote name, URL or path")
@@ -488,6 +542,15 @@ def main(argv: list[str] | None = None) -> int:
     exp_dir = rs.resolve_experiment_dir(
         game=args.game, experiment=args.experiment, grid_config=args.grid_config, track=args.track
     )
+    if args.runner is not None:
+        if not shlex.split(args.runner):
+            parser.error("--runner is empty")
+        try:
+            for path in (exp_dir, args.grid_config):
+                if path is not None:
+                    trainer_path(path, args.runner)
+        except ValueError as exc:
+            parser.error(str(exc))
     remove_stale_temp_dirs()
     lock = RunLock(exp_dir)
     if not lock.acquire():
@@ -567,27 +630,36 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     started = time.time()
     progress_path = exp_dir / PROGRESS_FILE
     env = dict(os.environ)
-    env[run_budget.PROGRESS_ENV] = str(progress_path)
+    env[run_budget.PROGRESS_ENV] = trainer_path(progress_path, args.runner)
     env[run_budget.FLUSH_ENV] = str(max(5.0, min(300.0, interval_s / 2)))
     for key in (run_budget.DEADLINE_ENV, run_budget.STOP_AT_ENV):
         env.pop(key, None)
-    hard_deadline = None
+    deadline = hard_deadline = None
     if args.max_minutes is not None:
-        env[run_budget.DEADLINE_ENV] = str(started + args.max_minutes * 60)
+        deadline = started + args.max_minutes * 60
+        env[run_budget.DEADLINE_ENV] = str(deadline)
         hard_deadline = started + (args.max_minutes + args.grace_minutes) * 60
+    done_before = run_budget.read_progress(str(progress_path)).get("iterations_done", 0)
     if args.max_iterations is not None:
-        done = run_budget.read_progress(str(progress_path)).get("iterations_done", 0)
-        env[run_budget.STOP_AT_ENV] = str(done + args.max_iterations)
+        env[run_budget.STOP_AT_ENV] = str(done_before + args.max_iterations)
 
+    cmd = [sys.executable] if args.runner is None else shlex.split(args.runner)
     if args.grid_config is not None:
-        cmd = [sys.executable, "grid_search.py", str(args.grid_config.resolve()), "--game", args.game, "--no-interrupt"]
+        cmd += ["grid_search.py", trainer_path(args.grid_config.resolve(), args.runner)]
     else:
-        cmd = [sys.executable, "main.py", args.experiment, "--game", args.game, "--no-interrupt"]
+        cmd += ["main.py", args.experiment]
+    cmd += ["--game", args.game, "--no-interrupt"]
     if args.track:
         cmd += ["--track", args.track]
 
     runner = ChunkRunner(
-        env=env, hard_deadline=hard_deadline, interval_s=interval_s, snapshot=snapshot, on_start=lock.record
+        env=env,
+        hard_deadline=hard_deadline,
+        interval_s=interval_s,
+        snapshot=snapshot,
+        on_start=lambda pid: lock.record(pid, runner=args.runner is not None),
+        deadline=deadline,
+        stop_signal=signal.SIGINT if args.runner is None else signal.SIGTERM,
     )
 
     def on_sigterm(signum, frame):
@@ -612,8 +684,8 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     note = ""
     if interrupted:
         state, note = "paused", "The chunk was interrupted."
-    elif not completed:
-        state, note = "failed", f"Training exited with code {code}; see the session log."
+    elif not completed or (runner.late_failure is not None and progress.get("iterations_done", 0) <= done_before):
+        state, note = "failed", f"Training exited with code {runner.late_failure or code}; see the session log."
     elif progress.get("complete"):
         state = "complete"
         marker.write_text(f"run '{run_name}' completed {now_iso()}\n", encoding="utf-8")
@@ -621,6 +693,8 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
         state = "paused"
         if runner.overran:
             note = "Training overran the budget plus grace period and was stopped."
+        elif runner.late_failure is not None:
+            note = f"Training exited with code {runner.late_failure} after the budget was spent."
     archive_chunk(exp_dir, int(args.max_history_mb * 1_000_000))
     history.append(
         {

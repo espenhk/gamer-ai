@@ -7,7 +7,9 @@
 # Environment:
 #   TMNF_MAP=A03-Race   campaign track (A01..A15) to load
 #   TMNF_DRAW=0         1 keeps the game rendering (needed for LIDAR)
+#   TMNF_STOP_WAIT=90   seconds the command gets to finish after SIGINT/SIGTERM
 #   TMNF_ROOT, TMNF_DISPLAY   see common.sh
+# GAMER_AI_* variables are passed to the command (scripts/long_run.py --runner).
 # Exit status is the command's, or non-zero if the game would not start, died or
 # froze. A freeze is detected by the TMNF client: no new episode within 120 s
 # (600 s for the first one of a session).
@@ -23,16 +25,19 @@ DRAW=false
 require_root
 [ -e "$TMNF_ROOT/stamps/pip" ] || die "not installed: run install.sh first"
 enter_mount_namespace "$@"
+claim_root
 mount_chroot
 start_xvfb
 CMD_PID=
 clicker=
+loader=
 cleanup() {
     # Nothing may cut this short: not set -e (`timeout` signals the whole process
     # group, so the PIDs below may already be gone) and not a second signal.
     set +e
     trap '' INT TERM
     [ -n "$clicker" ] && kill "$clicker" 2>/dev/null || true
+    [ -n "$loader" ] && kill "$loader" 2>/dev/null || true
     [ -n "$CMD_PID" ] && kill "$CMD_PID" 2>/dev/null || true
     stop_game
     kill "$XVFB_PID" 2>/dev/null || true
@@ -56,9 +61,13 @@ for attempt in 1 2 3 4 5; do
         done
     ) &
     clicker=$!
-    if win_python -m games.tmnf.tools.headless_load_map "$MAP" --draw "$DRAW" --timeout 180; then
+    # In the background: bash runs a trap only between foreground commands.
+    win_python -m games.tmnf.tools.headless_load_map "$MAP" --draw "$DRAW" --timeout 180 &
+    loader=$!
+    if wait "$loader"; then
         loaded=1
     fi
+    loader=
     kill "$clicker" 2>/dev/null || true
     wait "$clicker" 2>/dev/null || true
     clicker=
@@ -70,12 +79,27 @@ done
 [ "$loaded" = 1 ] || die "could not reach a race on $MAP"
 
 log "running: python $*"
+# From here a stop goes to the command first, so that it can save.
+stop=0
+trap 'stop=1' INT TERM
 win_python "$@" &
 CMD_PID=$!
 # Fail at once if the game exits, without waiting for the client's timeout.
 while kill -0 "$CMD_PID" 2>/dev/null; do
+    if [ "$stop" = 1 ]; then
+        log "stop requested: interrupting the command"
+        trap '' INT TERM
+        interrupt_python || die "the command had not started yet; killing it"
+        for _ in $(seq 1 "${TMNF_STOP_WAIT:-90}"); do
+            kill -0 "$CMD_PID" 2>/dev/null || break
+            sleep 1
+        done
+        kill -0 "$CMD_PID" 2>/dev/null && die "the command did not stop; killing it"
+        break
+    fi
     game_running || die "the game exited while the command was running"
-    sleep 10
+    sleep 10 &
+    wait $! || true
 done
 status=0
 wait "$CMD_PID" || status=$?

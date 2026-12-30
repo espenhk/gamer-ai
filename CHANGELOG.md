@@ -32,6 +32,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
+  longer lost when the training loop reads it two or more game ticks late (#577). The game client
+  now holds the respawn back until the finish state has been read.
 - TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
 - TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
 - `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.

@@ -26,6 +26,10 @@ car hits the final checkpoint. This keeps the game in run mode so on_run_step
 keeps firing past the finish line and iface.give_up() continues to work.
 Without this, TMInterface would enter replay-validation ("simulation") mode
 where give_up() is a documented no-op.
+
+With auto_respawn_on_finish the game thread does not restart the race until the
+RL thread has read the finish state.  The first state of the new race would
+otherwise replace it in _state_queue and the finish would be lost (issue #577).
 """
 
 from __future__ import annotations
@@ -206,6 +210,9 @@ class RLClient(PhaseAwareClient):
         self._state_queue: queue.Queue[StepState] = queue.Queue(maxsize=1)
         self._respawn_event = threading.Event()
         self._episode_ready = threading.Event()
+        # Set while a finish that will be auto-respawned sits unread in
+        # _state_queue; the game thread holds the respawn back until then.
+        self._finish_unread = threading.Event()
         self._had_episode = False  # selects the wait limit in wait_episode_ready
 
         self._running = False  # False = braking to a stop, True = episode running
@@ -213,8 +220,8 @@ class RLClient(PhaseAwareClient):
         self._stop_event = threading.Event()
 
         # Set by game thread when a lap completes (auto-respawn path only).
-        # The game thread acts on it the following tick, so the finish step
-        # is delivered to the RL thread before the respawn is triggered.
+        # The game thread acts on it on the first later tick where the RL
+        # thread has read the finish step (see _finish_unread).
         self._finish_respawn_pending: bool = False
 
         # Backwards-compatibility flag retained for older tests/code that
@@ -267,7 +274,10 @@ class RLClient(PhaseAwareClient):
         while not self._stop_event.is_set():
             wait = 1.0 if deadline is None else max(0.0, min(1.0, deadline - time.monotonic()))
             try:
-                return self._state_queue.get(timeout=wait)
+                step_state = self._state_queue.get(timeout=wait)
+                if step_state.finished:
+                    self._finish_unread.clear()
+                return step_state
             except queue.Empty:
                 if deadline is not None and time.monotonic() >= deadline:
                     return None
@@ -356,8 +366,16 @@ class RLClient(PhaseAwareClient):
             self._window_tick = 0
             self._force_commit_next_tick = True
             self._pending_transit_ticks = 0
+            # A lap respawn still pending belongs to the episode being dropped.
+            self._finish_respawn_pending = False
+            self._finish_unread.clear()
             if self.recorder is not None:
                 self.recorder.new_episode()
+            return
+
+        # The env has not read the finish yet: leave the race running (and
+        # emit and record nothing) so that the state is not overwritten.
+        if self._running and self._finish_respawn_pending and self._finish_unread.is_set():
             return
 
         state = iface.get_simulation_state()
@@ -484,6 +502,8 @@ class RLClient(PhaseAwareClient):
 
             if finished and self._auto_respawn_on_finish:
                 self._finish_respawn_pending = True
+                # Before the put below, so the reader cannot clear it too early.
+                self._finish_unread.set()
                 done = False
                 logger.info("[RLClient] on_run_step t=%d: auto-respawn pending set", _time)
             else:

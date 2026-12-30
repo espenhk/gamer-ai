@@ -940,6 +940,7 @@ Requires `mss`, `opencv-python`, `pywin32`. These are imported only when `n_lida
 TMInterface callback-driven (`on_run_step`); RL loop step-driven (`env.step()`). `RLClient` bridges with:
 - `_action` queue (RL thread → game thread)
 - `_state_queue` (game thread → RL thread, maxsize=1; drain before put)
+- With auto-respawn, the game thread calls `give_up()` only after the RL thread has read the finish state, so it cannot be overwritten
 - `_episode_ready` event (signals env reset complete)
 
 Daemon keepalive thread keeps `iface.running` alive. `on_registered` sets event that `TMNFEnv.__init__` waits on before returning.

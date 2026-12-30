@@ -312,14 +312,16 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 
 ### Curiosity (intrinsic exploration)
 
-Optional intrinsic reward added on top of the extrinsic signal above. Both modules train online from experience — no replay buffer required. Set `curiosity_type: "none"` or `curiosity_weight: 0` to disable.
+Optional intrinsic reward added on top of the extrinsic signal above. **Off by default** (`curiosity_type: "none"`, issue #603): no network is built and the `curiosity` reward component stays 0. Set `curiosity_type: "icm"` or `"rnd"` to turn it on; `curiosity_weight: 0` also disables it. Both modules train online from experience — no replay buffer required.
 
-Curiosity trains on observations divided by the `ObsSpec` scales (issue #575); on raw values its networks diverged to NaN. The default (`icm`, weight 0.01) applies to every policy, so rewards, saved best scores and SAC/TD3 replay buffers from earlier runs with curiosity on are not comparable with new ones.
+It is off because the term is small next to the progress reward and drifts as its network trains, which adds noise when comparing best rewards between runs and policies, and no run so far shows that it helps (all runs before issue #575 fed it raw observations). Turn it on to experiment with exploration, for example if a policy stalls at one spot on the track, and compare against a `"none"` baseline (`config/gs_curiosity_v1.yaml` does this sweep). A grid file that sweeps `curiosity_weight` must also set `curiosity_type`, otherwise the weight has no effect.
+
+Curiosity trains on observations divided by the `ObsSpec` scales (issue #575); on raw values its networks diverged to NaN. The former default (`icm`, weight 0.01) applied to every policy, so rewards, saved best scores and SAC/TD3 replay buffers from earlier runs with curiosity on are not comparable with new ones.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `curiosity_type` | `"icm"` | Module: `"icm"` (Intrinsic Curiosity Module, Pathak 2017), `"rnd"` (Random Network Distillation, Burda 2018), or `"none"`. |
-| `curiosity_weight` | 0.01 | Scale applied to the intrinsic reward before adding it to the extrinsic reward. Keep small (0.001–0.05) so exploration does not drown out the task signal. |
+| `curiosity_type` | `"none"` | Module: `"none"` (off), `"icm"` (Intrinsic Curiosity Module, Pathak 2017), or `"rnd"` (Random Network Distillation, Burda 2018). |
+| `curiosity_weight` | 0.01 | Scale applied to the intrinsic reward before adding it to the extrinsic reward (unused while `curiosity_type` is `"none"`). Keep small (0.001–0.05) so exploration does not drown out the task signal. |
 | `curiosity_feature_dim` | 8 | Dimensionality of the learned feature embedding shared by the ICM/RND networks. |
 | `curiosity_hidden_size` | 32 | Hidden-layer width of the ICM/RND networks. |
 | `curiosity_lr` | 0.001 | Online SGD learning rate for updating the curiosity networks each step. |

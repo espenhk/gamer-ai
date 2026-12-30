@@ -31,7 +31,7 @@ track_name: a03
 centerline_path: tracks/a03_centerline.npy
 
 # curiosity
-curiosity_type: icm         # "none" | "icm" | "rnd"
+curiosity_type: "none"      # "none" | "icm" | "rnd"
 curiosity_weight: 0.01
 curiosity_feature_dim: 8
 curiosity_hidden_size: 32

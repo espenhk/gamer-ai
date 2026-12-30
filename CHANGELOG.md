@@ -19,6 +19,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- **Behaviour change (TMNF, #603):** curiosity is off by default (`curiosity_type: "none"` in
+  `games/tmnf/config/reward_config.yaml`, was `icm`), so new TMNF runs on the default config get no
+  intrinsic reward and build no curiosity network. Experiment directories continued with `main.py`
+  keep their own `reward_config.yaml`. Re-running or resuming a grid search rewrites each
+  experiment's reward config from the master plus the grid file, so it picks up the new default
+  unless the grid pins `curiosity_type`; best rewards and SB3 replay buffers saved with curiosity on
+  are then not comparable with new ones. `icm` and `rnd` still work when set explicitly.
 - **Behaviour change (TMNF observation scales, #595):** existing TMNF champions and SB3 checkpoints
   were trained with the steering-rate input scaled to near zero; they will act differently and should
   be retrained. The `turning_rate` scale goes from 65536 to 1 (the game reports it in [-1, 1]), and
@@ -79,8 +86,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - **Behaviour change (TMNF):** curiosity now trains on observations divided by the `ObsSpec` scales
   (#575). On raw values the default ICM module diverged to NaN, which crashed `sac`; the cause is
   the metre offsets (lateral, vertical, lookahead: up to about 40 m in recorded A03 driving).
-  `curiosity_type: icm` with weight 0.01 is the shipped default, so this changes the reward of every
-  TMNF policy on the default config, on Windows too. Replaying 2,000 recorded steps (seed 42), the
+  `curiosity_type: icm` with weight 0.01 was the shipped default at the time (off since #603), so this
+  changed the reward of every TMNF policy on the default config, on Windows too. Replaying 2,000 recorded steps (seed 42), the
   weighted ICM reward before `n_ticks` went from non-finite at step 1143 (about 1e40 by then) to a
   total of about 19; RND went from 281 to 11. Rewards, saved best scores and SAC/TD3 replay buffers
   from earlier runs with curiosity on are not comparable with new ones. `curiosity_type: "none"`

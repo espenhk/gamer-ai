@@ -161,7 +161,7 @@ class TMNFEnv(BaseGameEnv):
         obs_dim = base_obs_dim + n_lidar_rays
         self._obs_scales = build_tmnf_obs_spec_from_steps(self._lookahead_steps).with_lidar(n_lidar_rays).scales
 
-        # Optional curiosity module (issue #24).  Disabled by default.
+        # Optional curiosity module (issue #24).  Off unless curiosity_type is set.
         cfg = self._reward_config
         curiosity = (
             make_curiosity(
@@ -340,20 +340,20 @@ class TMNFEnv(BaseGameEnv):
         # per step (avoids a second screenshot and ensures reward + obs agree).
         curr_obs = self._build_obs(step, lidar_rays=lidar_rays)
 
+        reward_info = {"accelerating": accelerating, "lidar_rays": lidar_rays}
+        if self._reward_calc.curiosity is not None:
+            # Curiosity trains on scaled observations: on raw values (metre
+            # offsets reach tens of metres) its networks diverge to NaN.
+            reward_info["prev_obs"] = None if self._prev_obs is None else self._prev_obs / self._obs_scales
+            reward_info["curr_obs"] = curr_obs / self._obs_scales
+            reward_info["action"] = action
+
         reward, step_components = self._reward_calc.compute_with_components(
             prev_state=self._prev_state,
             curr_state=data,
             finished=finished,
             elapsed_s=lap_s,  # par_time_s is a lap time
-            info={
-                "accelerating": accelerating,
-                "lidar_rays": lidar_rays,
-                # Curiosity trains on these: on raw values (metre offsets reach
-                # tens of metres) its networks diverge to NaN.
-                "prev_obs": None if self._prev_obs is None else self._prev_obs / self._obs_scales,
-                "curr_obs": curr_obs / self._obs_scales,
-                "action": action,
-            },
+            info=reward_info,
             n_ticks=step.ticks_this_step,
         )
 

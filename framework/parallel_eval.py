@@ -42,6 +42,8 @@ class Candidate:
     individual_idx: int
     flat_weights: np.ndarray
     eval_episodes: int = 1
+    # Common random numbers: episode i is played on env.set_episode_seed(seed, i).
+    episode_seed: int | None = None
 
 
 @dataclasses.dataclass
@@ -335,7 +337,9 @@ def _worker_main(
             last_trace: Any = None
             total_steps = 0
 
-            for _ in range(candidate.eval_episodes):
+            for episode in range(candidate.eval_episodes):
+                if candidate.episode_seed is not None:
+                    env.set_episode_seed(candidate.episode_seed, episode)
                 obs, reset_info = env.reset()
                 ep = _run_episode(
                     env,

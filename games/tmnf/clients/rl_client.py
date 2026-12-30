@@ -161,7 +161,7 @@ class StepState:
     """Everything the env needs to compute observations and rewards."""
 
     state_data: StateData
-    yaw_error: float  # signed radians: track heading minus car heading, in [-π, π]
+    yaw_error: float  # track heading minus car heading, [-π, π]; positive = car points right of the track
     done: bool  # True if game client detected a hard termination condition
     finished: bool = False  # True when car crossed the finish line
     ticks_this_step: int = 1  # game ticks covered by this RL step (≥1; >1 when events were skipped)

@@ -2907,5 +2907,69 @@ class TestSC2TrainRepeatPenalty(unittest.TestCase):
         self.assertAlmostEqual(comp["train_repeat_penalty"], 0.0)
 
 
+class TestSC2BeaconDistance(unittest.TestCase):
+    """Potential-based distance-to-beacon term (issue #583)."""
+
+    def _calc(self, weight: float = 2.0) -> SC2RewardCalculator:
+        return SC2RewardCalculator(SC2RewardConfig(beacon_distance_weight=weight))
+
+    def _term(self, calc, marine_x, beacon_x=48.0, score=0.0, prev_score=0.0, **extra) -> float:
+        info = {
+            "score": score,
+            "prev_score": prev_score,
+            "screen_self_count": 4.0,
+            "screen_self_cx": marine_x,
+            "screen_self_cy": 10.0,
+            "target_count": 80.0,
+            "target_cx": beacon_x,
+            "target_cy": 10.0,
+            "screen_size": 64,
+            **extra,
+        }
+        return calc.compute_with_components(None, None, False, 0.0, info)[1]["beacon_distance"]
+
+    def test_approach_is_positive_and_retreat_negative(self):
+        calc = self._calc()
+        self.assertEqual(self._term(calc, 16.0), 0.0)  # first observation is the baseline
+        self.assertAlmostEqual(self._term(calc, 32.0), 2.0 * 16 / 64)
+        self.assertAlmostEqual(self._term(calc, 24.0), -2.0 * 8 / 64)
+
+    def test_oscillating_earns_nothing(self):
+        calc = self._calc()
+        total = sum(self._term(calc, x) for x in [16.0, 30.0, 16.0, 30.0, 16.0])
+        self.assertAlmostEqual(total, 0.0)
+
+    def test_beacon_jump_on_score_is_not_penalised(self):
+        calc = self._calc()
+        self._term(calc, 44.0)
+        self.assertEqual(self._term(calc, 48.0, beacon_x=4.0, score=1.0), 0.0)
+        # The new beacon's distance is the next baseline.
+        self.assertAlmostEqual(self._term(calc, 32.0, beacon_x=4.0, score=1.0, prev_score=1.0), 2.0 * 16 / 64)
+
+    def test_hidden_marine_keeps_the_last_distance(self):
+        calc = self._calc()
+        self._term(calc, 16.0)
+        self.assertEqual(self._term(calc, 0.0, screen_self_count=0.0), 0.0)
+        self.assertAlmostEqual(self._term(calc, 32.0), 2.0 * 16 / 64)
+
+    def test_hidden_marine_on_the_scoring_step_drops_the_old_beacon(self):
+        calc = self._calc()
+        self._term(calc, 44.0)
+        self._term(calc, 0.0, beacon_x=4.0, score=1.0, screen_self_count=0.0)
+        self.assertEqual(self._term(calc, 40.0, beacon_x=4.0, score=1.0, prev_score=1.0), 0.0)
+
+    def test_reset_clears_the_baseline(self):
+        calc = self._calc()
+        self._term(calc, 16.0)
+        calc.reset()
+        self.assertEqual(self._term(calc, 32.0), 0.0)
+
+    def test_off_by_default(self):
+        self.assertEqual(SC2RewardConfig().beacon_distance_weight, 0.0)
+        calc = self._calc(weight=0.0)
+        self._term(calc, 16.0)
+        self.assertEqual(self._term(calc, 32.0), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

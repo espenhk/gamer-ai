@@ -21,8 +21,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under
   Wine (no LIDAR, `speed: 5.0`, `learning_starts: 5000`, `checkpoint_freq: 15000`), with the
-  chunk and unattended-loop commands in the TMNF README.
+  chunk and unattended-loop commands in the TMNF README. An episode with no progress for 600
+  game ticks ends (not before tick 1000). By the owner's choice of 2026-12-30 the run uses
+  `centerline_weight: -0.005` and scales every reward weight by 0.2 (so the file holds -0.001),
+  which makes its rewards not directly comparable with other TMNF runs.
 - Fixed: `gs_sac_long_horizon.yaml` stopped with `KeyError: 'n_sims'` before training.
+
+### Fixed
+
+- **TMNF hand-written steering had the heading term the wrong way round (#601).** `SimplePolicy`
+  (the `--bc` demonstrator) and the unused `PDHeadingController` added `yaw_error_rad` to the steer
+  value; a positive yaw error means the car points right of the track, so they now subtract it.
+  Checked on the headless game. No observation is computed differently, so saved weights are not
+  affected. The `lookahead_{step}_yaw` docstring now says positive = left turn, which is what the
+  code has always returned.
 
 ### Changed
 
@@ -59,6 +71,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- SC2 reward key `beacon_distance_weight` (default 0): training-only, potential-based reward for closing
+  in on the `MoveToBeacon` beacon. The benchmark score stays the native minigame score (#583).
+- `training_params.common_episode_seeds` / `episode_seed_base` (default off): genetic and CMA-ES loops play
+  every candidate of a generation, and the champion, on the same episodes, new each generation; works with
+  `n_workers > 1`. SC2 minigames only (`SC2Env.set_episode_seed`). `long_cmaes_mtb.yaml` and
+  `long_genetic_mtb.yaml` enable both, so a run of the earlier configs continued with these changes its
+  fitness function (#583). With it on, `sc2_genetic` turns `adaptive_mutation` off.
 - Headless TMNF can train the SB3 policies (#575): `scripts/tmnf_headless/install.sh --sb3` adds CPU
   `torch` 2.13.0 and Stable-Baselines3 to the Wine Python. Only `sac` has been tried, at 20 to 30
   env steps per second on 4 shared cores. Headless commands now run with `OMP_NUM_THREADS=1` unless set.

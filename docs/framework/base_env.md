@@ -101,6 +101,21 @@ the game's clock and `probe_s` is applied without dividing by `speed`.
 once at the start of each phase. `set_…` is called each simulation to
 apply the progressive schedule.
 
+## Episode seeds (optional capability)
+
+An env that can replay an episode on request may define:
+
+```python
+def set_episode_seed(self, seed: int, episode: int = 0) -> None:
+    ...  # the next reset() plays episode number `episode` of `seed`
+```
+
+The same `(seed, episode)` must give the same episode in any process. With
+`training_params.common_episode_seeds: true` the genetic and CMA-ES loops (and
+their parallel workers) call it before every `reset()`, so all candidates of a
+generation are compared on the same episodes. It has no default: without the
+method the setting is rejected. Only `SC2Env` (minigames) implements it.
+
 ## Threading expectations
 
 Most envs (CarRacing, TORCS, SC2) are **step-driven**: `env.step()` runs

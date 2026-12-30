@@ -132,7 +132,8 @@ class Centerline:
           means the waypoint is to the right of the car.
         heading_change: signed angle (rad) between the track forward direction at
           *nearest_idx* and at *target_idx*, i.e. how much the track turns between
-          here and the lookahead point.  Positive = right turn, negative = left turn.
+          here and the lookahead point.  Positive = left turn, negative = right turn
+          (issue #601).
         """
         n = len(self._points)
         target_idx = min(nearest_idx + steps, n - 2)

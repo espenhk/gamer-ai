@@ -67,6 +67,7 @@ logger = logging.getLogger(__name__)
 
 _REWARD_COMPONENT_TO_CFG_KEY: dict[str, str] = {
     "score": "score_weight",
+    "beacon_distance": "beacon_distance_weight",
     "economy": "economy_weight",
     "idle_penalty": "idle_penalty",
     "idle_worker_penalty": "idle_worker_penalty",

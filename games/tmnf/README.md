@@ -176,6 +176,9 @@ python main.py my_experiment --game tmnf --bc
 python main.py my_experiment --game tmnf
 ```
 
+`SimplePolicy` is a weak demonstrator: in the headless check of issue #601
+it did not finish a lap of A01, A02, A03 or A05.
+
 This replaces the legacy `do_pretrain: true` config knob (removed in
 issue #395).  `.Replay.Gbx` replay-file ingest is not currently
 supported — running without `--replay-dir` (SimplePolicy source) is
@@ -217,21 +220,38 @@ Unattended, in the same shell (start it under `nohup` or `tmux`):
 
 ```bash
 trap 'exit 130' INT TERM
+marker=experiments/tmnf/sac/a03_centerline/gs_sac_long_horizon_headless/RUN_COMPLETE
 failures=0
 while [ "$failures" -lt 3 ]; do
-    if "${chunk[@]}"; then
-        failures=0
-        "${chunk[@]}" --status | grep -q '| State | complete |' && break
-    else
-        failures=$((failures + 1))
-        sleep 120
-    fi
+    "${chunk[@]}"
+    code=$?
+    case $code in
+        0)  failures=0
+            "${chunk[@]}" --status | grep -q '| State | complete |' && break
+            if [ -e "$marker" ]; then
+                echo "run complete here, but the branch does not say so" >&2
+                break
+            fi
+            sleep 60 ;;
+        2|3|4) sleep 600 ;;
+        *)  failures=$((failures + 1))
+            sleep 120 ;;
+    esac
 done
 ```
 
-A lost container that was mid-chunk leaves the status at `running`; the next call refuses
-for about an hour (two snapshot intervals) unless given `--takeover`. Such a loss costs up to
-30 minutes since the last snapshot, and up to 15,000 steps since the last checkpoint.
+The loop relies on `long_run.py`'s exit codes: `0` chunk finished or nothing to do, `1`
+training failed, `2` branch unreadable, `3` another runner holds the run, `4` push failed.
+Only `1` and unexpected codes count towards the three failures. After `2`, `3` or `4` it waits
+10 minutes and tries again, for as long as it takes, so watch `STATUS.md` for a run that stops
+advancing (a refused push permission looks the same as an outage).
+
+A chunk whose final push failed leaves the branch at `running`, and the next calls exit `3`
+for about an hour (two snapshot intervals plus 2 minutes); the loop waits that out. A lost
+container looks the same from the branch: start with `--takeover` to skip the wait. Such a
+loss costs up to 30 minutes since the last snapshot, and up to 15,000 steps since the last
+checkpoint. If the final push of a *completed* run fails, `long_run.py` does not push it
+again: the loop stops with the message above, and the result is only on that machine.
 
 **Differences from `gs_sac_long_horizon.yaml`:**
 
@@ -239,12 +259,69 @@ for about an hour (two snapshot intervals) unless given `--takeover`. Such a los
 |---|---|---|---|
 | `n_lidar_rays` | 0 | 16 | LIDAR reads zero under Wine (observation is 21 values) |
 | `speed` | 5.0 | 10.0 | higher speeds may not be reached; with updates running the game is held below 1x anyway |
-| `lidar_wall_weight` | 0.0 | −5.0 | no rays |
 | `learning_starts` | 5000 | 10000 | paid again on every resume without a replay buffer |
 | `checkpoint_freq` | 15000 | 20000 | a killed chunk loses at most 10 minutes at 25 steps/s (13 at 19) |
+| `no_progress_patience_ticks` | 600 | 0 (off) | ends a stuck episode; see below |
+| `no_progress_min_ticks` | 1000 | 0 | no such end before this tick |
+| `centerline_weight` | −0.001 | −0.083 | −0.005 before scaling; see below |
+| `progress_weight` | 2000 | 10000 | × 0.2 |
+| `speed_weight` | 0.0084 | 0.042 | × 0.2 |
+| `step_penalty` | −0.01 | −0.05 | × 0.2 |
+| `accel_bonus` | 0.1 | 0.5 | × 0.2 |
+| `airborne_penalty` | −0.166 | −0.83 | × 0.2 |
+| `finish_bonus` | 1000 | 5000 | × 0.2 |
+| `finish_time_weight` | −10 | −50 | × 0.2; the clip at half of `finish_bonus` still starts 50 s over par |
+| `lidar_wall_weight` | 0.0 | −5.0 | no rays |
 
-`total_timesteps`, `buffer_size`, `batch_size`, `tau`, `gamma`, `train_freq`, the
-episode length, action window and the other reward weights are unchanged.
+`total_timesteps`, `buffer_size`, `batch_size`, `tau`, `gamma`, `train_freq`, the episode
+length, action window, `centerline_exp` and `crash_threshold_m` are unchanged.
+
+**Centerline weight.** At the master's −0.083 the penalty cancels the driving reward 5 m off
+the line at 20 m/s, and 14 m off an untrained car does better standing at the start than
+driving into the first corner. −0.005 lets progress lead while the line still counts. It is a
+judgement, not a measurement: the progress-only comparison in issue #491 is still open.
+
+**Reward scale.** Every weight is 0.2 × the value meant for TMNF, to bring the per-step reward
+closer to what SAC has handled well elsewhere. **Rewards reported for this run are five times
+smaller than in other TMNF runs, and the centerline weight differs too, so they cannot be
+compared directly.** Do not change a weight during the run: stored transitions keep their old
+rewards.
+
+**Stuck episodes.** The crash limit (25 m off the line) is rarely reached: 16 of 17 episodes
+in an earlier trial ran the full 60 s. With the two keys above, an episode ends
+(`no_progress`, a terminal state for SAC) once `track_progress` has not risen from one step
+to the next for 600 game ticks (6 s) in a row, and at the earliest 1000 ticks into the
+episode. Both count from the episode's first state, so the start countdown is included: in
+recorded A03 episodes the car first moved 400 to 480 ticks in, so do not set the patience
+much lower. Any forward movement resets the count, so a car rocking against a wall escapes
+the rule.
+
+**Reward per step** at 4.4 ticks per step, from `RewardCalculator` with this config (car level
+with the line, wheels on the ground):
+
+| Case | Per step | Same state for 60 s |
+|---|---|---|
+| Standing on the line | −0.044 | −60 |
+| 10 m/s on the line (accelerating) | +0.90 (+1.34) | +1,228 (+1,828) |
+| 20 m/s on the line | +1.84 | +2,515 |
+| 5 m off, standing / 10 m/s / 20 m/s | −0.15 / +0.79 / +1.73 | −210 / +1,078 / +2,365 |
+| 15 m off, standing / 20 m/s | −1.03 / +0.85 | −1,410 / +1,165 |
+| Finishing step, lap of 30 / 45 / 60 s | +1,000 / +850 / +700, plus the terms above | |
+
+The "60 s" column extrapolates one state; a real lap ends when the car finishes.
+
+**Stop early if it is not learning.** After the first two chunks (about 250,000 steps,
+roughly 4 hours), stop the run if typical episodes still end near the first corner, about 5%
+progress. The median end progress of each chunk:
+
+```bash
+python -c "
+import gzip, json, statistics, sys
+for f in sorted(sys.argv[1:]):
+    sims = json.load(gzip.open(f))['greedy_sims']
+    print(f[-20:], len(sims), statistics.median(s['final_track_progress'] for s in sims))
+" experiments/tmnf/sac/a03_centerline/gs_sac_long_horizon_headless/chunks/*.json.gz
+```
 
 **Irregular step length.** Nothing in the config deals with it, and there is no setting
 that would. The game does not wait for updates, so one step covers a varying amount of game
@@ -315,9 +392,9 @@ Every policy receives the same vector of numbers describing the car's current st
 | Feature | What it means |
 |---|---|
 | `speed_ms` | How fast the car is moving, in m/s |
-| `lateral_offset_m` | How far left/right the car is from the track centreline |
+| `lateral_offset_m` | How far left/right the car is from the track centreline (positive = right) |
 | `vertical_offset_m` | How far above/below the centreline (useful on banked sections) |
-| `yaw_error_rad` | The angle between the car's heading and the track direction |
+| `yaw_error_rad` | The angle between the car's heading and the track direction (positive = the car points right of the track) |
 | `pitch_rad` | Whether the nose is pointing up or down |
 | `roll_rad` | Whether the car is tilted left or right |
 | `track_progress` | What fraction of the lap is complete, 0 → 1 |
@@ -325,7 +402,7 @@ Every policy receives the same vector of numbers describing the car's current st
 | `wheel_N_contact` | Whether each of the 4 wheels is touching the ground |
 | `angular_vel_x/y/z` | How fast the car is rotating around each axis |
 | `lookahead_{step}_lat` | Lateral offset of the centreline `step` points ahead (default: 3 points at steps 10, 25, 50) |
-| `lookahead_{step}_yaw` | Heading change of the centreline `step` points ahead (same steps as `_lat`) |
+| `lookahead_{step}_yaw` | Heading change of the centreline `step` points ahead (same steps as `_lat`; positive = the track turns left) |
 
 The lookahead features are the car's "windshield view" — they tell it whether a curve is coming up and how sharp it is. They default to the legacy 3-point schedule (`[10, 25, 50]`, i.e. ~20/50/100 m ahead at the default 2 m centerline point spacing), but are configurable (issue #493) via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing`, which switch to an evenly-spaced schedule (`spacing, 2*spacing, ..., n*spacing`). External evidence (Linesight's 40-point, ~400 m lookahead — see [`docs/research/tmrl-linesight-reward-obs.md`](../../docs/research/tmrl-linesight-reward-obs.md)) suggests longer/denser schedules may help; sweep both keys in a grid search the same way `n_lidar_rays` is swept. Existing weight files auto-migrate to a changed lookahead schedule via the standard "missing key → 0.0" rule, so switching schedules is not a breaking change — but expect the champion to relearn from a poorer starting point since the affected weights reset to zero.
 
@@ -984,7 +1061,7 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 | 0 | `speed_ms` | 50.0 | Vehicle speed in m/s |
 | 1 | `lateral_offset_m` | 5.0 | Metres from centreline (neg=left, pos=right) |
 | 2 | `vertical_offset_m` | 2.0 | Metres above (+) / below (-) centreline |
-| 3 | `yaw_error_rad` | π | Track heading minus car heading, [−π, π] |
+| 3 | `yaw_error_rad` | π | Track heading minus car heading, [−π, π]; positive = car points right of the track |
 | 4 | `pitch_rad` | 0.3 | Nose-up/down rotation |
 | 5 | `roll_rad` | 0.3 | Tilt left/right |
 | 6 | `track_progress` | 1.0 | Fraction of track completed, [0, 1] |
@@ -993,6 +1070,8 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 | 12–14 | `angular_vel_N` | 5.0 | Angular velocity x/y/z (rad/s) |
 | 15+ | `lookahead_{step}_lat` / `lookahead_{step}_yaw` | max(5, step − 5) / 3.14 | Lateral offset / heading change at each lookahead waypoint. Default: 3 points at centerline-index steps `[10, 25, 50]` (6 floats), with lateral scales 5, 20 and 45 m. Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (issue #493) — see `games/tmnf/obs_spec.py::build_lookahead_steps()`. |
 | after lookahead | `lidar_i` | 1.0 | Wall distance rays ~[0, 1] (if `n_lidar_rays > 0`) |
+
+**Signs** (measured on the game, issue #601). A positive steer action turns the car right, a negative one left (as the game's left key does). `lateral_offset_m` and `lookahead_{step}_lat` are positive to the right. `yaw_error_rad` is positive when the car points right of the track, so correcting it needs negative (left) steer. `lookahead_{step}_yaw` is positive where the track turns left, the opposite side to the lateral features. `turning_rate` follows the steer action (positive = right).
 
 Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run.
 

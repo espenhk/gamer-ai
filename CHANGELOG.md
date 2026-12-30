@@ -46,6 +46,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: after a lap auto-respawn the car is projected from the start of the centreline again (#586).
+  The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
+  crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect
+  late.
+- TMNF: with auto-respawn, a lap's finish (bonus, finish-time reward, lap time, lap count) is no
+  longer lost when the training loop reads it two or more game ticks late (#577). The game client
+  now holds the respawn back until the finish state has been read.
 - TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
 - TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
 - `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.

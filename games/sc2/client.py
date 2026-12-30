@@ -550,8 +550,9 @@ class SC2Client:
         """Make the next :meth:`reset` play episode number *episode* of *seed*.
 
         The same ``(seed, episode)`` gives the same start position and first
-        targets in every process, however earlier episodes were played; the
-        episodes of one seed do not share targets.  Single-agent minigames
+        target in every process, however earlier episodes were played; later
+        targets come from the same list, but play can make one policy skip one.
+        The episodes of one seed do not share targets.  Single-agent minigames
         only.
 
         PySC2 takes a seed only when a game is created (seconds), and its

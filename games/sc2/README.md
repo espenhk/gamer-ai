@@ -502,7 +502,10 @@ The `mtb` configs use [`fn_subset: minigame_move`](#function-subset-fn_subset) (
   [off under common episode seeds](#common-episode-seeds-minigames). Not yet shown to learn on real SC2.
 
 For `long_cmaes_mtb`, check at about 200 generations before spending the rest: score both the champion and the
-distribution mean (they can differ widely, see Results).
+distribution mean (they can differ widely, see Results), over 100 fresh episodes each. Continue if the mean is clearly
+above random play (0.68), say 5 or more. If it is still around 1 or below and `sigma` has not dropped from about 0.95,
+stop and change the search. `games.sc2.benchmark score` only plays the champion: to score the mean, save it as the
+weights of a copy of the experiment directory first.
 
 The `cmaes` configs need no extra flags: `trainer_state.npz` is about 12 MB with all functions and tens of kB with the subset, under the harness's default 45 MB per-file cap.
 
@@ -580,8 +583,8 @@ champion's score on the same episodes is kept beside them as `game_extras["champ
 How it works, as measured on SC2 4.10 `MoveToBeacon`:
 
 - PySC2 takes a seed only when a game is *created* (`SC2Env(random_seed=...)`). One seed and episode gives the same
-  marine start and at least the first 9 beacons to every policy, in every process (scores 8 to 31 tested). Later
-  beacons come from the same list, but play can make one policy skip a beacon that others get.
+  marine start and first beacon to every policy, in every process. Later beacons come from the same list, but play can
+  make one policy skip a beacon that others get, sometimes as early as the second.
 - `env.reset()` is an in-game restart. It is cheap, but the random state of the next episode depends on how the
   previous one was played, so from the second restart on, candidates would see different beacons.
 - So each worker creates one game per seed and quicksaves it (seconds, once per generation). For episode `k` of a

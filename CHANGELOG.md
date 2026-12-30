@@ -41,6 +41,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Added
 
+- Headless TMNF can train the SB3 policies (#575): `scripts/tmnf_headless/install.sh --sb3` adds CPU
+  `torch` 2.13.0 and Stable-Baselines3 to the Wine Python. Only `sac` has been tried, at 20 to 30
+  env steps per second on 4 shared cores. Headless commands now run with `OMP_NUM_THREADS=1` unless set.
 - `scripts/long_run.py --runner <command>` starts the trainer through another command, so long
   headless TMNF runs work: `--runner scripts/tmnf_headless/run.sh`. `run.sh` now passes the
   run-budget variables into Wine, lets the trainer save on SIGINT/SIGTERM
@@ -61,6 +64,15 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **Behaviour change (TMNF):** curiosity now trains on observations divided by the `ObsSpec` scales
+  (#575). On raw values the default ICM module diverged to NaN, which crashed `sac`; the cause is
+  the metre offsets (lateral, vertical, lookahead: up to about 40 m in recorded A03 driving).
+  `curiosity_type: icm` with weight 0.01 is the shipped default, so this changes the reward of every
+  TMNF policy on the default config, on Windows too. Replaying 2,000 recorded steps (seed 42), the
+  weighted ICM reward before `n_ticks` went from non-finite at step 1143 (about 1e40 by then) to a
+  total of about 19; RND went from 281 to 11. Rewards, saved best scores and SAC/TD3 replay buffers
+  from earlier runs with curiosity on are not comparable with new ones. `curiosity_type: "none"`
+  removes the term.
 - TMNF: after a lap auto-respawn the car is projected from the start of the centreline again (#586).
   The search hint stayed at the end of the track, so lap 2 reported wrong progress and offset (hard
   crash on a01 and a03, false finishes on a05). The same applies to a `give_up()` that takes effect

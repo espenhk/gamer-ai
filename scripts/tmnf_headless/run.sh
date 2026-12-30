@@ -7,6 +7,7 @@
 # Environment:
 #   TMNF_MAP=A03-Race   campaign track (A01..A15) to load
 #   TMNF_DRAW=0         1 keeps the game rendering (needed for LIDAR)
+#   OMP_NUM_THREADS=1   torch/BLAS threads in the command
 #   TMNF_STOP_WAIT=90   seconds the command gets to finish after SIGINT/SIGTERM;
 #                       under scripts/long_run.py its --stop-wait is used instead
 #   TMNF_ROOT, TMNF_DISPLAY   see common.sh

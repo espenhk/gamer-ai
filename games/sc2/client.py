@@ -39,6 +39,11 @@ from games.sc2.tech_tree import (
 # one before calling PySC2 (issue #402).
 REFINERY_FN_IDS: frozenset[int] = frozenset({22, 51, 82})
 
+# fn_ids that any selected unit can run.
+_ANY_UNIT_FN_IDS: frozenset[int] = frozenset(
+    i for i, pre in PRECONDITIONS.items() if pre.required_selection == SelectionReq.ANY_UNIT
+)
+
 logger = logging.getLogger(__name__)
 
 # Reverse mapping from FUNCTION_IDS name → our fn_idx key.
@@ -1543,7 +1548,12 @@ class SC2Client:
         else:
             # Names PySC2 does not know would only ever execute as no_op.
             known = race_set & set(id_map.values())
-            candidate = {i for i in known if i in pysc2_mapped or self._needs_selection(i)}
+            can_select_any = self._pick_any_unit_selector() is not None
+            candidate = {
+                i
+                for i in known
+                if i in pysc2_mapped or (self._needs_selection(i) and (can_select_any or i not in _ANY_UNIT_FN_IDS))
+            }
 
         # Tech-tree + resource filter — exact game-state check.  Skipped when
         # the unit-type lookup is empty (PySC2 unavailable, e.g. unit tests):

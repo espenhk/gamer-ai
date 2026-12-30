@@ -1118,6 +1118,16 @@ class TestSC2ClientPartialIdMap(unittest.TestCase):
         self.client._selected_unit_types = frozenset()
         self.assertEqual(self.client._compute_available_fn_ids(None), {0, 1, 2, 7})
 
+    def test_any_unit_action_is_masked_when_nothing_can_be_selected(self):
+        """No army and no cached unit: the resolver could not make the selection."""
+        self.client._available_actions = {0}
+        self.client._selected_count = 0.0
+        self.client._selected_unit_types = frozenset()
+        # Move_screen (2) goes; Train_Marine (7) keeps the off-screen-producer trade-off.
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 7})
+        self.client._screen_xy_by_unit_type = {"Marine": (10, 10)}
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 2, 7})
+
     def test_unavailable_chosen_action_is_replaced_with_no_op(self):
         self.client._available_actions = {0, 7}
         call = self.client._action_to_call(np.array([2, 0.5, 0.5, 0], dtype=np.float32))

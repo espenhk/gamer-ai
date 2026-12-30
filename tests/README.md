@@ -1032,7 +1032,7 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 
 ### test_sc2_client.py — PySC2 client wrapper
 - minigame flat obs shape; score-delta threading; player_relative centroid; terminal outcome recorded
-- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*`; a chosen action PySC2 does not offer is replaced with `no_op`
+- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*`, except an any-unit action when the resolver has nothing to select; a chosen action PySC2 does not offer is replaced with `no_op`
 - shared obs extraction (#350): the per-block extractors (`_player_features`, `_score_features`, …) and `_timestep_to_obs_info`'s flat-obs half are now thin wrappers over the module-level `extract_flat_obs` / free extractor functions in `games/sc2/client.py` (single code path shared with the offline replay reader). These tests exercise the instance-method API unchanged, so they also cover the module-level functions by delegation; flat-obs values and info-dict contents are asserted identical to before the refactor.
 - ladder flat obs shape; visibility tracking; fogged ≠ visible; ladder terminal outcome; non-terminal = None
 - info dict includes unit-aware `self_attack_range_px` derived from visible friendly `feature_units` (uses max friendly range from curated PySC2 unit-range table)

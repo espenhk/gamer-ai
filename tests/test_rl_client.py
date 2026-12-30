@@ -359,5 +359,42 @@ class TestRLClientConstructorValidation(unittest.TestCase):
                 RLClient(centerline_file="fake.npy", speed=1.0, action_window_ticks=4, decision_offset_pct=1.5)
 
 
+class TestWaitEpisodeReady(unittest.TestCase):
+    """A frozen game must end the wait instead of blocking for ever."""
+
+    def test_raises_after_timeout(self):
+        client = _make_client()
+        with self.assertRaisesRegex(RuntimeError, "frozen"):
+            client.wait_episode_ready(timeout=0.05)
+
+    def test_returns_first_state_when_ready(self):
+        client = _make_client()
+        state = MagicMock()
+        client._state_queue.put(state)
+        client._episode_ready.set()
+        self.assertIs(client.wait_episode_ready(timeout=0.05), state)
+
+    def _timeout_used(self, client):
+        """The limit a default wait applies, read from its error on a fake clock."""
+        clock = iter(range(0, 10_000, 50))
+        with (
+            patch("games.tmnf.clients.rl_client.time.monotonic", side_effect=lambda: float(next(clock))),
+            patch.object(client._episode_ready, "wait", return_value=False),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            client.wait_episode_ready()
+        return str(ctx.exception)
+
+    def test_first_wait_gets_the_long_limit(self):
+        self.assertIn("after 600 s", self._timeout_used(_make_client()))
+
+    def test_later_waits_get_the_short_limit(self):
+        client = _make_client()
+        client._state_queue.put(MagicMock())
+        client._episode_ready.set()
+        client.wait_episode_ready()
+        self.assertIn("after 120 s", self._timeout_used(client))
+
+
 if __name__ == "__main__":
     unittest.main()

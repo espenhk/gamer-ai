@@ -27,6 +27,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- TMNF: the default track `a03_centerline` (and the other `aNN_centerline` names) finds the shipped `tracks/aNN.npy` again.
+- TMNF: `games/tmnf/env.py` imports the LIDAR dependencies only when `n_lidar_rays > 0`.
+- `setup_and_run.ps1`: download TMInterface 1.4.3 from donadigo.com (the GitHub URL is a 404), verify its SHA-256, and pass NSIS silent-install flags.
+- TMNF, on Windows too: waiting for a new episode is no longer unlimited (#559). A race must be running within 10 minutes of the start; after that, a game that is frozen or left paused ends the run after about 3 minutes.
 - PySC2 4.0 now imports on Python 3.11+ (`games/sc2/pysc2_compat.py`); before, every SC2 run on
   the project's supported Python failed at the first `reset()`.
 - SC2 `MoveToBeacon` / `CollectMineralShards` observations now include the beacon and mineral
@@ -52,6 +56,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
   watchdog`). (#567)
 
 ### Added
+- TMNF runs headless on Linux under Wine (#559): `scripts/tmnf_headless/install.sh` and `run.sh`; findings in `docs/research/tmnf-headless-linux.md`.
 
 - `scripts/long_run.py`: run a long training run in bounded chunks on a throwaway machine. It
   restores the experiment from a `runs/<run-name>` git branch, trains for a wall-clock or

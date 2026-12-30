@@ -47,8 +47,9 @@ graph TD
   counterproductive reward term into a multi-day paid run.
 - **Budget:** 2 × (probe + cold-start + `n_sims` greedy episodes) at 10×
   game speed — an afternoon, not days.
-- **Machine:** Windows + TMNF + TMInterface (your rig). **Claude cannot run
-  this** — no TMNF binary can exist in this Linux container.
+- **Machine:** Windows + TMNF + TMInterface (your rig), or a Linux container
+  via `scripts/tmnf_headless/` (#559; see
+  `docs/research/tmnf-headless-linux.md`).
 
 ### 3. (Optional, 30 min) TMNF `speed > 10×` desync check
 
@@ -59,7 +60,8 @@ graph TD
 - **Why here:** if >10× is stable, #489's wall-clock cost drops
   proportionally — worth knowing *before* renting the VM. If it desyncs,
   nothing changes.
-- **Machine:** Windows + TMNF. **Claude cannot run this.**
+- **Machine:** Windows + TMNF. A headless container (#559) falls short of
+  requested speeds above about 5×, so it cannot answer this.
 
 ### 4. TMNF long-horizon SAC run — issue #489, `games/tmnf/config/gs_sac_long_horizon.yaml`
 
@@ -75,9 +77,9 @@ graph TD
   picked non-default values — a decision to make when finalizing the
   config, not necessarily a separate run).
 - **Machine:** Azure Windows VM (`worker_vm_count = 1`), per the runbook in
-  `infrastructure/README.md`. **Claude cannot run this** — it needs a live
-  TMNF process *and* a human decision on cloud spend (`terraform apply`,
-  RDP, kick off supervisor). Multi-day.
+  `infrastructure/README.md`. The Azure route needs a human decision on cloud
+  spend (`terraform apply`, RDP, kick off supervisor). Multi-day. The headless
+  Linux route (#559) has not run SB3 policies under Wine yet.
 
 ### 5. SC2 minigame benchmarks — issue #486 (independent track)
 
@@ -130,9 +132,12 @@ Claude-runnable ones are nearly free and would close the loop on the
 **Possible but needs a go-ahead:** SC2 benchmarks (#486) — multi-GB binary
 download against limited disk, hours of compute.
 
-**Impossible here, needs you (or a VM):** everything TMNF (#491, the speed
-check, #489) and every commercial-game smoke run (assetto, beamng,
-rocket_league, iracing).
+**TMNF:** runs here via `scripts/tmnf_headless/` (#559): #491 can be tried;
+#489 still needs SB3 under Wine checked, and the speed check needs real
+hardware.
+
+**Impossible here, needs you (or a VM):** every commercial-game smoke run
+(assetto, beamng, rocket_league, iracing).
 
 Caveats for container runs: the environment is ephemeral — long runs must
 lean on #488's checkpointing, and results (`experiments/` is git-ignored)

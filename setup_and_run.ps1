@@ -176,11 +176,11 @@ $TMNFInstallerSha256 = ""
 # TMInterface 1.4
 $TMIfaceDir = Join-Path $env:USERPROFILE "TMInterface"
 $TMIfaceExe = Join-Path $TMIfaceDir "TMInterface.exe"
-# TMInterface 1.4 installer (official release page; update URL + SHA-256 when a new 1.4.x drops)
-$TMIfaceInstallerUrl    = "https://github.com/donadigo/tminterface/releases/download/1.4.3/TMInterface_1.4.3_Setup.exe"
+# TMInterface 1.4 installer (official site; update URL + SHA-256 when a new 1.4.x drops)
+$TMIfaceInstallerUrl    = "https://donadigo.com/files/TMInterface/TMInterface_1.4.3_Setup.exe"
 # Set to the known SHA-256 of the installer above to enable integrity verification.
 # Leave empty to skip verification (not recommended for production use).
-$TMIfaceInstallerSha256 = ""
+$TMIfaceInstallerSha256 = "e35be3286a9b040774abfcac0ced7849296ef831498d70837ea0aa36b4cc7749"
 
 # StarCraft II — Battle.net launcher (SC2 itself must be installed via Battle.net after login).
 # PySC2 maps are downloaded separately and placed in the SC2 Maps/ directory.
@@ -359,8 +359,8 @@ function Install-TMInterface {
         }
 
         Write-Step "  Running TMInterface installer (silent)"
-        # /SILENT - run without wizard UI; /DIR - install location
-        $proc = Start-Process -FilePath $installer -ArgumentList "/SILENT", "/DIR=`"$TMIfaceDir`"" -Wait -PassThru
+        # NSIS installer: /S - silent; /D - install location, last and unquoted
+        $proc = Start-Process -FilePath $installer -ArgumentList "/S", "/D=$TMIfaceDir" -Wait -PassThru
         if ($proc.ExitCode -ne 0) {
             Write-Err "TMInterface installation failed (exit code $($proc.ExitCode))."
             Write-Err "Please install TMInterface 1.4 manually from: https://donadigo.com/tminterface"

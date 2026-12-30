@@ -37,7 +37,7 @@ Trackmania Nations Forever integration for the tmnf-ai reinforcement learning fr
 
 ### Prerequisites
 
-- **Windows 10/11** — `pywin32`, the `mss` window-capture backend, and the `tminterface` Python bindings all attach to the live game process.
+- **Windows 10/11** — `pywin32`, the `mss` window-capture backend, and the `tminterface` Python bindings all attach to the live game process. Without a Windows machine, see [Headless Linux (Wine)](#headless-linux-wine).
 - **Trackmania Nations Forever** installed (free from Ubisoft / Nadeo).
 - **TMInterface 1.4.x** — later versions changed the Python API and are **not** compatible. Official installer: https://donadigo.com/tminterface
 - **Python 3.11+** and **Poetry**.
@@ -66,6 +66,49 @@ The script is idempotent — re-running it on an already-configured machine skip
 
 ---
 
+### Headless Linux (Wine)
+
+TMNF also runs unattended on Linux with no GPU or display: the game,
+TMInterface 1.4.3 and a Windows Python run under Wine in a chroot, on a virtual
+screen. Needs Ubuntu, root and about 6 GB of disk. Findings, speeds and limits:
+[`docs/research/tmnf-headless-linux.md`](../../docs/research/tmnf-headless-linux.md).
+
+Read the TMNF and TMInterface licences first: the install is silent and accepts
+them. No online account is used.
+
+```bash
+# once, about 10 minutes
+scripts/tmnf_headless/install.sh
+
+# loads A03, then runs the command with this repo as working directory
+scripts/tmnf_headless/run.sh main.py my_experiment --game tmnf --no-interrupt
+```
+
+Before a run, set these in the experiment's `training_params.yaml` (or the
+masters):
+
+- `n_lidar_rays: 0`. The master default is 8, and LIDAR is unverified under Wine.
+- `speed: 5.0` or less. Higher speeds may not be reached.
+
+| Variable | Default | Description |
+|---|---|---|
+| `TMNF_MAP` | `A03-Race` | campaign A track to load; match it to `track` in the config |
+| `TMNF_DRAW` | `0` | `1` keeps the game rendering (needed for LIDAR) |
+| `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
+| `TMNF_DISPLAY` | `:77` | X display for Xvfb |
+| `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
+
+A game that exits or freezes during a run ends `run.sh` with a non-zero status;
+a freeze takes about three minutes to detect. Nothing restarts it.
+
+Run only one `install.sh` or `run.sh` per `TMNF_ROOT` at a time: each stops the
+Wine processes of that install when it finishes.
+
+If the game cannot be brought to a race, `failure.png` in `TMNF_ROOT` shows the
+screen. Only the numpy policies have been run this way, not the SB3 ones.
+
+---
+
 ## Running TMNF
 
 1. **Launch TMInterface** and open Trackmania Nations Forever through it.
@@ -76,6 +119,11 @@ The script is idempotent — re-running it on an already-configured machine skip
    python main.py my_experiment
    python main.py my_experiment --game tmnf
    ```
+
+Have a track loaded, or load one within 10 minutes: the run waits that long for
+the first race, then stops with an error. Once training has started, do not leave
+the game paused. A pause or freeze ends the run after about 3 minutes (60 s to cut
+the episode short, then 120 s waiting for the next one).
 
 Results are saved to `experiments/<track>/my_experiment/results/`.
 Start with `summary.md` and `long_run_dashboard.png`; the plots are described in
@@ -868,7 +916,7 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
 - **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
-- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (and `step()` during an auto-respawn) still waits without limit, so unattended runs need an external supervisor
+- **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (or `step()` during an auto-respawn) then raises after 120 wall-clock seconds without a new episode (600 for the first one of a session), which ends the run
 
 All episode times are read from the game's race clock, so they do not depend on `speed` or on whether the machine reaches it.
 
@@ -885,7 +933,7 @@ Set `n_lidar_rays > 0` to append wall-distance observations. `LidarSensor`:
 
 LIDAR rays appended to observation. All policies handle variable-length observations; `WeightedLinearPolicy` auto-migrates weight files to add new keys (initialised to 0.0).
 
-Requires `mss`, `opencv-python`, `pywin32`.
+Requires `mss`, `opencv-python`, `pywin32`. These are imported only when `n_lidar_rays > 0`.
 
 ## Threading Model
 

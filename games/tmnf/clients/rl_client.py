@@ -64,6 +64,13 @@ _HARD_CRASH_THRESHOLD_M = 50.0
 # longer tracks where 0.95 could trigger well before the physical finish line.
 _FINISH_THRESHOLD = 0.98
 
+# Wall-clock limits on waiting for a new episode. The first wait of a session is
+# long because TMInterface connects in the menus: on Windows the user may still be
+# loading a track. After that a respawn takes a few seconds, so reaching the limit
+# means the game has frozen, was left paused, or is gone.
+FIRST_EPISODE_TIMEOUT_S = 600.0
+EPISODE_READY_TIMEOUT_S = 120.0
+
 
 # ---------------------------------------------------------------------------
 # Discrete action table
@@ -199,6 +206,7 @@ class RLClient(PhaseAwareClient):
         self._state_queue: queue.Queue[StepState] = queue.Queue(maxsize=1)
         self._respawn_event = threading.Event()
         self._episode_ready = threading.Event()
+        self._had_episode = False  # selects the wait limit in wait_episode_ready
 
         self._running = False  # False = braking to a stop, True = episode running
         self._registered_event = threading.Event()
@@ -276,11 +284,20 @@ class RLClient(PhaseAwareClient):
         self._episode_ready.clear()
         self._respawn_event.set()
 
-    def wait_episode_ready(self) -> StepState:
+    def wait_episode_ready(self, timeout: float | None = None) -> StepState:
         """
         Block until the car has stopped after respawn (BRAKING_START → RUNNING).
         Returns the first state of the new episode.
+
+        Raises RuntimeError if none arrives within *timeout* wall-clock seconds,
+        so that an unattended run fails instead of waiting for ever. The default
+        is FIRST_EPISODE_TIMEOUT_S until one episode has started, then
+        EPISODE_READY_TIMEOUT_S.
         """
+        if timeout is None:
+            timeout = EPISODE_READY_TIMEOUT_S if self._had_episode else FIRST_EPISODE_TIMEOUT_S
+        if not self._had_episode:
+            logger.info("Waiting up to %g s for a race to start. Load a track in TMNF if none is loaded.", timeout)
         logger.debug(
             "[RLClient] wait_episode_ready: blocking (running=%s finish_pending=%s queue_size=%d)",
             self._running,
@@ -288,9 +305,12 @@ class RLClient(PhaseAwareClient):
             self._state_queue.qsize(),
         )
         wait_count = 0
+        deadline = time.monotonic() + timeout
         while not self._stop_event.is_set():
-            if self._episode_ready.wait(timeout=1.0):
+            if self._episode_ready.wait(timeout=max(0.0, min(1.0, deadline - time.monotonic()))):
                 break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"no new episode from the game after {timeout:g} s: TMNF is frozen or gone")
             wait_count += 1
             logger.warning(
                 "[RLClient] wait_episode_ready: still waiting after %ds "
@@ -305,7 +325,9 @@ class RLClient(PhaseAwareClient):
             raise RuntimeError("RLClient stopped while waiting for episode ready")
         logger.debug("[RLClient] wait_episode_ready: _episode_ready fired — reading first state")
         self._episode_ready.clear()
-        return self._state_queue.get(timeout=30.0)
+        state = self._state_queue.get(timeout=30.0)
+        self._had_episode = True
+        return state
 
     # ------------------------------------------------------------------
     # TMInterface callbacks — called by the game thread

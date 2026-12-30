@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from scipy.spatial import KDTree
@@ -11,6 +12,20 @@ from games.tmnf.state import Vec3
 # Default world up-vector (Y-up). Callers may override this via the
 # constructor for coordinate systems where a different axis is up.
 _DEFAULT_UP: np.ndarray = np.array([0.0, 1.0, 0.0])
+
+
+def resolve_centerline_path(path: str) -> str:
+    """Return *path*, or its short-named sibling when only that one exists.
+
+    Configs name tracks ``aNN_centerline`` while the shipped files are
+    ``tracks/aNN.npy``.
+    """
+    suffix = "_centerline.npy"
+    if not Path(path).exists() and str(path).endswith(suffix):
+        short = str(path)[: -len(suffix)] + ".npy"
+        if Path(short).exists():
+            return short
+    return path
 
 
 @dataclass
@@ -36,7 +51,7 @@ class Centerline:
         raw_up = up_vector if up_vector is not None else _DEFAULT_UP.copy()
         up_len = float(np.linalg.norm(raw_up))
         self._up = raw_up / up_len if up_len > 1e-9 else _DEFAULT_UP.copy()
-        self._points = np.load(path)  # (N, 3) float32
+        self._points = np.load(resolve_centerline_path(path))  # (N, 3) float32
         diffs = np.diff(self._points, axis=0)
         seg_lengths = np.linalg.norm(diffs, axis=1)
         self._arc = np.concatenate([[0.0], np.cumsum(seg_lengths)])

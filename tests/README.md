@@ -611,6 +611,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_track.py — centreline geometry helpers
 - start / end / midpoint progress; nonzero lateral; on-centreline zero lateral; forward unit vector
 - lookahead: returns two floats / straight-track zero heading change / finite lateral / clamps at end / opposite sign across centreline
+- `resolve_centerline_path`: `aNN_centerline.npy` falls back to the shipped `aNN.npy`; existing and unknown paths are unchanged
 
 ### test_version.py — git-tag version + `code_version()` reporting
 - `FALLBACK_VERSION` and `package_version()` are SemVer-shaped
@@ -802,6 +803,7 @@ game itself are mocked.
 - pending action locked after decision tick; finish forces immediate commit; hard crash forces commit
 - decision_idx clamped ≥1 / ≤ window-1 / legacy window=1 commits every tick
 - window must be positive; decision_offset_pct bounds
+- `wait_episode_ready` raises when no episode arrives within its timeout, and returns the first state when one does; by default the first wait of a session is limited to 600 s and later ones to 120 s
 
 ### test_tmnf_recording.py — episode input recording (issue #561)
 - `RLClient` + `TMNFEnv` driven by a fake game: the recorded script replays to the inputs applied on every tick; metadata and trace rows; an auto-respawn lap becomes a second race; nothing is captured between episodes

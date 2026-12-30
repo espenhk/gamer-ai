@@ -43,6 +43,15 @@ formatting, internal refactors with no behaviour change — can be skipped.
   target. Champions trained on these two maps before this change still load, but their weights on
   those dims were never trained: retrain them.
 - `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
+- SC2: the PySC2 `available_actions` filter is now applied on real installs (#581). Four unknown
+  function names (`Train_Viking_quick`, `Train_Ravager_quick`, `Train_BroodLord_quick`,
+  `Train_Lurker_quick`) left the whole id map empty; they are now logged once and masked out.
+  Behaviour change for real-SC2 runs, mainly with the full 116-function head: policies and the
+  random-exploration phase are no longer offered actions the current selection cannot run (actions
+  that still need a `select_*` stay offered and are queued as before). The `rich` preset's
+  `available_fn_*` inputs, always 0 until now, are filled in, so existing `rich` champions were never
+  trained on them. SC2 replay behaviour cloning, which skipped every action with the empty map, can
+  now read them.
 
 ### Changed
 

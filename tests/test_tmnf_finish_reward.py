@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from games.tmnf.adapter import TMNFAdapter
 from games.tmnf.reward import RewardCalculator, RewardConfig, track_par_time_s
 from tests.helpers import make_state_data
 
@@ -62,9 +63,21 @@ def test_finish_reward_on_a03(tmp_path, lap_s, expected):
 
 
 @pytest.mark.parametrize("track", _REGISTRY_PARS)
-def test_any_finish_beats_no_finish(tmp_path, track):
+def test_slowest_finishing_step_pays_half_the_bonus(tmp_path, track):
     cfg = _master_config(tmp_path, track_name=track)
     assert _finish_reward(cfg, 1e6) == pytest.approx(0.5 * cfg.finish_bonus)
+
+
+def test_experiment_copy_keeps_the_resolved_par(monkeypatch):
+    adapter = TMNFAdapter()
+    cfg = yaml.safe_load(_MASTER.read_text())
+    adapter.decorate_reward_cfg(cfg, {"track": "a05_centerline"}, None)
+    assert cfg["par_time_s"] == 25.0
+
+    # A later registry correction must not reach an already written copy.
+    monkeypatch.setattr("games.tmnf.reward.track_par_time_s", lambda _name: 99.0)
+    adapter.decorate_reward_cfg(cfg, {"track": "a05_centerline"}, None)
+    assert cfg["par_time_s"] == 25.0
 
 
 def test_no_clip_without_finish_bonus():

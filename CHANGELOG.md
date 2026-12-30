@@ -24,9 +24,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   now defaults to `null`, which takes the track's `default_par_time_s` from `tracks/registry.yaml`
   instead of 60 s everywhere. The finish-time penalty is clipped at half of `finish_bonus`. The
   TMNF grid-search configs use the new weight and no longer pin `par_time_s`. Rewards of finished
-  laps are not comparable with earlier runs. Existing experiment directories keep their copied
-  60.0 / -5.0; re-running a grid search into an existing directory rewrites its reward config with
-  the new values.
+  laps are not comparable with earlier runs. The resolved par is written into the experiment's
+  `reward_config.yaml`. Existing experiment directories continued with `main.py` keep their copied
+  60.0 / -5.0; re-running or resuming a grid search (local or distributed) rewrites their reward
+  config with the new values unless the grid file pins both keys.
 
 ### Added
 

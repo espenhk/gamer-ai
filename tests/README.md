@@ -576,7 +576,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_tmnf_finish_reward.py — TMNF finish reward (#576)
 - master config takes `par_time_s` from the track registry (with and without the `_centerline` suffix); an explicit value overrides; an absent key resolves too
 - a track with no registry par falls back to 60 s and logs
-- finish reward for representative a03 lap times; the penalty clip keeps any finish at least half of `finish_bonus`; no clip when `finish_bonus` is 0
+- `decorate_reward_cfg` writes the resolved par into the experiment's config, and a later registry change does not alter it
+- finish reward for representative a03 lap times; the penalty clip keeps a finishing step at least half of `finish_bonus`; no clip when `finish_bonus` is 0
 
 ### test_parallel_eval.py — intra-run parallel evaluator (issue #229)
 - `ParallelEvaluator` returns results sorted by `individual_idx` regardless of submission order

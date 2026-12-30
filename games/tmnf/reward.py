@@ -77,11 +77,13 @@ class RewardConfig:
         Additional bonus/penalty relative to par_time_s.
         Negative weight means slower = more negative reward.  When
         finish_bonus is positive, the penalty is clipped to half of it, so a
-        slow finish still pays more than not finishing.
+        finishing step always pays at least half of finish_bonus.
     par_time_s:
         Reference lap time in seconds for the finish_time_weight calculation.
         ``None`` (default) takes the track's ``default_par_time_s`` from
-        tracks/registry.yaml; it is resolved on construction.
+        tracks/registry.yaml.  TMNFAdapter.decorate_reward_cfg() writes the
+        number into the experiment's copy; otherwise it is resolved on
+        construction.
     accel_bonus:
         Flat reward every step the throttle is pressed AND the car's speed
         actually increased (curr speed > prev speed).  Prevents the policy

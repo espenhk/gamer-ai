@@ -78,6 +78,7 @@
   - [test\_torcs\_analytics.py — TORCS plots/report](#test_torcs_analyticspy--torcs-plotsreport)
 - [CarRacing](#carracing)
   - [test\_car\_racing\_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)](#test_car_racing_evaluatepy--carracing-standard-score-and-held-out-evaluation-issue-655)
+  - [test\_episode\_metrics\_records.py — evolutionary records with `episode_metrics` (issue #655)](#test_episode_metrics_recordspy--evolutionary-records-with-episode_metrics-issue-655)
   - [test\_car\_racing\_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)](#test_car_racing_analyticspy--carracing-specific-analytics-plots-and-report-issues-482-461)
 - [SC2](#sc2)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
@@ -928,11 +929,14 @@ files are written without crashing).
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
 ### test_car_racing_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)
-- held-out seeds are a fixed list that a longer run extends; a training `seed` in the reserved range is rejected for seeded-eval games only
+- held-out seeds are a fixed list that a longer run extends; a training `seed` in the reserved range is rejected for seeded-eval games only, and by `train_rl` before an env is built; a non-standard episode length is noted
 - `episode_metrics` reach `game_extras` and the log line; a greedy record without them still loads; `summarise` mean / std / median / share at 900 / lap rate / lap time
-- real env (needs `gymnasium[box2d]`, else skipped): `native_return` equals the reward sum of a raw `CarRacing-v3` replay of the same seed and actions; shaped = native + step penalty x steps; the off-track crash charges the steps not run to `standard_score`; tile 0 is visited at reset, one missing tile does not finish the lap, all tiles do (lap time, finish bonus)
-- `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; `--eval-model` rejected for champion policies and for a missing file. CI: the `car-racing` job in `integration-tests.yml` runs it with Box2D (the SB3 case skips there), `test-sb3` in `tests.yml` runs it with Box2D and SB3, and `test-framework` skips the real-env classes
+- real env (needs `gymnasium[box2d]`, else skipped): `native_return` equals the reward sum of a raw `CarRacing-v3` replay of the same seed and actions; shaped = native + step penalty x steps; the off-track crash charges the steps not run to `standard_score` and marks it an estimate; a second episode on one env starts from zero; evaluation's `standard_score` equals a plain `CarRacing-v3` rollout of the same actions that leaves the track, its `reward` equals the training env's, and the training estimate differs; tile 0 is visited at reset, one missing tile does not finish the lap, all tiles do (lap time, finish bonus)
+- `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; the SAC rewards and actions match a hand-written loop using `model.predict(obs / scales, deterministic=True)`; `--eval-model` rejected for champion policies and for a missing file. CI: the `car-racing` job in `integration-tests.yml` runs it with Box2D (the SB3 case skips there), `test-sb3` in `tests.yml` runs it with Box2D and SB3, and `test-framework` skips the real-env classes
 - not tested: a lap actually driven to the finish, evaluation quality of a trained model, GPU determinism
+
+### test_episode_metrics_records.py — evolutionary records with `episode_metrics` (issue #655)
+- in both the genetic and the CMA-ES loop, a generation record's `episode_metrics`, termination reason and reward come from the best individual, not the last one evaluated (scripted fake env, no game)
 
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
 - CI: run by `test-framework` (without Box2D, where the real-env `TestEnvOffTrackCounters` class is skipped) and again by the `car-racing` job in `integration-tests.yml` (its own un-marked pytest step, in that job's `detect-changes` filter), which has Box2D and actually runs those tests

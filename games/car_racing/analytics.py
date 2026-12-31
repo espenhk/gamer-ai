@@ -41,6 +41,7 @@ from framework.analytics import (
     plot_reward_trajectory,
 )
 from framework.analytics import save_grid_summary as _framework_save_grid_summary
+from games.car_racing.reward import episode_length_note
 from games.torcs.analytics import (
     plot_cold_start_action_dist,
     plot_cold_start_best_run,
@@ -68,7 +69,9 @@ def _best_episode_return(data: ExperimentData) -> float:
 # (``pos_x``/``pos_z``), so path and finish-time panels are declared off.
 def _col_standard(s: GreedySimResult) -> str:
     score = s.extra("standard_score")
-    return "—" if score is None else f"{score:+.1f}"
+    if score is None:
+        return "—"
+    return f"~{score:+.1f}" if s.extra("standard_score_estimated") else f"{score:+.1f}"
 
 
 def _col_tiles(s: GreedySimResult) -> str:
@@ -166,13 +169,15 @@ def _standard_score_md(data: ExperimentData) -> str:
     mean = float(np.mean(scores))
     times = [s.finish_time_s for s in recent if s.finish_time_s is not None]
     laps = sum(1 for s in recent if s.extra("lap_completed"))
+    estimated = sum(1 for s in recent if s.extra("standard_score_estimated"))
     lines += [
-        f"Gymnasium's own reward, over the last {len(recent)} recorded training episode(s). "
+        f"Gymnasium's own reward (an estimate, marked `~` below, for episodes cut off off-track), over the last {len(recent)} recorded training episode(s). "
         "Training episodes use exploration noise and the training tracks, so this is not the benchmark: "
         "measure that with `python main.py <experiment> --game car_racing --eval`. "
         "Population policies (genetic) record one episode per generation, from the best individual.\n\n",
         "| Metric | Value |\n",
         "|--------|-------|\n",
+        f"| Estimated episodes (cut off off-track) | {estimated}/{len(recent)} |\n",
         f"| Mean | {mean:+.1f} |\n",
         f"| Median | {float(np.median(scores)):+.1f} |\n",
         f"| Best | {max(scores):+.1f} |\n",
@@ -182,8 +187,13 @@ def _standard_score_md(data: ExperimentData) -> str:
     ]
     if times:
         lines.append(f"| Lap time, mean / best | {float(np.mean(times)):.1f}s / {min(times):.1f}s |\n")
-    status = "solved" if mean >= SOLVED_REWARD_THRESHOLD else "not yet solved"
-    lines.append(f"\nMean against the {SOLVED_REWARD_THRESHOLD:g} line: **{status}**\n\n")
+    note = episode_length_note(data.training_params)
+    if note:
+        lines.append(f"\n{note}\n\n")
+    else:
+        status = "solved" if mean >= SOLVED_REWARD_THRESHOLD else "not yet solved"
+        caveat = f" ({estimated} of {len(recent)} scores are estimates)" if estimated else ""
+        lines.append(f"\nMean against the {SOLVED_REWARD_THRESHOLD:g} line: **{status}**{caveat}\n\n")
     return "".join(lines)
 
 

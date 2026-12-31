@@ -32,6 +32,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - CarRacing episodes now record `native_return`, `standard_score`, `tiles_visited`,
   `tiles_total`, `lap_completed` (in `GreedySimResult.game_extras`) and the lap time
   (`finish_time_s`), and show them on the training log line and in `results.md`.
+  In training, a score from an episode the off-track cut-off ended is an estimate
+  (`standard_score_estimated`); `--eval` plays without the cut-off, so its scores are exact.
   Games can report such scalars through `info["episode_metrics"]`.
 - `python main.py <experiment> --game car_racing --eval` (also `gym_classic`,
   `gym_mujoco`) plays a saved policy on fixed held-out seeds with deterministic

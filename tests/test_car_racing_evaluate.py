@@ -12,6 +12,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import yaml
@@ -82,6 +83,40 @@ class TestExtrasAndSummary(unittest.TestCase):
         self.assertEqual(summary["share_at_solved_score"], 0.5)
         self.assertEqual(summary["lap_completion_rate"], 0.5)
         self.assertEqual(summary["lap_time_s"], {"mean": 10.0, "median": 10.0, "best": 10.0})
+        self.assertEqual(summary["estimated_episodes"], 0)
+        self.assertNotIn("note", summary)
+
+    def test_non_standard_episode_length_is_noted(self):
+        from games.car_racing.reward import episode_length_note
+
+        self.assertIsNone(episode_length_note({"in_game_episode_s": 20.0}))
+        self.assertIn("not comparable", episode_length_note({"in_game_episode_s": 10}))
+
+    def test_training_refuses_a_held_out_seed(self):
+        from framework.obs_spec import ObsDim, ObsSpec
+        from framework.run_config import GameSpec, RunConfig
+        from framework.training import train_rl
+
+        def _no_env():
+            raise AssertionError("the seed must be rejected before an env is built")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = GameSpec(
+                experiment_name="seed",
+                track="seed",
+                make_env_fn=_no_env,
+                obs_spec=ObsSpec([ObsDim("f", 1.0, "f")]),
+                head_names=["a"],
+                discrete_actions=np.zeros((1, 1), dtype=np.float32),
+                weights_file=f"{tmp}/policy_weights.yaml",
+                reward_config_file=f"{tmp}/reward_config.yaml",
+                game_name="gym_classic",
+            )
+            config = RunConfig(
+                n_sims=1, in_game_episode_s=1.0, policy_type="sac", policy_params={"seed": HELD_OUT_SEED_BASE}
+            )
+            with self.assertRaisesRegex(ValueError, "reserved for held-out"):
+                train_rl(game, config, no_interrupt=True)
 
 
 class TestEnvStandardScore(unittest.TestCase):
@@ -139,6 +174,72 @@ class TestEnvStandardScore(unittest.TestCase):
         native = info["episode_native_return"]
         self.assertAlmostEqual(info["episode_metrics"]["standard_score"], native - 0.1 * remaining)
         self.assertAlmostEqual(shaped, native + cfg.step_penalty * steps + remaining * (-0.1 + cfg.step_penalty))
+
+    def test_second_episode_on_one_env_starts_from_zero(self):
+        env = _car_env_class()(max_episode_steps=30)
+        try:
+            for seed in (3, 4):
+                env.reset(seed=seed)
+                total = 0.0
+                for action in self._actions(30):
+                    info = env.step(action)[4]
+                    total += info["native_reward"]
+                self.assertAlmostEqual(info["episode_native_return"], total)
+        finally:
+            env.close()
+
+    def test_eval_score_is_plain_gymnasiums_even_off_the_track(self):
+        """Gas 0.3 without steering leaves the track (and later the playfield)."""
+        import gymnasium as gym
+
+        from framework.evaluate import evaluate_policy
+        from games.car_racing.adapter import CarRacingAdapter
+
+        action = np.array([0.0, 0.3, 0.0], dtype=np.float32)
+
+        class _Constant:
+            LOOP_TYPE = "constant"
+
+            def on_episode_start(self, **kwargs):
+                pass
+
+            def __call__(self, obs):
+                return action
+
+        raw = gym.make("CarRacing-v3", continuous=True, max_episode_steps=1000)
+        try:
+            raw.reset(seed=0)
+            plain, done = 0.0, False
+            while not done:
+                _, reward, terminated, truncated, _ = raw.step(action)
+                plain += float(reward)
+                done = terminated or truncated
+        finally:
+            raw.close()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = CarRacingAdapter().build_game_spec(
+                "x", tmp, f"{tmp}/w.yaml", f"{tmp}/reward_config.yaml", {"in_game_episode_s": 20.0}, None
+            )
+            row = evaluate_policy(spec, _Constant(), [0])[0]
+            env = spec.make_env_fn()  # the training env: cuts off off-track
+            try:
+                env.reset(seed=0)
+                training_reward, done = 0.0, False
+                while not done:
+                    _, reward, terminated, truncated, info = env.step(action)
+                    training_reward += reward
+                    done = terminated or truncated
+            finally:
+                env.close()
+
+        self.assertAlmostEqual(row["standard_score"], plain)
+        self.assertTrue(row["off_track_cutoff"])
+        self.assertFalse(row["standard_score_estimated"])
+        self.assertAlmostEqual(row["reward"], training_reward)
+        # The training record of the same actions is only an estimate, and here too high.
+        self.assertTrue(info["episode_metrics"]["standard_score_estimated"])
+        self.assertGreater(info["episode_metrics"]["standard_score"], plain + 10)
 
     def test_finishing_needs_every_tile_and_reports_lap_time(self):
         env = _car_env_class()(max_episode_steps=20)
@@ -215,7 +316,17 @@ class TestEvalCommand(unittest.TestCase):
         from games.car_racing.env import CarRacingEnv
         from games.car_racing.obs_spec import CAR_RACING_OBS_SPEC
 
-        self._write_params(policy_type="sac", policy_params={"seed": 1})
+        self._write_params(policy_type="sac", policy_params={"seed": 1}, in_game_episode_s=4.0)
+        seen_actions: list = []
+        env_step = CarRacingEnv.step
+
+        def _recording_step(env, action):
+            seen_actions.append(np.array(action, dtype=np.float32))
+            return env_step(env, action)
+
+        patcher = mock.patch.object(CarRacingEnv, "step", _recording_step)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         env = NormalizeObsWrapper(CarRacingEnv(max_episode_steps=50), CAR_RACING_OBS_SPEC.scales)
         try:
             model = SAC("MlpPolicy", env, seed=1, buffer_size=10, device="cpu", policy_kwargs={"net_arch": [8]})
@@ -229,6 +340,27 @@ class TestEvalCommand(unittest.TestCase):
         self.assertEqual(first, self._eval("b.json"))
         result = json.loads(first)
         self.assertEqual((result["model"], result["num_timesteps"]), ("final", 7))
+        self.assertIn("not comparable", result["summary"]["note"])  # 4 s episodes
+
+        # Independent of the evaluation code: the saved model on normalised
+        # observations, deterministic.  Stochastic actions or raw observations differ.
+        model = SAC.load(self.dir / "policy_weights_sb3_checkpoint.zip", device="cpu")
+        expected_actions: list = []
+        env = CarRacingEnv(max_episode_steps=200)
+        try:
+            for row in result["episodes"]:
+                obs, _ = env.reset(seed=row["seed"])
+                total, done = 0.0, False
+                while not done:
+                    action, _ = model.predict(obs / CAR_RACING_OBS_SPEC.scales, deterministic=True)
+                    expected_actions.append(action)
+                    obs, reward, terminated, truncated, _ = env.step(action)
+                    total += reward
+                    done = terminated or truncated
+                self.assertAlmostEqual(row["reward"], total)
+        finally:
+            env.close()
+        np.testing.assert_allclose(seen_actions[: len(expected_actions)], expected_actions, atol=1e-6)
 
 
 if __name__ == "__main__":

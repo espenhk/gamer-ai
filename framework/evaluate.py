@@ -140,7 +140,7 @@ def _run_episode(env: Any, policy: Any, seed: int) -> dict:
     return row
 
 
-def summarise(rows: list[dict], solved_score: float | None = None) -> dict:
+def summarise(rows: list[dict], solved_score: float | None = None, setting_note: str | None = None) -> dict:
     """Aggregate per-episode *rows*; std is the population standard deviation."""
 
     def _stats(key: str) -> dict:
@@ -151,10 +151,15 @@ def summarise(rows: list[dict], solved_score: float | None = None) -> dict:
     if all("standard_score" in r for r in rows):
         summary["standard_score"] = _stats("standard_score")
         summary["native_return"] = _stats("native_return")
+        summary["estimated_episodes"] = sum(bool(r.get("standard_score_estimated")) for r in rows)
         if solved_score is not None:
             solved = sum(r["standard_score"] >= solved_score for r in rows)
             summary["solved_score"] = solved_score
             summary["share_at_solved_score"] = solved / len(rows)
+    if all("off_track_cutoff" in r for r in rows):
+        summary["off_track_cutoffs"] = sum(bool(r["off_track_cutoff"]) for r in rows)
+    if setting_note:
+        summary["note"] = setting_note
     if all("lap_completed" in r for r in rows):
         summary["lap_completion_rate"] = sum(bool(r["lap_completed"]) for r in rows) / len(rows)
         times = [r["lap_time_s"] for r in rows if "lap_time_s" in r]
@@ -170,6 +175,9 @@ def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int]) -> list[dict]
     """Play one episode per seed in a fresh env from *game_spec*."""
     env = game_spec.make_env_fn()
     try:
+        # A game's own early episode cut-offs are off, so scores are exact.
+        if hasattr(env, "play_out_episodes"):
+            env.play_out_episodes()
         if policy.LOOP_TYPE == "sb3":
             from framework.sb3_support import wrap_env_for_sb3
 
@@ -236,7 +244,11 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
         **loaded,
         "code_version": code_version(),
         "first_seed": seeds[0],
-        "summary": summarise(rows, getattr(adapter, "eval_solved_score", None)),
+        "summary": summarise(
+            rows,
+            getattr(adapter, "eval_solved_score", None),
+            getattr(adapter, "eval_setting_note", lambda _: None)(p),
+        ),
         "episodes": rows,
     }
     output = args.eval_output or os.path.join(experiment_dir, "results", f"eval_{loaded['model']}.json")

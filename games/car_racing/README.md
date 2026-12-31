@@ -146,11 +146,15 @@ Every episode therefore also records:
 | Field (`game_extras`) | Meaning |
 |---|---|
 | `native_return` | Sum of Gymnasium's step rewards. |
-| `standard_score` | `native_return`, except after this repo's off-track crash: `0.1` is taken off for each step not run, because Gymnasium would have kept going and charging it. So ending early never raises the score (it assumes no further tile would have been visited). |
+| `standard_score` | `native_return`, Gymnasium's score. If this repo's off-track cut-off ended the episode (training), it is an **estimate** that takes 0.1 off for each step not run: too high if the car would have left the playfield (-100), too low if it would have come back and visited more tiles. |
+| `standard_score_estimated` | `standard_score` is such an estimate (shown as `~` in `results.md`). |
+| `off_track_cutoff` | The off-track cut-off fired (in `--eval`: training would have cut off here). |
 | `tiles_visited`, `tiles_total` | Track tiles driven over, and tiles on the track. |
 | `lap_completed` | The episode ended by finishing the lap. |
 
 A finished lap also sets `finish_time_s` (steps / 50). The same values are on the training log line. For population policies (`genetic`) a `greedy_sims` record holds the values of the generation's best individual (its last episode when `eval_episodes` is above 1), while `reward` is that individual's mean.
+
+**Episode length.** The score is the published one only with the default 20 s episode (`in_game_episode_s: 20`, 1000 steps). With another length, `--eval` adds a `note` to its summary and `results.md` does not judge the 900 line.
 
 **What finishing needs.** In Gymnasium 1.4.0 a lap ends only when **every** tile has been visited. `lap_complete_percent` (default 0.95) has no effect: its check (`FrictionDetector._contact` in `gymnasium/envs/box2d/car_racing.py`) runs only on the *first* visit of tile 0, and the car starts on tile 0, so that visit happens during `reset()`.
 
@@ -166,6 +170,7 @@ python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --
 
 - **Tracks:** seeds `1_000_000_000 + i`, `i = 0 .. num_episodes-1` (default 100, at most 10 000). Training never uses them: it resets without a seed (OS entropy), or, for SB3 with `policy_params.seed`, from that seed's stream. A training seed inside the reserved range is rejected.
 - **Environment:** built by the game adapter from the experiment's own `training_params.yaml` and `reward_config.yaml`, with the same observation wrappers as training. Actions are deterministic. Nothing is trained or changed.
+- **No off-track cut-off:** each episode plays on as in plain `CarRacing-v3`, so `standard_score` is exact (`estimated_episodes` in the summary is 0). The shaped `reward` comes from the same rollout: it is what training would have recorded, with the cut-off's charge at the step where it would have fired (`off_track_cutoff`, counted as `off_track_cutoffs`) and nothing after. `steps`, tiles, lap completion and lap time describe the whole rollout, so a car that gets back after that point can still complete the lap.
 - **Which saved file** (SB3 policies, `--eval-model`):
   - `final` (default): `policy_weights_sb3_checkpoint.zip`, the state at the last checkpoint (every `checkpoint_freq` steps and at a clean end of training).
   - `best`: `policy_weights_sb3_model.zip`, saved when a **single training episode** beat the best shaped reward so far, so it is partly a lucky track. After a plain resume (no `scripts/long_run.py` budget) "so far" starts again from that invocation.

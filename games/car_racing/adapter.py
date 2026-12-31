@@ -10,6 +10,11 @@ class CarRacingAdapter:
     config_dir = "games/car_racing/config"
     eval_solved_score = 900.0  # on the standard score (Gymnasium's reward_threshold)
 
+    def eval_setting_note(self, training_params: dict) -> str | None:
+        from games.car_racing.reward import episode_length_note
+
+        return episode_length_note(training_params)
+
     def experiment_dir(
         self,
         experiment_name: str,

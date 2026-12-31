@@ -179,6 +179,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
     `no_op` / `select_*`.
   - fn_idx 38, 100, 106 and 109 now run `Train_VikingFighter_quick`, `Morph_Ravager_quick`,
     `Morph_BroodLord_quick` (same as 115) and `Morph_Lurker_quick`. Indices are unchanged.
+  - The tech tree calls the Lurker Den `LurkerDen`, as PySC2 does (was `LurkerDenMP`), so it is
+    recognised when owned and fn_idx 109 is offered.
   - Actions that need a `select_*` the resolver cannot make (mostly `Train_*` with no producer on
     screen) are no longer offered; they could only run as `no_op`. Existing champions still load
     but may behave differently on full games.

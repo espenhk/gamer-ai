@@ -1179,6 +1179,19 @@ class TestSC2ClientRenamedFunctions(unittest.TestCase):
         id_map = self.client_mod._get_pysc2_id_to_fn_idx()
         self.assertEqual(id_map, {498: 38, 313: 100, 297: 115, 306: 109})
 
+    def test_lurker_morph_is_offered_with_pysc2s_name_for_the_den(self):
+        client = SC2Client(map_name="Simple64", agent_race="zerg")
+        # PySC2's unit ids and names.
+        client._unit_type_id_to_name = {91: "HydraliskDen", 107: "Hydralisk", 504: "LurkerDen"}
+        ob = {"feature_units": np.array([[91, 1], [504, 1]], dtype=np.int32)}
+        client._owned_buildings = client._compute_owned_buildings(ob)
+        client._selected_count = 1.0
+        client._selected_unit_types = frozenset({"Hydralisk"})
+        client._screen_xy_by_unit_type = {"Hydralisk": (10, 10)}
+        client._available_actions = {306}
+        client._minerals, client._vespene = 500.0, 500.0
+        self.assertIn(109, client._compute_available_fn_ids(ob))
+
     def test_both_brood_lord_indices_follow_the_same_pysc2_function(self):
         client = SC2Client(map_name="Simple64", agent_race="zerg")
         client._selected_count = 1.0

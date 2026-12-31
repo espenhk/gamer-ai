@@ -1638,6 +1638,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_completed_run_is_pushed_again_after_its_final_push_failed`, `test_failed_final_push_does_not_lock_out_the_same_machine` — a bare remote whose hook rejects the final push (#614).
+- `test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine`, `test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost` (each with the remote unreachable afterwards, and with only the pushes failing), `test_repushed_final_snapshot_has_the_last_chunk_in_its_history`, `test_failed_takeover_does_not_let_the_next_call_past_a_live_runner` — lost push replies, the re-pushed history row and the guard on a failed `--takeover` (#617).
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
 - `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).

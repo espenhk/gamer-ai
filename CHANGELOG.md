@@ -62,6 +62,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` push edge cases (#617).** A push that reached the branch without a reply no longer
+  locks the same machine out (exit 3). A completion alert is no longer lost when the final push
+  landed but reported an error. A final snapshot pushed again keeps the last chunk in the history
+  table (its relaunch count reads `unknown`).
 - **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
   config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
   unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and

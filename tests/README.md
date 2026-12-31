@@ -67,6 +67,7 @@
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
   - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
+  - [test\_tmnf\_finish\_time.py — finish and lap time from the game (issue #599)](#test_tmnf_finish_timepy--finish-and-lap-time-from-the-game-issue-599)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
@@ -845,6 +846,13 @@ game itself are mocked.
 - a respawn requested while a tick is declaring the episode ready discards that tick's state
 - a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
 - Not tested: real TMNF/TMInterface timing
+
+### test_tmnf_finish_time.py — finish and lap time from the game (issue #599)
+- `RLClient` + `TMNFEnv` driven by a fake game: the game's last-checkpoint report ends the lap on the next tick with the checkpoint's time, in the reward, `finish_time_s` and the recording, with action windows of 1 and 3 ticks
+- the time is read before `prevent_simulation_finish()`; an unusable checkpoint time falls back to the crossing tick's race clock, with a warning
+- the finish stays on the states until a lagging reader gets it; earlier checkpoints and a report during a restart are no finish
+- without a report, the 0.98 progress threshold still finishes the lap, timed on that tick
+- Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
 - real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish

@@ -449,7 +449,7 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 | `centerline_exp` | 2.0 | Exponent for the centerline penalty. 2.0 = quadratic — small offsets are tolerated, but drifting far off-centre is punished heavily. |
 | `speed_weight` | 0.042 | Per-step bonus proportional to vehicle speed, scaled by n_ticks. Small enough to be a tie-breaker between otherwise equal trajectories rather than the driving objective. Pre-divided by ~1.2 for the same n_ticks reason as `centerline_weight`. |
 | `step_penalty` | −0.05 | Flat per-step time cost. Discourages spinning in place or looping. |
-| `finish_bonus` | 5000.0 | One-time reward when `track_progress >= 1.0`. |
+| `finish_bonus` | 5000.0 | One-time reward when a lap is finished (see [Termination](#termination)). |
 | `finish_time_weight` | −50.0 | Adds `finish_time_weight × (lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is that lap's race-clock time. −50 is 1% of the default `finish_bonus` per second, so 10 s faster is worth 10% of finishing at all (−5 was 0.1% per second and barely rewarded faster laps). The penalty is clipped at `−0.5 × finish_bonus` (when `finish_bonus > 0`), so a finishing step always pays at least half the bonus; at the defaults the clip starts 50 s over par, and laps slower than that all score the same. With a negative weight the fast-lap bonus is bounded by `|finish_time_weight| × par_time_s`. |
 | `par_time_s` | `null` | Reference lap time in race seconds used by `finish_time_weight`. `null` (or an absent key) takes the track's `default_par_time_s` from `tracks/registry.yaml` (a01 30, a02 30, a03 30, a04 10, a05 25); a track without one gets 60 s and a warning. A number overrides the registry. The resolved number is written into the experiment's `reward_config.yaml`, so a run continued with `main.py` keeps the par it started with even if the registry changes; set it back to `null` to look it up again (for example after changing the experiment's track). Experiment directories created before this default carry `par_time_s: 60.0` and `finish_time_weight: -5.0`; continued with `main.py`, they keep 60 s and −5 on every track. Re-running or resuming a grid search (local or distributed) instead rewrites each experiment's reward config from the master plus the grid file, so it gets the new values (and the registry's current par) unless the grid file pins both `par_time_s` and `finish_time_weight`. |
 | `accel_bonus` | 0.5 | Flat bonus per step when the throttle is pressed. Discourages coasting. |
@@ -1032,7 +1032,7 @@ are documented in the StarCraft 2 section below.
 | `centerline_exp` | `2.0` | Exponent for centerline penalty (2 = quadratic) |
 | `speed_weight` | `0.05` | Bonus per m/s (tie-breaker) |
 | `step_penalty` | `-0.05` | Per-tick time cost |
-| `finish_bonus` | `5000.0` | One-time bonus at `track_progress >= 1.0` |
+| `finish_bonus` | `5000.0` | One-time bonus when a lap is finished |
 | `finish_time_weight` | `-50.0` | Penalty/bonus relative to `par_time_s`; penalty clipped at half of `finish_bonus` |
 | `par_time_s` | `null` | Reference lap time in race seconds; `null` = the track registry's par |
 | `accel_bonus` | `0.5` | Flat reward per step when throttle pressed |
@@ -1089,7 +1089,7 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 
 ### Termination
 
-- **Finished:** `track_progress >= 1.0`
+- **Finished:** the game reports the last checkpoint (the finish line). The lap time is the game's finish time, read from that checkpoint (if it cannot be read, the race clock of the tick that crossed the line). Only if the game has not reported a finish does `track_progress >= 0.98` count as one, timed on that tick; how that point lies relative to the line depends on where the track's centreline ends. The log line `FINISH DETECTED by game` or `by progress threshold` says which was used. Times recorded before issue #599 always used the progress threshold, about 0.36 s later than the game's own finish on A05, so they are not directly comparable
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
 - **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`

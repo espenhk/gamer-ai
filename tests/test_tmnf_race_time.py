@@ -174,7 +174,9 @@ class TestClientTimeout(unittest.TestCase):
         state = StepState(state_data=MagicMock(), yaw_error=0.0, done=False)
         client._state_queue = queue.Queue(maxsize=1)
         client._state_queue.put(state)
-        self.assertEqual(dataclasses.astuple(client.get_step_state(timeout=0.01))[1:], (0.0, False, False, 1, 0, 0))
+        self.assertEqual(
+            dataclasses.astuple(client.get_step_state(timeout=0.01))[1:], (0.0, False, False, 1, 0, 0, None)
+        )
 
 
 class TestLimitsAreRaceSeconds(unittest.TestCase):

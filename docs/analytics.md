@@ -24,7 +24,8 @@ genetic).
 | `speed_map.png` | Speed along the centerline, first vs last fifth of training, and the difference |
 | `reward_components_trend.png`, `action_mix_trend.png` | Reward components; accel / brake share |
 
-Finish times are race-clock seconds. TMNF keeps driving after a finish (auto-respawn), so the env
+Finish times are race-clock seconds (TMNF: the game's own finish time; see the
+[TMNF README](../games/tmnf/README.md#termination)). TMNF keeps driving after a finish (auto-respawn), so the env
 reports the episode's best lap as `finish_time_s`; an episode with any completed lap counts as
 finished, and paths are broken at the respawn. Runs saved before this hold wall-clock
 `elapsed_s` (and no time at all for lapped episodes); the TMNF report scales those by

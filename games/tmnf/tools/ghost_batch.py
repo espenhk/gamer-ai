@@ -37,8 +37,8 @@ logger = logging.getLogger(__name__)
 
 # Extra time given to a run past its last input before the plugin forces a finish.
 FINISH_GRACE_MS = 1000
-# The recorder counts a finish at 98 % track progress, so a finished episode's
-# script can stop short of the line; hold its last inputs longer before forcing.
+# A finished episode's script can stop short of the line (recorded before issue
+# #599, or finished on the 98 % progress fallback); hold its last inputs longer.
 # A run that reaches the line ends there, whatever this is set to.
 LINE_GRACE_MS = 5000
 _TIME = re.compile(r"^(?:(?:(\d+):)?(\d+)\.(\d+)|(\d+))$")

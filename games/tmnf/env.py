@@ -290,7 +290,9 @@ class TMNFEnv(BaseGameEnv):
         if step is None:
             # No state from the game at all: close the episode on the last one.
             assert self._last_step is not None
-            step = dataclasses.replace(self._last_step, ticks_this_step=0, finished=False, done=False)
+            step = dataclasses.replace(
+                self._last_step, ticks_this_step=0, finished=False, done=False, finish_time_ms=None
+            )
         self._last_step = step
 
         data = step.state_data
@@ -300,8 +302,13 @@ class TMNFEnv(BaseGameEnv):
         lap_s = max(0, step.race_time_ms - self._stale_ms) / 1000.0
         self._elapsed_s = self._prior_laps_s + lap_s
         hung = hung or time.monotonic() - self._clock_moved_s > _STALL_TIMEOUT_S
+        # The lap ends on the game's finish time, which can be before this state.
+        finish_ms = getattr(step, "finish_time_ms", None)
+        if not isinstance(finish_ms, int):
+            finish_ms = step.race_time_ms
+        finish_lap_s = max(0, finish_ms - self._stale_ms) / 1000.0
         if finished:
-            self._note_finish(step)
+            self._note_finish(finish_ms)
 
         # --- skip-event telemetry ---
         n = step.ticks_this_step
@@ -352,7 +359,7 @@ class TMNFEnv(BaseGameEnv):
             prev_state=self._prev_state,
             curr_state=data,
             finished=finished,
-            elapsed_s=lap_s,  # par_time_s is a lap time
+            elapsed_s=finish_lap_s if finished else lap_s,  # par_time_s is a lap time
             info=reward_info,
             n_ticks=step.ticks_this_step,
         )
@@ -453,7 +460,7 @@ class TMNFEnv(BaseGameEnv):
         if mean_lat is not None:
             task_metrics["mean_lateral"] = f"{mean_lat:.2f}m"
         if finished:
-            task_metrics["finish_time"] = f"{lap_s:.1f}s"
+            task_metrics["finish_time"] = f"{finish_lap_s:.1f}s"
         info = {
             "track_progress": data.track_progress or 0.0,
             "lateral_offset": data.lateral_offset or 0.0,
@@ -523,10 +530,9 @@ class TMNFEnv(BaseGameEnv):
             self._race_clock_ms = race_time_ms
             self._clock_moved_s = time.monotonic()
 
-    def _note_finish(self, step: StepState) -> None:
+    def _note_finish(self, race_time_ms: int) -> None:
         """Keep the fastest lap time; the race clock restarts on every respawn."""
-        race_time_ms = getattr(step, "race_time_ms", None)
-        if isinstance(race_time_ms, int) and race_time_ms > 0:
+        if race_time_ms > 0:
             lap_s = race_time_ms / 1000.0
             if self._best_lap_time_s is None or lap_s < self._best_lap_time_s:
                 self._best_lap_time_s = lap_s

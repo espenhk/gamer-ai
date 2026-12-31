@@ -21,7 +21,14 @@ RL thread always gets the *latest* state (no stale backlog).
 
 Finish handling
 ---------------
-on_checkpoint_count_changed calls iface.prevent_simulation_finish() when the
+A lap is finished when the game says so: on_checkpoint_count_changed reports the
+last checkpoint (the finish line), and the next on_run_step state carries the
+finish and the game's own time for it (issue #599).  Only if no such report has
+arrived does track_progress >= _FINISH_THRESHOLD count as a finish, timed on
+that tick; how far that is from the line depends on where the track's
+centreline ends.
+
+on_checkpoint_count_changed also calls iface.prevent_simulation_finish() when the
 car hits the final checkpoint. This keeps the game in run mode so on_run_step
 keeps firing past the finish line and iface.give_up() continues to work.
 Without this, TMInterface would enter replay-validation ("simulation") mode
@@ -76,11 +83,15 @@ _DEFAULT_ACTION = np.array([0.0, 0.0, 0.0], dtype=np.float32)
 # This is a safety net — the env's crash_threshold_m (default 10 m) triggers first.
 _HARD_CRASH_THRESHOLD_M = 50.0
 
-# Finish is detected when track_progress reaches this threshold.
-# Slightly below 1.0 to catch cases where the game rounds or caps progress
-# just before the exact finish line value.  0.98 avoids false positives on
+# Fallback for when the game has not reported the finish: track_progress at or
+# above this counts as one.  Slightly below 1.0 to catch cases where progress is
+# capped just before the end of the centreline.  0.98 avoids false positives on
 # longer tracks where 0.95 could trigger well before the physical finish line.
 _FINISH_THRESHOLD = 0.98
+
+# The finish checkpoint's time is taken only if it is this close to the race
+# clock of the last tick; otherwise (e.g. -1) it is not the time of this finish.
+_FINISH_TIME_TOLERANCE_MS = 100
 
 # Wall-clock limits on waiting for a new episode. The first wait of a session is
 # long because TMInterface connects in the menus: on Windows the user may still be
@@ -167,6 +178,7 @@ class StepState:
     ticks_this_step: int = 1  # game ticks covered by this RL step (≥1; >1 when events were skipped)
     race_time_ms: int = 0  # in-game race clock of this state
     race_id: int = 0  # RaceRecorder race this state belongs to (0 when not recording)
+    finish_time_ms: int | None = None  # the game's finish time; None = not reported by the game
 
 
 class RLClient(PhaseAwareClient):
@@ -252,6 +264,9 @@ class RLClient(PhaseAwareClient):
         # The game thread acts on it on the first later tick where the finish
         # step has been read out of _state_queue.
         self._finish_respawn_pending: bool = False
+        # Game thread only.  Finish time the game reported for the current race;
+        # None until it does, cleared on every restart.
+        self._game_finish_ms: int | None = None
 
         # Backwards-compatibility flag retained for older tests/code that
         # still expect this internal attribute to exist.
@@ -423,6 +438,7 @@ class RLClient(PhaseAwareClient):
         # when the race clock shows that the car has been moved to the start.
         if _time < self._last_race_time_ms:
             self._last_centerline_idx = None
+            self._game_finish_ms = None
         self._last_race_time_ms = _time
 
         state = iface.get_simulation_state()
@@ -486,7 +502,12 @@ class RLClient(PhaseAwareClient):
                         self._drain_and_put(step_state)
                         self._episode_ready.set()
         else:
-            finished = data.track_progress is not None and data.track_progress >= _FINISH_THRESHOLD
+            finish_time_ms = None
+            if self._game_finish_ms is not None:
+                finished = True
+                finish_time_ms = min(self._game_finish_ms, _time)
+            else:
+                finished = data.track_progress is not None and data.track_progress >= _FINISH_THRESHOLD
             hard_crash = data.lateral_offset is not None and abs(data.lateral_offset) > _HARD_CRASH_THRESHOLD_M
 
             # Action windowing (issue #65):
@@ -499,13 +520,14 @@ class RLClient(PhaseAwareClient):
 
             if finished:
                 if self.recorder is not None:
-                    self.recorder.mark_finish(_time)
+                    self.recorder.mark_finish(_time if finish_time_ms is None else finish_time_ms)
                 logger.info(
-                    "[RLClient] on_run_step t=%d: FINISH DETECTED progress=%.4f >= %.2f "
+                    "[RLClient] on_run_step t=%d: FINISH DETECTED by %s, time=%d ms progress=%s "
                     "(auto_respawn=%s finish_pending=%s queue_size=%d)",
                     _time,
+                    "progress threshold" if finish_time_ms is None else "game",
+                    _time if finish_time_ms is None else finish_time_ms,
                     data.track_progress,
-                    _FINISH_THRESHOLD,
                     self._auto_respawn_on_finish,
                     self._finish_respawn_pending,
                     self._state_queue.qsize(),
@@ -551,6 +573,7 @@ class RLClient(PhaseAwareClient):
                     ticks_this_step=ticks_this_step,
                     race_time_ms=_time,
                     race_id=self.recorder.race_id if self.recorder is not None else 0,
+                    finish_time_ms=finish_time_ms,
                 )
                 self._drain_and_put(step_state)
             else:
@@ -569,6 +592,10 @@ class RLClient(PhaseAwareClient):
             self._finish_respawn_pending,
         )
         if current >= target:
+            # A report outside a running race belongs to a race being dropped.
+            # The time is read first: prevent_simulation_finish() overwrites it.
+            if self._running and not self._finish_respawn_pending and self._game_finish_ms is None:
+                self._game_finish_ms = self._read_finish_time(iface)
             # Prevent TMInterface from entering replay-validation ("simulation") mode
             # when the finish line is crossed. Without this, give_up() becomes a no-op
             # (documented TMInterface limitation) and the race never resets.
@@ -587,8 +614,27 @@ class RLClient(PhaseAwareClient):
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _read_finish_time(self, iface: TMInterface) -> int:
+        """The game's time for the finish just reported, in race milliseconds.
+
+        Taken from the finish checkpoint.  Should that be unreadable, the race
+        clock of the tick that crossed the line (the one after the last
+        on_run_step) stands in, which is within one tick of it.
+        """
+        tick_time_ms = self._last_race_time_ms + TICK_MS
+        try:
+            time_ms = int(iface.get_simulation_state().cp_data.cp_times[-1].time)
+        except Exception:
+            logger.warning("[RLClient] could not read the finish time; using t=%d", tick_time_ms, exc_info=True)
+            return tick_time_ms
+        if abs(time_ms - self._last_race_time_ms) > _FINISH_TIME_TOLERANCE_MS:
+            logger.warning("[RLClient] implausible finish time %d ms; using t=%d", time_ms, tick_time_ms)
+            return tick_time_ms
+        return time_ms
+
     def _give_up(self, iface: TMInterface, race_time_ms: int) -> None:
         """Restart the race and start watching for the restart to show."""
+        self._game_finish_ms = None
         # Also on this tick: the throttle must not stay held while give_up() is pending.
         iface.set_input_state(accelerate=False, brake=True, steer=0)
         iface.give_up()

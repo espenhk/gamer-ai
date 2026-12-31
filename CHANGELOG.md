@@ -17,6 +17,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed — TMNF finishes and lap times come from the game (issue #599)
+
+- A TMNF lap now ends when the game reports the finish line, and is timed with the game's own
+  finish time. Before, it ended when centreline progress reached 0.98 (about 0.36 s later on
+  A05), which stays only as a fallback for a finish the game has not reported.
+- Behaviour change: on tracks where the line comes before 0.98 progress, `finish_time_s`,
+  recorded `finish_time_ms` and the `finish_time` reward term use the shorter time, and a
+  finished lap has fewer ticks and less progress, so its total reward differs too. Do not
+  compare times or rewards directly with earlier runs; a resumed run mixes both.
+
 ### Added — headless long-horizon SAC config for TMNF (issue #489)
 
 - `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under

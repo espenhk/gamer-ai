@@ -1766,6 +1766,7 @@ real episode rollouts and goal-detection signals from the game process.
 Not tested here: SB3 resume through the harness (needs `deep_rl`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
+- a grid config with a one-value list is refused (a map list is not); `gs_cmaes.yaml` is one unswept combination (`test_grid_search.py`); a distributed worker reports a refused experiment folder (`test_distributed.py`)
 
 - `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.
 - `test_supervise_gives_up_after_max_restarts` — `max_restarts` bounds restarts.

@@ -32,6 +32,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - The CarRacing `genetic` and `hill_climbing` grids have new `_v2` names, so reruns do not land in old folders. A grid
   rerun whose saved linear weights do not fit the new options now stops before overwriting that folder's configs.
 - `games/car_racing/config/gs_cmaes.yaml` is now a single long-run config (was a 4-combo sweep).
+- `scripts/long_run.py` and `scripts/run_supervised.py` refuse a grid config with a one-value list (map / track lists
+  excepted): `grid_search.py` trains such a run in a sub-folder they did not watch, losing per-chunk history.
 
 ### Fixed — `sc2_reinforce` did not learn at the default `gamma` (issue #658)
 

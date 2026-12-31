@@ -13,9 +13,8 @@ training_params:
   common_episode_seeds: true
   champion_confirm_episodes: 20
 
-  population_size: [32]
-
   policy_params:
+    population_size: 32
     eval_episodes: 8
     initial_sigma: 0.1
     bias_term: true

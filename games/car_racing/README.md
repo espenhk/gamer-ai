@@ -294,9 +294,9 @@ neither in their `training_params.yaml`, so they load and drive as before.
 
 ```bash
 python grid_search.py games/car_racing/config/gs_cmaes.yaml --game car_racing --no-interrupt
-python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2/pop32 --game car_racing --eval
+python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2 --game car_racing --eval
 # the search mean instead of the champion:
-python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2/pop32 --game car_racing --eval --eval-model mean
+python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2 --game car_racing --eval --eval-model mean
 ```
 
 | Setting | Value | Why |

@@ -78,6 +78,7 @@
   - [test\_car\_racing\_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)](#test_car_racing_analyticspy--carracing-specific-analytics-plots-and-report-issues-482-461)
 - [SC2](#sc2)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
+  - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
   - [test\_sc2\_actions.py — discrete action grid + race gating](#test_sc2_actionspy--discrete-action-grid--race-gating)
   - [test\_sc2\_tech\_tree.py — hardcoded tech-tree preconditions (issue #346)](#test_sc2_tech_treepy--hardcoded-tech-tree-preconditions-issue-346)
   - [test\_sc2\_reward.py — SC2 reward calc](#test_sc2_rewardpy--sc2-reward-calc)
@@ -940,7 +941,7 @@ section because both the minigame and Simple64 ladder paths,
 plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
-**Tested.** All three observation specs (15-dim minigame, 46-dim ladder,
+**Tested.** All four observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
 103-dim rich) and the get-spec dispatch; the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
 when it is off the current camera view (beacon-idling fix); the `_action_to_call`
@@ -1009,6 +1010,18 @@ with the SC2 binary.
 - minimap_enemy_cx/cy present in all presets (minigame, ladder, rich)
 - rich spec contains new rich-only feature names (selected_avg_shields/energy, screen_visibility_frac, screen_unit_density_aa_mean, self_weapon_cooldown_mean); not present in ladder
 - alert_count present in ladder and rich; absent from minigame
+
+### test_sc2_unit_slots.py — `move_attack` preset (issue #637)
+
+- preset has 74 unique dims, no economy inputs, and is no map's default
+- own units: 0, 1, 10 and 25; a unit at the top-left corner differs from an empty slot; 25 units give 10 cluster centroids by closeness; clustering ignores input order and keeps total health; coincident units
+- slot stability: a slot follows its unit when x order swaps; deaths leave other slots; a new unit takes the free slot; clusters keep slots; reset forgets; a tight 3x3 block and tight clusters walking 3 px per step keep slots by tag; going from 10 to 11 units and back
+- unit tags: taken from the on-screen `raw_units` rows; cargo rows and mismatched lists get none
+- only `move_attack` asks PySC2 for `raw_units` (skipped without `pysc2`); the replay path's request is checked in `test_sc2_replay_bc_realmodules.py`
+- targets: Baneling and Zergling flags; nearest measured to any own unit; five individual shards; neutrals only on beacon / shard maps; no own units
+- client: beacon and unit reach the observation, replay extraction gives the same vector, reset clears slots; neutral maps read from replay info
+- `--play` passes the experiment's `obs_spec_preset` to the policy loader and the client
+- PySC2's own `feature_units` transform (skipped without `pysc2`)
 
 ### test_sc2_actions.py — discrete action grid + race gating
 - `TestSC2Actions`: shape (`_N_SPATIAL × N² + _N_NON_SPATIAL` rows, 4 cols) / dtype float32 / x+y in unit square

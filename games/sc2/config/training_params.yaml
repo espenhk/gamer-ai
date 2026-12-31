@@ -65,6 +65,8 @@ minimap_layers: []                          # optional minimap channels (sc2_cnn
 # superset that adds per-unit-type counts, screen quadrants, top-3 nearest
 # enemies and available-actions / last-action features.  Existing weight
 # files migrate via the standard "missing key → 0.0" path.
+# "move_attack" (74 dims) gives own-unit slots and nearest targets for the
+# move-and-attack minigames; train it from scratch (see games/sc2/README.md).
 # obs_spec_preset: minigame
 enable_belief: false   # set true to activate fog-of-war belief obs + scouting reward
 

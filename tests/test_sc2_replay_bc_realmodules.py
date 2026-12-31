@@ -58,9 +58,29 @@ def _scenario(tmp: str) -> None:
     from s2clientprotocol import common_pb2, raw_pb2, sc2api_pb2, score_pb2, spatial_pb2, ui_pb2
     # isort: on
 
+    from pysc2.lib import features
+
     from games.sc2 import replay_bc
     from games.sc2.actions import FUNCTION_IDS
     from games.sc2.obs_spec import get_spec
+
+    # Record what the replay path asks PySC2 for.
+    interfaces = []
+    real_features_from_game_info = features.features_from_game_info
+
+    def features_from_game_info(*args, **kwargs):
+        built = real_features_from_game_info(*args, **kwargs)
+        transform = built.transform_obs
+
+        def transform_obs(obs):
+            out = transform(obs)
+            interfaces.append("raw_units" in out)
+            return out
+
+        built.transform_obs = transform_obs
+        return built
+
+    features.features_from_game_info = features_from_game_info
 
     fn_idx = {name: idx for idx, name in FUNCTION_IDS.items()}
 
@@ -160,6 +180,14 @@ def _scenario(tmp: str) -> None:
     ]
     assert pairs[0][0][list(spec.names).index("minerals")] == np.float32(50)
 
+    # Only move_attack needs raw_units (unit tags for its own-unit slots); without
+    # them cloning would match slots by position while the live agent uses tags.
+    for preset in ("minigame", "ladder", "rich", "move_attack"):
+        interfaces.clear()
+        preset_spec = get_spec("Simple64", preset=preset)
+        list(replay_bc.replay_observations("replays/game.SC2Replay", player_id="winner", obs_spec=preset_spec))
+        assert interfaces and all(seen == (preset == "move_attack") for seen in interfaces), preset
+
     # The skipped raw-only action is reported per replay and reaches the summary.
     warnings: list[str] = []
     handler = logging.Handler(logging.WARNING)
@@ -169,5 +197,10 @@ def _scenario(tmp: str) -> None:
     summary = replay_bc.run("replays", "experiment", obs_spec=spec, target="sc2_reinforce", bc_epochs=1)
     assert "game.SC2Replay: skipped 1 of 3 action(s) PySC2 cannot reverse" in warnings
     assert summary["n_actions_unreversible"] == 1
+    interfaces.clear()
+    replay_bc.run(
+        "replays", "tagged", obs_spec=get_spec("Simple64", preset="move_attack"), target="sc2_reinforce", bc_epochs=1
+    )
+    assert interfaces and all(interfaces)
     assert json.loads(pathlib.Path("experiment/bc_summary.json").read_text())["n_actions_unreversible"] == 1
     assert pathlib.Path("experiment/policy_weights.yaml").is_file()

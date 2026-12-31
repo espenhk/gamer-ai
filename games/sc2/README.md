@@ -17,6 +17,7 @@ StarCraft II (PySC2) integration for the tmnf-ai reinforcement learning framewor
   - [Preset: `minigame` (15 dims)](#preset-minigame-15-dims)
   - [Preset: `ladder` (46 dims)](#preset-ladder-46-dims)
   - [Preset: `rich` (103 dims)](#preset-rich-103-dims)
+  - [Preset: `move_attack` (74 dims)](#preset-move_attack-74-dims)
   - [Backward compatibility / weight migration](#backward-compatibility--weight-migration)
 - [Action space](#action-space)
 - [Rewards](#rewards)
@@ -85,7 +86,7 @@ Key config parameters:
 | `screen_size` | `64` | Screen resolution in pixels |
 | `minimap_size` | `64` | Minimap resolution in pixels |
 | `in_game_episode_s` | `120.0` | Wall-clock seconds before truncation (use `600.0` for ladder maps) |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims). Unset = map-name default. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims, never a default). Unset = map-name default. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channels for `sc2_cnn`. Concatenated with screen channels; requires `screen_size == minimap_size`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt mutation scale during the greedy phase. |
@@ -120,7 +121,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Three named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), and `rich` (103 dims, opt-in superset).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Four named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), and `move_attack` (74 dims, opt-in, for the move-and-attack minigames).
 
 ### How a step's observation is built
 
@@ -139,6 +140,7 @@ Set `obs_spec_preset` in `games/sc2/config/training_params.yaml` (or the per-exp
 # obs_spec_preset: minigame   # 15 dims — default for the 7 minigames
 # obs_spec_preset: ladder     # 46 dims — default for ladder maps
 obs_spec_preset: rich         # 103 dims — research-tier superset
+# obs_spec_preset: move_attack  # 74 dims — unit slots and nearest targets
 ```
 
 Leave it unset for the historic map-based default. Setting `rich` explicitly upgrades any map (including minigames) to the full superset.
@@ -271,9 +273,60 @@ Full superset for research / ablation / CNN-conditioning experiments.
 
 > Before #581 the `available_fn_*` inputs were always 0 on a real install. `rich` champions saved before that fix may behave differently now: retrain them.
 
+### Preset: `move_attack` (74 dims)
+
+For `MoveToBeacon`, `CollectMineralShards`, `DefeatRoaches`, `DefeatZerglingsAndBanelings` and `FindAndDefeatZerglings` (issue #637). Own units are described one by one instead of as one centre point, which pushes a policy to move the army as one ball. It has no economy, supply, upgrade, build-queue or creep inputs. It is never a map default, and it is not a superset of the other presets: weights trained under them do not carry over.
+
+```yaml
+obs_spec_preset: move_attack
+policy_params:
+  fn_subset: minigame_move    # sc2_genetic / sc2_cmaes
+```
+
+| # | Name | Description |
+|---|---|---|
+| 0–39 | `own_{i}_count`, `own_{i}_x`, `own_{i}_y`, `own_{i}_hp` | 10 own-unit slots. `count` is 0 for an empty slot, 1 for a single unit, more for a cluster; `hp` is mean HP / max HP |
+| 40–64 | `target_{i}_present`, `_x`, `_y`, `_hp`, `_baneling` | 5 nearest targets, `target_0` closest |
+| 65 | `selected_count` | Units selected (scale 50) |
+| 66 | `self_weapon_cooldown_mean` | Mean own weapon cooldown (scale 50) |
+| 67 | `screen_visibility_frac` | Fraction of screen tiles currently visible |
+| 68–71 | `available_fn_{0..3}` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` available. `available_fn_0` is always 1, so it also acts as the constant input the linear policies lack |
+| 72–73 | `minimap_enemy_cx`, `minimap_enemy_cy` | As in the other presets (scale 64; neutral objective on `MoveToBeacon` / `CollectMineralShards`) |
+
+All other scales are 1.
+
+**Positions** are screen positions mapped to -1 (left / top) … 1 (right / bottom), 0 at the centre, so `action_x = (obs_x + 1) / 2`. A sigmoid head copies a position roughly with a weight of about 2 on it (`sigmoid(2v)` is within 0.12 of `(v + 1) / 2`). Targets are absolute for the same reason: the click is absolute.
+
+**Own-unit slots.** Own units on screen only (PySC2 `feature_units`).
+
+- Up to 10 units: one slot per unit, at its exact position.
+- More than 10: the two closest groups are merged until 10 are left (centroid linkage); each slot is a cluster centroid. About 0.25 ms per step for 25 units and 8 ms for 200.
+- **Slot order** is kept from step to step by unit tag: a slot keeps its unit, and a cluster takes the slot it shares most units with. When a cluster splits, the larger part keeps the slot, and one anchor member decides ties. A fixed spatial order was rejected because units would change slot every time one passed another.
+- **Clusters still churn.** Above 10 units, marching units change slot in about a fifth to a third of unit-steps in simulation: pixel rounding changes which units get merged, and tags cannot remove that.
+- **Tags** come from PySC2's `raw_units` (`feature_units` has `tag = 0`), which this preset alone requests (`use_raw_units`); the action interface is unchanged. It costs PySC2 about 0.4 ms per step at 30 units and 1.4 ms at 120. Without tags, groups are matched by position, and a tight group that moves several pixels per step mixes its slots up.
+- The tracker stores one position and the member tags per slot and is cleared at episode reset.
+
+**Targets** are enemy units, plus neutral ones on `MoveToBeacon` and `CollectMineralShards`. "Nearest" is the distance to the closest own unit (not to the army's centre), or to the screen centre when no own unit is visible. Five covers all four Banelings of `DefeatZerglingsAndBanelings` when they are the closest; if Zerglings are closer, some Banelings are left out.
+
+**Size** (weights):
+
+| Policy | `move_attack` (74) | `minigame` (15) |
+|---|---:|---:|
+| `sc2_genetic` / `sc2_cmaes`, `fn_subset: minigame_move` | 444 | 90 |
+| `sc2_genetic` / `sc2_cmaes`, all functions | 8,732 | 1,770 |
+| `sc2_reinforce`, `hidden_sizes: [128, 64]` (default) | 25,526 | 17,974 |
+| `sc2_lstm`, `hidden_size: 64` (default) | 43,709 | 28,605 |
+| `sc2_lstm`, `hidden_size: 16` | 7,949 | 4,173 |
+
+Use `fn_subset: minigame_move` for the evolutionary policies: CMA-ES keeps a full covariance matrix, which is about 1.6 MB at 444 weights and 600 MB at 8,732. 444 is still five times the 15-dim search, so expect slower convergence. The tabular policies are not suited to 74 dims. No training run has used this preset yet.
+
+**Limit: actions.** No action selects slot `i`. `select_army` moves everyone together; `select_point` (not in `minigame_move`) can click one unit, but a linear policy cannot choose which slot to click. See issue #641.
+
+**Camera.** Units and targets off screen are not listed.
+
 ### Backward compatibility / weight migration
 
-- Existing minigame champions (15-dim) keep loading under any preset because the minigame block is the prefix of all three presets and `WeightedLinearPolicy.from_cfg` / `SC2MultiHeadLinearPolicy.from_cfg` default missing weights to zero.
+- Existing minigame champions (15-dim) keep loading under `minigame`, `ladder` and `rich` because the minigame block is the prefix of those three presets and `WeightedLinearPolicy.from_cfg` / `SC2MultiHeadLinearPolicy.from_cfg` default missing weights to zero.
 - Existing pre-#126 ladder champions (21-dim) load against the new 46-dim ladder spec the same way: weights for the new feature names initialise to zero, weights for the original 21 keys load unchanged.
 - Pre-#122 weight files with `spatial_{0..8}_weights` keys are silently ignored; the new `x_weights` / `y_weights` initialise to zero (sigmoid head emits the centre of the screen until training drifts the weights).
 
@@ -1207,7 +1260,7 @@ game-agnostic `--bc` section under **Running** above and in
 | `step_mul` | `1` | Game ticks per env step. `1` = finest granularity; the policy can act every engine tick (22.4 ticks/s). Higher values coarsen control and raise the effective APM ceiling (e.g. `step_mul=8` ≈ 168 game-time APM max). With `step_mul=1`, `max_apm` is the sole throttle on action rate. |
 | `screen_size`, `minimap_size` | `64` | Square feature-layer resolutions. |
 | `in_game_episode_s` | `120.0` | Seconds before truncation; use `600.0` for ladder maps. |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims). Unset = minigame names → minigame, others → ladder. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims). Unset = minigame names → minigame, others → ladder. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channel names to concatenate with screen channels for `sc2_cnn`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt `mutation_scale` during the greedy phase. |
@@ -1333,15 +1386,16 @@ Continuous `Box([fn_idx, x, y, queue], shape=(4,))`.  `DISCRETE_ACTIONS` (used b
 
 ### Observation space (issue #126)
 
-Three preset specs, opt-in via the `obs_spec_preset` training param:
+Four preset specs, opt-in via the `obs_spec_preset` training param:
 
 | Preset | Dim | Default for | Notes |
 |---|---|---|---|
 | `minigame` | 15 | All minigame names | Player totals, selected-unit summary, screen `player_relative` summary, and minimap beacon centroid (`minimap_enemy_cx`/`minimap_enemy_cy`). |
 | `ladder` | 46 | All non-minigame maps | Adds `food_workers`/`food_army`, idle worker / warp gate / larva counts, minimap stats (`minimap_self_count`, `minimap_enemy_count`, `minimap_visible_frac`, `minimap_explored_frac`, `minimap_camera_x/y`, `game_loop`), the 13 PySC2 score-cumulative entries, screen unit-density / mean-HP, top-K enemy counts (`topk_enemy_within_8`, `topk_enemy_within_24`), and `alert_count` (non-zero when under major attack). |
 | `rich`  | 103 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (6), last-action one-hot (6), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
+| `move_attack` | 74 | Opt-in only | 10 own-unit slots, 5 nearest targets and a few scalars for the move-and-attack minigames; see [the preset](#preset-move_attack-74-dims). |
 
-Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under any preset, and the new feature weights default to zero.
+Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under `ladder` or `rich`, and the new feature weights default to zero.
 
 ### Intra-run parallel evaluation (issue #229)
 

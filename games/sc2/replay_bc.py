@@ -198,6 +198,19 @@ def _parse_replay_info(info: Any) -> tuple[int, dict[int, str]]:
     return winner_id, player_races
 
 
+def _needs_unit_slots(obs_spec: ObsSpec) -> bool:
+    """True for a spec with own-unit slots, which needs unit data and tags."""
+    return "own_0_count" in obs_spec.names
+
+
+def _has_neutral_targets(info: Any) -> bool:
+    """True when a replay_info proto names a map whose objective is neutral."""
+    from games.sc2.client import _NEUTRAL_TARGET_MAPS
+
+    path = str(getattr(info, "local_map_path", "")).replace("\\", "/")
+    return pathlib.PurePosixPath(path).stem in _NEUTRAL_TARGET_MAPS
+
+
 def _resolve_player_id(player_id: int | str, winner_id: int) -> int:
     """Convert *player_id* (``"winner"`` or a positive integer) to a concrete integer."""
     if player_id == _WINNER_SENTINEL:
@@ -315,9 +328,11 @@ def _play_replay(
     feat = sc2_features.features_from_game_info(
         game_info=controller.game_info(),
         use_feature_units=True,
+        # Unit tags for the move_attack preset's own-unit slots, as in the live client.
+        use_raw_units=_needs_unit_slots(obs_spec),
     )
 
-    state = _ObsExtractState()
+    state = _ObsExtractState(neutral_targets=_has_neutral_targets(info))
     skipped_unknown = 0
     n_actions = 0
     unreversible = 0

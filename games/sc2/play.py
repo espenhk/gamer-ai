@@ -81,7 +81,8 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     minimap_size = p.get("minimap_size", 64)
     agent_race = p.get("agent_race", "random")
 
-    policy = _load_champion_policy(weights_file, map_name)
+    obs_spec_preset = p.get("obs_spec_preset")
+    policy = _load_champion_policy(weights_file, map_name, obs_spec_preset=obs_spec_preset)
 
     print()
     print("=" * 52)
@@ -100,6 +101,7 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         screen_size=screen_size,
         minimap_size=minimap_size,
         agent_race=agent_race,
+        obs_spec_preset=obs_spec_preset,
         play_mode=True,
     )
 

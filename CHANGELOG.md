@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — SC2 `move_attack` observation preset (issue #637)
+
+- New opt-in `obs_spec_preset: move_attack` (74 dims) for the move-and-attack minigames: 10
+  own-unit slots (one per unit, or closeness clusters above 10) that keep their unit from step
+  to step, the 5 nearest targets with health and a Baneling flag, and a few scalars. No map
+  defaults to it and the other presets are unchanged. Actions cannot yet select one slot (#641).
+
+### Fixed — SC2 `--play` ignored `obs_spec_preset`
+
+- `--play` loaded the champion and built observations with the map's default preset. It now uses
+  the experiment's `obs_spec_preset`, as `--eval` does.
+
 ### Fixed — SC2 replay behaviour cloning crashed with the real PySC2 (issue #592)
 
 - `--bc --replay-dir` failed before reading a step: `Size2DI` was looked up in `sc2api_pb2`

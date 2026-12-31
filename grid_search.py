@@ -39,6 +39,7 @@ from typing import Any
 import yaml
 
 from framework.env_loader import load_dotenv
+from framework.obs_fingerprint import fingerprint_path
 
 load_dotenv()
 
@@ -402,7 +403,8 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     ``policy_weights.npz`` (``sc2_cnn``), ``trainer_state.npz`` (MLP
     gradient targets such as ``sc2_reinforce``), and
     ``policy_weights_qtable.npz`` (tabular targets ``epsilon_greedy`` /
-    ``ucb_q``) when they exist in *bc_warmstart_dir*.
+    ``ucb_q``) when they exist in *bc_warmstart_dir*, plus the observation-scale
+    record that belongs to them.
     """
     copied = []
     for fname in (
@@ -421,6 +423,13 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
             f"No BC weight files found in {bc_warmstart_dir!r}. "
             "Expected at least policy_weights.yaml or policy_weights.npz."
         )
+    # The record must describe the copied weights: never leave the combo's old one.
+    src = fingerprint_path(os.path.join(bc_warmstart_dir, "policy_weights.yaml"))
+    dst = fingerprint_path(os.path.join(experiment_dir, "policy_weights.yaml"))
+    if os.path.exists(src):
+        shutil.copy2(src, dst)
+    elif os.path.exists(dst):
+        os.remove(dst)
     logger.debug("BC warm-start: copied %s → %s", copied, experiment_dir)
 
 

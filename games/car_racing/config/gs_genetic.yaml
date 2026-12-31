@@ -11,7 +11,7 @@
 #
 # Combos: 2 x 3 = 6
 
-base_name: "gs_car_racing_genetic_v1"
+base_name: "gs_car_racing_genetic_v2"
 game: car_racing
 
 training_params:

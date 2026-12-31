@@ -11,6 +11,8 @@ import yaml
 import games.tmnf.policies  # noqa: F401 — registers cmaes
 from framework.obs_spec import ObsDim, ObsSpec
 from framework.policies import POLICY_REGISTRY, GeneticPolicy, WeightedLinearPolicy
+from framework.run_config import GameSpec, ProbeSpec, RunConfig
+from framework.training import train_rl
 
 SPEC = ObsSpec([ObsDim("a", 1.0, ""), ObsDim("b", 2.0, "")])
 HEADS = ["steer", "accel", "brake"]
@@ -99,3 +101,29 @@ def test_genetic_without_options_saves_the_old_format(tmp_path):
     policy = GeneticPolicy(SPEC, HEADS, population_size=3, elite_k=2)
     policy.initialize_random()
     assert list(policy.population[0].to_cfg()) == ["steer_weights", "accel_weights", "brake_weights"]
+
+
+@pytest.mark.parametrize("option", ["bias_term", "proportional_pedals"])
+def test_probe_cold_start_rejects_the_options(option, tmp_path):
+    """The probe / cold-start phase builds its own policies, which would drop the options."""
+
+    def no_env():
+        raise AssertionError("the run must be rejected before the game is started")
+
+    spec = GameSpec(
+        experiment_name="t",
+        track="t",
+        make_env_fn=no_env,
+        obs_spec=SPEC,
+        head_names=HEADS,
+        discrete_actions=np.zeros((1, 3)),
+        weights_file=str(tmp_path / "policy_weights.yaml"),
+        reward_config_file=str(tmp_path / "reward_config.yaml"),
+        save_results_fn=lambda *_: None,
+        game_name="tmnf",
+    )
+    config = RunConfig(n_sims=1, in_game_episode_s=1.0, policy_type="hill_climbing", policy_params={option: True})
+    probe = ProbeSpec(actions=[np.zeros(3)], probe_in_game_s=1.0, cold_start_restarts=1, cold_start_sims=1)
+    with pytest.raises(ValueError, match="probe/cold-start"):
+        train_rl(spec, config, probe=probe, no_interrupt=True)
+    assert not (tmp_path / "policy_weights.yaml").exists()

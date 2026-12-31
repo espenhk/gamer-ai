@@ -296,12 +296,14 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_readme_policies.py — README policy tables are real (issue #661)
 - every `policy_type` in the CarRacing and `gym_classic` "Supported policies" tables can be constructed for that game (SB3 rows skip without SB3; `test-sb3` runs them)
 - the checked-in `gs_cmaes.yaml` builds a 57-weight, population-32 policy
+- in a fresh interpreter, building the adapter alone registers every listed type
 - not covered: the other games' tables (several list policies their adapter does not register), training
 
 ### test_linear_output.py — `bias_term` / `proportional_pedals` of the linear policies (issue #661)
 - defaults keep on/off pedals and the old file keys; proportional clipping and bias; round trip, pickle and mutation keep the options
 - `hill_climbing` / `genetic` / `cmaes` save, resume and reject a weights file written with other options
 - CMA-ES parameter count and initial pedal biases
+- the probe / cold-start phase rejects the two options before the game starts
 
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1
@@ -950,7 +952,10 @@ files are written without crashing).
 - needs Box2D (`car-racing` job); the `ppo` / `sac` cases also need SB3 (`test-sb3` job)
 - two short generations / episodes for every non-SB3 README policy, one short SB3 run for `ppo` and `sac`
 - `cmaes` on 2 spawned workers with shared seeds and champion confirmation, then held-out evaluation of its champion
-- `set_episode_seed`: same seed gives the same track, used for one reset only
+- `set_episode_seed`: same seed gives the same track, used for one reset only; a seed in the held-out range is moved out
+- with 2 workers and shared seeds every candidate drives the same tracks
+- a grid rerun with incompatible linear weights leaves the old folder byte-identical and evaluable
+- `cmaes` `--eval-model mean` loads and evaluates the search mean
 - not tested: that any policy learns to drive
 
 ### test_episode_metrics_records.py — evolutionary records with `episode_metrics` (issue #655)

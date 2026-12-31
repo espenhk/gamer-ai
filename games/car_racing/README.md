@@ -208,11 +208,11 @@ python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --
 - **Tracks:** seeds `1_000_000_000 + i`, `i = 0 .. num_episodes-1` (default 100, at most 10 000). Training never uses them: it resets without a seed (OS entropy), or, for SB3 with `policy_params.seed`, from that seed's stream. A training seed inside the reserved range is rejected.
 - **Environment:** built by the game adapter from the experiment's own `training_params.yaml` and `reward_config.yaml`, with the same observation wrappers as training. Actions are deterministic. Nothing is trained or changed.
 - **No off-track cut-off:** each episode plays on as in plain `CarRacing-v3`, so `standard_score` is exact (`estimated_episodes` in the summary is 0). The shaped `reward` comes from the same rollout: it is what training would have recorded, with the cut-off's charge at the step where it would have fired (`off_track_cutoff`, counted as `off_track_cutoffs`) and nothing after. `steps`, tiles, lap completion and lap time describe the whole rollout, so a car that gets back after that point can still complete the lap.
-- **Which saved file** (SB3 policies, `--eval-model`):
+- **Which saved file** (`--eval-model`; `final` and `best` are for SB3 policies):
   - `final` (default): `policy_weights_sb3_checkpoint.zip`, the state at the last checkpoint (every `checkpoint_freq` steps and at a clean end of training).
   - `best`: `policy_weights_sb3_model.zip`, saved when a **single training episode** beat the best shaped reward so far, so it is partly a lucky track. After a plain resume (no `scripts/long_run.py` budget) "so far" starts again from that invocation.
-  - `hill_climbing`, `genetic`, `neural_net` and `cmaes` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. Policies that act randomly at inference (the Q-table ones) are not supported.
-- **Output:** `results/eval_<final|best|champion>.json` (or `--eval-output PATH`): per-episode rows, and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
+  - `hill_climbing`, `genetic` and `neural_net` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. `cmaes` scores its champion, or with `--eval-model mean` its search mean (`policy_weights_mean.yaml`). Policies that act randomly at inference (the Q-table ones) are not supported.
+- **Output:** `results/eval_<final|best|champion|mean>.json` (or `--eval-output PATH`): per-episode rows, and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
 
 `--eval` works the same way for `gym_classic` and `gym_mujoco` (their reward statistics; no lap or 900-line fields).
 
@@ -294,7 +294,9 @@ neither in their `training_params.yaml`, so they load and drive as before.
 
 ```bash
 python grid_search.py games/car_racing/config/gs_cmaes.yaml --game car_racing --no-interrupt
-python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2__pop32 --game car_racing --eval
+python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2/pop32 --game car_racing --eval
+# the search mean instead of the champion:
+python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2/pop32 --game car_racing --eval --eval-model mean
 ```
 
 | Setting | Value | Why |
@@ -305,7 +307,8 @@ python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2__p
 | `champion_confirm_episodes` | 20 | A lucky candidate must win again on fresh tracks before it takes the title |
 | `initial_sigma` | 0.1 | Some normalised observations reach several units, so larger steps saturate the outputs |
 | `initial_accel_bias`, `initial_brake_bias` | 0.5, -0.5 | A zero mean barely moves; this one drives forward from the start |
-| `n_sims`, `n_workers` | 1000, 2 | About 10 hours on 2 busy cores (estimate) |
+| `n_sims`, `n_workers` | 1000, 2 | 5 to 14 hours on 2 cores, depending on load (estimate) |
 
-`policy_weights_mean.yaml` (the search mean) is written every generation next to the champion.
+`policy_weights_mean.yaml` (the search mean) is written every generation next to the champion;
+`--eval-model mean` scores it.
 `common_episode_seeds` also works with `genetic` and `lstm` on this game.

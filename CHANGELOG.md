@@ -27,7 +27,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `policy_params.bias_term` and `proportional_pedals` for `hill_climbing`, `genetic` and `cmaes` (off by default,
   other games unchanged). CarRacing's master config and grid configs turn them on for **new** experiments.
 - `cmaes` also takes `initial_accel_bias` / `initial_brake_bias`.
-- CarRacing supports `common_episode_seeds` and `n_workers > 1`, and `--eval` accepts `cmaes`.
+- CarRacing supports `common_episode_seeds` and `n_workers > 1`, and `--eval` accepts `cmaes`; `--eval-model mean`
+  scores its search mean.
+- The CarRacing `genetic` and `hill_climbing` grids have new `_v2` names, so reruns do not land in old folders. A grid
+  rerun whose saved linear weights do not fit the new options now stops before overwriting that folder's configs.
 - `games/car_racing/config/gs_cmaes.yaml` is now a single long-run config (was a 4-combo sweep).
 
 ### Fixed — `sc2_reinforce` did not learn at the default `gamma` (issue #658)

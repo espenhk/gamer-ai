@@ -13,7 +13,7 @@
 #
 # Combos: 3 x 2 = 6
 
-base_name: "gs_car_racing_hc_v1"
+base_name: "gs_car_racing_hc_v2"
 game: car_racing
 
 training_params:

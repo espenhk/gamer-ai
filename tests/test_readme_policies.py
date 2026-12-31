@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -83,6 +85,27 @@ def test_listed_policy_can_be_constructed(game_dir, policy_type, tmp_path):
         pytest.importorskip("stable_baselines3")
         pytest.importorskip("sb3_contrib")
     construct(_GAME_NAMES.get(game_dir, game_dir), policy_type, tmp_path)
+
+
+@pytest.mark.parametrize("game_dir", _CHECKED_GAMES)
+def test_adapter_alone_registers_the_listed_policies(game_dir, tmp_path):
+    """In a fresh interpreter, so that no other test's import can register them."""
+    code = (
+        "import sys, pathlib; sys.path[:0] = ['tests', '.']\n"
+        "import test_readme_policies as t\n"
+        "from framework.policies import POLICY_REGISTRY\n"
+        "t.build_game_spec(sys.argv[1], pathlib.Path(sys.argv[2]), 'genetic')\n"
+        "print(*sorted(set(t.listed_policies(sys.argv[3])) - set(POLICY_REGISTRY)))"
+    )
+    game = _GAME_NAMES.get(game_dir, game_dir)
+    result = subprocess.run(
+        [sys.executable, "-c", code, game, str(tmp_path), game_dir],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.split() == []
 
 
 def test_car_racing_cmaes_grid_config_builds_its_policy(tmp_path):

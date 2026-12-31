@@ -227,6 +227,67 @@ def test_champion_outscoring_itself_does_not_raise_the_unseeded_bar(tmp_path, mo
     assert not result.greedy_sims[0].improved
 
 
+@pytest.mark.parametrize("placeholder_later", [100.0, 1.0], ids=["would_lose", "would_tie"])
+@pytest.mark.parametrize("seed_base", [None, 0], ids=["unseeded", "seeded"])
+@pytest.mark.parametrize("kind", ["cmaes", "genetic"])
+def test_fresh_run_saves_its_first_champion(kind, seed_base, placeholder_later, tmp_path, monkeypatch):
+    """No champion on disk yet: confirmation must not leave the run without one."""
+    if kind == "cmaes":
+        policy = SC2CMAESPolicy(population_size=_POP, eval_episodes=_EVAL, fn_subset="minigame_move", seed=0)
+        loop, placeholder = _greedy_loop_cmaes, None
+    else:
+        policy = SC2GeneticPolicy(population_size=_POP, elite_k=2, eval_episodes=_EVAL, fn_subset="minigame_move")
+        loop = _greedy_loop_genetic
+    policy.initialize_random()
+    if kind == "genetic":
+        placeholder = policy._champion
+        assert placeholder is policy.population[0]
+    played: dict[bytes, int] = {}
+
+    def run(env, individual, obs, **kwargs):
+        # The placeholder ranks last; a confirmation against it would be lost or tied.
+        key = individual.to_flat().tobytes()
+        n = played[key] = played.get(key, 0) + 1
+        if individual is placeholder:
+            reward = -1.0 if n <= _EVAL else placeholder_later
+        else:
+            reward = 1.0
+        return LoopEpisodeResult(reward=reward, info={}, throttle_counts=[0, 0, 0], total_steps=1, trace=None)
+
+    monkeypatch.setattr("framework.training._run_episode", run)
+
+    result = _run(policy, loop, tmp_path, episode_seed_base=seed_base, confirm_episodes=_CONFIRM)
+
+    assert result.greedy_sims[0].improved
+    assert policy._champion is not None
+    assert (tmp_path / "weights.yaml").exists()
+
+
+@pytest.mark.parametrize("seed_base", [None, 0], ids=["unseeded", "seeded"])
+def test_champion_loaded_without_a_reward_is_still_defended(seed_base, tmp_path, monkeypatch):
+    """A re-run seeds the champion from file with no reward; that one is on disk."""
+    policy, loop, _ = _setup("genetic")
+    champion = SC2MultiHeadLinearPolicy(policy._obs_spec, fn_ids=policy._fn_ids)
+    policy.initialize_from_champion(champion)
+    policy._champion_reward = float("-inf")
+    lucky = policy.population[1]
+    played: list[int] = [0]  # episodes of the lucky member
+
+    def run(env, individual, obs, **kwargs):
+        reward = _CHAMPION_SCORE if individual is champion else 0.0
+        if individual is lucky:
+            played[0] += 1
+            reward = _LUCKY if played[0] <= _EVAL else 0.0
+        return LoopEpisodeResult(reward=reward, info={}, throttle_counts=[0, 0, 0], total_steps=1, trace=None)
+
+    monkeypatch.setattr("framework.training._run_episode", run)
+
+    _run(policy, loop, tmp_path, episode_seed_base=seed_base, confirm_episodes=_CONFIRM)
+
+    assert played[0] == _EVAL + _CONFIRM  # it was challenged and lost
+    assert policy._champion is champion
+
+
 def test_cmaes_loop_saves_the_distribution_mean_as_a_loadable_policy(tmp_path, monkeypatch):
     policy, loop, champion = _setup("cmaes")
     _script(monkeypatch, champion, later=1.0)

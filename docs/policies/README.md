@@ -111,17 +111,31 @@ reward. With few `eval_episodes` a lucky weaker candidate can take it, and no ea
 `training_params.champion_confirm_episodes: N` (default `0` = off) adds a second test. The challenger and the
 champion it would replace each play `N` further episodes, and the challenger takes over only with a strictly higher
 mean on those; the episodes that picked it do not count. A tie or a failed worker keeps the champion. Selection,
-breeding and the distribution update still use the generation's episodes only.
+breeding and the distribution update still use the generation's episodes only. A fresh run has no saved champion
+yet, so its first winner is saved without this test.
 
 - With `common_episode_seeds`, both play the same `N` episodes, from a seed of their own. `champion_reward` stays
   the holder's score on the generation's episodes.
-- Without it, `champion_reward` (the bar for later challengers, and the run's best reward) becomes the holder's mean
-  on the `N` episodes. For `lstm` and CNN evolution the step-size rule counts successes against that bar, so it
-  changes too. For `genetic`, `adaptive_mutation` counts only confirmed replacements.
+- Without it, `champion_reward` (the bar for later challengers) becomes the holder's mean on the `N` episodes, and
+  so does the best reward in the training log and the long-run progress file. The per-generation record's `reward`
+  stays the generation's best, confirmed or not, so the analytics reports, `grid_search.py` and
+  `cross_grid_report.py`, which take its maximum, can still show a rejected score. For `lstm` and CNN evolution the
+  step-size rule counts successes against the bar, so it changes too. For `genetic`, `adaptive_mutation` counts
+  only confirmed replacements.
 - It lowers the chance of a bad replacement and does not remove it: a weaker candidate can also be lucky twice.
   A larger `N` lowers the chance further.
 - Cost: `2 × N` episodes in each generation that has a challenger. They are not part of the budgets below. With
   `n_workers > 1` the two sides run on one worker each.
+- Extra cost with `common_episode_seeds` (SC2): each process that plays a confirmation first creates another game
+  (seconds), and episode `k` is reached by `30 × k` restarts, so the rewinding grows with `N²`: 1,350 restarts per
+  side at `N = 10`, 5,700 at `N = 20`. Extrapolating from the rewind times in the
+  [SC2 README](../../games/sc2/README.md#common-episode-seeds-minigames), that is about 18 s and 76 s per side on
+  top of the episodes themselves (not measured).
+- Suggested start: `N = 10` (untested). A `MoveToBeacon` champion's score has a standard deviation of about 9 per
+  episode, so a 10-episode mean has a standard error of about 3, about the 3.4-point gap between champion and mean
+  that prompted this key. That is a coarse test: if the two sides' scores were independent, a challenger 3.4 points
+  weaker would still pass about 1 time in 5. Sharing episodes may lower that. `N = 20` is stricter but costs about
+  four times as much rewinding under common seeds.
 
 The `cmaes` loop also writes the distribution mean, for `cmaes` and `sc2_cmaes`, to `policy_weights_mean.yaml`
 after every generation, in the champion's format. It can beat the champion on fresh episodes. To score or play

@@ -1137,6 +1137,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 ### test_champion_confirm.py — confirming a new champion (issue #612)
 - genetic and CMA-ES loops, serial and parallel, with and without common seeds: a challenger that is lucky on its ranking episodes does not take the title or overwrite the saved champion, and one that also wins the confirmation does
 - off by default: no extra episodes, the lucky challenger wins as before
+- a fresh run saves its first champion, even when the genetic loop's random placeholder would win or tie the confirmation; a champion loaded from file without a reward is still defended
 - both sides play the same confirmation episodes from a seed apart from the generation's; a tie or a failed worker keeps the champion; a champion that out-scores itself does not raise the unseeded bar
 - the CMA-ES distribution mean is written to `*_mean.yaml` and loads back
 - `train_rl` passes `champion_confirm_episodes` to the loop; negative values and loops without a champion rule are rejected

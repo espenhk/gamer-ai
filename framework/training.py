@@ -791,10 +791,16 @@ def _confirm_champion(
     bar for later challengers, so it becomes the title holder's mean on the
     confirmation episodes.
 
+    A random start's placeholder champion (``policy._placeholder`` with no
+    reward yet) has never been saved, so it is not defended: the first winner
+    takes the title and goes to disk.  A champion loaded from file also starts
+    without a reward, and is defended.
+
     Returns ``(champion_changed, env_steps_played)``.
     """
     challenger, challenger_reward = policy._champion, policy._champion_reward
-    if previous is None:
+    never_saved = previous is getattr(policy, "_placeholder", None) and not math.isfinite(previous_reward)
+    if previous is None or never_saved:
         return True, 0
     if challenger is previous:
         if seed is None and math.isfinite(previous_reward):

@@ -35,9 +35,9 @@ from games.tmnf.curiosity import ICM, RND
 from games.tmnf.env import TMNFEnv
 from games.tmnf.reward import RewardConfig
 from games.tmnf.state import Vec3
-from games.tmnf.track import Centerline
 
 _MASTER_REWARD_CONFIG = os.path.join(os.path.dirname(__file__), "..", "games", "tmnf", "config", "reward_config.yaml")
+_A03_CENTERLINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "games", "tmnf", "tracks", "a03.npy")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -379,11 +379,12 @@ class TestDefaultPaths(unittest.TestCase):
             os.chdir(tmp)
             try:
                 env = TMNFEnv()
-                centerline = Centerline(client_cls.call_args.args[0])  # raises if the file is missing
+                # samefile raises if the path the env passes on is missing.
+                is_a03 = os.path.samefile(client_cls.call_args.args[0], _A03_CENTERLINE)
             finally:
                 os.chdir(cwd)
         self.assertEqual(env._reward_config, RewardConfig.from_yaml(_MASTER_REWARD_CONFIG))
-        self.assertIsNotNone(centerline)
+        self.assertTrue(is_a03)
 
 
 if __name__ == "__main__":

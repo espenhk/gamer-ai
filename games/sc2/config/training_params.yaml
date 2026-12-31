@@ -131,6 +131,7 @@ policy_params:
 #   gamma: 0.995
 #   entropy_coeff: 0.05
 #   baseline: running_mean
+#   spatial_std: 0.1         # std of the click position, fraction of the screen
 
 # ---------------------------------------------------------------------------
 # Behaviour-cloning pre-training (--bc mode, issue #353)

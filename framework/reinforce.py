@@ -1,7 +1,7 @@
 """Generic REINFORCE (Monte Carlo Policy Gradient) policies.
 
 REINFORCEPolicy       — single softmax output head over a discrete action set.
-TwoHeadREINFORCEPolicy — shared trunk + fn_idx softmax head + spatial sigmoid
+TwoHeadREINFORCEPolicy — shared trunk + fn_idx softmax head + Gaussian spatial
                          head; mirrors the SC2 two-head design but parameterised
                          on obs_spec / n_fn_ids / n_spatial so it can be used by
                          any game integration that needs a combined discrete +
@@ -11,7 +11,7 @@ TwoHeadREINFORCEPolicy — shared trunk + fn_idx softmax head + spatial sigmoid
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import NamedTuple
 
 import numpy as np
@@ -31,9 +31,7 @@ logger = logging.getLogger(__name__)
 class _GradEntry(NamedTuple):
     """Per-step trajectory entry stored by :class:`TwoHeadREINFORCEPolicy`.
 
-    Fields match the tuple layout that the gradient-accumulation loop in
-    ``on_episode_end`` unpacks, so the namedtuple can be used with
-    ``_replace(fn_idx=...)`` in tests without any extra plumbing.
+    A namedtuple so tests can override a field with ``_replace(fn_idx=...)``.
     """
 
     trunk_layer_inputs: list  # input to each trunk layer (for backprop)
@@ -41,7 +39,9 @@ class _GradEntry(NamedTuple):
     h_last: np.ndarray  # shared trunk output, shape (h_dim,)
     fn_probs: np.ndarray  # masked softmax probabilities, shape (n_fn_ids,)
     fn_idx: int  # sampled function index
-    sp_sig: np.ndarray  # sigmoid spatial outputs, shape (n_spatial,)
+    sp_sig: np.ndarray  # sigmoid spatial means, shape (n_spatial,)
+    sp_sample: np.ndarray  # Gaussian sample before clipping, shape (n_spatial,)
+    sp_used: bool  # True when the coordinate was sampled and fn_idx takes one
     fn_mask: np.ndarray  # bool availability mask, shape (n_fn_ids,)
 
 
@@ -359,11 +359,15 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
 
     * **fn_head** — *n_fn_ids* logits, softmax → sampled ``fn_idx``;
       unavailable IDs are masked to ``-∞`` before sampling.
-    * **spatial_head** — *n_spatial* logits, sigmoid → continuous coordinates
-      in ``[0, 1]^n_spatial``.
+    * **spatial_head** — *n_spatial* logits, sigmoid → mean ``mu`` of a
+      Gaussian with fixed standard deviation *spatial_std*.  The coordinate is
+      sampled from it and clipped to ``[0, 1]^n_spatial``.
 
-    Both heads are trained jointly via REINFORCE with a deterministic gradient
-    for the spatial head (sigmoid policy gradient).
+    Both heads are trained by REINFORCE.  The spatial score function uses the
+    sample from before clipping: clipping is then part of the environment, so
+    the gradient stays unbiased at the screen edges without a censored
+    likelihood.  Only steps whose ``fn_idx`` takes a coordinate update the
+    spatial head (the others could only add noise).
 
     Parameters
     ----------
@@ -372,9 +376,9 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
     n_fn_ids :
         Width of the fn_idx softmax head.
     n_spatial :
-        Width of the spatial sigmoid head (e.g. 2 for (x, y)).
+        Width of the spatial head (e.g. 2 for (x, y)).
     action_fn :
-        Callable ``(fn_idx: int, sp_sig: np.ndarray) -> np.ndarray`` that
+        Callable ``(fn_idx: int, coords: np.ndarray) -> np.ndarray`` that
         assembles the policy's action array from sampled outputs.
     hidden_sizes :
         Shared trunk hidden-layer widths (default ``[128, 64]``).
@@ -383,14 +387,26 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
     gamma :
         Discount factor (default ``0.995``).
     entropy_coeff :
-        Entropy regularisation weight for the fn head (default ``0.05``).
+        Entropy regularisation weight for the fn head (default ``0.05``).  The
+        spatial head's entropy is constant because its std is fixed.
     baseline :
         ``"running_mean"`` (EMA) or ``"none"``.
+    spatial_std :
+        Standard deviation of the spatial Gaussian, as a fraction of the
+        coordinate range (default ``0.1``).  Must be positive.
+    spatial_fn_ids :
+        fn IDs that use the coordinate.  ``None`` means all of them do.
     available_fn_ids_fn :
         Optional callable ``(info: dict) -> set[int] | None`` that returns
         available fn IDs per step.  ``None`` means all IDs are available.
     seed :
         Optional RNG seed.
+
+    Attributes
+    ----------
+    spatial_sampling :
+        ``True`` (default) samples the coordinate.  Set ``False`` to play the
+        Gaussian mean; such steps do not update the spatial head.
     """
 
     def __init__(
@@ -405,9 +421,16 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         gamma: float = 0.995,
         entropy_coeff: float = 0.05,
         baseline: str = "running_mean",
+        spatial_std: float = 0.1,
+        spatial_fn_ids: Collection[int] | None = None,
         available_fn_ids_fn: Callable[..., set[int] | None] | None = None,
         seed: int | None = None,
     ) -> None:
+        if not spatial_std > 0:
+            raise ValueError(f"spatial_std must be positive, got {spatial_std}")
+        self._spatial_std = float(spatial_std)
+        self._spatial_fn_ids = None if spatial_fn_ids is None else frozenset(spatial_fn_ids)
+        self.spatial_sampling = True
         self._obs_spec = obs_spec
         self._obs_dim = obs_spec.dim
         self._scales = obs_spec.scales
@@ -542,6 +565,10 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             [_sigmoid(float(sp_logits[i])) for i in range(self._n_spatial)],
             dtype=np.float32,
         )
+        sp_sample = sp_sig
+        if self.spatial_sampling:
+            sp_sample = sp_sig + self._spatial_std * self._rng.standard_normal(self._n_spatial).astype(np.float32)
+        sp_used = self.spatial_sampling and (self._spatial_fn_ids is None or fn_idx in self._spatial_fn_ids)
 
         self._ep_grads.append(
             _GradEntry(
@@ -551,11 +578,13 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
                 fn_probs=fn_probs.copy(),
                 fn_idx=fn_idx,
                 sp_sig=sp_sig.copy(),
+                sp_sample=sp_sample.copy(),
+                sp_used=sp_used,
                 fn_mask=fn_mask.copy(),
             )
         )
 
-        return self._action_fn(fn_idx, sp_sig)
+        return self._action_fn(fn_idx, np.clip(sp_sample, 0.0, 1.0))
 
     def update(
         self,
@@ -598,6 +627,31 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         else:
             G_norm = G - baseline_for_advantages
 
+        dW_trunk, dB_trunk, dW_fn, dB_fn, dW_sp, dB_sp = self._episode_gradients(G_norm)
+
+        lr_t = self._lr / T
+        for i in range(len(self._trunk_w)):
+            self._trunk_w[i] += (lr_t * dW_trunk[i]).astype(np.float32)
+            self._trunk_b[i] += (lr_t * dB_trunk[i]).astype(np.float32)
+        self._fn_w += (lr_t * dW_fn).astype(np.float32)
+        self._fn_b += (lr_t * dB_fn).astype(np.float32)
+        self._sp_w += (lr_t * dW_sp).astype(np.float32)
+        self._sp_b += (lr_t * dB_sp).astype(np.float32)
+
+        self._ep_grads.clear()
+        self._ep_rewards.clear()
+
+    def _episode_gradients(
+        self, advantages: np.ndarray
+    ) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Ascent gradients over the first ``len(advantages)`` stored steps.
+
+        The objective is the sum over steps of
+        ``advantage * (log pi_fn + log N(sample; mu, std))`` plus
+        ``entropy_coeff * H(pi_fn)``, with the Gaussian term only on steps
+        with ``sp_used``.  Returns ``(dW_trunk, dB_trunk, dW_fn, dB_fn,
+        dW_sp, dB_sp)``.
+        """
         dW_trunk = [np.zeros_like(w, dtype=np.float64) for w in self._trunk_w]
         dB_trunk = [np.zeros_like(b, dtype=np.float64) for b in self._trunk_b]
         dW_fn = np.zeros_like(self._fn_w, dtype=np.float64)
@@ -605,9 +659,9 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         dW_sp = np.zeros_like(self._sp_w, dtype=np.float64)
         dB_sp = np.zeros_like(self._sp_b, dtype=np.float64)
 
-        for t in range(T):
-            l_in, pre_r, h_last, fn_probs, fn_idx, sp_sig, fn_mask = self._ep_grads[t]
-            advantage = float(G_norm[t])
+        for t, advantage in enumerate(advantages):
+            l_in, pre_r, h_last, fn_probs, fn_idx, sp_sig, sp_sample, sp_used, fn_mask = self._ep_grads[t]
+            advantage = float(advantage)
 
             delta_fn = -fn_probs.copy().astype(np.float64)
             delta_fn[fn_idx] += 1.0
@@ -621,8 +675,12 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
                 ent_grad_fn[fn_mask] = -(fn_probs[fn_mask].astype(np.float64) * (log_p_fn[fn_mask] + H_fn))
                 delta_fn += self._entropy_coeff * ent_grad_fn
 
-            sp_sig_d = sp_sig.astype(np.float64)
-            delta_sp = advantage * (sp_sig_d * (1.0 - sp_sig_d))
+            delta_sp = np.zeros(self._n_spatial, dtype=np.float64)
+            if sp_used:
+                # d log N(sample; mu, std) / d logit, with mu = sigmoid(logit).
+                mu = sp_sig.astype(np.float64)
+                score = (sp_sample.astype(np.float64) - mu) / self._spatial_std**2
+                delta_sp = advantage * score * mu * (1.0 - mu)
 
             h_last_d = h_last.astype(np.float64)
             dW_fn += np.outer(delta_fn, h_last_d)
@@ -640,17 +698,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
                     if i > 0:
                         g_trunk = self._trunk_w[i].T.astype(np.float64) @ g_trunk
 
-        lr_t = self._lr / T
-        for i in range(len(self._trunk_w)):
-            self._trunk_w[i] += (lr_t * dW_trunk[i]).astype(np.float32)
-            self._trunk_b[i] += (lr_t * dB_trunk[i]).astype(np.float32)
-        self._fn_w += (lr_t * dW_fn).astype(np.float32)
-        self._fn_b += (lr_t * dB_fn).astype(np.float32)
-        self._sp_w += (lr_t * dW_sp).astype(np.float32)
-        self._sp_b += (lr_t * dB_sp).astype(np.float32)
-
-        self._ep_grads.clear()
-        self._ep_rewards.clear()
+        return dW_trunk, dB_trunk, dW_fn, dB_fn, dW_sp, dB_sp
 
     # ------------------------------------------------------------------
     # Serialisation
@@ -664,6 +712,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             "gamma": float(self._gamma),
             "entropy_coeff": float(self._entropy_coeff),
             "baseline": self._baseline_type,
+            "spatial_std": float(self._spatial_std),
             "n_fn_ids": self._n_fn_ids,
             "n_spatial": self._n_spatial,
             "obs_dim": self._obs_dim,
@@ -683,6 +732,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         obs_spec: ObsSpec,
         action_fn: Callable[[int, np.ndarray], np.ndarray],
         available_fn_ids_fn: Callable[..., set[int] | None] | None = None,
+        spatial_fn_ids: Collection[int] | None = None,
     ) -> TwoHeadREINFORCEPolicy:
         obj = cls(
             obs_spec=obs_spec,
@@ -694,6 +744,8 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             gamma=cfg.get("gamma", 0.995),
             entropy_coeff=cfg.get("entropy_coeff", 0.05),
             baseline=cfg.get("baseline", "running_mean"),
+            spatial_std=cfg.get("spatial_std", 0.1),
+            spatial_fn_ids=spatial_fn_ids,
             available_fn_ids_fn=available_fn_ids_fn,
         )
         if "trunk_weights" in cfg:

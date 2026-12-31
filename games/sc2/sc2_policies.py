@@ -52,6 +52,7 @@ from games.sc2.actions import (
     FUNCTION_IDS,
     N_CATEGORIES,
     SLOT_FUNCTION_IDS,
+    SPATIAL_FN_IDS,
     build_available_actions_mask,
     fn_ids_for_race,
     resolve_fn_subset,
@@ -1441,9 +1442,9 @@ class SC2NeuralDQNPolicy(_FrameworkDQN):
 # ---------------------------------------------------------------------------
 
 
-def _sc2_action_fn(fn_idx: int, sp_sig: np.ndarray) -> np.ndarray:
-    """Convert sampled fn_idx and spatial sigmoid outputs to SC2 action vector."""
-    return np.array([fn_idx, float(sp_sig[0]), float(sp_sig[1]), 0.0], dtype=np.float32)
+def _sc2_action_fn(fn_idx: int, coords: np.ndarray) -> np.ndarray:
+    """Convert sampled fn_idx and screen coordinates to SC2 action vector."""
+    return np.array([fn_idx, float(coords[0]), float(coords[1]), 0.0], dtype=np.float32)
 
 
 def _sc2_available_fn_ids_fn(info: dict) -> set[int] | None:
@@ -1456,8 +1457,9 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
     """REINFORCE (Monte Carlo Policy Gradient) with a two-head MLP for SC2.
 
     Thin subclass of :class:`framework.reinforce.TwoHeadREINFORCEPolicy` that
-    pins the SC2 action encoding (``fn_idx`` softmax + sigmoid ``(x, y)``
-    spatial head) and the SC2-specific available-actions hook.
+    pins the SC2 action encoding (``fn_idx`` softmax + Gaussian ``(x, y)``
+    spatial head, updated only for :data:`SPATIAL_FN_IDS`) and the
+    SC2-specific available-actions hook.
 
     All gradient math is inherited unchanged from the framework base class.
     Use ``POLICY_TYPE="sc2_reinforce"`` in ``training_params.yaml``.
@@ -1476,6 +1478,9 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
         Entropy regularisation weight for the fn head (default ``0.05``).
     baseline :
         ``"running_mean"`` (EMA of episode returns) or ``"none"``.
+    spatial_std :
+        Standard deviation of the click position, as a fraction of the screen
+        (default ``0.1``).
     seed :
         Optional RNG seed for reproducibility.
     """
@@ -1489,6 +1494,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             "gamma",
             "entropy_coeff",
             "baseline",
+            "spatial_std",
         }
     )
 
@@ -1506,6 +1512,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
         gamma: float = 0.995,
         entropy_coeff: float = 0.05,
         baseline: str = "running_mean",
+        spatial_std: float = 0.1,
         seed: int | None = None,
         race: str = "random",
     ) -> None:
@@ -1519,6 +1526,8 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             gamma=gamma,
             entropy_coeff=entropy_coeff,
             baseline=baseline,
+            spatial_std=spatial_std,
+            spatial_fn_ids=SPATIAL_FN_IDS,
             available_fn_ids_fn=_sc2_available_fn_ids_fn,
             seed=seed,
         )
@@ -1552,6 +1561,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             gamma=cfg.get("gamma", 0.995),
             entropy_coeff=cfg.get("entropy_coeff", 0.05),
             baseline=cfg.get("baseline", "running_mean"),
+            spatial_std=cfg.get("spatial_std", 0.1),
             race=cfg.get("race", "random"),
         )
         if "trunk_weights" in cfg:
@@ -1576,6 +1586,8 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_reinforce":
+                # Weights saved before spatial_std existed take it from the config.
+                cfg.setdefault("spatial_std", pp.get("spatial_std", 0.1))
                 policy = cls.from_cfg(cfg, obs_spec)
                 ts = trainer_state_path(weights_file)
                 if os.path.exists(ts):
@@ -1592,6 +1604,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             gamma=pp.get("gamma", 0.995),
             entropy_coeff=pp.get("entropy_coeff", 0.05),
             baseline=pp.get("baseline", "running_mean"),
+            spatial_std=pp.get("spatial_std", 0.1),
             race=pp.get("_agent_race", "random"),
         )
 

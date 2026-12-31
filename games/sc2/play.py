@@ -208,9 +208,7 @@ def _load_champion_policy(
         return SC2NeuralNetPolicy.from_cfg(cfg, obs_spec)
 
     if policy_type == "sc2_reinforce":
-        from games.sc2.sc2_policies import SC2REINFORCEPolicy
-
-        return SC2REINFORCEPolicy.from_cfg(cfg, obs_spec)
+        return _load_reinforce(cfg, obs_spec)
 
     if policy_type == "sc2_lstm":
         from games.sc2.sc2_policies import SC2LSTMPolicy
@@ -263,9 +261,7 @@ def _load_champion_policy(
                 "Unsupported legacy SC2 bare-name 'reinforce' weights format detected. "
                 "This format was removed; retrain/save with policy_type 'sc2_reinforce'."
             )
-        from games.sc2.sc2_policies import SC2REINFORCEPolicy
-
-        return SC2REINFORCEPolicy.from_cfg(cfg, obs_spec)
+        return _load_reinforce(cfg, obs_spec)
 
     if policy_type == "lstm":
         warnings.warn(
@@ -299,6 +295,15 @@ def _load_champion_policy(
     from games.sc2.policies import SC2LinearPolicy
 
     return SC2LinearPolicy(obs_spec, _HEAD_NAMES, weights_file)
+
+
+def _load_reinforce(cfg: dict, obs_spec):
+    """REINFORCE champion for play/eval: clicks at the mean, without exploration noise."""
+    from games.sc2.sc2_policies import SC2REINFORCEPolicy
+
+    policy = SC2REINFORCEPolicy.from_cfg(cfg, obs_spec)
+    policy.spatial_sampling = False
+    return policy
 
 
 # ---------------------------------------------------------------------------

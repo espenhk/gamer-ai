@@ -696,7 +696,7 @@ SC2-compatible policies are listed below. The framework's generic `hill_climbing
 | `sc2_genetic` | Population of `SC2MultiHeadLinearPolicy`, evolutionary crossover+mutation | **Recommended default.** SC2-native multi-head individuals; separate fn_idx (6×obs_dim) and sigmoid spatial (2×obs_dim) heads |
 | `sc2_hierarchical` | Population of `SC2HierarchicalLinearPolicy`, same evolutionary mechanics | **Hierarchical action space (issue #388).** First selects a meta-category (move/attack/build/train/upgrade), then a specific fn_idx within it; also learns a queue flag. Narrower effective action space at each stage. |
 | `sc2_neural_net` | TMNF-style hill-climbing MLP | Uses `hidden_sizes` list (e.g. `[16, 64, 64, 16]`); outputs SC2-native `[fn_idx, x, y, queue]` |
-| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + sigmoid spatial) | Gradient-trained; recommended over legacy `reinforce` for SC2 |
+| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | Gradient-trained; recommended over legacy `reinforce` for SC2 |
 | `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | Recommended over legacy `cmaes` for SC2 |
 | `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Recommended over legacy `lstm` for SC2 |
 | `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES | **Requires `screen_layers` to be non-empty**; processes raw feature-layer pixels; fundamentally different observation pipeline from every other policy |
@@ -739,9 +739,13 @@ Champion weights are saved in `SC2MultiHeadLinearPolicy` YAML format.
 Two-head REINFORCE (Monte Carlo policy gradient) for SC2. A **shared MLP trunk** (default `[128, 64]`) feeds two independent output heads:
 
 - **fn_head** — 6 logits, softmax → `fn_idx ∈ {0…5}`; unavailable function IDs are masked to `−∞` before sampling.
-- **spatial_head** — 2 logits, sigmoid → continuous `(x, y) ∈ [0, 1]²` screen coordinates.
+- **spatial_head** — 2 logits, sigmoid → mean of a Gaussian with standard deviation `spatial_std`; the sampled `(x, y)` is clipped to `[0, 1]²` screen coordinates.
 
-Both heads are trained jointly by REINFORCE with discounted returns and an optional running-mean baseline.
+Both heads are trained jointly by REINFORCE with discounted returns and an optional running-mean baseline. Only steps whose function takes a screen or minimap point update the spatial head.
+
+`--play` and `--eval` click at the mean (the function is still sampled, as before).
+
+Weight files saved before `spatial_std` existed, including those written by `--bc`, load unchanged: their spatial weights become the Gaussian mean and the std comes from `policy_params` (default `0.1`). Spatial weights *trained* before this change were not updated by a policy gradient (issue #652), so retrain with `--re-initialize` for a fair comparison. Spatial weights cloned by `--bc` are a valid starting point.
 
 ```yaml
 policy_type: sc2_reinforce
@@ -749,11 +753,12 @@ policy_params:
   hidden_sizes: [128, 64]   # shared trunk widths
   learning_rate: 0.0003
   gamma: 0.995
-  entropy_coeff: 0.05       # entropy regularisation for both heads
+  entropy_coeff: 0.05       # entropy regularisation for the function head
   baseline: running_mean    # "running_mean" or "none"
+  spatial_std: 0.1          # std of the click position (fraction of the screen)
 ```
 
-Trainer state (network weights + Adam moments) is saved to `trainer_state.npz` and reloaded on restart.
+Network weights are saved to `policy_weights.yaml`; the running-mean baseline is saved to `trainer_state.npz`. Both are reloaded on restart.
 
 ---
 

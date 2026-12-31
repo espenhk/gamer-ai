@@ -17,6 +17,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — `sc2_reinforce` could not learn where to click (issue #652)
+
+- The spatial head's update did not depend on the click: it pushed both outputs up or down with
+  the sign of the advantage. The click is now sampled from a Gaussian around the head's output,
+  with the new `policy_params` key `spatial_std` (default `0.1`), and updated with the matching
+  policy gradient. Only steps whose function takes a point update it.
+- Training now clicks with noise; `--play` and `--eval` click at the mean, as before.
+- Saved weights, including `--bc` output, still load. Spatial weights trained before this fix
+  learned nothing useful; retrain with `--re-initialize`. Not yet checked in a running game.
+
 ### Fixed — `minerl-smoke` CI no longer needs the Minecraft maven hosts on every run (issue #647)
 
 - The built `minerl` 0.4.4 wheel is cached with `actions/cache`, keyed on the runner image,

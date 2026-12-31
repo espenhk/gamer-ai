@@ -446,3 +446,19 @@ These take the parameters of `GeneticPolicy` / `CMAESPolicy` above (with their o
 function-id head to a named preset (`minigame_move`) or an explicit list of ids / names; unset means
 all functions. Details and the matching rules for saved weights:
 [Function subset](../../games/sc2/README.md#function-subset-fn_subset).
+
+## SC2 REINFORCE (`sc2_reinforce`)
+
+`hidden_sizes`, `learning_rate`, `gamma`, `entropy_coeff` and `baseline` mean what they do for
+`reinforce` above (defaults `[128, 64]`, `0.0003`, `0.995`, `0.05`, `"running_mean"`), plus:
+
+| Param | Default | Description |
+|---|---|---|
+| `spatial_std` | `0.1` | Standard deviation of the click position, as a fraction of the screen (`0.1` is about 6 px at `screen_size: 64`). Must be positive |
+
+The click is sampled from a Gaussian around the spatial head's sigmoid output and clipped to the
+screen; this is the only exploration in x/y. It stays fixed for the whole run. A smaller value
+clicks more precisely but explores less, and makes each update larger (the gradient scales with
+`1 / spatial_std`). `--play` and `--eval` click at the mean. `entropy_coeff` applies to the
+function head only. Like the other hyperparameters, the value saved in `policy_weights.yaml` wins
+on resume; edit that file to change it for an existing run.

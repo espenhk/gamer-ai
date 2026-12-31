@@ -23,7 +23,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   worker made the next gap look short. It now checks the gate's own grant timestamps, and that
   no worker returns before its slot.
 - `acquire_map_access_slot` now spaces grants with `time.monotonic()` instead of `time.time()`,
-  so a forward wall-clock step can no longer shorten the gap between SC2 boots.
+  so a forward wall-clock step can no longer shorten the gap between SC2 boots. Old and new
+  gates share one lock file by default but use different clocks, so an old-code worker booting
+  after a new-code one does not wait: do not boot SC2 from checkouts on both sides of this change
+  at once, or set different `GAMER_AI_SC2_MAP_LOCK_PATH` values.
 
 ### Added — warning when weights were trained with other observation scales (issue #602)
 

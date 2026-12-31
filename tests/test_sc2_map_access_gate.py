@@ -311,10 +311,10 @@ class TestRealSleepIntegration:
     test-seam wiring matches actual behaviour."""
 
     def test_actual_clock_waits_remaining_gap(self, lock_path):
-        with open(lock_path, "w") as f:
-            f.write(f"{time.monotonic()}\n")
-
         t0 = time.monotonic()
+        with open(lock_path, "w") as f:
+            f.write(f"{t0}\n")
+
         acquire_map_access_slot(gap_s=0.3, lock_path=lock_path)
         elapsed = time.monotonic() - t0
         assert elapsed >= 0.25  # allow a little jitter on the low side

@@ -10,8 +10,9 @@ The Popen-time stagger in ``grid_search._launch_local_workers`` only
 spaces out the *initial* subprocess launches; every subsequent SC2Env
 construction in those workers (one per experiment for distributed
 workers, plus every parallel-eval worker startup) hits the race again.
-This module guarantees a minimum gap between every SC2Env construction
-on the same host, for the full lifetime of the grid-search run.
+This module puts every SC2Env construction on the same host behind one
+gate whose grants are spaced by a minimum gap, for the full lifetime of
+the grid-search run.
 
 Usage::
 
@@ -32,8 +33,13 @@ Behaviour:
 * Because the sleep happens *while holding the lock*, callers are
   serialised: the next caller cannot read a stale timestamp and skip the
   wait.
-* The gap is between grants. A caller that is preempted after the gate
-  returns can start booting closer to the next caller than ``gap_s``.
+* The gap is between grants. A caller that is delayed after its grant is
+  stamped (by the ``fsync`` that follows, or by preemption) can start
+  booting closer to the next caller than ``gap_s``.
+* Gates that stored ``time.time()`` share the default lock file but not the
+  clock, so such a worker booting after a current one does not wait: do not
+  boot SC2 from checkouts on both sides of issue #610 at once, or give them
+  different ``GAMER_AI_SC2_MAP_LOCK_PATH`` values.
 * The gap defaults to 5.0 s and can be overridden per-process via
   ``GAMER_AI_SC2_MAP_GAP_S`` or per-call via the ``gap_s`` argument. A
   value of ``0`` disables the gate entirely (no I/O, no sleep).

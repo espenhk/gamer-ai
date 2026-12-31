@@ -23,9 +23,30 @@ formatting, internal refactors with no behaviour change — can be skipped.
   finish time. Before, it ended when centreline progress reached 0.98 (about 0.36 s later on
   A05), which stays only as a fallback for a finish the game has not reported.
 - Behaviour change: on tracks where the line comes before 0.98 progress, `finish_time_s`,
-  recorded `finish_time_ms` and the `finish_time` reward term use the shorter time, and a
-  finished lap has fewer ticks and less progress, so its total reward differs too. Do not
-  compare times or rewards directly with earlier runs; a resumed run mixes both.
+  recorded `finish_time_ms` and the `finish_time` reward term use the shorter time. A finished
+  lap also has fewer ticks and earns progress only up to the line, so its total reward is
+  **lower**: on A05, by about 285 per finished lap with the master weights and 57 with the
+  headless long-horizon weights (estimated from recorded ticks, not a measured run). Per 60 s
+  episode the loss is smaller, because the saved time goes to the next lap.
+- A lap the game reports but which ended before 0.98 progress now counts, so the finish rate
+  can rise slightly.
+- Do not compare times or rewards directly with earlier runs, and do not update an off-policy
+  run (such as SAC) that is in progress: its replay buffer keeps the old rewards.
+
+### Added — warning when weights were trained with other observation scales (issue #602)
+
+- A run now writes `policy_weights_obs_scales.json` (feature names and scales) next to the weights
+  when it starts without saved weights, and BC pre-training writes it too. Loading weights or an SB3
+  model under different names or scales logs a warning that lists the changes. This covers
+  training and resume in every game, SC2 `--play` / `--eval` / benchmark, and Atari `--eval`.
+- Changed: `--re-initialize` now moves the weights and trainer state it ignores into
+  `<experiment>/discarded/` (one generation) before training, instead of leaving them in place. A
+  run that stops before its first save therefore leaves no weights to resume. An SB3 crash
+  checkpoint and its files stay, as before. `main.py` still deletes `policy_weights.yaml` and
+  `trainer_state.npz` itself.
+- Experiments saved before this change have no record: they load as before with a one-line notice.
+  This includes TMNF weights trained before the scale change of issue #595, which still need
+  retraining.
 
 ### Added — headless long-horizon SAC config for TMNF (issue #489)
 
@@ -39,6 +60,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
+  config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
+  unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and
+  `centerline_path` in the TMNF README `## Rewards` table.
 - **`long_run.py` recovers from a failed final push (#614).** A completed run whose final snapshot
   could not be pushed now pushes it (and sends the completion alert) on the next call, instead of
   returning 0 and leaving the branch short of `complete`. After any such failure, the next call on

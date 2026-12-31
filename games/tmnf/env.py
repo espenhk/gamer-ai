@@ -86,8 +86,8 @@ from games.tmnf.obs_spec import LOOKAHEAD_STEPS, build_tmnf_obs_spec_from_steps
 from games.tmnf.recording import EpisodeRecord, EpisodeWriter, RaceRecorder, RecordingConfig
 from games.tmnf.reward import RewardCalculator, RewardConfig
 
-_DEFAULT_REWARD_CONFIG = os.path.join(os.path.dirname(__file__), "..", "..", "config", "reward_config.yaml")
-_DEFAULT_CENTERLINE = "tracks/a03_centerline.npy"
+_DEFAULT_REWARD_CONFIG = os.path.join(os.path.dirname(__file__), "config", "reward_config.yaml")
+_DEFAULT_CENTERLINE = os.path.join(os.path.dirname(__file__), "tracks", "a03.npy")
 
 # Wall-clock seconds without the race clock advancing before the episode is
 # truncated.  Only a hang guard; the episode limit itself is race time.
@@ -101,11 +101,12 @@ class TMNFEnv(BaseGameEnv):
     Parameters
     ----------
     centerline_file:
-        Path to the .npy centreline file (relative to tmnf/ working dir).
+        Path to the .npy centreline file.  Defaults to the shipped A03 file,
+        games/tmnf/tracks/a03.npy.
     speed:
         Game speed multiplier passed to TMInterface (e.g. 10.0 = 10× speed).
     reward_config:
-        RewardConfig instance.  If None, loaded from config/reward_config.yaml.
+        RewardConfig instance.  If None, loaded from games/tmnf/config/reward_config.yaml.
     max_episode_time_s:
         Race-clock seconds, summed over respawned laps, before the episode is
         truncated.

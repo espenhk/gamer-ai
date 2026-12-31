@@ -62,6 +62,17 @@ Your env's `_build_obs` (see [`base_env.md`](base_env.md)) must emit
 values in exactly this order, and policy weight files key off the names in
 this order. Append new features at the **end** — see auto-migration below.
 
+## Changing a scale
+
+Weights are only valid for the scales they were trained with. A run that
+starts without saved weights (and BC pre-training) writes the names and scales
+to `policy_weights_obs_scales.json` next to the weights
+(`framework/obs_fingerprint.py`). Loading them, or an SB3 model, under other
+names or scales logs a warning that lists the changes; it never blocks the
+load. The record is not refreshed on resume, so the warning stays until you
+start over (`--re-initialize` or a new experiment name). Weights saved before
+this record existed only get a one-line notice.
+
 ## The auto-migration story ("missing key → 0.0")
 
 Because weight files key on feature **names**, you can extend an `ObsSpec`

@@ -1379,11 +1379,11 @@ introduced in issue #395.  Uses the in-game `SimplePolicy` as the
 demonstration source (`.Replay.Gbx` replay-file ingest not currently supported).
 
 **Tested.** Protocol surface, lstsq fit recovers a synthetic target
-policy, full pipeline through `framework.bc.run` with a stubbed env, and
-the lap counting and step/time limits of demonstration collection, and the
-removal of the legacy `do_pretrain: true` / `rl/pretrain.py` landing pad.  The real TMNF env (TMInterface + Trackmania) is not
-exercised — `_make_tmnf_env` is patched out and a fake env emits the
-episodes.
+policy, full pipeline through `framework.bc.run` with a stubbed env, the
+lap counting and step/time limits of demonstration collection, and the
+removal of the legacy `do_pretrain: true` / `rl/pretrain.py` landing pad.
+The real TMNF env (TMInterface + Trackmania) is not exercised —
+`_make_tmnf_env` is patched out and a fake env emits the episodes.
 
 ### test_tmnf_bc.py — TMNF BC adapter (SimplePolicy source) + `do_pretrain` removal (issue #395)
 - Protocol surface: `name="tmnf"`, `supported_targets=("hill_climbing",)`,

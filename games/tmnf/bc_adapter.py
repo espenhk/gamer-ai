@@ -210,9 +210,10 @@ def collect_demos(
         if limit is not None:
             raise ValueError(
                 f"TMNF BC demonstration stopped at {limit} after {len(obs_list)} steps with "
-                f"{laps_done} of {n_laps} laps finished.  Check that SimplePolicy can finish the "
-                f"track and that in_game_episode_s is longer than a lap; raise the limit if it "
-                f"only needs longer."
+                f"{laps_done} of {n_laps} laps finished; the recorded steps are discarded.  If no "
+                f"lap finished, check that SimplePolicy can finish the track and that "
+                f"in_game_episode_s is longer than a lap.  Otherwise raise the limit or lower "
+                f"bc_n_demo_laps."
             )
         action = expert(obs)
         obs_list.append(obs.copy())

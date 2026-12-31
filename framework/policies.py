@@ -98,12 +98,13 @@ class BasePolicy(ABC):
         """Per-step feedback from the environment.  No-op for non-online policies."""
 
     def on_episode_start(self, **kwargs) -> None:
-        """Called once at the start of each episode, before the first step.
+        """Called once per episode, before the first action the policy chooses.
 
         Override to reset episode-scoped hidden state (e.g. LSTM h/c).
-        The ``info`` dict from ``env.reset()`` is forwarded as ``info=``
-        when available, so policies can prime their internal state (e.g.
-        available-actions masks) before the first action is sampled.
+        The ``info`` dict from ``env.reset()`` (after a warm-up, the one from
+        the last warm-up step) is forwarded as ``info=`` when available, so
+        policies can prime their internal state (e.g. available-actions
+        masks) before the first action is sampled.
         No-op by default.
         """
 

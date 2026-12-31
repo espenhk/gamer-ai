@@ -254,7 +254,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
 - SC2: the PySC2 `available_actions` filter is now applied on real installs (#581). Four unknown
   function names (`Train_Viking_quick`, `Train_Ravager_quick`, `Train_BroodLord_quick`,
-  `Train_Lurker_quick`) left the whole id map empty; they are now logged once and masked out.
+  `Train_Lurker_quick`) left the whole id map empty; unknown names are now logged once and masked out
+  (those four are mapped, see the next entry).
   Behaviour change for real-SC2 runs, mainly with the full 116-function head: policies and the
   random-exploration phase are no longer offered actions the current selection cannot run (actions
   that still need a `select_*` stay offered and are queued as before, unless any unit would do and
@@ -262,6 +263,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
   filled in: existing `rich` champions still load but may behave differently, so retrain them.
   `function_call_to_action` no longer returns `None` for every call; SC2 replay behaviour cloning
   still does not run on a real install (#592).
+- SC2 action-filter follow-ups (#593):
+  - With a warm-up, `on_episode_start` now gets the info of the last warm-up step instead of the
+    `reset()` info, so after a minigame restart the first action is no longer limited to
+    `no_op` / `select_*`.
+  - fn_idx 38, 100, 106 and 109 now run `Train_VikingFighter_quick`, `Morph_Ravager_quick`,
+    `Morph_BroodLord_quick` (same as 115) and `Morph_Lurker_quick`. Indices are unchanged.
+  - The tech tree calls the Lurker Den `LurkerDen`, as PySC2 does (was `LurkerDenMP`), so it is
+    recognised when owned and fn_idx 109 is offered.
+  - Actions that need a `select_*` the resolver cannot make (mostly `Train_*` with no producer on
+    screen) are no longer offered; they could only run as `no_op`. Existing champions still load
+    but may behave differently on full games.
 - TMNF: `games.tmnf.tools.build_centerline` no longer crashes when it adds the track to the registry
   (#588). It now writes `games/tmnf/tracks/registry.yaml` from any directory, and rebuilding a
   registered track keeps its `default_par_time_s`.

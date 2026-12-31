@@ -21,6 +21,7 @@ import numpy as np
 
 from framework.obs_spec import ObsSpec
 from games.sc2.actions import (
+    DUPLICATE_FN_IDS,
     FIRST_SLOT_FN_IDX,
     FUNCTION_IDS,
     SLOT_FUNCTION_IDS,
@@ -291,7 +292,7 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
                 fn_obj = pysc2_function(pysc2_actions.FUNCTIONS, name)
                 if fn_obj is None:
                     skipped.append(name)
-                else:
+                elif fn_idx not in DUPLICATE_FN_IDS:
                     _pysc2_id_to_fn_idx[int(fn_obj.id)] = fn_idx
             if skipped:
                 # Logged once: the map is cached for the life of the process.
@@ -913,6 +914,16 @@ class SC2Client:
         if pre.required_selection == SelectionReq.ANY_UNIT:
             return self._selected_count < 1.0
         return not (self._selected_unit_types & pre.selection_target)
+
+    def _can_select_for(self, fn_idx: int) -> bool:
+        """True when :meth:`_resolve_action` has a ``select_*`` for *fn_idx*.
+
+        False for a producer with no cached screen position: the deferred
+        action could only run as ``no_op``.
+        """
+        if fn_idx in _ANY_UNIT_FN_IDS:
+            return self._pick_any_unit_selector() is not None
+        return self._pick_typed_selector(PRECONDITIONS[fn_idx].selection_target) is not None
 
     def _pick_any_unit_selector(self) -> np.ndarray | None:
         """Return a ``select_*`` action that picks any visible friendly unit.
@@ -1679,8 +1690,9 @@ class SC2Client:
           1. Race mask (configured race; falls back to inferred race when
              configured is "random").
           2. PySC2 ``available_actions`` (mapped to internal fn_idx).  It
-             describes the *current* selection only, so it is not applied to
-             actions whose selection :meth:`_resolve_action` still has to make.
+             describes the *current* selection only, so an action whose
+             selection :meth:`_resolve_action` still has to make is kept
+             instead when a ``select_*`` for it exists.
           3. Tech-tree filter: building prereqs, upgrade prereqs,
              selection-type requirements, and resource costs (see
              :func:`games.sc2.tech_tree.fn_idx_satisfied`).
@@ -1711,12 +1723,16 @@ class SC2Client:
             candidate = race_set
         else:
             # Names PySC2 does not know would only ever execute as no_op.
-            known = race_set & set(id_map.values())
-            can_select_any = self._pick_any_unit_selector() is not None
+            mapped_ids = set(id_map.values())
+            for duplicate, owner in DUPLICATE_FN_IDS.items():
+                if owner in mapped_ids:
+                    mapped_ids.add(duplicate)
+                if owner in pysc2_mapped:
+                    pysc2_mapped.add(duplicate)
             candidate = {
                 i
-                for i in known
-                if i in pysc2_mapped or (self._needs_selection(i) and (can_select_any or i not in _ANY_UNIT_FN_IDS))
+                for i in race_set & mapped_ids
+                if i in pysc2_mapped or (self._needs_selection(i) and self._can_select_for(i))
             }
 
         # Tech-tree + resource filter — exact game-state check.  Skipped when
@@ -1733,14 +1749,8 @@ class SC2Client:
         # Accessible types: all unit/building types the agent could select
         # this step — owned buildings (persistent across the episode) plus
         # every unit type currently visible on screen.  Passing this instead
-        # of the *current* selection means training actions (e.g.
-        # Train_Marine_quick) appear in the mask whenever the producer
-        # building exists, not only when it happens to be selected.  The
-        # deferred-action resolver auto-emits a select_point when the policy
-        # picks such an action — but only if the target has a cached screen
-        # position.  Buildings in owned_buildings that are off-screen will
-        # appear in the mask yet no-op that tick; this is an intentional
-        # trade-off favouring a stable mask over camera-driven flicker.
+        # of the *current* selection keeps actions that still need a
+        # select_*; whether that selection can be made was checked above.
         visible_unit_types = frozenset(self._screen_xy_by_unit_type.keys())
         accessible_types = self._owned_buildings | visible_unit_types
 

@@ -897,6 +897,10 @@ for the full contract) and the SC2-specific implementation in
 `games/sc2/bc_adapter.py` — `games/sc2/replay_bc.py` still owns the
 replay parser and per-target fitters.
 
+Replays are read by the installed SC2 binary, so they must come from a build it
+can play. The replay's map is looked up under `$SC2PATH/Maps` and sent with the
+replay when found.
+
 ### Getting replay data
 
 **Blizzard official replay packs** are the recommended source. They are the

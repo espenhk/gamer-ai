@@ -101,6 +101,7 @@
   - [test\_sc2\_simple64\_training.py — Simple64 ladder integration](#test_sc2_simple64_trainingpy--simple64-ladder-integration)
   - [test\_sc2\_self\_play.py — `SelfPlayManager` (three self-play opponent modes)](#test_sc2_self_playpy--selfplaymanager-three-self-play-opponent-modes)
   - [test\_sc2\_analytics.py — SC2-specific analytics plots and flags](#test_sc2_analyticspy--sc2-specific-analytics-plots-and-flags)
+  - [test\_sc2\_replay\_bc\_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)](#test_sc2_replay_bc_realmodulespy--sc2-replay-bc-with-the-real-pysc2-issue-592)
   - [test\_sc2\_replay\_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)](#test_sc2_replay_bcpy--sc2-replay-bc-dataset-fit-run-and---bc-cli-issues-351354)
   - [test\_sc2\_bc\_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)](#test_sc2_bc_adapterpy--sc2-bc-adapter--framework-integration-issue-394)
 - [Framework BC seam](#framework-bc-seam)
@@ -982,7 +983,9 @@ The offline replay-reader and BC fit modules (`games/sc2/replay_bc.py`, issues
 #351–#354) are covered in `test_sc2_replay_bc.py`: the full PySC2 replay API
 (run_config, controller, features) is replaced by lightweight fakes injected
 into `sys.modules` before import, so the suite runs with no SC2 binary or
-PySC2 package installed. `validate_replay_dir` (issue #352) is tested against
+PySC2 package installed. `test_sc2_replay_bc_realmodules.py` (issue #592) runs
+the same reader, and `run` up to the saved weights, with the real PySC2 and
+`s2clientprotocol` and only the SC2 process faked. `validate_replay_dir` (issue #352) is tested against
 real temp-dir fixtures — no fakes needed since it only touches the filesystem.
 `fit_bc` (MLP and linear paths), `run` (full pipeline), and the `main.py --bc`
 entry point are all unit-tested with synthetic numpy datasets and mocked
@@ -997,7 +1000,7 @@ unknown target names.
 fog-of-war belief machinery beyond the standalone `test_belief.py`
 encoder; long-horizon RL convergence on Simple64 (loops are run for a
 handful of iterations only); reading real `.SC2Replay` files end-to-end
-(no integration test exists yet for `replay_bc`).
+with the SC2 binary.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
 - minigame dim (15); ladder dim (46); rich dim (103 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
@@ -1251,6 +1254,9 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `save_experiment_results` now also writes `reward_component_breakdown.png` (regression-guarded in `test_writes_sc2_plots`)
 - `save_grid_summary`: forwards config-normalized rewards **and per-component contributions** using `v / max(abs(weight), 1.0)` — weights ≥ 1.0 are divided (making large-weight components comparable across grid-search runs), weights < 1.0 use the raw value (which already encodes the weight, so dividing would amplify by ×1000); wires SC2 extra-plot hook into framework summary generation; covers no-components fallback, multi-sim normalization, malformed YAML fallback, non-mapping YAML fallback, non-numeric weight fallback, allow-listed `scout` component (belief intrinsic reward, no unmapped-key warning) and the reward calculator's normally-scaled `scout_explore` map-exploration component (also no unmapped-key warning), step_penalty with sub-1.0 weight passes through raw (-0.5 not -500), idle_penalty with sub-1.0 weight passes through raw, any sub-1.0 weight (0.0001 or 0.001) both use scale=1.0, the new `unit_loss` / `damage_taken` / `passive_under_fire` components normalize through their config weights without unmapped-key warnings, realistic positive reward stays positive after normalization (313.5 ✓), and emits SC2 cross-run charts + summary links; passes `task_metric_fn`, `task_metric_fmt` (percentage formatter) to framework; `attack_bonus` mapped to `attack_bonus` config key in normalisation
 - `_sc2_task_metric`: empty sims → 0.0; win+finish counted as success; loss/timeout/None/other not counted; all-wins → 1.0; `_GS_SUCCESS_REASONS` constant contains win+finish, excludes loss+timeout
+
+### test_sc2_replay_bc_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)
+- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action, and `run` writes the weights; checks the interface options, the map data and that a relative replay path is made absolute. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
 
 ### test_sc2_replay_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)
 - `TestValidateReplayDir`: nonexistent folder raises `ValueError`; file path raises `ValueError`; empty

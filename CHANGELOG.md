@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — SC2 replay behaviour cloning crashed with the real PySC2 (issue #592)
+
+- `--bc --replay-dir` failed before reading a step: `Size2DI` was looked up in `sc2api_pb2`
+  instead of `common_pb2`, `feature_dimensions` was passed twice to `features_from_game_info`,
+  the interface did not ask for the raw and score data, and `transform_obs` got the
+  observation instead of the whole response.
+- The replay's map data is now sent along when PySC2 finds the map, a relative `--replay-dir`
+  is no longer resolved against SC2's own replay folder, and an action PySC2 cannot reverse
+  is skipped instead of dropping the whole replay.
+- Tested with the real PySC2 and `s2clientprotocol` and a fake SC2 process. Not yet run
+  against the SC2 binary.
+
 ### Added — warning when weights were trained with other observation scales (issue #602)
 
 - A run now writes `policy_weights_obs_scales.json` (feature names and scales) next to the weights

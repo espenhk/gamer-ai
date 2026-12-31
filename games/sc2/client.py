@@ -839,6 +839,8 @@ class SC2Client:
                     minimap=self._minimap_size,
                 ),
                 use_feature_units=True,
+                # Unit tags for the own-unit slots; feature_units has none.
+                use_raw_units=self._use_unit_slots,
             ),
             step_mul=self._step_mul,
             game_steps_per_episode=0,
@@ -1167,6 +1169,7 @@ class SC2Client:
                 unit_slot_features(
                     self._safe_array(ob, "feature_units"),
                     self._unit_slots if unit_slots is None else unit_slots,
+                    raw_units=self._safe_array(ob, "raw_units"),
                     screen_size=self._screen_size,
                     unit_type_lookup=self._unit_type_id_to_name,
                     neutral_targets=self._map_name in _NEUTRAL_TARGET_MAPS,
@@ -2621,6 +2624,7 @@ def extract_flat_obs(
             unit_slot_features(
                 SC2Client._safe_array(ob, "feature_units"),
                 state.unit_slots,
+                raw_units=SC2Client._safe_array(ob, "raw_units"),
                 screen_size=64 if feat_screen is None else feat_screen.shape[-1],
                 unit_type_lookup=state.unit_type_lookup,
                 neutral_targets=state.neutral_targets,

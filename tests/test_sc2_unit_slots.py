@@ -19,7 +19,7 @@ from games.sc2 import play
 from games.sc2.client import SC2Client, _ObsExtractState, extract_flat_obs
 from games.sc2.obs_spec import MINIGAME_NAMES, get_spec
 from games.sc2.replay_bc import _has_neutral_targets
-from games.sc2.unit_slots import N_OWN_SLOTS, UnitSlots, cluster_units, unit_slot_features
+from games.sc2.unit_slots import N_OWN_SLOTS, UnitSlots, cluster_units, unit_slot_features, unit_tags
 
 SELF, NEUTRAL, ENEMY = 1, 3, 4
 MARINE, BANELING, ZERGLING, SHARD = 48, 9, 105, 1680
@@ -32,10 +32,27 @@ def unit(x, y, alliance=SELF, unit_type=MARINE, hp_ratio=255):
     return row
 
 
-def feats(units, slots=None, neutral=False):
+def raw_rows(units, tags):
+    """``raw_units`` for *units*: same rows with tags, plus one off-screen unit first."""
+    hidden = unit(0, 0)
+    hidden[29] = 999
+    rows = [hidden]
+    for row, tag in zip(units, tags):
+        raw = row.copy()
+        raw[[12, 13, 29, 35]] = 0, 0, tag, 1  # raw x / y are not screen positions
+        rows.append(raw)
+    return np.array(rows)
+
+
+def feats(units, slots=None, neutral=False, tags=None):
     rows = np.array(units) if units else np.zeros((0, 46), dtype=np.int64)
     return unit_slot_features(
-        rows, slots or UnitSlots(), screen_size=64, unit_type_lookup=LOOKUP, neutral_targets=neutral
+        rows,
+        slots or UnitSlots(),
+        screen_size=64,
+        unit_type_lookup=LOOKUP,
+        neutral_targets=neutral,
+        raw_units=None if tags is None else raw_rows(units, tags),
     )
 
 
@@ -106,9 +123,9 @@ class TestOwnSlots(unittest.TestCase):
     def test_clustering_ignores_input_order_and_weights_health(self):
         rng = np.random.default_rng(3)
         rows = np.column_stack([rng.integers(0, 64, 25), rng.integers(0, 64, 25), rng.random(25)])
-        first = cluster_units(rows)
+        first, _ = cluster_units(rows)
         self.assertEqual(first.shape, (10, 4))
-        np.testing.assert_array_equal(first, cluster_units(rows[rng.permutation(25)]))
+        np.testing.assert_array_equal(first, cluster_units(rows[rng.permutation(25)])[0])
         self.assertAlmostEqual(float((first[:, 2] * first[:, 3]).sum()), float(rows[:, 2].sum()))
 
     def test_coincident_units_still_fill_ten_slots(self):
@@ -145,9 +162,71 @@ class TestSlotStability(unittest.TestCase):
 
     def test_reset_forgets_positions(self):
         slots = UnitSlots()
-        feats([unit(50, 50), unit(10, 10)], slots)
+        feats([unit(50, 50), unit(10, 10)], slots)  # (50, 50) takes slot 1
         slots.reset()
-        self.assertAlmostEqual(occupied(feats([unit(50, 10)], slots))[0][0], 50)
+        self.assertEqual(list(occupied(feats([unit(50, 48)], slots))), [0])
+
+    def _walk(self, positions, tags, steps=8, dx=3):
+        """Walk a group right; return each step's {slot: unit index}."""
+        slots = UnitSlots()
+        history = []
+        for step in range(steps):
+            moved = [(x + step * dx, y) for x, y in positions]
+            out = occupied(feats([unit(x, y) for x, y in moved], slots, tags=tags))
+            history.append({i: moved.index((round(x), round(y))) for i, (x, y) in out.items()})
+        return history
+
+    def test_tight_group_walking_keeps_its_slots(self):
+        block = [(10 + 3 * col, 20 + 3 * row) for row in range(3) for col in range(3)]
+        history = self._walk(block, tags=range(101, 110))
+        self.assertEqual(len(history[0]), 9)
+        for step in history[1:]:
+            self.assertEqual(step, history[0])
+
+    def test_tight_clusters_walking_keep_their_slots(self):
+        block = [(5 + 3 * col, 20 + 3 * row) for row in range(3) for col in range(5)]
+        slots = UnitSlots()
+        first = None
+        for step in range(8):
+            units = [unit(x + 3 * step, y) for x, y in block]
+            _, members = cluster_units(np.array([[u[12], u[13], 1.0] for u in units]), np.arange(1, 16))
+            self.assertEqual(len(members), 10)
+            out = occupied(feats(units, slots, tags=range(1, 16)))
+            offsets = np.array([(i, x - 3 * step, y) for i, (x, y) in sorted(out.items())])
+            first = offsets if first is None else first
+            np.testing.assert_allclose(offsets, first, atol=1e-6)
+
+    def test_slot_follows_tag_when_units_swap_places(self):
+        slots = UnitSlots()
+        first = occupied(feats([unit(10, 10), unit(40, 10)], slots, tags=[1, 2]))
+        second = occupied(feats([unit(40, 10), unit(10, 10)], slots, tags=[1, 2]))
+        self.assertAlmostEqual(second[0][0], first[1][0])
+        self.assertAlmostEqual(second[1][0], first[0][0])
+
+    def test_crossing_ten_units_and_back(self):
+        positions = [(4 + 6 * i, 30) for i in range(10)]
+        for tags in (None, list(range(1, 12))):
+            slots = UnitSlots()
+            ten = [unit(x, y) for x, y in positions]
+            before = occupied(feats(ten, slots, tags=tags and tags[:10]))
+            merged = occupied(feats([*ten, unit(30, 34)], slots, tags=tags))
+            self.assertEqual(len(merged), 10)
+            changed = [i for i in before if not np.allclose(before[i], merged[i])]
+            self.assertLessEqual(len(changed), 2)
+            self.assertEqual(occupied(feats(ten, slots, tags=tags and tags[:10])), before)
+
+
+class TestUnitTags(unittest.TestCase):
+    def test_off_screen_and_cargo_rows_get_no_tag(self):
+        units = [unit(1, 1), unit(2, 2)]
+        cargo = unit(2, 2, hp_ratio=7)
+        tags = unit_tags(np.array([*units, cargo]), raw_rows(units, [11, 12]))
+        self.assertEqual(tags.tolist(), [11, 12, 0])
+
+    def test_lists_that_do_not_line_up_give_no_tags(self):
+        units = np.array([unit(1, 1), unit(2, 2, ENEMY, ZERGLING)])
+        self.assertEqual(unit_tags(units, raw_rows(units[::-1], [11, 12])).tolist(), [0, 0])
+        self.assertEqual(unit_tags(units, np.zeros(0)).tolist(), [0, 0])
 
 
 class TestTargets(unittest.TestCase):
@@ -188,13 +267,15 @@ class TestTargets(unittest.TestCase):
         self.assertAlmostEqual(pixel(out["target_0_x"]), 30)
 
 
-def timestep(units, minimap=None):
+def timestep(units, minimap=None, tags=None):
     screen = np.zeros((17, 64, 64), dtype=np.int32)
     observation = {
         "feature_screen": screen,
         "feature_units": np.array(units),
         "multi_select": np.zeros((2, 7), dtype=np.int32),
     }
+    if tags is not None:
+        observation["raw_units"] = raw_rows(units, tags)
     if minimap is not None:
         observation["feature_minimap"] = minimap
     return SimpleNamespace(observation=observation, reward=0.0, last=lambda: False)
@@ -216,15 +297,45 @@ class TestClientWiring(unittest.TestCase):
         replay_flat, _ = extract_flat_obs(ts, names, state=_ObsExtractState(neutral_targets=True))
         np.testing.assert_array_equal(flat, replay_flat)
 
+    def test_client_and_replay_extraction_match_slots_by_raw_unit_tags(self):
+        client = SC2Client(map_name="DefeatRoaches", obs_spec_preset="move_attack")
+        names = get_spec("DefeatRoaches", preset="move_attack").names
+        state = _ObsExtractState()
+        for units in ([unit(10, 10), unit(40, 10)], [unit(40, 10), unit(10, 10)]):
+            ts = timestep(units, tags=[1, 2])
+            flat, _ = client._timestep_to_obs_info(ts)
+            replay_flat, _ = extract_flat_obs(ts, names, state=state)
+            np.testing.assert_array_equal(flat, replay_flat)
+        obs = dict(zip(names, flat))
+        self.assertAlmostEqual(pixel(obs["own_0_x"]), 40, places=4)
+
     def test_reset_clears_the_slots(self):
         client = SC2Client(map_name="DefeatRoaches", obs_spec_preset="move_attack")
         client._timestep_to_obs_info(timestep([unit(50, 50), unit(10, 10)]))
         client._sc2_env = mock.Mock()
-        client._sc2_env.reset.return_value = [timestep([unit(50, 10)])]
+        client._sc2_env.reset.return_value = [timestep([unit(50, 48)])]
         flat, _ = client.reset()
         obs = dict(zip(get_spec("DefeatRoaches", preset="move_attack").names, flat))
         self.assertEqual(obs["own_0_count"], 1.0)
         self.assertEqual(obs["own_1_count"], 0.0)
+
+    def test_only_move_attack_asks_pysc2_for_raw_units(self):
+        try:
+            from pysc2.env import sc2_env
+            from pysc2.lib import features
+
+            features.FeatureUnit  # noqa: B018 - absent from a stubbed pysc2
+        except (ImportError, AttributeError):
+            self.skipTest("pysc2 not installed")
+        for preset, expected in (("move_attack", True), ("minigame", False), ("rich", False)):
+            with (
+                mock.patch.object(sc2_env, "SC2Env") as env,
+                mock.patch("games.sc2.map_access_gate.acquire_map_access_slot"),
+            ):
+                SC2Client(map_name="DefeatRoaches", obs_spec_preset=preset)._make_sc2_env()
+            interface = env.call_args.kwargs["agent_interface_format"]
+            self.assertEqual(interface.use_raw_units, expected, preset)
+            self.assertFalse(interface.use_raw_actions)
 
     def test_replay_neutral_maps_come_from_the_replay_info(self):
         self.assertTrue(_has_neutral_targets(SimpleNamespace(local_map_path="mini_games\\MoveToBeacon.SC2Map")))
@@ -263,6 +374,7 @@ class TestRealPySC2Layout(unittest.TestCase):
         interface = self.features.AgentInterfaceFormat(
             feature_dimensions=self.features.Dimensions(screen=64, minimap=64),
             use_feature_units=True,
+            use_raw_units=True,
             camera_width_world_units=24,
         )
         transform = self.features.Features(interface, map_size=self.point.Point(64, 64))
@@ -270,16 +382,26 @@ class TestRealPySC2Layout(unittest.TestCase):
         raw = response.observation.raw_data
         raw.player.camera.x = raw.player.camera.y = 32
         zerg = self.units.Zerg
+        hidden = raw.units.add(unit_type=self.units.Terran.Marine, alliance=SELF, is_on_screen=False, tag=1)
+        hidden.pos.x = hidden.pos.y = 5
         for unit_type, alliance, x, y, health, health_max in (
             (self.units.Terran.Marine, SELF, 26, 32, 45, 45),
             (zerg.Baneling, ENEMY, 32, 35, 15, 30),
             (zerg.Zergling, ENEMY, 38, 32, 35, 35),
         ):
             u = raw.units.add(
-                unit_type=unit_type, alliance=alliance, health=health, health_max=health_max, is_on_screen=True
+                unit_type=unit_type,
+                alliance=alliance,
+                health=health,
+                health_max=health_max,
+                is_on_screen=True,
+                tag=100 + x,
             )
             u.pos.x, u.pos.y = x, y
-        feature_units = transform.transform_obs(response)["feature_units"]
+        observed = transform.transform_obs(response)
+        feature_units = observed["feature_units"]
+        tags = unit_tags(np.asarray(feature_units), observed["raw_units"])
+        self.assertEqual(tags.tolist(), [126, 132, 138])
         out = unit_slot_features(
             feature_units,
             UnitSlots(),

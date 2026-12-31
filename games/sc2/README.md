@@ -301,8 +301,9 @@ All other scales are 1.
 
 - Up to 10 units: one slot per unit, at its exact position.
 - More than 10: the two closest groups are merged until 10 are left (centroid linkage); each slot is a cluster centroid. About 0.25 ms per step for 25 units and 8 ms for 200.
-- **Slot order** is kept from step to step: current groups are matched to the previous step's slot positions, closest pair first. New groups take the lowest free slot, left to right. PySC2 gives no unit tags here, so two units that cross can swap slots, and a cluster's membership can change. A fixed spatial order was rejected because units would change slot every time one passed another.
-- The tracker stores one position per slot and is cleared at episode reset.
+- **Slot order** is kept from step to step by unit tag: a slot keeps its unit, and a cluster takes the slot it shares most units with. When a cluster splits, the slot follows one anchor member. A cluster's membership can still change. A fixed spatial order was rejected because units would change slot every time one passed another.
+- **Tags** come from PySC2's `raw_units` (`feature_units` has `tag = 0`), which this preset alone requests (`use_raw_units`); the action interface is unchanged. It costs PySC2 about 0.4 ms per step at 30 units and 1.4 ms at 120. Without tags, groups are matched by position, and a tight group that moves several pixels per step mixes its slots up.
+- The tracker stores one position and the member tags per slot and is cleared at episode reset.
 
 **Targets** are enemy units, plus neutral ones on `MoveToBeacon` and `CollectMineralShards`. "Nearest" is the distance to the closest own unit (not to the army's centre), or to the screen centre when no own unit is visible. Five covers all four Banelings of `DefeatZerglingsAndBanelings` when they are the closest; if Zerglings are closer, some Banelings are left out.
 

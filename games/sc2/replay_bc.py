@@ -197,6 +197,11 @@ def _parse_replay_info(info: Any) -> tuple[int, dict[int, str]]:
     return winner_id, player_races
 
 
+def _needs_unit_slots(obs_spec: ObsSpec) -> bool:
+    """True for a spec with own-unit slots, which needs unit data and tags."""
+    return "own_0_count" in obs_spec.names
+
+
 def _has_neutral_targets(info: Any) -> bool:
     """True when a replay_info proto names a map whose objective is neutral."""
     from games.sc2.client import _NEUTRAL_TARGET_MAPS
@@ -312,6 +317,8 @@ def replay_observations(
         resolved_pid = _resolve_player_id(player_id, winner_id)
 
         iface_options = sc2_api.InterfaceOptions(
+            # feature_units / raw_units are empty without the raw interface.
+            **({"raw": True} if _needs_unit_slots(obs_spec) else {}),
             feature_layer=sc2_api.SpatialCameraSetup(
                 width=24,
                 resolution=sc2_api.Size2DI(x=screen_size, y=screen_size),
@@ -332,6 +339,7 @@ def replay_observations(
             game_info=game_info,
             feature_dimensions=sc2_features.Dimensions(screen=screen_size, minimap=minimap_size),
             use_feature_units=True,
+            use_raw_units=_needs_unit_slots(obs_spec),
         )
 
         state = _ObsExtractState(neutral_targets=_has_neutral_targets(info))
@@ -446,6 +454,8 @@ def _read_one_replay(
             return False, player_race, []
 
         iface_options = sc2_api.InterfaceOptions(
+            # feature_units / raw_units are empty without the raw interface.
+            **({"raw": True} if _needs_unit_slots(obs_spec) else {}),
             feature_layer=sc2_api.SpatialCameraSetup(
                 width=24,
                 resolution=sc2_api.Size2DI(x=screen_size, y=screen_size),
@@ -466,6 +476,7 @@ def _read_one_replay(
             game_info=game_info,
             feature_dimensions=sc2_features.Dimensions(screen=screen_size, minimap=minimap_size),
             use_feature_units=True,
+            use_raw_units=_needs_unit_slots(obs_spec),
         )
 
         state = _ObsExtractState(neutral_targets=_has_neutral_targets(info))

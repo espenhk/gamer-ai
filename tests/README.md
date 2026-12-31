@@ -1012,7 +1012,9 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 
 - preset has 74 unique dims, no economy inputs, and is no map's default
 - own units: 0, 1, 10 and 25; a unit at the top-left corner differs from an empty slot; 25 units give 10 cluster centroids by closeness; clustering ignores input order and keeps total health; coincident units
-- slot stability: a slot follows its unit when x order swaps; deaths leave other slots; a new unit takes the free slot; clusters keep slots; reset forgets
+- slot stability: a slot follows its unit when x order swaps; deaths leave other slots; a new unit takes the free slot; clusters keep slots; reset forgets; a tight 3x3 block and tight clusters walking 3 px per step keep slots by tag; going from 10 to 11 units and back
+- unit tags: taken from the on-screen `raw_units` rows; cargo rows and mismatched lists get none
+- only `move_attack` asks PySC2 for `raw_units` (skipped without `pysc2`)
 - targets: Baneling and Zergling flags; nearest measured to any own unit; five individual shards; neutrals only on beacon / shard maps; no own units
 - client: beacon and unit reach the observation, replay extraction gives the same vector, reset clears slots; neutral maps read from replay info
 - `--play` passes the experiment's `obs_spec_preset` to the policy loader and the client

@@ -88,6 +88,7 @@
   - [test\_sc2\_belief\_integration.py — fog-of-war belief system wired into SC2Env (issue #111)](#test_sc2_belief_integrationpy--fog-of-war-belief-system-wired-into-sc2env-issue-111)
   - [test\_sc2\_fn\_subset.py — SC2 function subset for the linear policies (issue #578)](#test_sc2_fn_subsetpy--sc2-function-subset-for-the-linear-policies-issue-578)
   - [test\_sc2\_common\_seeds.py — common episode seeds (issue #583)](#test_sc2_common_seedspy--common-episode-seeds-issue-583)
+  - [test\_champion\_confirm.py — confirming a new champion (issue #612)](#test_champion_confirmpy--confirming-a-new-champion-issue-612)
   - [test\_sc2\_cmaes\_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)](#test_sc2_cmaes_policypy--sc2cmaespolicy-cma-es-over-multi-head-linear-policy)
   - [test\_sc2\_lstm\_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy` (thin framework subclass)](#test_sc2_lstm_policypy--sc2lstmpolicy--sc2lstmevolutionpolicy-thin-framework-subclass)
   - [test\_sc2\_genetic\_policy.py — `SC2MultiHeadLinearPolicy` + genetic trainer](#test_sc2_genetic_policypy--sc2multiheadlinearpolicy--genetic-trainer)
@@ -1132,6 +1133,15 @@ No SC2 binary. Training on the game with a subset is not tested.
 - the genetic loop leaves `mutation_scale` fixed under shared seeds, and adapts it without them
 
 **Not tested.** That SC2 itself replays an episode for a seed (checked by hand on SC2 4.10 `MoveToBeacon`; no test needs the binary).
+
+### test_champion_confirm.py — confirming a new champion (issue #612)
+- genetic and CMA-ES loops, serial and parallel, with and without common seeds: a challenger that is lucky on its ranking episodes does not take the title or overwrite the saved champion, and one that also wins the confirmation does
+- off by default: no extra episodes, the lucky challenger wins as before
+- both sides play the same confirmation episodes from a seed apart from the generation's; a tie or a failed worker keeps the champion; a champion that out-scores itself does not raise the unseeded bar
+- the CMA-ES distribution mean is written to `*_mean.yaml` and loads back
+- `train_rl` passes `champion_confirm_episodes` to the loop; negative values and loops without a champion rule are rejected
+
+**Not tested.** How often confirmation rejects a really better challenger, or its cost, on a real game.
 
 ### test_sc2_cmaes_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)
 - Dimension: θ = (N_FUNCTION_IDS + N_SPATIAL_ROWS) × obs_dim for minigame and ladder obs specs

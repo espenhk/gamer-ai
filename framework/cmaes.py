@@ -454,6 +454,16 @@ class CMAESPolicy(BasePolicy):
         if self._champion is not None and hasattr(self._champion, "save"):
             self._champion.save(path)
 
+    def save_mean(self, path: str) -> None:
+        """Save the distribution mean as a policy in the champion's format.
+
+        The mean averages out the luck of single candidates and can beat the
+        champion on fresh episodes.
+        """
+        mean_policy = self._policy_factory(self._dist._mean.copy(), self._obs_spec)
+        if hasattr(mean_policy, "save"):
+            mean_policy.save(path)
+
     def save_trainer_state(self, path: str) -> None:
         """Persist full CMA-ES distribution state to an .npz file."""
         self._dist.save_state(path)

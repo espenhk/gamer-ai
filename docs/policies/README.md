@@ -102,6 +102,31 @@ make it `copy.deepcopy`-able) and drop it from
 | Pixel observations (ViZDoom, or any game exposing `{"flat", "spatial"}` dict obs) | `cnn_discrete` (Discrete actions) or `cnn` (Box actions) | The only policies that consume the spatial observation. ViZDoom's adapter rejects every other `policy_type`. |
 | Any SC2 run | `sc2_genetic`, `sc2_hierarchical`, `sc2_cmaes`, `sc2_reinforce`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, or `sc2_neural_net` | The generic continuous-action framework policies (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `neural_dqn`, `reinforce`, `lstm`) and all SB3 policies are structurally incompatible with SC2's `[fn_idx, x, y, queue]` action encoding. Only the SC2-native wrappers (plus tabular `epsilon_greedy` / `ucb_q`) should be considered there. |
 
+### Confirming a new champion
+
+The `genetic` and `cmaes` training loops (all `genetic`, `cmaes`, `lstm` and CNN-evolution policies, including the
+SC2 ones) give the champion title, and `policy_weights.yaml`, to any candidate that beats the champion's stored
+reward. With few `eval_episodes` a lucky weaker candidate can take it, and no earlier copy of the file is kept.
+
+`training_params.champion_confirm_episodes: N` (default `0` = off) adds a second test. The challenger and the
+champion it would replace each play `N` further episodes, and the challenger takes over only with a strictly higher
+mean on those; the episodes that picked it do not count. A tie or a failed worker keeps the champion. Selection,
+breeding and the distribution update still use the generation's episodes only.
+
+- With `common_episode_seeds`, both play the same `N` episodes, from a seed of their own. `champion_reward` stays
+  the holder's score on the generation's episodes.
+- Without it, `champion_reward` (the bar for later challengers, and the run's best reward) becomes the holder's mean
+  on the `N` episodes. For `lstm` and CNN evolution the step-size rule counts successes against that bar, so it
+  changes too. For `genetic`, `adaptive_mutation` counts only confirmed replacements.
+- It lowers the chance of a bad replacement and does not remove it: a weaker candidate can also be lucky twice.
+  A larger `N` lowers the chance further.
+- Cost: `2 × N` episodes in each generation that has a challenger. They are not part of the budgets below. With
+  `n_workers > 1` the two sides run on one worker each.
+
+The `cmaes` loop also writes the distribution mean, for `cmaes` and `sc2_cmaes`, to `policy_weights_mean.yaml`
+after every generation, in the champion's format. It can beat the champion on fresh episodes. To score or play
+it, copy it over `policy_weights.yaml` in a **copy** of the experiment directory.
+
 ### Sizing a run
 
 - **Mutate-and-keep (`hill_climbing`, `neural_net`)**: greedy cost is `n_sims`

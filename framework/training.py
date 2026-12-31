@@ -62,6 +62,12 @@ def _trainer_state_path(weights_file: str) -> str:
     return _trainer_state_path_canonical(weights_file)
 
 
+def _mean_weights_path(weights_file: str) -> str:
+    """``policy_weights.yaml`` -> ``policy_weights_mean.yaml``, beside it."""
+    root, ext = os.path.splitext(weights_file)
+    return f"{root}_mean{ext}"
+
+
 # ---------------------------------------------------------------------------
 # Constant-action policy (probe phase)
 # ---------------------------------------------------------------------------
@@ -757,6 +763,99 @@ def _rescore_champion(
         old_reward,
     )
     return policy._champion_reward
+
+
+def _confirm_champion(
+    env,
+    policy,
+    previous: Any,
+    previous_reward: float,
+    *,
+    confirm_episodes: int,
+    seed: int | None,
+    evaluator: Any,
+    episode_time_limit_s: float | None,
+    warmup_action: np.ndarray | None,
+    warmup_steps: int,
+    live_monitor: Any,
+) -> tuple[bool, int]:
+    """Re-score a new champion against *previous* before it takes the title.
+
+    Called after the policy's update has replaced ``policy._champion``.  Both
+    play *confirm_episodes* further episodes (the same ones when *seed* is set)
+    and the challenger keeps the title only with a strictly higher mean there.
+    The generation episodes that picked it do not count.
+
+    With *seed* the champion reward stays on the generation episodes, where the
+    next generation re-scores it anyway.  Without it the stored reward is the
+    bar for later challengers, so it becomes the title holder's mean on the
+    confirmation episodes.
+
+    Returns ``(champion_changed, env_steps_played)``.
+    """
+    challenger, challenger_reward = policy._champion, policy._champion_reward
+    if previous is None:
+        return True, 0
+    if challenger is previous:
+        if seed is None and math.isfinite(previous_reward):
+            # The champion out-scored itself (a genetic elite): luck, not a new bar.
+            policy._champion_reward = previous_reward
+            return False, 0
+        return True, 0
+    # Hold the title until the challenger has won it, so an interrupted
+    # confirmation leaves the old champion in place.
+    policy._champion, policy._champion_reward = previous, previous_reward
+
+    if evaluator is not None:
+        batch = _evaluate_with_evaluator(
+            evaluator,
+            [challenger, previous],
+            confirm_episodes,
+            warmup_action=warmup_action,
+            warmup_steps=warmup_steps,
+            episode_time_limit_s=episode_time_limit_s,
+            episode_seed=seed,
+        )
+        scores, steps = batch.rewards, batch.total_steps
+    else:
+        scores, steps = [], 0
+        for individual in (challenger, previous):
+            total = 0.0
+            for episode in range(confirm_episodes):
+                if seed is not None:
+                    env.set_episode_seed(seed, episode)
+                obs, reset_info = env.reset()
+                ep = _run_episode(
+                    env,
+                    individual,
+                    obs,
+                    warmup_action=warmup_action,
+                    warmup_steps=warmup_steps,
+                    reset_info=reset_info,
+                    live_monitor=live_monitor,
+                )
+                total += ep.reward
+                steps += ep.total_steps
+            scores.append(total / confirm_episodes)
+
+    new_score, old_score = scores
+    # A failed worker reports -inf: never swap on a comparison with one.
+    won = math.isfinite(new_score) and math.isfinite(old_score) and new_score > old_score
+    logger.info(
+        "  [confirm] challenger %+.1f vs champion %+.1f over %d episodes -- %s",
+        new_score,
+        old_score,
+        confirm_episodes,
+        "replaced" if won else "champion kept",
+    )
+    if won:
+        policy._champion = challenger
+        policy._champion_reward = challenger_reward
+    if seed is None:
+        score = new_score if won else old_score
+        if math.isfinite(score):
+            policy._champion_reward = float(score)
+    return won, steps
 
 
 def _reevaluate_incumbent(
@@ -1514,6 +1613,12 @@ def _generation_seed(seed_base: int, generation: int) -> int:
     return int(state[0]) % (2**31 - 1) + 1
 
 
+def _confirm_seed(seed_base: int, generation: int) -> int:
+    """Seed of *generation*'s confirmation episodes, apart from its ranking episodes."""
+    state = np.random.SeedSequence([seed_base, generation, 1]).generate_state(1)
+    return int(state[0]) % (2**31 - 1) + 1
+
+
 def _with_champion(policy: Any, individuals: list, episode_seed: int | None) -> list:
     """*individuals*, plus the champion when the generation shares episodes.
 
@@ -1569,6 +1674,7 @@ def _greedy_loop_cmaes(
     self_play_manager: Any = None,
     budget: RunBudget | None = None,
     episode_seed_base: int | None = None,
+    confirm_episodes: int = 0,
 ) -> GreedyLoopResult:
     """CMA-ES loop: sample λ offspring, evaluate each for eval_episodes episodes, update distribution.
 
@@ -1576,6 +1682,10 @@ def _greedy_loop_cmaes(
     the per-individual evaluation is dispatched to N worker processes
     (issue #229).  Evaluation stays generation-synchronous so the
     distribution update is byte-for-byte equivalent to the serial path.
+
+    With *confirm_episodes* > 0 a new champion must first beat the old one on
+    that many further episodes (:func:`_confirm_champion`).  The distribution
+    update is not affected.
     """
     budget = budget or RunBudget()
     pop_size = policy.population_size
@@ -1699,10 +1809,31 @@ def _greedy_loop_cmaes(
 
             if seed is not None:
                 rewards = _split_champion_reward(policy, rewards, individuals, len(offspring))
+            held = (getattr(policy, "_champion", None), policy.champion_reward)
             improved = policy.update_distribution(rewards)
+            if improved and confirm_episodes:
+                improved, confirm_steps = _confirm_champion(
+                    env,
+                    policy,
+                    *held,
+                    confirm_episodes=confirm_episodes,
+                    seed=None if episode_seed_base is None else _confirm_seed(episode_seed_base, gen),
+                    evaluator=evaluator,
+                    episode_time_limit_s=scaled_t,
+                    warmup_action=warmup_action,
+                    warmup_steps=warmup_steps,
+                    live_monitor=live_monitor,
+                )
+                total_steps += confirm_steps
             gen_best = max(rewards)
-            if gen_best > best_reward:
+            if confirm_episodes and seed is None and math.isfinite(policy.champion_reward):
+                # An unconfirmed score must not come back as the bar on resume.
+                best_reward = policy.champion_reward
+            elif gen_best > best_reward:
                 best_reward = gen_best
+            save_mean = getattr(policy, "save_mean", None)
+            if save_mean is not None:
+                save_mean(_mean_weights_path(weights_file))
             if improved:
                 policy.save(weights_file)
                 policy.save_trainer_state(_trainer_state_path(weights_file))
@@ -1927,6 +2058,7 @@ def _greedy_loop_genetic(
     self_play_manager: Any = None,
     budget: RunBudget | None = None,
     episode_seed_base: int | None = None,
+    confirm_episodes: int = 0,
 ) -> GreedyLoopResult:
     """Genetic algorithm loop: N_pop episodes per generation.
 
@@ -1940,6 +2072,10 @@ def _greedy_loop_genetic(
     adjusted every ``ADAPT_WINDOW`` generations using a 1/5 success rule
     (same heuristic as the hill-climbing loop): if the champion improved in
     more than 1/5 of the recent window, scale up; if less, scale down.
+
+    With *confirm_episodes* > 0 a new champion must first beat the old one on
+    that many further episodes (:func:`_confirm_champion`).  Selection and
+    breeding are not affected.
     """
     budget = budget or RunBudget()
     if adaptive_mutation and episode_seed_base is not None:
@@ -2072,9 +2208,27 @@ def _greedy_loop_genetic(
 
             if seed is not None:
                 rewards = _split_champion_reward(policy, rewards, individuals, len(policy.population))
+            held = (getattr(policy, "_champion", None), policy.champion_reward)
             improved = policy.evaluate_and_evolve(rewards)
+            if improved and confirm_episodes:
+                improved, confirm_steps = _confirm_champion(
+                    env,
+                    policy,
+                    *held,
+                    confirm_episodes=confirm_episodes,
+                    seed=None if episode_seed_base is None else _confirm_seed(episode_seed_base, gen),
+                    evaluator=evaluator,
+                    episode_time_limit_s=scaled_t,
+                    warmup_action=warmup_action,
+                    warmup_steps=warmup_steps,
+                    live_monitor=live_monitor,
+                )
+                total_steps += confirm_steps
             gen_best = max(rewards)
-            if gen_best > best_reward:
+            if confirm_episodes and seed is None and math.isfinite(policy.champion_reward):
+                # An unconfirmed score must not come back as the bar on resume.
+                best_reward = policy.champion_reward
+            elif gen_best > best_reward:
                 best_reward = gen_best
             if improved:
                 policy.save(weights_file)
@@ -2277,6 +2431,16 @@ def _resolve_episode_seed_base(
     if check is not None:
         check()
     return int(training_params.get("episode_seed_base", 0))
+
+
+def _resolve_confirm_episodes(training_params: dict, loop_type: str, policy_type: str) -> int:
+    """``champion_confirm_episodes`` (0 = off), rejected for loops that would ignore it."""
+    episodes = int(training_params.get("champion_confirm_episodes", 0) or 0)
+    if episodes < 0:
+        raise ValueError(f"champion_confirm_episodes must be >= 0, got {episodes}")
+    if episodes and loop_type not in _PARALLEL_EVAL_LOOPS:
+        raise ValueError(f"champion_confirm_episodes needs a genetic / cmaes policy; got policy_type={policy_type!r}.")
+    return episodes
 
 
 # ---------------------------------------------------------------------------
@@ -2489,6 +2653,7 @@ def train_rl(
 
     # ── common random numbers (issue #583) ────────────────────────────────────
     episode_seed_base = _resolve_episode_seed_base(env, training_params, loop_type, policy_type, game_name)
+    confirm_episodes = _resolve_confirm_episodes(training_params, loop_type, policy_type)
 
     # ── intra-run parallel evaluation (issue #229) ────────────────────────────
     evaluator = _maybe_build_evaluator(
@@ -2542,6 +2707,7 @@ def train_rl(
                 self_play_manager=_self_play_manager,
                 budget=budget,
                 episode_seed_base=episode_seed_base,
+                confirm_episodes=confirm_episodes,
                 **kw,
             )
         elif loop_type == "genetic":
@@ -2557,6 +2723,7 @@ def train_rl(
                 self_play_manager=_self_play_manager,
                 budget=budget,
                 episode_seed_base=episode_seed_base,
+                confirm_episodes=confirm_episodes,
                 **kw,  # type: ignore[arg-type]
             )
         elif loop_type == "sb3":

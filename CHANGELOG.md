@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed: game-agnostic policies moved to `framework/` (issue #671)
+
+- `cmaes`, `neural_dqn`, `reinforce` and `lstm` are now registered by `framework/` for every game. Before, only TMNF,
+  Atari (not `cmaes`), CarRacing, `gym_classic` and `gym_mujoco` had them, so TORCS, BeamNG, Assetto Corsa, iRacing,
+  Rocket League and MineRL stopped with "Unknown policy_type". Algorithms, defaults and file formats are unchanged.
+- The old names in `games/tmnf/policies.py` and `games/atari/policies.py` still import.
+  `games/car_racing/policies.py` and `games/gym_classic/policies.py` are removed.
+- Rocket League rejects `lstm`, whose three fixed outputs do not fit its eight-value action.
+- Every game README's "Supported policies" table now lists only policies that can be constructed (`mcts` is `ucb_q`;
+  the bare `cmaes` / `neural_dqn` / `reinforce` / `lstm` rows are gone from SC2); TMNF and Rocket League gained one.
+- `gs_mcts.yaml` (TMNF) and `gs_mcts_template.yaml` (Rocket League) use `policy_type: ucb_q`; `mcts` no longer exists.
+
 ### Grid configs: list-valued settings (#673)
 
 - In a grid config, a plain list for `screen_layers` / `minimap_layers` is now one set of layers;

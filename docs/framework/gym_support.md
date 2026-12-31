@@ -71,5 +71,5 @@ cannot express the action space).
 * **Memory.** The only growing state is the per-action counter (at most `n`
   keys), cleared in `reset()`.
 * **Policy registration.** `cmaes`, `neural_dqn`, `reinforce` and `lstm` are
-  registered by the game-agnostic shells in `games/tmnf/policies.py`;
-  `games/gym_classic/policies.py::ensure_policies_registered()` imports it.
+  registered by `framework/` for every game (`framework.policies` imports
+  them), so an adapter needs no extra import.

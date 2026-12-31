@@ -277,7 +277,7 @@ fails otherwise):
 `sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file (with the
 `car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`). It is
 gated by its own `sb3` path filter in `detect-changes` (`framework/**`, its test
-files, `games/car_racing/**`, `games/gym_classic/**`, `games/tmnf/policies.py`, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
+files, `games/car_racing/**`, `games/gym_classic/**`, game READMEs and adapters, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
 `poetry.lock`, the workflow); `framework/**` rather than a narrow list because
 the SB3 path imports `obs_spec`, `analytics`, `run_config`, etc. and the job
 takes about two minutes. `test-framework` still collects the file and skips it; that is fine
@@ -293,11 +293,15 @@ expression as unsupported. Out of scope for a static guard, not handled:
 a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
 `--ignore-glob='./...'`.
 
-### test_readme_policies.py — README policy tables are real (issue #661)
-- every `policy_type` in the CarRacing and `gym_classic` "Supported policies" tables can be constructed for that game (SB3 rows skip without SB3; `test-sb3` runs them)
+### test_readme_policies.py — README policy tables are real (issues #661, #671)
+- every `policy_type` in every game's "Supported policies" table can be constructed for that game, and (except SB3 rows, which have no model until training) takes one action with at least one value per action head
+- SB3 rows skip without SB3; `test-sb3` runs them
+- no engine is started. The gym_mujoco package check and ViZDoom's scenario read are stubbed, so those two adapters' engine calls are not covered
+- every game in `GAME_ADAPTERS` has a table
 - the checked-in `gs_cmaes.yaml` builds a 57-weight, population-32 policy
-- in a fresh interpreter, building the adapter alone registers every listed type
-- not covered: the other games' tables (several list policies their adapter does not register), training
+- in a fresh interpreter, building the adapter alone registers every listed type, and the four shared policies register whichever `framework` module is imported first
+- Rocket League rejects `lstm`
+- not covered: training, stepping any env
 
 ### test_linear_output.py — `bias_term` / `proportional_pedals` of the linear policies (issue #661)
 - defaults keep on/off pedals and the old file keys; proportional clipping and bias; round trip, pickle and mutation keep the options
@@ -703,6 +707,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - SC2-native registry policies (`sc2_genetic`/`sc2_neural_net`/`sc2_neural_dqn`/`sc2_cnn`) require `game_name=="sc2"` and reject non-SC2 game names with an explicit hint
 - every registered policy with a non-empty `VALID_POLICY_PARAMS` rejects a bogus key
 - SC2 policies (after importing every game's policy module): the three Phase-D-migrated types (`sc2_cnn`, `sc2_neural_net`, `sc2_neural_dqn`) are registered with the expected `LOOP_TYPE`; per-type `VALID_POLICY_PARAMS` rejects unknown keys (sc2_genetic/sc2_neural_net/sc2_cmaes/sc2_lstm/sc2_reinforce/sc2_neural_dqn/cmaes) and accepts valid + empty params — replaces the SC2 `build_extras` validation cases removed from test_game_adapter.py
+- the old `games.tmnf.policies` / `games.atari.policies` names are the registered `framework/` classes (issue #671)
 
 ### test_sc2_legacy_names_rejected.py — SC2 bare legacy policy names rejected
 - `_make_policy(..., game_name="sc2")` rejects TMNF bare-name `cmaes`/`reinforce`/`lstm`/`neural_dqn` with a "not compatible" ValueError
@@ -741,8 +746,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ## TMNF policies
 
-Trackmania-Nations-Forever-specific code under `games/tmnf/`. Policies live
-in `games/tmnf/policies.py`; the bridge to the live game is in
+Trackmania-Nations-Forever-specific code under `games/tmnf/`. The TMNF policy
+variants live in `games/tmnf/policies.py`; the bridge to the live game is in
 `games/tmnf/clients/`.
 
 **Tested.** Every policy listed in `docs/policies/README.md` (`WeightedLinearPolicy`,

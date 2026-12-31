@@ -282,6 +282,10 @@ Gradient deep-RL policies (`ppo`, `a2c`, `sac`, `td3`, `qr_dqn`,
 `poetry install --with deep_rl`); `alphazero_mcts` (`framework/alphazero.py`)
 is a real model-based MCTS that needs a cloneable simulator.
 
+`cmaes`, `neural_dqn`, `reinforce` and `lstm` are registered for every game at
+the end of their algorithm modules (`cmaes.py`, `dqn.py`, `reinforce.py`,
+`lstm.py`); `framework.policies` imports all four.
+
 These use the TMNF continuous steer/accel/brake action encoding and are
 **incompatible with SC2** (which needs `fn_idx ∈ [0, 5]` plus spatial
 coordinates).  The SC2-native equivalents are prefixed `sc2_`.

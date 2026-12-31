@@ -60,7 +60,7 @@ decision_offset_pct: 0.75
 
 
 # Policy algorithm for the greedy training phase.
-# Options: hill_climbing | neural_net | epsilon_greedy | mcts | genetic | neural_dqn | cmaes | reinforce | lstm
+# Options: hill_climbing | neural_net | epsilon_greedy | ucb_q | genetic | neural_dqn | cmaes | reinforce | lstm
 policy_type: genetic
 
 # genetic / cmaes / lstm: extra episodes a challenger and the champion each play
@@ -89,7 +89,7 @@ policy_params:
   #alpha: 0.1               # Q-learning rate
   #gamma: 0.99              # reward discount factor
 
-  # mcts — UCT-style online Q-learner (UCB1 action selection)
+  # ucb_q — UCT-style online Q-learner (UCB1 action selection)
   #n_bins: 3                # discretization buckets per obs feature
   #c: 1.41                  # UCB1 exploration constant (sqrt(2) default)
   #alpha: 0.1               # Q-learning rate

@@ -16,13 +16,20 @@ LSTMEvolutionPolicy — (μ/μ_w, λ)-ES outer optimiser wrapping LSTMCore as th
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
+import yaml
 
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
-from framework.policies import BasePolicy
+from framework.policies import (
+    BasePolicy,
+    check_continuous_action_compatible,
+    register_policy,
+    trainer_state_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -476,3 +483,68 @@ class LSTMEvolutionPolicy(BasePolicy):
             self._mean = data["mean"].astype(np.float64)
             self._sigma = float(data["sigma"])
         logger.info("[LSTMEvolutionPolicy] trainer state loaded from %s (sigma=%.4f)", path, self._sigma)
+
+
+# ---------------------------------------------------------------------------
+# Registered policy type (the generic algorithm bound to a game's GameSpec)
+# ---------------------------------------------------------------------------
+
+
+@register_policy
+class LSTMCoreEvolutionPolicy(LSTMEvolutionPolicy):
+    """``lstm``: LSTMEvolutionPolicy with LSTMCore inner individuals."""
+
+    POLICY_TYPE = "lstm"
+    LOOP_TYPE = "cmaes"
+    VALID_POLICY_PARAMS = frozenset({"hidden_size", "population_size", "initial_sigma"})
+
+    @classmethod
+    def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
+        return check_continuous_action_compatible(game_name, cls.POLICY_TYPE)
+
+    @classmethod
+    def _construct_or_resume(
+        cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
+    ):
+        pp = policy_params
+        hidden_size = pp.get("hidden_size", 32)
+
+        policy = cls(
+            obs_spec=obs_spec,
+            hidden_size=hidden_size,
+            population_size=pp.get("population_size", 20),
+            initial_sigma=pp.get("initial_sigma", 0.05),
+        )
+
+        if os.path.exists(weights_file) and not re_initialize:
+            with open(weights_file) as _f:
+                cfg = yaml.safe_load(_f) or {}
+            if isinstance(cfg, dict) and cfg.get("policy_type") == "lstm":
+                saved_hidden = cfg.get("hidden_size")
+                saved_obs_dim = cfg.get("obs_dim")
+                if saved_hidden is not None and saved_hidden != hidden_size:
+                    raise ValueError(
+                        "Saved LSTM champion hidden_size does not match current run: "
+                        f"saved={saved_hidden}, current={hidden_size}"
+                    )
+                if saved_obs_dim is not None and saved_obs_dim != obs_spec.dim:
+                    raise ValueError(
+                        "Saved LSTM champion obs_dim does not match current run: "
+                        f"saved={saved_obs_dim}, current={obs_spec.dim}"
+                    )
+                champion = LSTMCore.from_cfg(cfg, obs_spec)
+                policy.initialize_from_champion(champion)
+                ts = trainer_state_path(weights_file)
+                if os.path.exists(ts):
+                    try:
+                        policy.load_trainer_state(ts)
+                        logger.info("[LSTMEvolutionPolicy] loaded trainer state from %s", ts)
+                    except (ValueError, KeyError) as exc:
+                        logger.warning(
+                            "[LSTMEvolutionPolicy] could not load trainer state from %s — %s; "
+                            "continuing with champion weights and default distribution.",
+                            ts,
+                            exc,
+                        )
+
+        return policy

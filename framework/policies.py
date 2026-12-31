@@ -1143,16 +1143,20 @@ class GeneticPolicy(BasePolicy):
         return policy
 
 
-# Register the Stable-Baselines3-backed gradient deep-RL policies (ppo, a2c,
-# sac, td3, qr_dqn, recurrent_ppo).  Imported at the bottom of this module so
-# the side-effect registration runs at framework load, while the heavy
-# SB3 / torch stack stays lazily imported inside the policy methods.
-# ---------------------------------------------------------------------------
-# Register the pure-numpy AlphaZero-style MCTS policy (alphazero_mcts).
+# Register the policies defined in other framework modules:
+#
+# - alphazero_mcts (alphazero.py), pure numpy;
+# - cmaes, neural_dqn, reinforce and lstm, each defined at the end of the module
+#   holding its algorithm.  Those modules import this one, so when one of them is
+#   imported first it is still half-loaded here and registers itself as soon as
+#   this import returns;
+# - cnn, cnn_discrete (cnn_policy.py), which non-SC2 pixel games need registered
+#   at framework load;
+# - the SB3 policies (sb3_policies.py); torch stays lazily imported.
 from framework import alphazero as _alphazero  # noqa: F401
-
-# Register the game-agnostic numpy CNN policies (cnn, cnn_discrete).  Without
-# this, ``policy_type: cnn`` only resolved after games/sc2 happened to import
-# framework.cnn_policy; non-SC2 pixel games need it registered at framework load.
+from framework import cmaes as _cmaes  # noqa: F401
 from framework import cnn_policy as _cnn_policy  # noqa: F401
+from framework import dqn as _dqn  # noqa: F401
+from framework import lstm as _lstm  # noqa: F401
+from framework import reinforce as _reinforce  # noqa: F401
 from framework import sb3_policies as _sb3_policies  # noqa: F401

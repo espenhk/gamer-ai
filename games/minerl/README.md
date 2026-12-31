@@ -180,6 +180,10 @@ All framework policies that work with a `Discrete(9)` action space and a 3-dim c
 | `lstm` | ○ | Useful if partial observability matters (no inventory memory) |
 | `alphazero_mcts` | ✗ | Gated off — MineRL binds to a JVM subprocess and is not cloneable |
 
+The action is one head, `action[0]`, rounded to a row of the 9-action table. `hill_climbing`, `neural_net`,
+`genetic`, `cmaes` and `lstm` keep that head in [-1, 1], so they can only choose rows 0 (noop) and 1 (forward).
+Use a table-based policy (`epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce`) or `ppo` / `a2c` to reach the rest.
+
 ---
 
 ## Known limitations

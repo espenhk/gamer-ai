@@ -504,8 +504,8 @@ The `mtb` configs use [`fn_subset: minigame_move`](#function-subset-fn_subset) (
 For `long_cmaes_mtb`, check at about 200 generations before spending the rest: score both the champion and the
 distribution mean (they can differ widely, see Results), over 100 fresh episodes each. Continue if the mean is clearly
 above random play (0.68), say 5 or more. If it is still around 1 or below and `sigma` has not dropped from about 0.95,
-stop and change the search. `games.sc2.benchmark score` only plays the champion: to score the mean, save it as the
-weights of a copy of the experiment directory first.
+stop and change the search. `games.sc2.benchmark score` only plays the champion: to score the mean, copy
+`policy_weights_mean.yaml` over `policy_weights.yaml` in a copy of the experiment directory first.
 
 The `cmaes` configs need no extra flags: `trainer_state.npz` is about 12 MB with all functions and tens of kB with the subset, under the harness's default 45 MB per-file cap.
 
@@ -573,9 +573,12 @@ Two other things change with it:
 - `sc2_genetic` turns `adaptive_mutation` off, so `mutation_scale` stays at its configured value. Its 1/5 success
   rule would read "a candidate beat the champion on this generation's two episodes" as success, which noise alone
   achieves in most generations, and drive the scale to its cap.
-- The champion is replaced as soon as one candidate beats it on `eval_episodes` episodes, and `policy_weights.yaml`
-  keeps no earlier copy, so a lucky weaker candidate can take the title for good. There is no confirmation step
-  yet: **score the CMA-ES distribution mean as well as the final champion** (the mean is in `trainer_state.npz`).
+- By default the champion is replaced as soon as one candidate beats it on `eval_episodes` episodes, and
+  `policy_weights.yaml` keeps no earlier copy, so a lucky weaker candidate can take the title for good.
+  `training_params.champion_confirm_episodes` (default 0; see
+  [confirming a new champion](../../docs/policies/README.md#confirming-a-new-champion)) makes the challenger win a
+  second set of episodes first. Either way, **score the CMA-ES distribution mean (`policy_weights_mean.yaml`) as well
+  as the final champion.**
 
 In the training records, a generation's `reward`, info and reward components are those of its best candidate; the
 champion's score on the same episodes is kept beside them as `game_extras["champion_reward"]`.

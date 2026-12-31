@@ -63,6 +63,10 @@ decision_offset_pct: 0.75
 # Options: hill_climbing | neural_net | epsilon_greedy | mcts | genetic | neural_dqn | cmaes | reinforce | lstm
 policy_type: genetic
 
+# genetic / cmaes / lstm: extra episodes a challenger and the champion each play
+# before the champion is replaced. 0 = off. See docs/policies/README.md.
+# champion_confirm_episodes: 0
+
 # Type-specific hyperparams.  Only the block matching policy_type is used.
 # Uncomment and edit the relevant section when switching policy_type.
 #

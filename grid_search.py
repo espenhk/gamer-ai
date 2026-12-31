@@ -130,6 +130,7 @@ _ABBREV = {
     # shared genetic/cmaes policy params
     "eval_episodes": "evep",
     "common_episode_seeds": "ces",
+    "champion_confirm_episodes": "cce",
     "episode_seed_base": "esb",
     # epsilon-greedy params
     "epsilon": "eps",

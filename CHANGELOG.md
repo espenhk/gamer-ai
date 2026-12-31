@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — confirm a challenger before it replaces the champion (issue #612)
+
+- `training_params.champion_confirm_episodes` (default `0` = off, unchanged behaviour): in the genetic and CMA-ES
+  training loops a new champion must also beat the old one on that many further episodes before it is saved.
+- CMA-ES runs (`cmaes`, `sc2_cmaes`) now also write the distribution mean to `policy_weights_mean.yaml` after every
+  generation, in the champion's format.
+
 ### Fixed — CarRacing convergence smoke test is now seeded (issue #619)
 
 - `tests/integration/test_convergence_smoke.py` seeds the policy's actions and the track

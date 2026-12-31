@@ -21,7 +21,7 @@ patience: 0              # stop greedy loop if no improvement for this many sims
 #lookahead_step_spacing: 20
 
 # Behaviour cloning (--bc): SimplePolicy drives the demonstration laps.
-bc_n_demo_laps: 3             # laps to record; a lap must fit inside in_game_episode_s
+# bc_n_demo_laps: 3           # laps to record (unset: bc_max_replays, else 3); a lap must fit inside in_game_episode_s
 bc_max_demo_steps: 100000     # --bc fails if this many steps pass first
 bc_max_demo_time_s: 1800      # --bc fails if this many wall-clock seconds pass first
 

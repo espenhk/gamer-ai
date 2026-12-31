@@ -902,7 +902,8 @@ replay parser and per-target fitters.
 
 Replays are read by the installed SC2 binary, so they must come from a build it
 can play. The replay's map is looked up under `$SC2PATH/Maps` and sent with the
-replay when found.
+replay when found. Actions PySC2 cannot reverse are skipped, with a warning per
+replay and a total in `bc_summary.json` (`n_actions_unreversible`).
 
 ### Getting replay data
 

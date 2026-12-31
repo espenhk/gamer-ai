@@ -31,7 +31,8 @@ def _python(code: str, *args: str) -> subprocess.CompletedProcess:
 
 
 def test_replays_to_weights_with_real_protocol_modules(tmp_path):
-    probe = _python("import pysc2.lib.features, s2clientprotocol.common_pb2")
+    # games.sc2 first: it patches random.shuffle, without which PySC2 does not import on 3.11.
+    probe = _python("import games.sc2, pysc2.lib.features, s2clientprotocol.common_pb2")
     if probe.returncode != 0:
         pytest.skip("pysc2 / s2clientprotocol not installed")
 
@@ -45,11 +46,17 @@ def test_replays_to_weights_with_real_protocol_modules(tmp_path):
 
 def _scenario(tmp: str) -> None:
     """Run ``--bc``'s replay pipeline end to end; executed in a fresh interpreter."""
+    import json
+    import logging
     import os
 
     import numpy as np
+
+    # isort: off
+    import games.sc2  # noqa: F401  (patches random.shuffle, so before pysc2 on Python 3.11)
     from pysc2 import run_configs
     from s2clientprotocol import common_pb2, raw_pb2, sc2api_pb2, score_pb2, spatial_pb2, ui_pb2
+    # isort: on
 
     from games.sc2 import replay_bc
     from games.sc2.actions import FUNCTION_IDS
@@ -153,5 +160,14 @@ def _scenario(tmp: str) -> None:
     ]
     assert pairs[0][0][list(spec.names).index("minerals")] == np.float32(50)
 
-    replay_bc.run("replays", "experiment", obs_spec=spec, target="sc2_reinforce", bc_epochs=1)
+    # The skipped raw-only action is reported per replay and reaches the summary.
+    warnings: list[str] = []
+    handler = logging.Handler(logging.WARNING)
+    handler.emit = lambda record: warnings.append(record.getMessage())
+    replay_bc.logger.addHandler(handler)
+
+    summary = replay_bc.run("replays", "experiment", obs_spec=spec, target="sc2_reinforce", bc_epochs=1)
+    assert "game.SC2Replay: skipped 1 of 3 action(s) PySC2 cannot reverse" in warnings
+    assert summary["n_actions_unreversible"] == 1
+    assert json.loads(pathlib.Path("experiment/bc_summary.json").read_text())["n_actions_unreversible"] == 1
     assert pathlib.Path("experiment/policy_weights.yaml").is_file()

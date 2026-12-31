@@ -741,6 +741,24 @@ class TestBuildDataset(unittest.TestCase):
             side_effect=lambda *a, **kw: next(side_effects),
         )
 
+    def test_unreversible_actions_summed_into_meta(self):
+        import tempfile
+        from unittest.mock import patch
+
+        pairs = [(np.zeros(_OBS_DIM, dtype=np.float32), np.zeros(4, dtype=np.float32))]
+
+        def _read(*_args, stats, **_kwargs):
+            stats["n_actions_unreversible"] += 2
+            return True, "terran", pairs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            folder = self._setup_folder(tmp, ["a.SC2Replay", "b.SC2Replay"])
+            with patch("games.sc2.replay_bc._read_one_replay", side_effect=_read):
+                meta = build_dataset(folder, tmp / "demos.npz", obs_spec=SC2_MINIGAME_OBS_SPEC)
+
+        self.assertEqual(meta["n_actions_unreversible"], 4)
+
     def test_single_replay_correct_npz(self):
         import tempfile
 

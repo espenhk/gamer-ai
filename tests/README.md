@@ -1268,7 +1268,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `_sc2_task_metric`: empty sims → 0.0; win+finish counted as success; loss/timeout/None/other not counted; all-wins → 1.0; `_GS_SUCCESS_REASONS` constant contains win+finish, excludes loss+timeout
 
 ### test_sc2_replay_bc_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)
-- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action, and `run` writes the weights; checks the interface options, the map data and that a relative replay path is made absolute. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
+- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action with a warning and a count in `bc_summary.json`, and `run` writes the weights; checks the interface options, the map data and that a relative replay path is made absolute. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
 
 ### test_sc2_replay_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)
 - `TestValidateReplayDir`: nonexistent folder raises `ValueError`; file path raises `ValueError`; empty
@@ -1291,7 +1291,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `TestReadOneReplay`: race match returns `(True, player_race, pairs)`; race mismatch returns `(False, ..., [])`;
   no race filter processes all; race filter drops replay → `start_replay` not called; `player_race` always
   returned even when filter drops replay
-- `TestBuildDataset` (mocks `_read_one_replay`): single replay writes correct NPZ with `n_episodes=1`;
+- `TestBuildDataset` (mocks `_read_one_replay`): unreversible actions are summed over replays into `meta`; single replay writes correct NPZ with `n_episodes=1`;
   `obs`/`actions` shapes correct; episode boundaries for two replays (`episode_starts`, `episode_lengths`,
   `episode_id`); temporal order preserved within episode; meta JSON round-trip (`player_id`, `step_mul`,
   `screen_size`, `source_filenames`); all replays dropped by race filter raises `ValueError` with race name

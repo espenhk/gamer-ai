@@ -55,6 +55,7 @@ import contextlib
 import json
 import logging
 import pathlib
+from collections import Counter
 from collections.abc import Iterator
 from typing import Any
 
@@ -266,8 +267,13 @@ def _play_replay(
     screen_size: int,
     minimap_size: int,
     multi_action_strategy: str,
+    stats: Counter[str] | None = None,
 ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-    """Start the replay on *controller* and yield its ``(obs_vec, action_vec)`` pairs."""
+    """Start the replay on *controller* and yield its ``(obs_vec, action_vec)`` pairs.
+
+    Actions PySC2 cannot reverse are skipped, logged once per replay and added
+    to ``stats["n_actions_unreversible"]``.
+    """
     from pysc2.lib import features as sc2_features
     from s2clientprotocol import common_pb2 as sc2_common
     from s2clientprotocol import sc2api_pb2 as sc2_api
@@ -313,6 +319,8 @@ def _play_replay(
 
     state = _ObsExtractState()
     skipped_unknown = 0
+    n_actions = 0
+    unreversible = 0
 
     while True:
         obs_proto = controller.observe()
@@ -324,11 +332,13 @@ def _play_replay(
         # Extract actions issued during this step.
         raw_actions = list(obs_proto.actions)
         function_calls = []
+        n_actions += len(raw_actions)
         for raw_action in raw_actions:
             try:
                 function_calls.append(feat.reverse_action(raw_action))
             except ValueError as exc:
-                logger.debug("Skipping unreadable action in %s: %s", path.name, exc)
+                unreversible += 1
+                logger.debug("Skipping unreversible action in %s: %s", path.name, exc)
         if len(function_calls) != len(raw_actions):
             # transform_obs reverses every action itself and would raise again.
             del obs_proto.actions[:]
@@ -360,6 +370,16 @@ def _play_replay(
         state.last_fn_idx = int(action_vec[0])
         yield obs_vec, action_vec
         controller.step(step_mul)
+
+    if unreversible:
+        if stats is not None:
+            stats["n_actions_unreversible"] += unreversible
+        logger.warning(
+            "%s: skipped %d of %d action(s) PySC2 cannot reverse",
+            path.name,
+            unreversible,
+            n_actions,
+        )
 
     if skipped_unknown:
         logger.info(
@@ -455,6 +475,7 @@ def _read_one_replay(
     multi_action_strategy: str,
     _controller: Any = None,
     _run_config: Any = None,
+    stats: Counter[str] | None = None,
 ) -> tuple[bool, str, list[tuple[np.ndarray, np.ndarray]]]:
     """Process one replay: race-check first, then collect (obs, action) pairs.
 
@@ -497,6 +518,7 @@ def _read_one_replay(
                 screen_size=screen_size,
                 minimap_size=minimap_size,
                 multi_action_strategy=multi_action_strategy,
+                stats=stats,
             )
         )
         return True, player_race, pairs
@@ -579,6 +601,7 @@ def build_dataset(
     kept = 0
     skipped_race = 0
     failed = 0
+    stats: Counter[str] = Counter()
 
     try:
         from pysc2 import run_configs as _run_configs
@@ -606,6 +629,7 @@ def build_dataset(
                     multi_action_strategy=multi_action_strategy,
                     _controller=controller,
                     _run_config=_shared_run_config,
+                    stats=stats,
                 )
             except Exception as exc:
                 logger.warning("Failed to process %s: %s", replay_path.name, exc)
@@ -668,6 +692,7 @@ def build_dataset(
         "n_steps": int(obs_arr.shape[0]),
         "obs_dim": int(obs_arr.shape[1]),
         "n_replays_skipped_race": skipped_race,
+        "n_actions_unreversible": stats["n_actions_unreversible"],
     }
 
     logger.info(
@@ -1669,6 +1694,7 @@ def run(
     summary = {
         "n_replays_kept": int(meta["n_episodes"]),
         "n_replays_skipped_race": int(meta.get("n_replays_skipped_race", 0)),
+        "n_actions_unreversible": int(meta.get("n_actions_unreversible", 0)),
         "n_episodes": int(meta["n_episodes"]),
         "n_pairs": int(meta["n_steps"]),
         "fn_idx_histogram": fn_histogram,

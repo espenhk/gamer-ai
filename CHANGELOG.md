@@ -25,7 +25,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   observation instead of the whole response.
 - The replay's map data is now sent along when PySC2 finds the map, a relative `--replay-dir`
   is no longer resolved against SC2's own replay folder, and an action PySC2 cannot reverse
-  is skipped instead of dropping the whole replay.
+  is skipped instead of dropping the whole replay. Skipped actions are warned about per replay
+  and counted in `bc_summary.json` as `n_actions_unreversible`.
 - Tested with the real PySC2 and `s2clientprotocol` and a fake SC2 process. Not yet run
   against the SC2 binary.
 

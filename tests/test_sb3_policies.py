@@ -24,6 +24,7 @@ pytest.importorskip("sb3_contrib")
 import gymnasium as gym
 from stable_baselines3.common.monitor import Monitor
 
+from framework import sb3_support
 from framework.base_env import BaseGameEnv
 from framework.obs_fingerprint import fingerprint_path
 from framework.obs_spec import ObsDim, ObsSpec
@@ -543,6 +544,76 @@ def test_stopped_run_saves_and_resumes_at_the_same_step(tmp_path, monkeypatch, c
 
 
 @pytest.mark.skipif(os.name != "posix", reason="signals")
+@pytest.mark.parametrize("budgeted", [True, False])
+def test_a_second_signal_during_the_save(tmp_path, monkeypatch, budgeted):
+    """A container stop signals harness and trainer alike; the harness then signals the trainer again."""
+    progress = tmp_path / "run_progress.json"
+    if budgeted:
+        monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(progress))
+    else:
+        monkeypatch.delenv("GAMER_AI_PROGRESS_FILE", raising=False)
+    real_save, hit = sb3_support._atomic_save, []
+
+    def _save_while_signalled(save_fn, final_path):
+        if final_path.endswith(("_sb3_checkpoint.zip", "_sb3_replay_buffer.pkl")):
+            hit.append(final_path)
+            os.kill(os.getpid(), signal.SIGINT)
+            os.kill(os.getpid(), signal.SIGTERM)
+        real_save(save_fn, final_path)
+
+    monkeypatch.setattr(sb3_support, "_atomic_save", _save_while_signalled)
+    spec = _game_spec(tmp_path)
+    stopping = dataclasses.replace(spec, make_env_fn=lambda: _SignalEnv(signal.SIGTERM, 37))
+    config = _run_config("sac", **_SAC, checkpoint_freq=1000)
+    previous = signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
+
+    if budgeted:
+        train_rl(stopping, config, no_interrupt=True)
+        assert len(hit) == 2
+        assert _checkpoint_steps(spec.weights_file) == 37
+        assert os.path.exists(_replay_buffer_path(spec.weights_file))
+        assert json.loads(progress.read_text())["iterations_done"] == 37
+    else:
+        with pytest.raises(KeyboardInterrupt):  # a second Ctrl+C gives up
+            train_rl(stopping, config, no_interrupt=True)
+        assert not os.path.exists(_checkpoint_zip_path(spec.weights_file))
+    assert (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == previous
+
+
+def test_resume_after_a_save_cut_short_between_model_and_buffer(tmp_path, monkeypatch, caplog):
+    progress = tmp_path / "run_progress.json"
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(progress))
+    spec = _game_spec(tmp_path)
+    config = _run_config("sac", **_SAC, checkpoint_freq=20)
+    monkeypatch.setenv("GAMER_AI_STOP_AT", "20")
+    train_rl(spec, config, no_interrupt=True)
+    real_save = sb3_support._atomic_save
+
+    def _die_on_the_buffer(save_fn, final_path):
+        if final_path.endswith("_sb3_replay_buffer.pkl"):
+            raise OSError("killed here")
+        real_save(save_fn, final_path)
+
+    monkeypatch.setattr(sb3_support, "_atomic_save", _die_on_the_buffer)
+    monkeypatch.setenv("GAMER_AI_STOP_AT", "100")
+    with pytest.raises(OSError, match="killed here"):
+        train_rl(spec, config, no_interrupt=True)
+    # The model is one checkpoint ahead of the buffer; the progress record follows the model.
+    assert _checkpoint_steps(spec.weights_file) == 40
+    assert json.loads(progress.read_text())["iterations_done"] == 40
+
+    monkeypatch.setattr(sb3_support, "_atomic_save", real_save)
+    progress.write_text(json.dumps({"iterations_done": 20}))  # as if killed before the record was written
+    monkeypatch.setenv("GAMER_AI_STOP_AT", "50")
+    with caplog.at_level(logging.INFO):
+        train_rl(spec, config, no_interrupt=True)
+    assert "progress record says step 20 but the model is at 40" in caplog.text
+    assert "replay buffer was saved at step 20 but the model at step 40" in caplog.text
+    assert "resuming at 40/200 timesteps" in caplog.text
+    assert json.loads(progress.read_text())["iterations_done"] == 50
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
 @pytest.mark.parametrize("policy_type", ["sac", "ppo"])
 def test_stop_without_a_run_budget_saves_then_interrupts(tmp_path, policy_type):
     params = _SAC if policy_type == "sac" else {"total_timesteps": 200, "n_steps": 16, "batch_size": 8}
@@ -622,6 +693,29 @@ def test_warm_start_acts_like_the_source_and_leaves_it_untouched(tmp_path, polic
     assert _tree_bytes(source) == before
 
 
+@pytest.mark.parametrize(
+    ("source_type", "new_type", "optimiser"),
+    [("a2c", "ppo", "Adam"), ("ppo", "a2c", "RMSprop")],
+)
+def test_warm_start_across_ppo_and_a2c_uses_the_new_algorithms_optimiser(tmp_path, source_type, new_type, optimiser):
+    source, spec = _trained(tmp_path, source_type, seed=0, n_steps=8)
+    _, model = _built(tmp_path, spec, new_type, warm_start_from=str(source), n_steps=8)
+    assert type(model.policy.optimizer).__name__ == optimiser
+    if new_type == "ppo":
+        assert model.policy.optimizer.defaults["eps"] == 1e-5
+        assert "optimizer_kwargs" not in model.policy_kwargs
+    old = POLICY_REGISTRY[source_type]._resolve_algo().load(_checkpoint_zip_path(spec.weights_file))
+    np.testing.assert_array_equal(_actions(model), _actions(old))
+
+
+def test_warm_start_does_not_carry_the_sources_optimiser_eps(tmp_path):
+    params = {"seed": 0, "buffer_size": 200, "learning_starts": 10, "n_quantiles": 5}
+    source, spec = _trained(tmp_path, "qr_dqn", **params, batch_size=8)
+    _, model = _built(tmp_path, spec, "qr_dqn", warm_start_from=str(source), batch_size=16)
+    assert model.policy.optimizer.defaults["eps"] == 0.01 / 16
+    assert model.policy.quantile_net.n_quantiles == 5  # part of the network's shape
+
+
 def test_warm_start_warm_up_is_filled_by_the_policy(tmp_path, monkeypatch):
     source, spec = _trained(tmp_path)
     _, model = _built(tmp_path, spec, warm_start_from=str(source), learning_starts=100, buffer_size=200)
@@ -680,6 +774,7 @@ def test_warm_start_picks_best_or_final_and_can_carry_the_buffer(tmp_path):
         ("scale", "different observations"),
         ("dim", "different observations"),
         ("dim_without_record", "observation_space differs"),
+        ("action_bounds", "action_space differs"),
         ("algo", "it holds a"),
         ("hidden", "hidden_sizes"),
     ],
@@ -703,6 +798,15 @@ def test_warm_start_refuses_a_mismatched_source(tmp_path, change, match):
         if change == "dim_without_record":
             os.remove(fingerprint_path(spec.weights_file))
             before = _tree_bytes(source)
+    elif change == "action_bounds":
+
+        class _OtherBounds(_DummyEnv):
+            def __init__(self):
+                super().__init__()
+                low = np.array([-1.0, 0.0], dtype=np.float32)
+                self.action_space = gym.spaces.Box(low, 1.0, shape=(_ACT_DIM,), dtype=np.float32)
+
+        env_fn = _OtherBounds
     elif change == "algo":
         policy_type = "td3"
     else:

@@ -63,6 +63,19 @@ def _replay_buffer_path(weights_file: str) -> str:
 #: Model attribute naming the warm-start source; part of the saved zip.
 _WARM_START_ATTR = "warm_started_from"
 
+#: Saved ``policy_kwargs`` a warm start takes from its source: what shapes the networks.
+_NETWORK_KWARGS = frozenset(
+    {
+        "net_arch",
+        "activation_fn",
+        "n_quantiles",
+        "lstm_hidden_size",
+        "n_lstm_layers",
+        "shared_lstm",
+        "enable_critic_lstm",
+    }
+)
+
 
 def _act_with_policy_during_warmup(model: Any) -> None:
     """Fill an off-policy model's warm-up with its policy, not random actions.
@@ -286,6 +299,16 @@ class _SB3Policy(BasePolicy):
                         rb_path,
                         self._model.replay_buffer.size(),
                     )
+                    saved_at = getattr(self._model.replay_buffer, "saved_at_timesteps", None)
+                    if saved_at is not None and saved_at != self._model.num_timesteps:
+                        logger.warning(
+                            "[%s] the replay buffer was saved at step %d but the model at step %d (a save was "
+                            "cut short); resuming from step %d with that buffer",
+                            type(self).__name__,
+                            saved_at,
+                            self._model.num_timesteps,
+                            self._model.num_timesteps,
+                        )
                 else:
                     logger.info(
                         "[%s] no replay buffer found at %s; resuming with an empty buffer.",
@@ -354,7 +377,10 @@ class _SB3Policy(BasePolicy):
                 )
 
         kwargs = self._build_kwargs()
-        kwargs["policy_kwargs"] = {**(data.get("policy_kwargs") or {}), **kwargs.get("policy_kwargs", {})}
+        # Only what shapes the networks: algorithms also write their optimiser there
+        # (A2C: RMSprop; QR-DQN: Adam's eps), which must not follow into this run.
+        shape = {k: v for k, v in (data.get("policy_kwargs") or {}).items() if k in _NETWORK_KWARGS}
+        kwargs["policy_kwargs"] = {**shape, **kwargs.get("policy_kwargs", {})}
         parameters = inspect.signature(algo.__init__).parameters
         if "exploration_initial_eps" in parameters:
             # Otherwise the epsilon schedule restarts at 1.0 and the loaded policy acts at random.

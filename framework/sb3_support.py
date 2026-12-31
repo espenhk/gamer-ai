@@ -106,18 +106,27 @@ def wrap_env_for_sb3(env: gym.Env, policy: Any, obs_spec: Any) -> gym.Env:
     return env
 
 
-def _save_checkpoint(model, *, weights_file: str, off_policy: bool) -> None:
+def _save_checkpoint(
+    model, *, weights_file: str, off_policy: bool, after_model: Callable[[], None] | None = None
+) -> None:
     """Persist the latest training state (model + replay buffer) for crash recovery.
 
     Distinct from the best-reward snapshot: this is overwritten on every
     checkpoint tick regardless of episode reward, so a resume picks up the
     actual training state as of the last checkpoint rather than a possibly
     stale best-episode snapshot.
+
+    Resume counts from the model file, so *after_model* (the progress record)
+    runs as soon as it is in place; the buffer carries its own step, so a save
+    cut short before it is recognised on load.
     """
     from framework.sb3_policies import _checkpoint_zip_path, _replay_buffer_path
 
     _atomic_save(model.save, _checkpoint_zip_path(weights_file))
+    if after_model is not None:
+        after_model()
     if off_policy:
+        model.replay_buffer.saved_at_timesteps = int(model.num_timesteps)
         _atomic_save(model.save_replay_buffer, _replay_buffer_path(weights_file))
 
 
@@ -125,21 +134,28 @@ class _StopRequest:
     """While entered, SIGINT/SIGTERM set a flag instead of unwinding the run.
 
     The training callback polls the flag, so ``learn`` returns between two env
-    steps (never inside a gradient update) and the state can be saved.  A second
-    signal raises ``KeyboardInterrupt`` and gives up on saving.
+    steps (never inside a gradient update) and the state can be saved.
+
+    Under a run budget further signals are ignored until the block is left: a
+    service manager or container stop signals the harness and the trainer alike,
+    and the harness's own signal must not cut the save short (it kills the
+    trainer itself after its stop wait).  Without one, a second signal raises
+    ``KeyboardInterrupt`` and gives up on saving.
 
     A signal that was ignored on entry (a background job's SIGINT) stays ignored
-    unless *override_ignored*: under a run budget the harness sends it on
-    purpose.  Only the main thread can set handlers; elsewhere this does nothing.
+    unless under a run budget, where the harness sends it on purpose.  Only the
+    main thread can set handlers; elsewhere this does nothing.
     """
 
-    def __init__(self, *, override_ignored: bool = False) -> None:
+    def __init__(self, *, under_budget: bool = False) -> None:
         self.requested: str | None = None
-        self._override = override_ignored
+        self._under_budget = under_budget
         self._old: dict[int, Any] = {}
 
     def _handle(self, signum, _frame) -> None:
         if self.requested is not None:
+            if self._under_budget:
+                return
             raise KeyboardInterrupt
         # No logging here: the signal may have arrived inside a log write.
         self.requested = signal.Signals(signum).name
@@ -147,7 +163,7 @@ class _StopRequest:
     def __enter__(self) -> _StopRequest:
         if threading.current_thread() is threading.main_thread():
             for sig in (signal.SIGINT, signal.SIGTERM):
-                if signal.getsignal(sig) != signal.SIG_IGN or self._override:
+                if signal.getsignal(sig) != signal.SIG_IGN or self._under_budget:
                     self._old[sig] = signal.signal(sig, self._handle)
         return self
 
@@ -265,10 +281,11 @@ def _make_sim_recorder(
 
         def _on_step(self) -> bool:
             if checkpoint_freq > 0 and self.num_timesteps - self._last_checkpoint_step >= checkpoint_freq:
-                _save_checkpoint(self.model, weights_file=weights_file, off_policy=off_policy)
+                _save_checkpoint(
+                    self.model, weights_file=weights_file, off_policy=off_policy, after_model=lambda: _record(self)
+                )
                 self._last_checkpoint_step = self.num_timesteps
                 logger.debug("[sb3] checkpoint saved at %d timesteps", self.num_timesteps)
-                _record(self)
             for env_idx, info in enumerate(self.locals.get("infos", [])):
                 if not isinstance(info, dict):
                     continue
@@ -340,7 +357,7 @@ def _make_sim_recorder(
             return not chunk.exhausted(self.num_timesteps)
 
     def _record(recorder) -> None:
-        # Written right after a checkpoint, so the two always describe the same state.
+        # Written right after the checkpoint's model, so the two always describe the same state.
         chunk.done, chunk.target = recorder.num_timesteps, target_timesteps
         chunk.episodes = first_sim + len(greedy_sims)
         chunk.best_reward = recorder.best_reward
@@ -383,7 +400,7 @@ def run_sb3_loop(
     budget = budget or RunBudget()
     target_timesteps = policy.total_timesteps(n_sims)
     off_policy = getattr(policy, "OFF_POLICY", False)
-    with _StopRequest(override_ignored=budget.active) as stop:
+    with _StopRequest(under_budget=budget.active) as stop:
         model = policy.build_model(wrapped)
         resumed = bool(getattr(policy, "_resume", False))
         already_done = int(model.num_timesteps) if resumed else 0
@@ -401,6 +418,16 @@ def run_sb3_loop(
             logger.info(
                 "[sb3] %s — training for %d timesteps (algo=%s)", policy.POLICY_TYPE, target_timesteps, policy.SB3_ALGO
             )
+
+        if resumed and budget.active and budget.done != already_done:
+            logger.warning(
+                "[sb3] the progress record says step %d but the model is at %d; continuing from %d",
+                budget.done,
+                already_done,
+                already_done,
+            )
+            budget.done, budget.target = already_done, target_timesteps
+            budget.flush()
 
         greedy_sims: list = []
         first_episode = budget.episodes
@@ -432,20 +459,25 @@ def run_sb3_loop(
         # A stop before the first step leaves the files as they are: there is
         # nothing to add, and a fresh run must not be left with a step-0 checkpoint.
         untouched = stop.requested is not None and int(model.num_timesteps) == already_done
-        if not untouched:
+
+        def _record_final() -> None:
+            if budget.active:
+                budget.done, budget.target = int(model.num_timesteps), target_timesteps
+                budget.episodes = first_episode + len(greedy_sims)
+                budget.best_reward = max(budget.best_reward, recorder.best_reward)
+                budget.flush()
+
+        if untouched:
+            _record_final()
+        else:
             started = time.monotonic()
-            _save_checkpoint(model, weights_file=weights_file, off_policy=off_policy)
+            _save_checkpoint(model, weights_file=weights_file, off_policy=off_policy, after_model=_record_final)
             logger.info(
                 "[sb3] saved %s at %d timesteps (%.1f s)",
                 "model, optimiser state and replay buffer" if off_policy else "model and optimiser state",
                 int(model.num_timesteps),
                 time.monotonic() - started,
             )
-        if budget.active:
-            budget.done, budget.target = int(model.num_timesteps), target_timesteps
-            budget.episodes = first_episode + len(greedy_sims)
-            budget.best_reward = max(budget.best_reward, recorder.best_reward)
-            budget.flush()
 
         # Persist YAML metadata; the callback already saved the best-scoring model
         # zip whenever an episode improved on it this invocation.

@@ -88,12 +88,16 @@ make it `copy.deepcopy`-able) and drop it from
 **Stopping a run.** While an SB3 policy trains, SIGINT (Ctrl+C) and SIGTERM stop it
 after the current env step and save model, optimiser state and (off-policy) replay
 buffer; the log says at which step. Without a run budget the process then ends
-with `KeyboardInterrupt`, as before; under `scripts/long_run.py` the chunk's
-results are written first. A second signal gives up on saving. For CarRacing
+with `KeyboardInterrupt`, as before, and a second signal gives up on saving. Under
+`scripts/long_run.py` the chunk's results are written first, and further signals are
+ignored until the state is saved (a container stop signals the harness and the
+trainer alike); the harness kills the trainer only after its stop wait. For CarRacing
 (18 features) a 1,000,000-transition buffer is 168 MB on disk and was written in
 about 0.2 s (extrapolated from 200,000); saving replaces the old file atomically,
 so it needs that much free space twice. A kill that cannot be caught (SIGKILL, a
-lost machine) still loses everything since the last checkpoint.
+lost machine) still loses everything since the last checkpoint; if it lands
+between the model and the buffer of one save, the resume says so and continues
+from the model's step with the older buffer.
 
 ### Warm start
 
@@ -121,6 +125,14 @@ policy_params:
 | QR-DQN exploration | starts at `exploration_final_eps` instead of 1.0 |
 | Step counter, schedules, best reward | start from 0, toward this run's `total_timesteps` |
 | Other hyperparameters | this experiment's `policy_params` |
+
+**The score can fall far below the source once updates begin** (after
+`learning_starts`), and the drop can come tens of thousands of steps later, not
+at once. A likely cause, not isolated, is that the critics still predict returns of
+the old reward while fresh optimisers make full-size updates from a small buffer of
+one policy's own driving. Try a longer `learning_starts` and a lower
+`learning_rate` first, and judge the run against its source with held-out
+evaluation (`main.py --eval`), not by the first episodes.
 
 The source is only read. It must have the same observation and action spaces, the
 same algorithm family (PPO and A2C share one) and network shapes, and, where it has

@@ -1,0 +1,157 @@
+"""SC2 replay BC against the installed PySC2 and s2clientprotocol (issue #592).
+
+``test_sc2_replay_bc.py`` replaces both libraries with stubs, which hid four
+crashes. Here they are real: only the SC2 process (controller and run config) is
+faked, and it answers with real protobuf messages. No SC2 binary is needed.
+
+The scenario runs in a subprocess because other test modules leave their stubs in
+``sys.modules``. It is skipped when PySC2 is not installed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import pathlib
+import subprocess
+import sys
+
+import pytest
+
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _python(code: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-c", code, *args],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+
+def test_replays_to_weights_with_real_protocol_modules(tmp_path):
+    probe = _python("import pysc2.lib.features, s2clientprotocol.common_pb2")
+    if probe.returncode != 0:
+        pytest.skip("pysc2 / s2clientprotocol not installed")
+
+    result = _python(
+        "import sys; from tests.test_sc2_replay_bc_realmodules import _scenario; _scenario(sys.argv[1])",
+        str(tmp_path),
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def _scenario(tmp: str) -> None:
+    """Run ``--bc``'s replay pipeline end to end; executed in a fresh interpreter."""
+    import os
+
+    import numpy as np
+    from pysc2 import run_configs
+    from s2clientprotocol import common_pb2, raw_pb2, sc2api_pb2, score_pb2, spatial_pb2, ui_pb2
+
+    from games.sc2 import replay_bc
+    from games.sc2.actions import FUNCTION_IDS
+    from games.sc2.obs_spec import get_spec
+
+    fn_idx = {name: idx for idx, name in FUNCTION_IDS.items()}
+
+    select_army = sc2api_pb2.Action(action_ui=ui_pb2.ActionUI(select_army=ui_pb2.ActionSelectArmy()))
+    move = sc2api_pb2.Action(
+        action_feature_layer=spatial_pb2.ActionSpatial(
+            unit_command=spatial_pb2.ActionSpatialUnitCommand(
+                ability_id=16,  # Move
+                target_screen_coord=common_pb2.PointI(x=63, y=0),
+            )
+        )
+    )
+    # PySC2 cannot reverse a raw-only action and raises ValueError for it.
+    raw_only = sc2api_pb2.Action(
+        action_raw=raw_pb2.ActionRaw(unit_command=raw_pb2.ActionRawUnitCommand(ability_id=16)),
+    )
+
+    def response(actions, *, over=False):
+        obs = sc2api_pb2.ResponseObservation(
+            actions=actions,
+            observation=sc2api_pb2.Observation(
+                game_loop=1,
+                player_common=sc2api_pb2.PlayerCommon(player_id=1, minerals=50),
+                score=score_pb2.Score(score=7),
+            ),
+        )
+        if over:
+            obs.player_result.add(player_id=1, result=sc2api_pb2.Victory)
+        return obs
+
+    replay_info = sc2api_pb2.ResponseReplayInfo(
+        map_name="Simple64",
+        local_map_path="Melee/Simple64.SC2Map",
+        player_info=[
+            sc2api_pb2.PlayerInfoExtra(
+                player_info=sc2api_pb2.PlayerInfo(player_id=pid, race_actual=common_pb2.Terran),
+                player_result=sc2api_pb2.PlayerResult(player_id=pid, result=outcome),
+            )
+            for pid, outcome in ((1, sc2api_pb2.Victory), (2, sc2api_pb2.Defeat))
+        ],
+    )
+
+    class Controller:
+        def replay_info(self, replay_data):
+            return replay_info
+
+        def start_replay(self, request):
+            assert request.map_data == b"map"
+            assert request.options.raw and request.options.score
+            assert (request.options.feature_layer.resolution.x, request.options.feature_layer.width) == (64, 24)
+            self.options = request.options
+            self.responses = iter(
+                [response([select_army]), response([move]), response([raw_only]), response([], over=True)]
+            )
+
+        def game_info(self):
+            return sc2api_pb2.ResponseGameInfo(
+                map_name="Simple64",
+                options=self.options,
+                start_raw=raw_pb2.StartRaw(map_size=common_pb2.Size2DI(x=64, y=64)),
+                player_info=[
+                    sc2api_pb2.PlayerInfo(player_id=pid, type=sc2api_pb2.Participant, race_requested=common_pb2.Terran)
+                    for pid in (1, 2)
+                ],
+            )
+
+        def observe(self):
+            return next(self.responses)
+
+        def step(self, count):
+            pass
+
+    class RunConfig:
+        def start(self, want_rgb):
+            return contextlib.nullcontext(Controller())
+
+        def replay_data(self, replay_path):
+            # PySC2 joins relative paths onto the SC2 install's replay dir.
+            assert os.path.isabs(replay_path), replay_path
+            return pathlib.Path(replay_path).read_bytes()
+
+        def map_data(self, map_name, players=None):
+            assert (map_name, players) == ("Melee/Simple64.SC2Map", 2)
+            return b"map"
+
+    run_configs.get = RunConfig
+
+    os.chdir(tmp)
+    pathlib.Path("replays").mkdir()
+    pathlib.Path("replays/game.SC2Replay").write_bytes(b"replay")
+    spec = get_spec("Simple64")
+
+    pairs = list(replay_bc.replay_observations("replays/game.SC2Replay", player_id="winner", obs_spec=spec))
+    assert [list(action) for _obs, action in pairs] == [
+        [fn_idx["select_army"], 0.5, 0.5, 0.0],
+        [fn_idx["Move_screen"], 1.0, 0.0, 0.0],
+    ]
+    assert pairs[0][0][list(spec.names).index("minerals")] == np.float32(50)
+
+    replay_bc.run("replays", "experiment", obs_spec=spec, target="sc2_reinforce", bc_epochs=1)
+    assert pathlib.Path("experiment/policy_weights.yaml").is_file()

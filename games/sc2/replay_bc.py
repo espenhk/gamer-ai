@@ -236,6 +236,138 @@ def _pick_best_action(function_calls: list[Any], strategy: str) -> Any | None:
 # ---------------------------------------------------------------------------
 
 
+def _parse_absl_flags() -> None:
+    """Parse absl flags with defaults; PySC2 reads them and fails if unparsed."""
+    try:
+        from absl import flags as _absl_flags  # type: ignore[import-untyped]
+
+        if not _absl_flags.FLAGS.is_parsed():
+            _absl_flags.FLAGS([""])
+    except ImportError:
+        pass
+
+
+def _replay_data(run_config: Any, path: pathlib.Path) -> bytes:
+    """Read the replay file; absolute, as PySC2 joins relative paths onto SC2's replay dir."""
+    return run_config.replay_data(str(path.resolve()))
+
+
+def _play_replay(
+    run_config: Any,
+    controller: Any,
+    *,
+    path: pathlib.Path,
+    replay_data: bytes,
+    info: Any,
+    observed_player_id: int,
+    obs_spec: ObsSpec,
+    step_mul: int,
+    screen_size: int,
+    minimap_size: int,
+    multi_action_strategy: str,
+) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+    """Start the replay on *controller* and yield its ``(obs_vec, action_vec)`` pairs."""
+    from pysc2.lib import features as sc2_features
+    from s2clientprotocol import common_pb2 as sc2_common
+    from s2clientprotocol import sc2api_pb2 as sc2_api
+
+    from games.sc2.actions import function_call_to_action
+    from games.sc2.client import _ObsExtractState, extract_flat_obs
+
+    # ``raw`` and ``score`` mirror what PySC2's SC2Env requests for the live
+    # agent: feature_units and the map size come from the raw interface.
+    iface_options = sc2_api.InterfaceOptions(
+        raw=True,
+        score=True,
+        feature_layer=sc2_api.SpatialCameraSetup(
+            width=24,
+            resolution=sc2_common.Size2DI(x=screen_size, y=screen_size),
+            minimap_resolution=sc2_common.Size2DI(x=minimap_size, y=minimap_size),
+        ),
+    )
+
+    # SC2 may be unable to open the replay's map itself, so send it along.
+    map_data = None
+    if info.local_map_path:
+        try:
+            map_data = run_config.map_data(info.local_map_path, len(info.player_info))
+        except ValueError as exc:
+            logger.warning("%s: %s; starting the replay without map data", path.name, exc)
+
+    controller.start_replay(
+        sc2_api.RequestStartReplay(
+            replay_data=replay_data,
+            map_data=map_data,
+            options=iface_options,
+            observed_player_id=observed_player_id,
+            disable_fog=True,
+        )
+    )
+
+    # The feature dimensions come from game_info; passing them again is an error.
+    feat = sc2_features.features_from_game_info(
+        game_info=controller.game_info(),
+        use_feature_units=True,
+    )
+
+    state = _ObsExtractState()
+    skipped_unknown = 0
+
+    while True:
+        obs_proto = controller.observe()
+
+        # player_result is a repeated field — truthy when the game is over.
+        if obs_proto.player_result:
+            break
+
+        # Extract actions issued during this step.
+        raw_actions = list(obs_proto.actions)
+        function_calls = []
+        for raw_action in raw_actions:
+            try:
+                function_calls.append(feat.reverse_action(raw_action))
+            except ValueError as exc:
+                logger.debug("Skipping unreadable action in %s: %s", path.name, exc)
+        if len(function_calls) != len(raw_actions):
+            # transform_obs reverses every action itself and would raise again.
+            del obs_proto.actions[:]
+
+        # Build flat obs vector via the shared extractor (issue #350).
+        # transform_obs takes the whole ResponseObservation.
+        timestep = _TimestepAdapter(feat.transform_obs(obs_proto))
+        obs_vec, _feats = extract_flat_obs(timestep, obs_spec.names, state=state)
+
+        chosen_fc = _pick_best_action(function_calls, multi_action_strategy)
+        if chosen_fc is None:
+            state.last_fn_idx = 0  # idle frame → no_op for next obs
+            controller.step(step_mul)
+            continue
+
+        action_vec = function_call_to_action(chosen_fc, screen_size=screen_size, minimap_size=minimap_size)
+        if action_vec is None:
+            skipped_unknown += 1
+            state.last_fn_idx = 0
+            logger.debug(
+                "Skipping step in %s: unknown PySC2 fn_id %d",
+                path.name,
+                int(chosen_fc.function),
+            )
+            controller.step(step_mul)
+            continue
+
+        # Update last-action state for next step's obs extraction.
+        state.last_fn_idx = int(action_vec[0])
+        yield obs_vec, action_vec
+        controller.step(step_mul)
+
+    if skipped_unknown:
+        logger.info(
+            "%s: skipped %d step(s) with unknown fn_idx",
+            path.name,
+            skipped_unknown,
+        )
+
+
 def replay_observations(
     path: str | pathlib.Path,
     *,
@@ -279,104 +411,30 @@ def replay_observations(
     this module.  Raises ``ImportError`` at call-time if PySC2 is absent.
     """
     from pysc2 import run_configs
-    from pysc2.lib import features as sc2_features
-    from s2clientprotocol import sc2api_pb2 as sc2_api
 
-    from games.sc2.actions import function_call_to_action
-    from games.sc2.client import _ObsExtractState, extract_flat_obs
-
-    try:
-        from absl import flags as _absl_flags  # type: ignore[import-untyped]
-
-        if not _absl_flags.FLAGS.is_parsed():
-            _absl_flags.FLAGS([""])
-    except ImportError:
-        pass
+    _parse_absl_flags()
 
     path = pathlib.Path(path)
     run_config = run_configs.get()
 
     with run_config.start(want_rgb=False) as controller:
-        replay_data = run_config.replay_data(str(path))
+        replay_data = _replay_data(run_config, path)
         info = controller.replay_info(replay_data)
         winner_id, _player_races = _parse_replay_info(info)
-        resolved_pid = _resolve_player_id(player_id, winner_id)
 
-        iface_options = sc2_api.InterfaceOptions(
-            feature_layer=sc2_api.SpatialCameraSetup(
-                width=24,
-                resolution=sc2_api.Size2DI(x=screen_size, y=screen_size),
-                minimap_resolution=sc2_api.Size2DI(x=minimap_size, y=minimap_size),
-            ),
+        yield from _play_replay(
+            run_config,
+            controller,
+            path=path,
+            replay_data=replay_data,
+            info=info,
+            observed_player_id=_resolve_player_id(player_id, winner_id),
+            obs_spec=obs_spec,
+            step_mul=step_mul,
+            screen_size=screen_size,
+            minimap_size=minimap_size,
+            multi_action_strategy=multi_action_strategy,
         )
-        controller.start_replay(
-            sc2_api.RequestStartReplay(
-                replay_data=replay_data,
-                options=iface_options,
-                observed_player_id=resolved_pid,
-                disable_fog=True,
-            )
-        )
-
-        game_info = controller.game_info()
-        feat = sc2_features.features_from_game_info(
-            game_info=game_info,
-            feature_dimensions=sc2_features.Dimensions(screen=screen_size, minimap=minimap_size),
-            use_feature_units=True,
-        )
-
-        state = _ObsExtractState()
-        skipped_unknown = 0
-
-        while True:
-            obs_proto = controller.observe()
-
-            # player_result is a repeated field — truthy when the game is over.
-            if obs_proto.player_result:
-                break
-
-            # Build flat obs vector via the shared extractor (issue #350).
-            obs_dict = feat.transform_obs(obs_proto.observation)
-            timestep = _TimestepAdapter(obs_dict)
-            obs_vec, _feats = extract_flat_obs(timestep, obs_spec.names, state=state)
-
-            # Extract actions issued during this step.
-            raw_actions = list(obs_proto.actions)
-            if not raw_actions:
-                state.last_fn_idx = 0  # idle frame → no_op for next obs
-                controller.step(step_mul)
-                continue
-
-            function_calls = [feat.reverse_action(a) for a in raw_actions]
-            chosen_fc = _pick_best_action(function_calls, multi_action_strategy)
-            if chosen_fc is None:
-                state.last_fn_idx = 0
-                controller.step(step_mul)
-                continue
-
-            action_vec = function_call_to_action(chosen_fc, screen_size=screen_size, minimap_size=minimap_size)
-            if action_vec is None:
-                skipped_unknown += 1
-                state.last_fn_idx = 0
-                logger.debug(
-                    "Skipping step in %s: unknown PySC2 fn_id %d",
-                    path.name,
-                    int(chosen_fc.function),
-                )
-                controller.step(step_mul)
-                continue
-
-            # Update last-action state for next step's obs extraction.
-            state.last_fn_idx = int(action_vec[0])
-            yield obs_vec, action_vec
-            controller.step(step_mul)
-
-        if skipped_unknown:
-            logger.info(
-                "%s: skipped %d step(s) with unknown fn_idx",
-                path.name,
-                skipped_unknown,
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -412,22 +470,11 @@ def _read_one_replay(
         observed player regardless of filtering.
     """
     from pysc2 import run_configs
-    from pysc2.lib import features as sc2_features
-    from s2clientprotocol import sc2api_pb2 as sc2_api
 
-    from games.sc2.actions import function_call_to_action
-    from games.sc2.client import _ObsExtractState, extract_flat_obs
-
-    try:
-        from absl import flags as _absl_flags  # type: ignore[import-untyped]
-
-        if not _absl_flags.FLAGS.is_parsed():
-            _absl_flags.FLAGS([""])
-    except ImportError:
-        pass
+    _parse_absl_flags()
 
     def _process(run_config: Any, controller: Any) -> tuple[bool, str, list]:
-        replay_data = run_config.replay_data(str(path))
+        replay_data = _replay_data(run_config, path)
         info = controller.replay_info(replay_data)
         winner_id, player_races = _parse_replay_info(info)
         resolved_pid = _resolve_player_id(player_id, winner_id)
@@ -436,78 +483,21 @@ def _read_one_replay(
         if race_filter is not None and player_race != race_filter:
             return False, player_race, []
 
-        iface_options = sc2_api.InterfaceOptions(
-            feature_layer=sc2_api.SpatialCameraSetup(
-                width=24,
-                resolution=sc2_api.Size2DI(x=screen_size, y=screen_size),
-                minimap_resolution=sc2_api.Size2DI(x=minimap_size, y=minimap_size),
-            ),
-        )
-        controller.start_replay(
-            sc2_api.RequestStartReplay(
+        pairs = list(
+            _play_replay(
+                run_config,
+                controller,
+                path=path,
                 replay_data=replay_data,
-                options=iface_options,
+                info=info,
                 observed_player_id=resolved_pid,
-                disable_fog=True,
+                obs_spec=obs_spec,
+                step_mul=step_mul,
+                screen_size=screen_size,
+                minimap_size=minimap_size,
+                multi_action_strategy=multi_action_strategy,
             )
         )
-
-        game_info = controller.game_info()
-        feat = sc2_features.features_from_game_info(
-            game_info=game_info,
-            feature_dimensions=sc2_features.Dimensions(screen=screen_size, minimap=minimap_size),
-            use_feature_units=True,
-        )
-
-        state = _ObsExtractState()
-        skipped_unknown = 0
-        pairs: list[tuple[np.ndarray, np.ndarray]] = []
-
-        while True:
-            obs_proto = controller.observe()
-            if obs_proto.player_result:
-                break
-
-            obs_dict = feat.transform_obs(obs_proto.observation)
-            timestep = _TimestepAdapter(obs_dict)
-            obs_vec, _feats = extract_flat_obs(timestep, obs_spec.names, state=state)
-
-            raw_actions = list(obs_proto.actions)
-            if not raw_actions:
-                state.last_fn_idx = 0
-                controller.step(step_mul)
-                continue
-
-            function_calls = [feat.reverse_action(a) for a in raw_actions]
-            chosen_fc = _pick_best_action(function_calls, multi_action_strategy)
-            if chosen_fc is None:
-                state.last_fn_idx = 0
-                controller.step(step_mul)
-                continue
-
-            action_vec = function_call_to_action(chosen_fc, screen_size=screen_size, minimap_size=minimap_size)
-            if action_vec is None:
-                skipped_unknown += 1
-                state.last_fn_idx = 0
-                logger.debug(
-                    "Skipping step in %s: unknown PySC2 fn_id %d",
-                    path.name,
-                    int(chosen_fc.function),
-                )
-                controller.step(step_mul)
-                continue
-
-            state.last_fn_idx = int(action_vec[0])
-            pairs.append((obs_vec, action_vec))
-            controller.step(step_mul)
-
-        if skipped_unknown:
-            logger.info(
-                "%s: skipped %d step(s) with unknown fn_idx",
-                path.name,
-                skipped_unknown,
-            )
-
         return True, player_race, pairs
 
     if _controller is not None:
@@ -592,13 +582,7 @@ def build_dataset(
     try:
         from pysc2 import run_configs as _run_configs
 
-        try:
-            from absl import flags as _absl_flags  # type: ignore[import-untyped]
-
-            if not _absl_flags.FLAGS.is_parsed():
-                _absl_flags.FLAGS([""])
-        except ImportError:
-            pass
+        _parse_absl_flags()
 
         _shared_run_config: Any = _run_configs.get()
         logger.info("Starting shared SC2 process for %d replay(s) ...", len(replay_paths))

@@ -98,10 +98,15 @@ def _make_fake_s2api():
 
     api_mod.InterfaceOptions = _ProtoStub
     api_mod.SpatialCameraSetup = _ProtoStub
-    api_mod.Size2DI = _ProtoStub
     api_mod.RequestStartReplay = _ProtoStub
 
+    # Size2DI lives in common_pb2, not sc2api_pb2 (issue #592).
+    common_mod = types.ModuleType("s2clientprotocol.common_pb2")
+    common_mod.Size2DI = _ProtoStub
+
     s2_mod.sc2api_pb2 = api_mod
+    s2_mod.common_pb2 = common_mod
+    sys.modules["s2clientprotocol.common_pb2"] = common_mod
     sys.modules["s2clientprotocol"] = s2_mod
     sys.modules["s2clientprotocol.sc2api_pb2"] = api_mod
     return s2_mod, api_mod
@@ -212,13 +217,13 @@ def _build_mock_controller(
 def _build_mock_features() -> MagicMock:
     """Build a mock Features object.
 
-    ``transform_obs`` returns its argument unchanged (the obs dict is already
-    in the right format for ``extract_flat_obs``).
+    ``transform_obs`` takes the whole response, as PySC2's does, and returns its
+    ``observation`` (already in the right format for ``extract_flat_obs``).
     ``reverse_action`` returns its argument unchanged (FakeFunctionCall
     already has the right interface).
     """
     feat = MagicMock()
-    feat.transform_obs.side_effect = lambda obs_dict: obs_dict
+    feat.transform_obs.side_effect = lambda response: response.observation
     feat.reverse_action.side_effect = lambda a: a
     return feat
 

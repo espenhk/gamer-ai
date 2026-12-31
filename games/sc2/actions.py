@@ -62,7 +62,7 @@ from typing import Any
 import numpy as np
 
 from framework.run_config import ProbeAction
-from games.sc2.unit_slots import N_OWN_SLOTS
+from games.sc2.unit_slots import N_OWN_SLOTS, N_TARGETS
 
 # ---------------------------------------------------------------------------
 # Function-id table
@@ -219,8 +219,27 @@ FUNCTION_IDS = {
 SLOT_FUNCTION_IDS: dict[int, str] = {len(FUNCTION_IDS) + i: f"select_slot_{i}" for i in range(N_OWN_SLOTS)}
 #: fn_idx of ``select_slot_0``.
 FIRST_SLOT_FN_IDX: int = min(SLOT_FUNCTION_IDS)
-#: Every name a policy action can carry: PySC2 functions plus slot selections.
-ALL_FUNCTION_NAMES: dict[int, str] = {**FUNCTION_IDS, **SLOT_FUNCTION_IDS}
+
+# ---------------------------------------------------------------------------
+# Target orders (issue #649)
+# ---------------------------------------------------------------------------
+# ``move_target_{j}`` / ``attack_target_{j}`` order the selected units onto the
+# j-th nearest target to them: the client sends ``Move_screen`` /
+# ``Attack_screen`` at that target's pixel, ignoring the action's x / y.  Opt-in
+# like the slot selections, and only with the ``move_attack_targets`` preset,
+# whose ``target_{j}_*`` inputs describe the same targets in the same order.
+
+MOVE_TARGET_FUNCTION_IDS: dict[int, str] = {
+    len(FUNCTION_IDS) + N_OWN_SLOTS + j: f"move_target_{j}" for j in range(N_TARGETS)
+}
+ATTACK_TARGET_FUNCTION_IDS: dict[int, str] = {
+    len(FUNCTION_IDS) + N_OWN_SLOTS + N_TARGETS + j: f"attack_target_{j}" for j in range(N_TARGETS)
+}
+TARGET_FUNCTION_IDS: dict[int, str] = {**MOVE_TARGET_FUNCTION_IDS, **ATTACK_TARGET_FUNCTION_IDS}
+#: The opt-in actions that are not PySC2 functions.
+EXTRA_FUNCTION_IDS: dict[int, str] = {**SLOT_FUNCTION_IDS, **TARGET_FUNCTION_IDS}
+#: Every name a policy action can carry: PySC2 functions plus the opt-in actions.
+ALL_FUNCTION_NAMES: dict[int, str] = {**FUNCTION_IDS, **EXTRA_FUNCTION_IDS}
 
 # ---------------------------------------------------------------------------
 # Spatial fn_id set — actions that take a screen or minimap point argument.
@@ -396,6 +415,9 @@ FN_SUBSET_PRESETS: dict[str, tuple[int, ...]] = {
     # The same plus select_slot_0..9, to order single units or clusters.
     # Needs an observation preset with own-unit slots (move_attack_split).
     "minigame_split": (0, 1, 2, 3, *SLOT_FUNCTION_IDS),
+    # The same plus move_target_0..4 and attack_target_0..4, to send the
+    # selected units onto a target.  Needs move_attack_targets.
+    "minigame_targets": (0, 1, 2, 3, *SLOT_FUNCTION_IDS, *TARGET_FUNCTION_IDS),
 }
 
 
@@ -403,7 +425,7 @@ def resolve_fn_subset(value: Any = None) -> tuple[int, ...]:
     """Turn a ``fn_subset`` config value into a sorted tuple of fn_idx values.
 
     Accepts ``None`` or ``"all"`` (every function in :data:`FUNCTION_IDS`,
-    without the slot selections), a name from :data:`FN_SUBSET_PRESETS`, or a
+    without the slot selections and target orders), a name from :data:`FN_SUBSET_PRESETS`, or a
     list of fn_idx values and/or names from :data:`ALL_FUNCTION_NAMES`.
     """
     if value is None or value == "all":

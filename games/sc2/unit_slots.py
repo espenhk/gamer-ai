@@ -30,7 +30,7 @@ TARGET_FIELDS = ("present", "x", "y", "hp", "baneling")
 
 # pysc2.lib.features.FeatureUnit columns.
 _UNIT_TYPE, _ALLIANCE, _HEALTH_RATIO, _X, _Y = 0, 1, 7, 12, 13
-_IS_SELECTED, _TAG, _IS_ON_SCREEN = 17, 29, 35
+_IS_SELECTED, _ORDER_LENGTH, _TAG, _IS_ON_SCREEN = 17, 26, 29, 35
 # pysc2.lib.features.PlayerRelative values.
 _SELF, _NEUTRAL, _ENEMY = 1, 3, 4
 
@@ -126,17 +126,21 @@ class UnitSlots:
     over (and every one when no tags are known) are matched by position,
     closest pair first.  A group still unmatched takes the lowest free slot, in
     left-to-right then top-to-bottom order.  The only state is one position, the
-    current member tags and the member bounding box per slot, so memory is
+    current member tags and the member bounding box per slot, plus the screen
+    positions of the at most :data:`N_TARGETS` observed targets, so memory is
     bounded by the units on screen.  Call :meth:`reset` between episodes.
     """
 
     def __init__(self) -> None:
         self._previous: list[_Slot | None] = [None] * N_OWN_SLOTS
         self._selections: list[tuple[int, tuple[float, float, float, float]] | None] = [None] * N_OWN_SLOTS
+        #: Screen ``(x, y)`` of ``target_0..`` in the last observation.
+        self.targets: list[tuple[float, float]] = []
 
     def reset(self) -> None:
         self._previous = [None] * N_OWN_SLOTS
         self._selections = [None] * N_OWN_SLOTS
+        self.targets = []
 
     def selection(self, slot: int) -> tuple[int, tuple[float, float, float, float]] | None:
         """``(unit count, (x_min, y_min, x_max, y_max))`` of *slot*, or None if empty.
@@ -192,9 +196,9 @@ class UnitSlots:
 
 
 def _nearest_targets(targets: np.ndarray, own_xy: np.ndarray, centre: float) -> np.ndarray:
-    """Return the :data:`N_TARGETS` rows of *targets* closest to any own unit.
+    """Return the :data:`N_TARGETS` rows of *targets* closest to any unit at *own_xy*.
 
-    With no own unit on screen, distance is measured from the screen centre.
+    With *own_xy* empty, distance is measured from the screen centre.
     """
     xy = targets[:, [_X, _Y]].astype(np.float64)
     ref = own_xy if len(own_xy) else np.array([[centre, centre]])
@@ -211,6 +215,7 @@ def unit_slot_features(
     unit_type_lookup: dict[int, str] | None,
     neutral_targets: bool,
     raw_units: np.ndarray | None = None,
+    by_selection: bool = False,
 ) -> dict[str, float]:
     """Build the ``own_*`` and ``target_*`` observation features.
 
@@ -218,10 +223,16 @@ def unit_slot_features(
     neutral ones when *neutral_targets* is set (beacon and shard minigames).
     *raw_units* supplies the unit tags that keep the own-unit slots.
     ``own_{i}_selected`` is the share of the slot's units that are selected.
+    Targets are ranked by distance to any own unit.  With *by_selection* they are
+    ranked by distance to any selected own unit (to any own unit when none is
+    selected), and ``own_{i}_busy``, the share of the slot's units that have an
+    order, is added.  Target positions are kept in ``slots.targets``.
     Absent slots and targets are all zeros.
     """
     out = {f"own_{i}_{f}": 0.0 for i in range(N_OWN_SLOTS) for f in OWN_FIELDS}
     out.update({f"own_{i}_selected": 0.0 for i in range(N_OWN_SLOTS)})
+    if by_selection:
+        out.update({f"own_{i}_busy": 0.0 for i in range(N_OWN_SLOTS)})
     out.update({f"target_{i}_{f}": 0.0 for i in range(N_TARGETS) for f in TARGET_FIELDS})
     units: Any = None if feat_units is None else np.asarray(feat_units)
     if units is None or units.ndim != 2 or units.shape[0] == 0 or units.shape[1] <= _Y:
@@ -237,10 +248,11 @@ def unit_slot_features(
     own = units[is_own]
     own_rows = np.column_stack([own[:, _X], own[:, _Y], own[:, _HEALTH_RATIO] / 255.0])
     selected = own[:, _IS_SELECTED] != 0
+    busy = own[:, _ORDER_LENGTH] > 0 if own.shape[1] > _ORDER_LENGTH else np.zeros(len(own), dtype=bool)
     groups, members, rows = _group_units(own_rows, unit_tags(units, raw_units)[is_own], N_OWN_SLOTS)
     extra = np.array(
-        [[*own_rows[r, :2].min(axis=0), *own_rows[r, :2].max(axis=0), selected[r].mean()] for r in rows]
-    ).reshape(len(rows), 5)
+        [[*own_rows[r, :2].min(axis=0), *own_rows[r, :2].max(axis=0), selected[r].mean(), busy[r].mean()] for r in rows]
+    ).reshape(len(rows), 6)
     for i, group in enumerate(slots.assign(np.column_stack([groups, extra]), members)):
         if group is None:
             continue
@@ -250,12 +262,17 @@ def unit_slot_features(
         out[f"own_{i}_y"] = axis(y)
         out[f"own_{i}_hp"] = float(hp)
         out[f"own_{i}_selected"] = float(group[8])
+        if by_selection:
+            out[f"own_{i}_busy"] = float(group[9])
 
     wanted = units[:, _ALLIANCE] == _ENEMY
     if neutral_targets:
         wanted |= units[:, _ALLIANCE] == _NEUTRAL
     lookup = unit_type_lookup or {}
-    for i, row in enumerate(_nearest_targets(units[wanted], own_rows[:, :2], span / 2.0)):
+    reference = own_rows[selected, :2] if by_selection and selected.any() else own_rows[:, :2]
+    nearest = _nearest_targets(units[wanted], reference, span / 2.0)
+    slots.targets = [(float(row[_X]), float(row[_Y])) for row in nearest]
+    for i, row in enumerate(nearest):
         out[f"target_{i}_present"] = 1.0
         out[f"target_{i}_x"] = axis(row[_X])
         out[f"target_{i}_y"] = axis(row[_Y])

@@ -25,7 +25,7 @@ Minecraft RL integration via [MineRL](https://minerl.readthedocs.io/) — a Gymn
    export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
    ```
 
-2. **MineRL Python package.** Plain `pip install minerl` fails: minerl 0.4.4 is sdist-only, pins `gym<0.20`, and its Gradle build depends on a `MixinGradle` commit that no repository serves any more. Use the recipe below. The source of truth is the "Install dependencies" step of the `minerl-smoke` job in [`.github/workflows/integration-tests.yml`](../../.github/workflows/integration-tests.yml); if the two differ, follow the workflow. It is verified only on `ubuntu-latest` in CI; nobody has run it on Windows or macOS.
+2. **MineRL Python package.** Plain `pip install minerl` fails: minerl 0.4.4 is sdist-only, pins `gym<0.20`, and its Gradle build depends on a `MixinGradle` commit that no repository serves any more. Use the recipe below. The source of truth is [`.github/scripts/build_minerl_wheel.sh`](../../.github/scripts/build_minerl_wheel.sh), which the `minerl-smoke` CI job runs (the job caches the built wheel and only rebuilds when the script, Python version or runner image changes); if the two differ, follow the script. It is verified only on `ubuntu-latest` in CI; nobody has run it on Windows or macOS.
    ```bash
    pip install "pip<24.1" "setuptools<66" "wheel<0.40"
    pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src

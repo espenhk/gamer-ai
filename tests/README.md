@@ -3,6 +3,7 @@
 - [Coverage at a glance](#coverage-at-a-glance)
 - [Framework / shared](#framework--shared)
   - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
+  - [test\_build\_minerl\_wheel.py — failure classification of the MineRL wheel build script (issue #647)](#test_build_minerl_wheelpy--failure-classification-of-the-minerl-wheel-build-script-issue-647)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
@@ -223,6 +224,13 @@ the actual PySC2 binary spawn path under `ParallelEvaluator` — only the
 worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 `train_rl()` loop end-to-end on a real env is now covered by
 `integration/test_convergence_smoke.py` — see the CarRacing section.)
+
+### test_build_minerl_wheel.py — failure classification of the MineRL wheel build script (issue #647)
+- runs `.github/scripts/build_minerl_wheel.sh` with stand-in `pip` / `sha256sum` commands (no download or Gradle build); Linux only, run by `test-framework` in CI
+- download-failure lines copied from failed `minerl-smoke` jobs (and an unknown host): 3 attempts, then the outside-download error
+- Gradle recipe errors (`Could not find method`, `Could not get unknown property`) and a javac error: 1 attempt, then the build-failed error
+- a log with 400 unresolved dependencies still retries and reports (no SIGPIPE exit)
+- not tested: the real Gradle build, the sdist patch, the fat-jar check
 
 ### test_ci_coverage.py — every test file is run by some CI job
 - statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job

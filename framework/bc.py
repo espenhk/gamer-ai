@@ -197,6 +197,7 @@ def run(
     dict
         BC summary (same content written to ``bc_summary.json``).
     """
+    from framework.obs_fingerprint import write_obs_fingerprint
     from framework.policies import BasePolicy, trainer_state_path
 
     if target not in bc_adapter.supported_targets:
@@ -243,6 +244,7 @@ def run(
         champion.save(weights_path)
     else:
         policy.save(weights_path)
+    write_obs_fingerprint(weights_path, obs_spec)
     # CNN-style policies may redirect .yaml → .npz inside save(); log whichever exists.
     _npz = weights_path.replace(".yaml", ".npz")
     _logged = _npz if not pathlib.Path(weights_path).exists() and pathlib.Path(_npz).exists() else weights_path

@@ -19,11 +19,28 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
 
-- With `no_progress_patience_ticks` above 0, the count is now reset only when `track_progress`
-  passes the episode's best by more than 0.0005 of the track (0.77 m on A03), not by any
+- With `no_progress_patience_ticks` above 0, the count is now reset only when the car gets more
+  than 0.77 m further along the centerline than the episode's best, on every track, not by any
   forward step, so a car rocking against a wall no longer runs to the time limit. It also
-  resets when an auto-respawn starts a new lap. More episodes end on `no_progress`,
-  including in a run resumed on this code. The default (`0`, off) is unaffected.
+  resets when an auto-respawn starts a new lap. More episodes end on `no_progress`. A recovery
+  that backs away from a wall must pass the episode's best within the patience window or the
+  episode ends. A run in progress picks the rule up at its next chunk or crash restart once its
+  checkout is updated. The default (`0`, off) is unaffected.
+
+### Added — warning when weights were trained with other observation scales (issue #602)
+
+- A run now writes `policy_weights_obs_scales.json` (feature names and scales) next to the weights
+  when it starts without saved weights, and BC pre-training writes it too. Loading weights or an SB3
+  model under different names or scales logs a warning that lists the changes. This covers
+  training and resume in every game, SC2 `--play` / `--eval` / benchmark, and Atari `--eval`.
+- Changed: `--re-initialize` now moves the weights and trainer state it ignores into
+  `<experiment>/discarded/` (one generation) before training, instead of leaving them in place. A
+  run that stops before its first save therefore leaves no weights to resume. An SB3 crash
+  checkpoint and its files stay, as before. `main.py` still deletes `policy_weights.yaml` and
+  `trainer_state.npz` itself.
+- Experiments saved before this change have no record: they load as before with a one-line notice.
+  This includes TMNF weights trained before the scale change of issue #595, which still need
+  retraining.
 
 ### Added — headless long-horizon SAC config for TMNF (issue #489)
 

@@ -38,6 +38,7 @@ from framework.analytics import (
 )
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
+from framework.obs_fingerprint import check_or_record_obs_fingerprint
 from framework.obs_spec import ObsSpec
 from framework.policies import (
     POLICY_REGISTRY,
@@ -2368,6 +2369,8 @@ def train_rl(
         _preflight_cls = _resolve_policy_class(policy_type)
         _assert_policy_compatible(_preflight_cls, policy_type, game_name)
         _preflight_cls._validate_params(policy_params)
+
+    check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize)
 
     if cold_start and not no_interrupt:
         input("\n  [PROBE PHASE]  Press Enter to connect and start probe runs...")

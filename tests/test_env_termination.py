@@ -121,6 +121,7 @@ def _make_env(
     env._ep_lateral_sum = 0.0
     env._ep_lateral_count = 0
     env._client = MagicMock()
+    env._client.centerline.length_m = 1540.0  # margin: 0.0005 of the track
     env._log_skip_stats = MagicMock()
     return env
 
@@ -373,6 +374,15 @@ class TestNoProgressTermination(unittest.TestCase):
         env = _make_env(no_progress_patience_ticks=4, prev_track_progress=0.5)
         reasons = self._reasons(env, [0.5 + 0.0002 * i for i in range(1, 21)])
         self.assertEqual(reasons, [None] * 20)
+
+    def test_margin_is_a_distance_on_any_track(self):
+        # Gains of 0.5 m stay under the margin, 1 m passes it, whatever the length.
+        for length_m in (380.0, 2388.0):
+            for gain_m, reason in ((0.5, "no_progress"), (1.0, None)):
+                with self.subTest(length_m=length_m, gain_m=gain_m):
+                    env = _make_env(no_progress_patience_ticks=1, prev_track_progress=0.5)
+                    env._client.centerline.length_m = length_m
+                    self.assertEqual(self._reasons(env, [0.5 + gain_m / length_m]), [reason])
 
     def test_reset_starts_from_the_spawn_progress(self):
         env = _make_env(no_progress_patience_ticks=3, prev_track_progress=0.9)

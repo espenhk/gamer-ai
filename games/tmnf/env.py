@@ -94,9 +94,9 @@ _DEFAULT_CENTERLINE = "tracks/a03_centerline.npy"
 # truncated.  Only a hang guard; the episode limit itself is race time.
 _STALL_TIMEOUT_S = 60.0
 
-# How far track_progress (fraction of the track) must pass the episode's best to
-# count as progress for no_progress_patience_ticks: 0.77 m on A03's centerline.
-_NO_PROGRESS_MARGIN = 0.0005
+# How far along the centerline (metres) the car must pass the episode's best to
+# count as progress for no_progress_patience_ticks.
+_NO_PROGRESS_MARGIN_M = 0.77
 
 
 class TMNFEnv(BaseGameEnv):
@@ -329,7 +329,9 @@ class TMNFEnv(BaseGameEnv):
             progress = data.track_progress
             if self._best_progress is None:
                 self._best_progress = progress
-            if progress is not None and progress > self._best_progress + _NO_PROGRESS_MARGIN:
+            # track_progress is a fraction of the centerline's length.
+            margin = _NO_PROGRESS_MARGIN_M / self._client.centerline.length_m
+            if progress is not None and progress > self._best_progress + margin:
                 self._best_progress = progress
                 self._ticks_since_progress = 0
             else:

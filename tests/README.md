@@ -1859,7 +1859,7 @@ from-scratch continuous-weight search (`hill_climbing` / `genetic` /
 into an "always braking" attractor that small-budget evolutionary search
 cannot reliably escape, whereas Q-learning selects directly from
 `DISCRETE_ACTIONS` (one row is plain "accelerate straight") and can
-learns to prefer it. Since CarRacing's observation gained track-relative
+learn to prefer it. Since CarRacing's observation gained track-relative
 perception features (lateral offset, heading error, progress, lookahead —
 see `games/car_racing/obs_spec.py`), the test uses a lookahead-free,
 coarser-binned `ObsSpec` (`build_car_racing_obs_spec_from_steps([])`,

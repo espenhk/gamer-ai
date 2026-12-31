@@ -128,7 +128,7 @@ Two classes:
    Used by TMNF's `reinforce` policy type.
 
 2. **`TwoHeadREINFORCEPolicy`** — shared trunk + fn_idx softmax head +
-   spatial sigmoid head.  Used by SC2's `sc2_reinforce` policy type.
+   Gaussian spatial head (sigmoid mean, fixed std).  Used by SC2's `sc2_reinforce` policy type.
    Also exports `_GradEntry` (a NamedTuple) for per-step trajectory storage.
 
 ```python
@@ -146,7 +146,9 @@ policy = TwoHeadREINFORCEPolicy(
     obs_spec            = sc2_obs_spec,
     n_fn_ids            = N_FUNCTION_IDS,   # 6
     n_spatial           = 2,                # (x, y)
-    action_fn           = lambda fn, sp: np.array([fn, sp[0], sp[1], 0.0]),
+    action_fn           = lambda fn, xy: np.array([fn, xy[0], xy[1], 0.0]),
+    spatial_std         = 0.1,
+    spatial_fn_ids      = SPATIAL_FN_IDS,   # fn IDs that take a coordinate
     available_fn_ids_fn = lambda info: info.get("available_fn_ids"),
 )
 ```
@@ -164,8 +166,10 @@ policy = TwoHeadREINFORCEPolicy(
 | Hook | Type | Purpose |
 |---|---|---|
 | `n_fn_ids` | `int` | Width of the function-ID softmax head |
-| `n_spatial` | `int` | Width of the spatial sigmoid head |
-| `action_fn` | `(fn_idx, sp_sig) -> np.ndarray` | Assemble action array from head outputs |
+| `n_spatial` | `int` | Width of the spatial head |
+| `action_fn` | `(fn_idx, coords) -> np.ndarray` | Assemble action array from head outputs |
+| `spatial_std` | `float` | Std of the Gaussian the coordinate is sampled from |
+| `spatial_fn_ids` | `Collection[int] \| None` | fn IDs whose steps update the spatial head (`None`: all) |
 | `available_fn_ids_fn` | `(info) -> set[int] \| None` | Available function IDs per step |
 
 ---
@@ -381,7 +385,7 @@ Quick reference — what each algorithm needs from a game integration:
 |---|---|---|
 | `DQNPolicy` | `discrete_actions` | `available_actions_fn(info) -> bool[N]` |
 | `REINFORCEPolicy` | `action_decoder(idx) -> array`, `output_dim` | `available_actions_fn(info) -> bool[N]` |
-| `TwoHeadREINFORCEPolicy` | `n_fn_ids`, `n_spatial`, `action_fn(fn_idx, sp_sig) -> array` | `available_fn_ids_fn(info) -> set[int] \| None` |
+| `TwoHeadREINFORCEPolicy` | `n_fn_ids`, `n_spatial`, `action_fn(fn_idx, coords) -> array` | `available_fn_ids_fn(info) -> set[int] \| None` |
 | `CMAESPolicy` | `parameter_decoder(flat, obs_spec) -> policy`, `flat_dim` | — |
 | `LSTMEvolutionPolicy` | — | `_template` (custom inner LSTM object) |
 | `WeightedLinearPolicy` / `NeuralNetPolicy` | — | — |

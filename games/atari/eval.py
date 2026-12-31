@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 def eval_atari(experiment_name: str, args) -> None:
     import games.atari.policies  # noqa: F401 — registers Atari policy types
+    from framework.obs_fingerprint import check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY
     from games.atari.actions import DISCRETE_ACTIONS
     from games.atari.adapter import AtariAdapter
@@ -54,6 +55,7 @@ def eval_atari(experiment_name: str, args) -> None:
     if policy_cls is None:
         raise SystemExit(f"Unknown policy_type {policy_type!r} — was the experiment trained with a valid policy?")
 
+    check_obs_fingerprint(weights_file, ATARI_OBS_SPEC)
     policy = policy_cls._construct_or_resume(
         obs_spec=ATARI_OBS_SPEC,
         head_names=["action"],

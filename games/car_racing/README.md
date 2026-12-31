@@ -69,7 +69,11 @@ exact equality.
   any `render_mode` set draws the observation too.
 - Code that reads pixels from the wrapped env must construct `CarRacingEnv` (or
   call `make_env`) with `skip_state_render=False`; otherwise the image is all zeros.
-- The skip is applied only when the source of `CarRacing.step` and its drawing
+  `CarRacingEnv.renders_observation_image` says which it is: check it before using
+  the image.
+- The env does not skip, whatever the setting, if `car_racing` is registered as a
+  pixel-observation game (`framework.cnn_policy.register_pixel_obs_game`).
+- The skip is applied only when the source of `CarRacing.reset`, `step` and the drawing
   methods matches one it was checked against: Gymnasium 1.0.0, 1.1.1, 1.2.3,
   1.3.0 and 1.4.0. Any other source renders as usual (slow, same results) and
   logs a warning. See `games/car_racing/render_skip.py`.

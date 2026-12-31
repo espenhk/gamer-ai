@@ -147,6 +147,36 @@ class TestLibraryGuard(unittest.TestCase):
 
         self.assertNotIn(render_skip.render_source_fingerprint(Changed), render_skip.CHECKED_FINGERPRINTS)
 
+    def test_fingerprint_changes_when_reset_changes(self):
+        class Changed(CarRacing):
+            def reset(self, *, seed=None, options=None):
+                observation, info = super().reset(seed=seed, options=options)
+                return observation, {**info, "brightness": float(self.state.mean())}
+
+        self.assertNotIn(render_skip.render_source_fingerprint(Changed), render_skip.CHECKED_FINGERPRINTS)
+
+    def test_fingerprint_changes_when_a_line_is_reindented(self):
+        real_getsource = render_skip.inspect.getsource
+        line = "        self.state = self._render("
+
+        def reindented(function):
+            source = real_getsource(function)
+            return source.replace(line, "    " + line) if function is CarRacing.step else source
+
+        self.assertIn(line, real_getsource(CarRacing.step))
+        with patch.object(render_skip.inspect, "getsource", reindented):
+            self.assertNotIn(render_skip.render_source_fingerprint(CarRacing), render_skip.CHECKED_FINGERPRINTS)
+
+    def test_fingerprint_ignores_trailing_whitespace(self):
+        real_getsource = render_skip.inspect.getsource
+        expected = render_skip.render_source_fingerprint(CarRacing)
+
+        def padded(function):
+            return real_getsource(function).replace("\n", "  \n")
+
+        with patch.object(render_skip.inspect, "getsource", padded):
+            self.assertEqual(render_skip.render_source_fingerprint(CarRacing), expected)
+
     def test_fingerprint_is_none_without_the_expected_methods(self):
         self.assertIsNone(render_skip.render_source_fingerprint(object))
 
@@ -175,9 +205,28 @@ class TestPixelsStillAvailable(unittest.TestCase):
         np.testing.assert_array_equal(skipped._render("rgb_array"), drawn._render("rgb_array"))
 
     def test_render_mode_set_on_the_env_draws_the_observation(self):
-        world = self._env()._env.unwrapped
-        world.render_mode = "state_pixels"
-        self.assertTrue(world._render("state_pixels").any())
+        for mode in ("state_pixels", "rgb_array"):
+            with self.subTest(mode=mode):
+                env = self._env()
+                self.assertFalse(env.renders_observation_image)
+                env._env.unwrapped.render_mode = mode
+                self.assertTrue(env.renders_observation_image)
+                env.step(np.array([0.0, 0.5, 0.0], dtype=np.float32))
+                self.assertTrue(env._env.unwrapped.state.any())
+
+    def test_pixel_observation_game_is_not_skipped(self):
+        from framework import cnn_policy
+
+        with patch.object(cnn_policy, "_PIXEL_OBS_GAMES", {"car_racing"}):
+            env = self._env(skip_state_render=True)
+        self.assertTrue(env.renders_observation_image)
+        self.assertTrue(env._env.unwrapped.state.any())
+
+    def test_property_says_whether_the_image_is_drawn(self):
+        self.assertFalse(self._env().renders_observation_image)
+        self.assertTrue(self._env(skip_state_render=False).renders_observation_image)
+        with patch.object(render_skip, "CHECKED_FINGERPRINTS", {}), self.assertLogs(render_skip.logger):
+            self.assertTrue(self._env().renders_observation_image)
 
     def test_skip_can_be_switched_off(self):
         self.assertTrue(self._env(skip_state_render=False)._env.unwrapped.state.any())

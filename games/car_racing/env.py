@@ -32,6 +32,7 @@ except ImportError as _exc:
 from gymnasium import spaces
 
 from framework.base_env import BaseGameEnv
+from framework.cnn_policy import check_pixel_obs_compatible
 from games.car_racing.obs_spec import LOOKAHEAD_STEPS, build_car_racing_obs_spec_from_steps
 from games.car_racing.render_skip import skip_state_pixel_render
 from games.car_racing.reward import CarRacingRewardCalculator, CarRacingRewardConfig
@@ -74,6 +75,9 @@ class CarRacingEnv(BaseGameEnv):
         Do not draw the 96x96 image that ``CarRacing.step`` produces and this
         wrapper discards (see games/car_racing/render_skip.py). Results are
         identical either way. Set False to read pixels from the wrapped env.
+        Ignored (the image is drawn) if ``car_racing`` is registered as a
+        pixel-observation game, and while the wrapped env has a ``render_mode``.
+        Check :attr:`renders_observation_image` before using the image.
     """
 
     metadata = {"render_modes": ["human", "rgb_array"]}
@@ -105,8 +109,11 @@ class CarRacingEnv(BaseGameEnv):
             continuous=continuous,
             max_episode_steps=max_episode_steps,
         )
-        if skip_state_render:
-            skip_state_pixel_render(self._env.unwrapped)
+        # A game registered for pixel observations needs the real image, whatever was asked.
+        wants_pixels = check_pixel_obs_compatible("car_racing")[0]
+        self._skips_state_render = (
+            skip_state_render and not wants_pixels and skip_state_pixel_render(self._env.unwrapped)
+        )
 
         self.observation_space = spaces.Box(
             low=-np.inf,
@@ -128,6 +135,15 @@ class CarRacingEnv(BaseGameEnv):
         self._track_beta: np.ndarray | None = None
         self._track_xy: np.ndarray | None = None
 
+    @property
+    def renders_observation_image(self) -> bool:
+        """Whether ``reset``/``step`` of the wrapped env draw their 96x96 image.
+
+        False means that image is all zeros. Anything that reads pixels must
+        check this (or pass ``skip_state_render=False``) before using them.
+        """
+        return not self._skips_state_render or self._env.unwrapped.render_mode is not None
+
     def reset(
         self,
         *,
@@ -136,6 +152,9 @@ class CarRacingEnv(BaseGameEnv):
     ) -> tuple[np.ndarray, dict]:
         super().reset(seed=seed)
 
+        # ``_raw_obs`` is the pixel image, unused and by default NOT drawn (all zeros).
+        # To add a pixel observation, construct this env with skip_state_render=False
+        # and check renders_observation_image. See render_skip.py.
         _raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
         self._off_track_steps = 0
@@ -161,6 +180,7 @@ class CarRacingEnv(BaseGameEnv):
             dtype=np.float32,
         )
 
+        # Blank unless renders_observation_image: see the note in reset().
         _raw_obs, native_reward, terminated, truncated, info = self._env.step(car_action)
 
         self._step_count += 1

@@ -33,15 +33,16 @@ logger = logging.getLogger(__name__)
 
 #: Fingerprint -> Gymnasium releases it was checked against.
 CHECKED_FINGERPRINTS: dict[str, str] = {
-    "16a668e8cad0df8d": "1.0.0",
-    "3c599cff98930d48": "1.1.1",
-    "2847533487de53e6": "1.2.3",
-    "dbb9790b11f30b25": "1.3.0",
-    "df7f7551a629075b": "1.4.0",
+    "348cfa8674826ff2": "1.0.0",
+    "e56fe68bcdb1aed4": "1.1.1",
+    "ac4e768b5b338ad3": "1.2.3",
+    "d0916f6ff20545dd": "1.3.0",
+    "772384eef159a7b2": "1.4.0",
 }
 
-#: ``step`` (the only caller that uses the image) and everything it draws with.
+#: The callers of the image (``reset`` calls ``step``) and everything it is drawn with.
 _ENV_METHODS = (
+    "reset",
     "step",
     "_render",
     "_render_road",
@@ -52,7 +53,9 @@ _ENV_METHODS = (
 
 
 def render_source_fingerprint(env_class: type) -> str | None:
-    """Hash of the source the skip relies on, ignoring whitespace and comment lines.
+    """Hash of the source the skip relies on, ignoring only trailing whitespace.
+
+    Indentation counts: moving a line into or out of a block changes behaviour.
 
     Returns None when a method is missing or its source cannot be read.
     """
@@ -61,7 +64,7 @@ def render_source_fingerprint(env_class: type) -> str | None:
         functions = [getattr(env_class, name) for name in _ENV_METHODS] + [Car.draw]
         for function in functions:
             lines = inspect.getsource(function).splitlines()
-            code = "".join("".join(line.split()) for line in lines if not line.lstrip().startswith("#"))
+            code = "\n".join(line.rstrip() for line in lines)
             digest.update(code.encode() + b"\0")
     except (AttributeError, OSError, TypeError):
         return None

@@ -1288,6 +1288,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Gradient check: analytic vs numerical for function head, Gaussian spatial head and trunk, with steps with and without a coordinate
 - Toy task: one-step episodes rewarded by click distance to a target in the obs; the mean click learns it
 - Spatial sampling: sampled and clipped / mean when sampling is off / no spatial update without a coordinate or without sampling / non-positive std raises
+- Grid template: at `gs_reinforce_template.yaml`'s settings, a reward unrelated to the click does not drive the mean click to the screen edge
 - `spatial_std`: saved value wins on resume / weights without it load and take the config value / new policy takes it from params
 
 ### test_sc2_eval.py — `--eval` evaluation mode

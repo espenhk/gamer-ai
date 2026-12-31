@@ -45,7 +45,7 @@ training_params:
   policy_type: sc2_reinforce
   obs_spec_preset: rich
   enable_belief: true
-  learning_rate: 0.1
+  learning_rate: 0.003        # 0.01 and up can push the clicks to the screen edges (#658)
   entropy_coeff: 0.01
   move_exploration_bonus: 0.005
   hidden_sizes: [[16, 256, 256, 256, 16]]

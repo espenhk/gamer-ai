@@ -111,6 +111,17 @@ class BasePolicy(ABC):
     def on_episode_end(self) -> None:
         """Called once at the end of each episode.  No-op by default."""
 
+    def set_evaluation(self) -> str | None:
+        """Switch this instance to evaluation: no exploration, no learning.
+
+        Called on a saved champion that is scored or watched, never in training,
+        and one way.  Saved settings (``epsilon``, ...) are left as they are.
+
+        Returns a description of the action choice for the evaluation output, or
+        ``None`` (the default) for a policy with no exploration to switch off.
+        """
+        return None
+
     def save(self, path: str) -> None:
         """Write to_cfg() to YAML at path."""
         with atomic_path(path) as tmp, open(tmp, "w") as f:
@@ -183,6 +194,13 @@ def register_policy(cls: type[BasePolicy]) -> type[BasePolicy]:
         raise ValueError(f"Duplicate policy_type {cls.POLICY_TYPE!r}: {existing.__name__} vs {cls.__name__}")
     POLICY_REGISTRY[cls.POLICY_TYPE] = cls
     return cls
+
+
+def start_evaluation(policy: Any) -> str | None:
+    """``policy.set_evaluation()``, or ``None`` for a champion that is not a :class:`BasePolicy`."""
+    set_evaluation = getattr(policy, "set_evaluation", None)
+    note = set_evaluation() if callable(set_evaluation) else None
+    return note if isinstance(note, str) else None
 
 
 def trainer_state_path(weights_file: str) -> str:
@@ -671,6 +689,7 @@ class QTablePolicy(BasePolicy):
         self._n_s: dict[tuple, int] = {}
         self._last_obs = None
         self._last_action = None
+        self.frozen = False  # True for evaluation: act greedily on Q, learn nothing
 
     def _q(self, s: tuple) -> np.ndarray:
         row = self._q_table.get(s)
@@ -711,11 +730,22 @@ class QTablePolicy(BasePolicy):
     def __call__(self, obs: np.ndarray) -> np.ndarray:
         s = _discretize_obs(obs, self._scales, self._n_bins)
         self._last_obs = obs
-        action_idx = self._select_action(s)
+        action_idx = self._greedy_action(s) if self.frozen else self._select_action(s)
         self._last_action = action_idx
         return self._discrete_actions[action_idx].copy()
 
+    def _greedy_action(self, state_key: tuple) -> int:
+        """Highest-Q action; 0 for an unseen state.  Does not add the state to the table."""
+        row = self._q_table.get(state_key)
+        return 0 if row is None else int(np.argmax(row))
+
+    def set_evaluation(self) -> str:
+        self.frozen = True
+        return "greedy on Q (no exploration)"
+
     def update(self, obs: np.ndarray, action, reward: float, next_obs: np.ndarray, done: bool, **kwargs) -> None:
+        if self.frozen:
+            return
         action_idx = int(action) if np.isscalar(action) else self._nearest_action(action)
         s = _discretize_obs(obs, self._scales, self._n_bins)
         s_ = _discretize_obs(next_obs, self._scales, self._n_bins)
@@ -817,8 +847,14 @@ class EpsilonGreedyPolicy(QTablePolicy):
             return int(np.random.randint(self._n_actions))
         return int(np.argmax(self._q(state_key)))
 
+    def set_evaluation(self) -> str:
+        super().set_evaluation()
+        return f"greedy (epsilon 0 instead of the saved {self._epsilon:.3f})"
+
     def on_episode_end(self) -> None:
         super().on_episode_end()
+        if self.frozen:
+            return
         self._epsilon = max(self._epsilon_min, self._epsilon * self._epsilon_decay)
 
     def to_cfg(self) -> dict:
@@ -903,6 +939,10 @@ class UCBQPolicy(QTablePolicy):
             return int(np.random.randint(self._n_actions))
         ucb = self._q(state_key) + self._c * np.sqrt(math.log(n_s + 1) / (self._n(state_key) + 1e-8))
         return int(np.argmax(ucb))
+
+    def set_evaluation(self) -> str:
+        super().set_evaluation()
+        return "greedy on Q (no UCB bonus)"
 
     def on_episode_end(self) -> None:
         pass

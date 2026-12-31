@@ -17,6 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — saved champions were scored while still exploring (issue #666)
+
+- `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,
+  `sc2_neural_dqn`) and Q-table (`epsilon_greedy`, `ucb_q`) champions greedily:
+  epsilon 0, no UCB bonus, nothing learned. Before, a champion saved at a high
+  `epsilon` was scored as mostly random play. SB3 policies were already
+  deterministic. The output states the action choice; `benchmark_score.json`
+  and the SB3 `eval_*.json` record it as `action_selection`.
+- **Scores are not comparable across this change** for those policies: re-score
+  `sc2_neural_dqn` benchmark runs. Training is unchanged.
+- New `BasePolicy.set_evaluation()` (default: does nothing) for policies that
+  explore.
+
 ### Added — start an SB3 experiment from another's saved model (issue #657)
 
 - `policy_params.warm_start_from` (an experiment directory or model `.zip`),

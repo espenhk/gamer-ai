@@ -648,6 +648,11 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         if available is not None:
             self._available_fn_ids = set(available)
 
+    def set_evaluation(self) -> str:
+        self.frozen = True
+        self.spatial_sampling = False
+        return "function sampled from the policy, click at the mean"
+
     def on_episode_end(self) -> None:
         T = min(len(self._ep_grads), len(self._ep_rewards))
         if T == 0:

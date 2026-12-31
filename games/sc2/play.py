@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 import yaml
 
 from framework.obs_fingerprint import check_obs_fingerprint
+from framework.policies import start_evaluation
 from games.sc2.client import SC2Client
 
 if TYPE_CHECKING:
@@ -83,6 +84,7 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
 
     obs_spec_preset = p.get("obs_spec_preset")
     policy = _load_champion_policy(weights_file, map_name, obs_spec_preset=obs_spec_preset)
+    action_note = start_evaluation(policy)
 
     print()
     print("=" * 52)
@@ -90,6 +92,8 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     print("=" * 52)
     print(f"  Map:    {map_name}")
     print(f"  Policy: {weights_file}")
+    if action_note:
+        print(f"  Actions: {action_note}")
     print("  You (Human) vs the trained AI agent")
     print("  Close the SC2 window or press Ctrl-C to quit")
     print("=" * 52)
@@ -298,17 +302,16 @@ def _load_reinforce(cfg: dict, obs_spec):
     from games.sc2.sc2_policies import SC2REINFORCEPolicy
 
     policy = SC2REINFORCEPolicy.from_cfg(cfg, obs_spec)
-    policy.spatial_sampling = False
-    policy.frozen = True
+    policy.set_evaluation()
     return policy
 
 
 def _load_neural_dqn(cfg: dict, obs_spec):
-    """DQN champion for play/eval: does not learn."""
+    """DQN champion for play/eval: greedy, does not learn."""
     from games.sc2.sc2_policies import SC2NeuralDQNPolicy
 
     policy = SC2NeuralDQNPolicy.from_cfg(cfg, obs_spec)
-    policy.frozen = True
+    policy.set_evaluation()
     return policy
 
 

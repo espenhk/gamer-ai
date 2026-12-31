@@ -79,6 +79,17 @@ buffer, etc. Both are no-ops by default. The framework calls these so a
 run can resume mid-training. The path is `trainer_state.npz` in the
 experiment directory.
 
+### `set_evaluation()` — optional
+
+Switches a loaded champion to evaluation: **no exploration, no learning**. It
+is called by `--eval`, `--play` and the SC2 benchmark, never in training, and
+is one way. It returns a description of how actions are chosen, which those
+commands state in their output, or `None` (the default) when there is nothing
+to switch off. Saved settings such as `epsilon` are left unchanged.
+
+A policy that explores while it acts (epsilon, a UCB bonus, action noise)
+must override it.
+
 ## How loading works (there is no `load()` method)
 
 `BasePolicy` has no `load` method. Policies **load through construction**

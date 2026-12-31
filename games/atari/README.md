@@ -119,7 +119,7 @@ Results saved to `experiments/atari/genetic/Pong-v5/pong_genetic/results/`.
 
 ### Watch the champion play (eval mode)
 
-Load the best saved weights and watch the agent play rendered in real time — no weight updates:
+Load the best saved weights and watch the agent play rendered in real time — no weight updates. DQN and Q-table champions play greedily (epsilon 0, no UCB bonus), whatever `epsilon` they were saved with; the header's `Actions:` line says so. A Q-table champion plays action 0 (NOOP) in states it never visited, which on the 128-byte RAM observation is most of them:
 
 ```bash
 python main.py pong_genetic --game atari --eval

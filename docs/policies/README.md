@@ -144,6 +144,26 @@ needs the source's `*_sb3_replay_buffer.pkl`, which long-run snapshots leave out
 default. Under `scripts/long_run.py` the source directory must be present on the
 machine when the new run first starts.
 
+### Evaluation is greedy
+
+A saved champion is scored without exploration: `--eval`, `--play` and the SC2
+benchmark do not use the saved `epsilon`, and nothing is learned. The output
+says how actions were chosen. Training is unaffected.
+
+| `policy_type` | In evaluation |
+|---|---|
+| `neural_dqn`, `sc2_neural_dqn` | Highest Q value (epsilon 0); unavailable SC2 functions stay masked. |
+| `epsilon_greedy` | Highest Q value (epsilon 0); action row 0 for a state not in the table. |
+| `ucb_q` | Highest Q value, without the UCB bonus; action row 0 for a state not in the table. |
+| `qr_dqn` and the other SB3 policies | `predict(deterministic=True)`. |
+| `sc2_reinforce` | Function sampled from the policy, click at the mean. |
+
+The Q-table policies only know the states they visited. On large observations
+(Atari RAM) most states are new, so a greedy champion mostly plays row 0.
+Which command supports which policy is in the game READMEs: the held-out
+`--eval` of CarRacing and the Gymnasium games does not load DQN or Q-table
+policies.
+
 ### Choosing a policy
 
 | Situation | Start with | Why / constraints |

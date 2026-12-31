@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from framework.policies import start_evaluation
 from framework.version import code_version
 
 logger = logging.getLogger(__name__)
@@ -138,6 +139,9 @@ def score_experiment(experiment_dir: str | Path, episodes: int) -> dict:
         params = yaml.safe_load(f)
 
     policy = _load_champion(str(weights_file), params)
+    action_note = start_evaluation(policy)
+    if action_note:
+        logger.info("actions: %s", action_note)
     env = make_env(
         experiment_dir=str(experiment_dir),
         map_name=params["map_name"],
@@ -164,6 +168,7 @@ def score_experiment(experiment_dir: str | Path, episodes: int) -> dict:
         "policy_type": params.get("policy_type", "sc2_genetic"),
         "run": experiment_dir.name,
         "step_mul": params.get("step_mul", 8),
+        **({"action_selection": action_note} if action_note else {}),
         "training_episodes": training_episodes(experiment_dir, params),
         "configured_episodes": configured_episodes(params),
         "code_version": code_version(),

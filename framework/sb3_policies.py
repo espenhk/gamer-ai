@@ -444,6 +444,9 @@ class _SB3Policy(BasePolicy):
     # Inference
     # ------------------------------------------------------------------
 
+    def set_evaluation(self) -> str:
+        return "deterministic (predict(deterministic=True): no epsilon or action noise)"
+
     def on_episode_start(self, **kwargs) -> None:
         self._lstm_state = None
         self._episode_start = True

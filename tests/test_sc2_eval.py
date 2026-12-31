@@ -395,6 +395,13 @@ class TestEvaluationDoesNotTrain(unittest.TestCase):
                 for name, array in before.items():
                     np.testing.assert_array_equal(array, after[name])
 
+    def test_dqn_champion_saved_while_exploring_plays_greedily(self):
+        """Issue #666: the saved epsilon (1.0 here) must not reach --eval, --play or the benchmark."""
+        policy = self._champion("sc2_neural_dqn")
+        self.assertEqual(policy.to_cfg()["epsilon"], 1.0)
+        obs = np.ones(policy._obs_dim, dtype=np.float32)
+        self.assertEqual(len({policy(obs).tobytes() for _ in range(100)}), 1)
+
     def test_the_same_episode_trains_an_unfrozen_policy(self):
         from games.sc2.benchmark import play_episode
         from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC

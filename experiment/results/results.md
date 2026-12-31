@@ -4,13 +4,13 @@
 
 ## Timings
 
-- **Start:** 2026-12-31 08:34:38
-- **End:** 2026-12-31 10:26:23
-- **Total runtime:** 1h 51m 45.0s
+- **Start:** 2026-12-31 10:27:08
+- **End:** 2026-12-31 11:51:54
+- **Total runtime:** 1h 24m 46.0s
 
 | Phase | Duration |
 |-------|----------|
-| Greedy | 1h 51m 43.9s |
+| Greedy | 1h 24m 44.9s |
 
 ## Run Parameters
 
@@ -88,66 +88,52 @@
 
 ## Greedy Phase
 
-Best reward: **+34.8**
+Best reward: **+33.5**
 
 | Sim  | Reward   | Steps  | Reason       | Result       |
 |------|----------|--------|--------------|-------------|
-|  528 |    +30.5 | 15840  | finish       | **NEW BEST** |
-|  529 |    +27.0 | 15840  | finish       | **NEW BEST** |
-|  530 |    +27.6 | 15840  | finish       | **NEW BEST** |
-|  531 |    +30.2 | 15840  | finish       | **NEW BEST** |
-|  532 |    +30.8 | 15840  | finish       | **NEW BEST** |
-|  533 |    +31.6 | 15840  | finish       |  |
-|  534 |    +29.3 | 15840  | finish       | **NEW BEST** |
-|  535 |    +31.5 | 15840  | finish       | **NEW BEST** |
-|  536 |    +33.9 | 15840  | finish       | **NEW BEST** |
-|  537 |    +32.2 | 15840  | finish       | **NEW BEST** |
-|  538 |    +27.1 | 15840  | finish       | **NEW BEST** |
-|  539 |    +30.4 | 15840  | finish       |  |
-|  540 |    +32.4 | 15840  | finish       | **NEW BEST** |
-|  541 |    +28.5 | 15840  | finish       | **NEW BEST** |
-|  542 |    +30.2 | 15840  | finish       | **NEW BEST** |
-|  543 |    +28.7 | 15840  | finish       | **NEW BEST** |
-|  544 |    +32.2 | 15840  | finish       | **NEW BEST** |
-|  545 |    +31.9 | 15840  | finish       | **NEW BEST** |
-|  546 |    +31.3 | 15840  | finish       | **NEW BEST** |
-|  547 |    +28.0 | 15840  | finish       | **NEW BEST** |
-|  548 |    +29.3 | 15840  | finish       | **NEW BEST** |
-|  549 |    +32.5 | 15840  | finish       | **NEW BEST** |
-|  550 |    +28.0 | 15840  | finish       |  |
-|  551 |    +29.7 | 15840  | finish       | **NEW BEST** |
-|  552 |    +27.5 | 15840  | finish       | **NEW BEST** |
-|  553 |    +29.9 | 15840  | finish       | **NEW BEST** |
-|  554 |    +29.7 | 15840  | finish       | **NEW BEST** |
-|  555 |    +28.5 | 15840  | finish       | **NEW BEST** |
-|  556 |    +28.9 | 15840  | finish       | **NEW BEST** |
-|  557 |    +30.8 | 15840  | finish       | **NEW BEST** |
-|  558 |    +33.2 | 15840  | finish       | **NEW BEST** |
-|  559 |    +29.7 | 15840  | finish       | **NEW BEST** |
-|  560 |    +31.4 | 15840  | finish       | **NEW BEST** |
-|  561 |    +27.8 | 15840  | finish       | **NEW BEST** |
-|  562 |    +26.2 | 15840  | finish       |  |
-|  563 |    +34.8 | 15840  | finish       | **NEW BEST** |
-|  564 |    +32.4 | 15840  | finish       | **NEW BEST** |
-|  565 |    +32.1 | 15840  | finish       | **NEW BEST** |
-|  566 |    +28.6 | 15840  | finish       | **NEW BEST** |
-|  567 |    +31.8 | 15840  | finish       | **NEW BEST** |
-|  568 |    +31.7 | 15840  | finish       | **NEW BEST** |
-|  569 |    +30.7 | 15840  | finish       | **NEW BEST** |
-|  570 |    +25.8 | 15840  | finish       | **NEW BEST** |
-|  571 |    +32.8 | 15840  | finish       | **NEW BEST** |
-|  572 |    +30.6 | 15840  | finish       | **NEW BEST** |
-|  573 |    +30.0 | 15840  | finish       | **NEW BEST** |
-|  574 |    +29.9 | 15840  | finish       |  |
-|  575 |    +32.1 | 15840  | finish       |  |
-|  576 |    +28.7 | 15840  | finish       | **NEW BEST** |
-|  577 |    +29.1 | 15840  | finish       | **NEW BEST** |
-|  578 |    +29.4 | 15840  | finish       | **NEW BEST** |
-|  579 |    +27.0 | 15840  | finish       | **NEW BEST** |
-|  580 |    +31.3 | 15840  | finish       | **NEW BEST** |
-|  581 |    +30.6 | 15840  | finish       | **NEW BEST** |
-|  582 |    +26.5 | 15840  | finish       | **NEW BEST** |
-|  583 |    +29.4 | 15840  | finish       | **NEW BEST** |
+|  584 |    +29.1 | 15840  | finish       | **NEW BEST** |
+|  585 |    +30.3 | 15840  | finish       | **NEW BEST** |
+|  586 |    +30.4 | 15840  | finish       | **NEW BEST** |
+|  587 |    +26.5 | 15840  | finish       | **NEW BEST** |
+|  588 |    +29.1 | 15840  | finish       | **NEW BEST** |
+|  589 |    +32.9 | 15840  | finish       | **NEW BEST** |
+|  590 |    +31.6 | 15840  | finish       | **NEW BEST** |
+|  591 |    +33.5 | 15840  | finish       | **NEW BEST** |
+|  592 |    +30.8 | 15840  | finish       | **NEW BEST** |
+|  593 |    +32.1 | 15840  | finish       | **NEW BEST** |
+|  594 |    +29.9 | 15840  | finish       | **NEW BEST** |
+|  595 |    +30.5 | 15840  | finish       | **NEW BEST** |
+|  596 |    +31.0 | 15840  | finish       | **NEW BEST** |
+|  597 |    +29.9 | 15840  | finish       | **NEW BEST** |
+|  598 |    +30.8 | 15840  | finish       | **NEW BEST** |
+|  599 |    +29.6 | 15840  | finish       | **NEW BEST** |
+|  600 |    +28.9 | 15840  | finish       | **NEW BEST** |
+|  601 |    +33.0 | 15840  | finish       | **NEW BEST** |
+|  602 |    +30.3 | 15840  | finish       | **NEW BEST** |
+|  603 |    +32.1 | 15840  | finish       | **NEW BEST** |
+|  604 |    +32.6 | 15840  | finish       | **NEW BEST** |
+|  605 |    +31.8 | 15840  | finish       | **NEW BEST** |
+|  606 |    +32.1 | 15840  | finish       | **NEW BEST** |
+|  607 |    +33.1 | 15840  | finish       | **NEW BEST** |
+|  608 |    +32.6 | 15840  | finish       | **NEW BEST** |
+|  609 |    +32.5 | 15840  | finish       | **NEW BEST** |
+|  610 |    +27.6 | 15840  | finish       | **NEW BEST** |
+|  611 |    +30.1 | 15840  | finish       | **NEW BEST** |
+|  612 |    +31.8 | 15840  | finish       | **NEW BEST** |
+|  613 |    +31.5 | 15840  | finish       | **NEW BEST** |
+|  614 |    +33.4 | 15840  | finish       | **NEW BEST** |
+|  615 |    +32.1 | 15840  | finish       | **NEW BEST** |
+|  616 |    +28.6 | 15840  | finish       | **NEW BEST** |
+|  617 |    +30.3 | 15840  | finish       | **NEW BEST** |
+|  618 |    +27.6 | 15840  | finish       | **NEW BEST** |
+|  619 |    +32.6 | 15840  | finish       | **NEW BEST** |
+|  620 |    +26.6 | 15840  | finish       | **NEW BEST** |
+|  621 |    +33.4 | 15840  | finish       | **NEW BEST** |
+|  622 |    +27.3 | 15840  | finish       | **NEW BEST** |
+|  623 |    +31.4 | 15840  | finish       | **NEW BEST** |
+|  624 |    +25.4 | 15840  | finish       | **NEW BEST** |
+|  625 |    +32.2 | 15840  | finish       | **NEW BEST** |
 ## Task Metrics
 
 | Metric | Value |

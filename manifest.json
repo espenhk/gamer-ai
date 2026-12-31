@@ -2,19 +2,24 @@
  "format": 1,
  "files": [
   {
-   "path": "trainer_state.npz",
+   "path": "RUN_COMPLETE",
    "gzip": false,
-   "size": 34937
-  },
-  {
-   "path": "policy_weights.yaml",
-   "gzip": false,
-   "size": 3354
+   "size": 54
   },
   {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 188
+   "size": 187
+  },
+  {
+   "path": "trainer_state.npz",
+   "gzip": false,
+   "size": 34919
+  },
+  {
+   "path": "policy_weights.yaml",
+   "gzip": false,
+   "size": 3355
   },
   {
    "path": "training_params.yaml",
@@ -25,6 +30,11 @@
    "path": "reward_config.yaml",
    "gzip": false,
    "size": 914
+  },
+  {
+   "path": "chunks/chunk_00010.json.gz",
+   "gzip": false,
+   "size": 174909
   },
   {
    "path": "chunks/chunk_00009.json.gz",
@@ -74,74 +84,74 @@
   {
    "path": "results/experiment_data.json",
    "gzip": false,
-   "size": 73930
+   "size": 55752
   },
   {
    "path": "results/results.md",
    "gzip": false,
-   "size": 6182
+   "size": 5428
   },
   {
    "path": "results/reward_trajectory.png",
    "gzip": false,
-   "size": 64361
+   "size": 61163
   },
   {
    "path": "results/army_count.png",
    "gzip": false,
-   "size": 40153
+   "size": 39699
   },
   {
    "path": "results/resource_series.png",
    "gzip": false,
-   "size": 47700
+   "size": 47426
   },
   {
    "path": "results/supply_capped.png",
    "gzip": false,
-   "size": 49841
+   "size": 47707
   },
   {
    "path": "results/skipped_frames.png",
    "gzip": false,
-   "size": 40739
+   "size": 38648
   },
   {
    "path": "results/outcome_breakdown.png",
    "gzip": false,
-   "size": 37139
+   "size": 35148
   },
   {
    "path": "results/spatial_heatmap.png",
    "gzip": false,
-   "size": 52498
+   "size": 52518
   },
   {
    "path": "results/obs_averages.png",
    "gzip": false,
-   "size": 119370
+   "size": 105026
   },
   {
    "path": "results/action_frequency.png",
    "gzip": false,
-   "size": 146733
+   "size": 145720
   },
   {
    "path": "results/reward_component_breakdown.png",
    "gzip": false,
-   "size": 54225
+   "size": 49731
   },
   {
    "path": "results/reward_components.png",
    "gzip": false,
-   "size": 100768
+   "size": 90875
   },
   {
    "path": "results/greedy_rewards.png",
    "gzip": false,
-   "size": 63631
+   "size": 59824
   }
  ],
  "excluded": [],
- "created_at": 1798716429.1328511
+ "created_at": 1798717928.886814
 }

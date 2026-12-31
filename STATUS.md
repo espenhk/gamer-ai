@@ -2,19 +2,20 @@
 
 | | |
 |---|---|
-| State | running |
+| State | complete |
 | Game / experiment | sc2 / long_cmaes_mtb |
 | Policy | sc2_cmaes |
-| Progress | 611 of 625 iterations |
+| Progress | 625 of 625 iterations |
 | Best reward | 34.77592965537794 |
-| Last checkpoint | 2026-12-31 11:26:55 UTC |
+| Last checkpoint | 2026-12-31 11:51:54 UTC |
 | Code version | 0.10.12+g8feb7f2 |
-| Updated | 2026-12-31 11:27:08 UTC |
+| Updated | 2026-12-31 11:52:08 UTC |
 
 ## Recent chunks
 
 | Ended | Done | Best reward | Relaunches |
 |---|---|---|---|
+| 2026-12-31 11:52:08 UTC | 625 | 34.77592965537794 | 0 |
 | 2026-12-31 10:26:38 UTC | 583 | 34.77592965537794 | 0 |
 | 2026-12-31 08:34:08 UTC | 527 | 34.609082331108596 | 0 |
 | 2026-12-31 06:42:00 UTC | 470 | 34.609082331108596 | 0 |

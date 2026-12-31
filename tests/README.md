@@ -417,6 +417,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
 - the reward calculator (and so curiosity) gets observations divided by the `ObsSpec` scales; the policy still gets raw ones (issue #575)
 - curiosity off by default (issue #603): the master reward config says `none`; an env built from it (client mocked) builds no ICM/RND, adds no curiosity term and passes no observations to the reward; `icm` / `rnd` still work when set
+- default paths (issue #605): `TMNFEnv()` without arguments, run from another working directory, loads the shipped master reward config and A03 centerline (client mocked)
 
 ### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
 - same race-time lap gives the same finish-time reward at speed 1 and 10
@@ -539,6 +540,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - multi-process: three concurrent fork()-spawned workers are serialised so each consecutive grant is ≥ `gap_s` apart (POSIX-only)
 - real-clock integration: a single end-to-end call against the real `time.sleep` / `time.time` confirms the test-seam wiring matches actual behaviour
 
+### test_obs_fingerprint.py — observation-scale record next to weights (issue #602)
+- silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to `discarded/` and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / `train_rl` checks before connecting to the game
+
 ### test_grid_search.py — Cartesian-product expansion + naming
 - expansion: no variation / single training axis / single reward axis / cartesian product / fixed params preserved
 - flat dict: contains varied / no-flat-key when not varied
@@ -552,7 +556,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - BC config section: no `bc:` key returns empty dict / `bc:` contents returned verbatim / 7-tuple unpacking still valid
 - BC compatible policy types: `sc2_genetic`↔`sc2_cmaes` cross-compatible / `sc2_reinforce` self-only / tabular policies self-only / all nine targets are keys
 - BC warmstart validation (`_validate_bc_warmstart_combos`): passing compatible target returns `bc_target` string / `sc2_genetic` warmstart accepted by `sc2_cmaes` combo / incompatible target raises `ValueError` mentioning "incompatible" / error lists all failing combos but not passing ones / missing `bc_summary.json` raises / missing `bc_target` field in summary raises
-- BC weight copy (`_copy_bc_weights`): copies `policy_weights.yaml` / copies `policy_weights.npz` (sc2_cnn) / copies `trainer_state.npz` when present / copies `policy_weights_qtable.npz` when present / silently skips absent optional files / raises `FileNotFoundError` when no weight files at all / never copies `bc_summary.json`
+- BC weight copy (`_copy_bc_weights`): copies `policy_weights.yaml` / copies `policy_weights.npz` (sc2_cnn) / copies `trainer_state.npz` when present / copies `policy_weights_qtable.npz` when present / silently skips absent optional files / copies the observation-scale record and removes a stale one (issue #602) / raises `FileNotFoundError` when no weight files at all / never copies `bc_summary.json`
 - multi-map axis (`_extract_map_axis`): `map_name` list returns key+values / `track` list returns key+values / scalar `map_name` returns `(None, None)` / no map key returns `(None, None)` / `_MAP_AXIS_KEYS` contains expected keys / after extraction, inner `_expand_grid` does not include the map key in `varied_keys` / two maps × two inner values → 2 independent combo sets of 2 each / both map-axis keys list-valued raises `ValueError` / empty map-axis list raises `ValueError`
 - continuous-game templates (issue #446): each `gs_genetic` / `gs_cmaes` / `gs_hill_climbing` template for car_racing, beamng, iracing and assetto_corsa parses through `_load_grid_config`, expands to the combo count documented in its header, and sweeps ≥1 axis / every `reward_params` key is a valid field of that game's RewardConfig dataclass
 - sc2_neural_net template: every `reward_params` key in `gs_sc2_neural_net_template.yaml` is a valid `SC2RewardConfig` field (tuning values intentionally not pinned — they change between runs)
@@ -1628,7 +1632,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_completed_run_is_pushed_again_after_its_final_push_failed`, `test_failed_final_push_does_not_lock_out_the_same_machine` — a bare remote whose hook rejects the final push (#614).
-- `test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine`, `test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost`, `test_repushed_final_snapshot_has_the_last_chunk_in_its_history`, `test_failed_takeover_does_not_let_the_next_call_past_a_live_runner` — lost push replies, the re-pushed history row and the guard on a failed `--takeover` (#617).
+- `test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine`, `test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost` (each with the remote unreachable afterwards, and with only the pushes failing), `test_repushed_final_snapshot_has_the_last_chunk_in_its_history`, `test_failed_takeover_does_not_let_the_next_call_past_a_live_runner` — lost push replies, the re-pushed history row and the guard on a failed `--takeover` (#617).
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
 - `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).

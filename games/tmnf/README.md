@@ -459,6 +459,8 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 | `crash_threshold_m` | 25.0 | Episode terminates when `|lateral_offset_m|` exceeds this value. |
 | `no_progress_patience_ticks` | 0 | Opt-in grace-period termination (issue #492): end the episode when `track_progress` hasn't advanced for this many consecutive game ticks, independent of `crash_threshold_m`. `0` disables the check (pre-#492 behaviour). Both tmrl (`FAILURE_COUNTDOWN=10` steps at 20 Hz) and Linesight tolerate brief off-line excursions rather than terminating instantly on a lateral-offset threshold — see [`docs/research/tmrl-linesight-reward-obs.md`](../../docs/research/tmrl-linesight-reward-obs.md). A patience of a few seconds' worth of ticks is a reasonable starting point. |
 | `no_progress_min_ticks` | 0 | Minimum game ticks that must elapse in the episode before `no_progress_patience_ticks` can end it (mirrors tmrl's `MIN_STEPS=70`). Only relevant when `no_progress_patience_ticks > 0`. |
+| `track_name` | `a03` | Track the run is on. Picks the par time from `tracks/registry.yaml` when `par_time_s` is `null`, and is stored as `track` in episode recordings. Do not set it by hand: each run writes the track here from `--track` or `training_params.yaml`'s `track` (e.g. `a03_centerline`). |
+| `centerline_path` | `tracks/a03_centerline.npy` | Centerline file the env loads. Do not set it by hand: each run overwrites it with `games/tmnf/tracks/<track>.npy` (an `aNN_centerline` track loads the shipped `aNN.npy`). Choose the track with `training_params.yaml`'s `track` or `--track`. |
 
 ### Curiosity (intrinsic exploration)
 
@@ -1074,7 +1076,7 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 
 **Signs** (measured on the game, issue #601). A positive steer action turns the car right, a negative one left (as the game's left key does). `lateral_offset_m` and `lookahead_{step}_lat` are positive to the right. `yaw_error_rad` is positive when the car points right of the track, so correcting it needs negative (left) steer. `lookahead_{step}_yaw` is positive where the track turns left, the opposite side to the lateral features. `turning_rate` follows the steer action (positive = right).
 
-Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run.
+Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run. Experiments started after issue #602 record their scales and warn on load if these differ; older weights only get a notice.
 
 ### Action Space
 

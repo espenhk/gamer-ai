@@ -804,6 +804,20 @@ class TestCopyBcWeights:
         _copy_bc_weights(str(src_dir), str(dst_dir))
         assert (dst_dir / "policy_weights.npz").exists()
 
+    def test_copies_obs_scale_record_and_drops_stale_one(self, tmp_path):
+        src_dir = tmp_path / "bc"
+        dst_dir = tmp_path / "combo"
+        src_dir.mkdir()
+        dst_dir.mkdir()
+        record = "policy_weights_obs_scales.json"
+        (src_dir / "policy_weights.yaml").write_text("weights: {}")
+        (src_dir / record).write_text("{}")
+        _copy_bc_weights(str(src_dir), str(dst_dir))
+        assert (dst_dir / record).exists()
+        (src_dir / record).unlink()
+        _copy_bc_weights(str(src_dir), str(dst_dir))
+        assert not (dst_dir / record).exists()
+
     def test_raises_when_no_weight_files(self, tmp_path):
         src_dir = tmp_path / "bc"
         dst_dir = tmp_path / "combo"

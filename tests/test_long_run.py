@@ -231,13 +231,17 @@ def test_failed_final_push_does_not_lock_out_the_same_machine(harness, tmp_path)
     assert (status()["state"], status()["iterations_done"]) == ("complete", 5)
 
 
-def _lose_the_reply_and_the_remote(monkeypatch, subject: str) -> None:
-    """The first push of a *subject* commit lands but errors; the remote is unreachable afterwards."""
+# What still fails after the lost reply: the whole remote, or only pushes (``ls-remote`` answers).
+_OUTAGES = pytest.mark.parametrize("outage", [("ls-remote", "push"), ("push",)], ids=["unreachable", "push-fails"])
+
+
+def _lose_the_reply(monkeypatch, subject: str, outage: tuple[str, ...]) -> None:
+    """The first push of a *subject* commit lands but errors; the *outage* git commands fail afterwards."""
     real = lr.GitSnapshotStore._git
     lost = []
 
     def flaky(self, *args, **kw):
-        if lost and args[0] in ("ls-remote", "push"):
+        if lost and args[0] in outage:
             raise lr.SnapshotError("could not reach the remote")
         out = real(self, *args, **kw)
         if args[0] == "push":
@@ -250,10 +254,11 @@ def _lose_the_reply_and_the_remote(monkeypatch, subject: str) -> None:
     monkeypatch.setattr(lr.GitSnapshotStore, "_git", flaky)
 
 
-def test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine(harness, tmp_path, monkeypatch):
+@_OUTAGES
+def test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine(harness, tmp_path, monkeypatch, outage):
     run, status, exp = harness
     with monkeypatch.context() as broken:
-        _lose_the_reply_and_the_remote(broken, ": running at")
+        _lose_the_reply(broken, ": running at", outage)
         assert run("--retry-delay", "0") == 4
     assert status()["state"] == "running"
 
@@ -264,7 +269,8 @@ def test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine(har
     assert (status()["state"], status()["iterations_done"]) == ("paused", 3)
 
 
-def test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost(harness, monkeypatch):
+@_OUTAGES
+def test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost(harness, monkeypatch, outage):
     run, status, exp = harness
     alerts = []
     monkeypatch.setattr(lr.rs, "send_alert", lambda message, **kw: alerts.append(message))
@@ -273,7 +279,7 @@ def test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost(harnes
         return run("--max-iterations", "5", "--retry-delay", "0")
 
     with monkeypatch.context() as broken:
-        _lose_the_reply_and_the_remote(broken, ": complete at")
+        _lose_the_reply(broken, ": complete at", outage)
         assert again() == 4
     assert status()["state"] == "complete" and not alerts
     assert again() == 0

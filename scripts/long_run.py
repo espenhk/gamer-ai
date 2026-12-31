@@ -673,7 +673,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
             logger.info("%s exists - run already complete; nothing to do.", marker)
             return 0
         elif previous.get("state") == "complete":
-            if read_state(exp_dir).get("pending_sha") == tip:  # the final push landed unconfirmed: no alert yet
+            if left_by_this_machine(read_state(exp_dir), tip):  # the final push landed unconfirmed: no alert yet
                 send_run_alert(args, run_name, exp_dir, "complete")
                 write_state(exp_dir, tip)
             logger.info("%s exists - run already complete; nothing to do.", marker)
@@ -689,7 +689,9 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     owns_branch = left_by_this_machine(read_state(exp_dir), tip)
 
     def on_attempt(parent: str | None, sha: str) -> None:
-        nonlocal expected, attempted
+        nonlocal expected, attempted, owns_branch
+        if parent is not None and parent == attempted:  # an earlier push from here landed unconfirmed
+            owns_branch = True
         expected, attempted = parent, sha
         write_state(exp_dir, parent, sha)  # before the push, in case we never hear back
 

@@ -98,8 +98,8 @@ class RewardConfig:
         The env ends the episode when |lateral_offset| exceeds this (metres).
     no_progress_patience_ticks:
         Opt-in grace-period termination (issue #492): end the episode when
-        track_progress hasn't advanced for this many consecutive game ticks,
-        independent of crash_threshold_m.  ``0`` (default) disables the check,
+        episode's best track_progress hasn't been raised (by more than 0.0005 of
+        the track) for this many consecutive game ticks, independent of crash_threshold_m.  ``0`` (default) disables the check,
         matching pre-#492 behaviour.  Mirrors tmrl's ``FAILURE_COUNTDOWN``.
     no_progress_min_ticks:
         Minimum game ticks that must elapse in the episode before

@@ -115,6 +115,7 @@ def _make_env(
     env._ep_max_overrun_ticks = 0
     env._action_window_ticks = 1
     env._total_rl_steps = 0
+    env._best_progress = prev_track_progress
     env._ticks_since_progress = 0
     env._ep_reward_components = {}
     env._ep_lateral_sum = 0.0
@@ -350,6 +351,54 @@ class TestNoProgressTermination(unittest.TestCase):
         _, _, terminated, _, info = _do_step(env, _make_step_state(track_progress=0.6))
         self.assertFalse(terminated)
         self.assertIsNone(info["termination_reason"])
+
+    def _reasons(self, env: TMNFEnv, progresses: list[float], ticks: int = 1) -> list[str | None]:
+        return [
+            _do_step(env, _make_step_state(track_progress=p, ticks_this_step=ticks))[4]["termination_reason"]
+            for p in progresses
+        ]
+
+    def test_rocking_against_a_wall_fires(self):
+        # Issue #613: forward steps that only regain lost ground are not progress.
+        env = _make_env(no_progress_patience_ticks=6, max_episode_time_s=9999.0, prev_track_progress=0.5)
+        reasons = self._reasons(env, [0.497, 0.5, 0.497, 0.5, 0.497, 0.5])
+        self.assertEqual(reasons, [None] * 5 + ["no_progress"])
+
+    def test_jitter_under_the_margin_fires(self):
+        env = _make_env(no_progress_patience_ticks=3, prev_track_progress=0.5)
+        self.assertEqual(self._reasons(env, [0.5002, 0.5, 0.5004])[-1], "no_progress")
+
+    def test_slow_gains_add_up_past_the_margin(self):
+        # Each step is under the margin, but they accumulate against the old best.
+        env = _make_env(no_progress_patience_ticks=4, prev_track_progress=0.5)
+        reasons = self._reasons(env, [0.5 + 0.0002 * i for i in range(1, 21)])
+        self.assertEqual(reasons, [None] * 20)
+
+    def test_reset_starts_from_the_spawn_progress(self):
+        env = _make_env(no_progress_patience_ticks=3, prev_track_progress=0.9)
+        env._client.wait_episode_ready.return_value = _make_step_state(track_progress=0.0)
+        with patch.object(env, "_build_obs", return_value=np.zeros(21, dtype=np.float32)):
+            env.reset()
+        self.assertEqual(self._reasons(env, [0.1, 0.2, 0.3, 0.4]), [None] * 4)
+
+    def test_new_lap_starts_over(self):
+        env = _make_env(
+            no_progress_patience_ticks=3,
+            auto_respawn_on_finish=True,
+            max_episode_time_s=9999.0,
+            prev_track_progress=0.9,
+        )
+        env._client.wait_episode_ready.return_value = _make_step_state(track_progress=0.0)
+        self._reasons(env, [0.9, 0.9])  # two stagnant ticks before the finish
+        _do_step(env, _make_step_state(finished=True, track_progress=1.0))
+        self.assertEqual(self._reasons(env, [0.1, 0.1, 0.1]), [None] * 3)
+        self.assertEqual(self._reasons(env, [0.1]), ["no_progress"])
+
+    def test_countdown_ticks_count(self):
+        # The car stands through the countdown, then drives off before the cut.
+        env = _make_env(no_progress_patience_ticks=600, no_progress_min_ticks=1000, prev_track_progress=0.0)
+        self.assertEqual(self._reasons(env, [0.0] * 4 + [0.001], ticks=100), [None] * 5)
+        self.assertEqual(self._reasons(env, [0.001] * 6, ticks=100), [None] * 5 + ["no_progress"])
 
     def test_crash_takes_priority_over_no_progress(self):
         env = _make_env(

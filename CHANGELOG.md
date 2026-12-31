@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
+
+- With `no_progress_patience_ticks` above 0, the count is now reset only when `track_progress`
+  passes the episode's best by more than 0.0005 of the track (0.77 m on A03), not by any
+  forward step, so a car rocking against a wall no longer runs to the time limit. It also
+  resets when an auto-respawn starts a new lap. More episodes end on `no_progress`,
+  including in a run resumed on this code. The default (`0`, off) is unaffected.
+
 ### Added — headless long-horizon SAC config for TMNF (issue #489)
 
 - `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under

@@ -8,6 +8,9 @@ The sidecar describes where the training *started*.  It is written only when a
 run begins without saved weights, never refreshed on resume, so weights that
 were trained under other scales keep warning, and weights that predate the
 sidecar are never stamped with scales they may not have been trained under.
+For the same reason a re-initialized run moves the weights it ignores into
+``discarded/`` before it writes a new sidecar: a run that stops before saving
+must not leave old weights next to a current record.
 """
 
 from __future__ import annotations
@@ -43,6 +46,32 @@ def _saved_model_paths(weights_file: str) -> list[str]:
         base + "_sb3_model.zip",
         base + "_sb3_checkpoint.zip",
     ]
+
+
+def _discard_saved_weights(weights_file: str) -> bool:
+    """Move saved weights and trainer state into ``discarded/`` beside them.
+
+    One generation is kept (the next re-initialize overwrites it).  Returns
+    False if a file could not be moved.
+    """
+    root = os.path.dirname(weights_file) or "."
+    state = [
+        os.path.join(root, "trainer_state.npz"),
+        os.path.join(root, "resume", "trainer_state.npz"),
+        os.path.join(root, "es_theta.npy"),
+    ]
+    for path in _saved_model_paths(weights_file) + state:
+        if not os.path.exists(path):
+            continue
+        target = os.path.join(root, "discarded", os.path.relpath(path, root))
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.replace(path, target)
+        except OSError as exc:
+            logger.warning("Could not move %s aside for re-initialization: %s", path, exc)
+            return False
+        logger.info("Re-initializing: moved %s to %s", path, target)
+    return True
 
 
 def write_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
@@ -95,9 +124,17 @@ def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
     listed = ", ".join(diffs[:_MAX_LISTED])
     if len(diffs) > _MAX_LISTED:
         listed += f", and {len(diffs) - _MAX_LISTED} more"
+    if all(d.endswith(": added") for d in diffs):
+        logger.warning(
+            "Weights %s were saved without some current observation features (%s). "
+            "Linear policies give them zero weight and behave as before; other policies may not.",
+            weights_file,
+            listed,
+        )
+        return
     logger.warning(
         "Weights %s were trained with different observation scales (%s). "
-        "The policy will not behave as trained; retrain with --re-initialize or use a matching code version.",
+        "The policy will not behave as trained; train under a new experiment name or use a matching code version.",
         weights_file,
         listed,
     )
@@ -106,8 +143,9 @@ def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
 def check_or_record_obs_fingerprint(weights_file: str, obs_spec: ObsSpec, *, re_initialize: bool = False) -> None:
     """Call before training: record the scales for a fresh run, else check them.
 
-    An SB3 crash checkpoint is resumed even with ``re_initialize``, so it keeps
-    its record and is checked.
+    With ``re_initialize`` the ignored weights are moved aside first.  An SB3
+    crash checkpoint is resumed even then, so it stays, keeps its record and is
+    checked.
     """
     if not weights_file:
         return
@@ -115,5 +153,5 @@ def check_or_record_obs_fingerprint(weights_file: str, obs_spec: ObsSpec, *, re_
     has_saved = any(os.path.exists(p) for p in _saved_model_paths(weights_file))
     if has_saved and (not re_initialize or os.path.exists(checkpoint)):
         check_obs_fingerprint(weights_file, obs_spec)
-    else:
+    elif not re_initialize or _discard_saved_weights(weights_file):
         write_obs_fingerprint(weights_file, obs_spec)

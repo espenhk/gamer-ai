@@ -23,7 +23,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
   Python 3.11 and a hash of the new `.github/scripts/build_minerl_wheel.sh`; Gradle and its
   downloads run only on a cache miss. A build that fails on a download is retried twice (after
   60 s and 180 s) and then reported as an outside-download failure, not a test failure. The job
-  timeout is now 60 minutes. The smoke test itself is unchanged.
+  timeout is now 75 minutes. The smoke test itself is unchanged.
+
+### Added — SC2 actions that select one own-unit slot (issue #641)
+
+- New opt-in `fn_subset: minigame_split` for `sc2_genetic` / `sc2_cmaes`: `select_slot_0..9`
+  select the unit (`select_point`) or cluster (`select_rect`) in that slot, so the next order
+  moves only those units. Empty slots are masked out. Use it with the new observation preset
+  `move_attack_split` (84 dims): `move_attack` plus one "selected" input per slot. Plain
+  `move_attack` also works, but the policy cannot see which slots are selected.
+- Existing function subsets, `all`, the other presets and saved weights are unchanged. Not yet
+  checked in a running game, and not yet trained.
 
 ### Added — SC2 `move_attack` observation preset (issue #637)
 

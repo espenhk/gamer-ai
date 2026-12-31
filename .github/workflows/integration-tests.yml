@@ -348,7 +348,7 @@ jobs:
     # wheel keeps whatever it was built with); the minerl sdist itself is pinned
     # by version + sha256 in the build script.  Exposure is limited by
     # read-only permissions, no persisted checkout credentials and no secrets.
-    timeout-minutes: 60
+    timeout-minutes: 75
     permissions:
       contents: read
 

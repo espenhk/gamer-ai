@@ -86,7 +86,7 @@ Key config parameters:
 | `screen_size` | `64` | Screen resolution in pixels |
 | `minimap_size` | `64` | Minimap resolution in pixels |
 | `in_game_episode_s` | `120.0` | Wall-clock seconds before truncation (use `600.0` for ladder maps) |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims, never a default). Unset = map-name default. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default). Unset = map-name default. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channels for `sc2_cnn`. Concatenated with screen channels; requires `screen_size == minimap_size`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt mutation scale during the greedy phase. |
@@ -121,7 +121,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Four named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), and `move_attack` (74 dims, opt-in, for the move-and-attack minigames).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Five named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)).
 
 ### How a step's observation is built
 
@@ -141,6 +141,7 @@ Set `obs_spec_preset` in `games/sc2/config/training_params.yaml` (or the per-exp
 # obs_spec_preset: ladder     # 46 dims — default for ladder maps
 obs_spec_preset: rich         # 103 dims — research-tier superset
 # obs_spec_preset: move_attack  # 74 dims — unit slots and nearest targets
+# obs_spec_preset: move_attack_split  # 84 dims — the same plus which slots are selected
 ```
 
 Leave it unset for the historic map-based default. Setting `rich` explicitly upgrades any map (including minigames) to the full superset.
@@ -320,7 +321,7 @@ All other scales are 1.
 
 Use `fn_subset: minigame_move` for the evolutionary policies: CMA-ES keeps a full covariance matrix, which is about 1.6 MB at 444 weights and 600 MB at 8,732. 444 is still five times the 15-dim search, so expect slower convergence. The tabular policies are not suited to 74 dims. No training run has used this preset yet.
 
-**Limit: actions.** No action selects slot `i`. `select_army` moves everyone together; `select_point` (not in `minigame_move`) can click one unit, but a linear policy cannot choose which slot to click. See issue #641.
+**Actions.** `fn_subset: minigame_move` orders whatever is selected, which after `select_army` is everyone. To order single units or clusters, see [slot selection](#slot-selection-issue-641).
 
 **Camera.** Units and targets off screen are not listed.
 
@@ -394,6 +395,34 @@ When the policy emits an action whose selection requirement is unmet, `SC2Client
 When DEBUG logging is enabled, `SC2Client` also dumps a readable game-state snapshot every ~10 s of wall-clock time: currently-owned friendly units (counts), currently-owned buildings, completed upgrades/research, currently-selected unit type, and the available action set with the unit/building each action needs selected. This makes it easy to verify the mask is doing the right thing without tailing 22.4 obs/s of raw step logs.
 
 **Refinery target snap (issue #402).** `Build_Refinery_screen`, `Build_Assimilator_screen`, and `Build_Extractor_screen` only succeed when the target pixel sits on a vespene geyser; the policy's continuous `(x, y)` almost never lines up. `SC2Client` tracks every visible neutral vespene geyser each step (`alliance == 3` rows in `feature_units` whose unit-type name is in `GEYSER_NAMES`) and, before issuing the PySC2 call, rewrites the target coordinates of any Refinery-style action to the nearest cached geyser. Geysers with a refinery already on top vanish from the neutral list (the friendly building takes their place), so occupied geysers are implicitly excluded. When no geyser is on screen the action passes through unchanged — PySC2 will then no-op it, identical to the pre-snap behaviour.
+
+### Slot selection (issue #641)
+
+`select_slot_0` … `select_slot_9` select the unit or cluster in that own-unit slot; the next `Move_screen` / `Attack_screen` then orders only those units, and `select_army` goes back to the whole army. Opt-in:
+
+```yaml
+policy_type: sc2_cmaes            # or sc2_genetic
+obs_spec_preset: move_attack_split
+policy_params:
+  fn_subset: minigame_split       # no_op, select_army, Move_screen, Attack_screen, select_slot_0..9
+```
+
+**`move_attack_split` (84 dims)** is `move_attack` (inputs 0–73, unchanged) plus `own_{i}_selected` (inputs 74–83): the share of slot `i`'s units that are selected. It is a separate preset so that weights already saved under `move_attack` keep their shape. Slot actions are rejected with a preset that has no slots. Plain `move_attack` has them, so it is accepted too, but the policy then sees only how many units are selected (`selected_count`), not which slots.
+
+**Translation** (`SC2Client`, from the slot tracker's last observation):
+
+- One unit: `select_point` on the unit's screen position.
+- A cluster: `select_rect` over the bounding box of its members (widened by one pixel each way if they all share one pixel). **The box also selects other own units inside it**, which is likely when clusters interleave. Nothing prevents this; `own_{i}_selected` shows the policy what was actually selected. Clusters only exist above 10 own units.
+- Empty slot: masked out of the policy's action choice (`info["available_slot_fn_ids"]`); if one still arrives it is a `no_op`, never a click.
+- **Overlap.** A click selects one unit. When two units are on the same pixel the game decides which, so one of the two slots may not be selectable on its own. Neither this nor the units a box catches has been checked in a running game.
+
+**Why ten functions rather than one with a slot argument.** The action stays `[fn_idx, x, y, queue]`, each empty slot can be masked on its own, and the existing argmax head needs no change. A single slot output would be a number cut into ten bins, which puts an order on the slots that means nothing and cannot skip empty ones. PySC2 raw actions (`Move_pt` with `unit_tags`) would need no selection step, but `use_raw_actions` replaces the whole screen interface, so it is not used.
+
+**Cost.** Every function row is one weight per input: `minigame_split` is (14 + 2) × 84 = 1,344 weights, against 444 for `move_attack` with `minigame_move`. CMA-ES keeps a 1,344² covariance matrix (about 14 MB) and adapts it slowly. A list with only the slots a map can fill is cheaper, e.g. two marines on `CollectMineralShards`: `[no_op, select_army, Move_screen, select_slot_0, select_slot_1]` = 588.
+
+**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit". No training run has used these actions yet. The open work (in-game check, per-slot target choice, slot actions for other policies, an equal-budget comparison) is tracked in [#649](https://github.com/espenhk/gamer-ai/issues/649).
+
+**Other policies.** Only `sc2_genetic` and `sc2_cmaes` take `fn_subset`. The function table, `fn_subset: all` (116 functions), `DISCRETE_ACTIONS` and the rich preset are unchanged, so no other policy can emit a slot action. A replay's `select_point` still clones as `select_point`; no replay action maps to `select_slot_*`, so with `--bc` those rows start at zero.
 
 ---
 
@@ -775,6 +804,7 @@ functions a map needs. It changes the action head only; observations are unaffec
 |---|---|---|
 | unset or `all` (default) | all 116 | 1,770 |
 | `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` | 90 |
+| `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs own-unit slots, use it with `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
 | a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
 
 ```yaml
@@ -1260,7 +1290,7 @@ game-agnostic `--bc` section under **Running** above and in
 | `step_mul` | `1` | Game ticks per env step. `1` = finest granularity; the policy can act every engine tick (22.4 ticks/s). Higher values coarsen control and raise the effective APM ceiling (e.g. `step_mul=8` ≈ 168 game-time APM max). With `step_mul=1`, `max_apm` is the sole throttle on action rate. |
 | `screen_size`, `minimap_size` | `64` | Square feature-layer resolutions. |
 | `in_game_episode_s` | `120.0` | Seconds before truncation; use `600.0` for ladder maps. |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims). Unset = minigame names → minigame, others → ladder. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims). Unset = minigame names → minigame, others → ladder. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channel names to concatenate with screen channels for `sc2_cnn`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt `mutation_scale` during the greedy phase. |
@@ -1386,7 +1416,7 @@ Continuous `Box([fn_idx, x, y, queue], shape=(4,))`.  `DISCRETE_ACTIONS` (used b
 
 ### Observation space (issue #126)
 
-Four preset specs, opt-in via the `obs_spec_preset` training param:
+Five preset specs, opt-in via the `obs_spec_preset` training param:
 
 | Preset | Dim | Default for | Notes |
 |---|---|---|---|
@@ -1394,6 +1424,7 @@ Four preset specs, opt-in via the `obs_spec_preset` training param:
 | `ladder` | 46 | All non-minigame maps | Adds `food_workers`/`food_army`, idle worker / warp gate / larva counts, minimap stats (`minimap_self_count`, `minimap_enemy_count`, `minimap_visible_frac`, `minimap_explored_frac`, `minimap_camera_x/y`, `game_loop`), the 13 PySC2 score-cumulative entries, screen unit-density / mean-HP, top-K enemy counts (`topk_enemy_within_8`, `topk_enemy_within_24`), and `alert_count` (non-zero when under major attack). |
 | `rich`  | 103 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (6), last-action one-hot (6), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
 | `move_attack` | 74 | Opt-in only | 10 own-unit slots, 5 nearest targets and a few scalars for the move-and-attack minigames; see [the preset](#preset-move_attack-74-dims). |
+| `move_attack_split` | 84 | Opt-in only | `move_attack` plus one "selected" input per own-unit slot; see [slot selection](#slot-selection-issue-641). |
 
 Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under `ladder` or `rich`, and the new feature weights default to zero.
 

@@ -3,6 +3,7 @@
 - [Coverage at a glance](#coverage-at-a-glance)
 - [Framework / shared](#framework--shared)
   - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
+  - [test\_build\_minerl\_wheel.py — failure classification of the MineRL wheel build script (issue #647)](#test_build_minerl_wheelpy--failure-classification-of-the-minerl-wheel-build-script-issue-647)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
@@ -79,6 +80,7 @@
 - [SC2](#sc2)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
+  - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
   - [test\_sc2\_actions.py — discrete action grid + race gating](#test_sc2_actionspy--discrete-action-grid--race-gating)
   - [test\_sc2\_tech\_tree.py — hardcoded tech-tree preconditions (issue #346)](#test_sc2_tech_treepy--hardcoded-tech-tree-preconditions-issue-346)
   - [test\_sc2\_reward.py — SC2 reward calc](#test_sc2_rewardpy--sc2-reward-calc)
@@ -221,6 +223,13 @@ the actual PySC2 binary spawn path under `ParallelEvaluator` — only the
 worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 `train_rl()` loop end-to-end on a real env is now covered by
 `integration/test_convergence_smoke.py` — see the CarRacing section.)
+
+### test_build_minerl_wheel.py — failure classification of the MineRL wheel build script (issue #647)
+- runs `.github/scripts/build_minerl_wheel.sh` with stand-in `pip` / `sha256sum` commands (no download or Gradle build); Linux only, run by `test-framework` in CI
+- download-failure lines copied from failed `minerl-smoke` jobs (and an unknown host): 3 attempts, then the outside-download error
+- Gradle recipe errors (`Could not find method`, `Could not get unknown property`) and a javac error: 1 attempt, then the build-failed error
+- a log with 400 unresolved dependencies still retries and reports (no SIGPIPE exit)
+- not tested: the real Gradle build, the sdist patch, the fat-jar check
 
 ### test_ci_coverage.py — every test file is run by some CI job
 - statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
@@ -941,8 +950,9 @@ section because both the minigame and Simple64 ladder paths,
 plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
-**Tested.** All four observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
-103-dim rich) and the get-spec dispatch; the minimap enemy centroid
+**Tested.** All five observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
+84-dim move_attack_split, 103-dim rich) and the get-spec dispatch; the `select_slot_*` actions
+up to the PySC2 protobuf (not their effect in a running game); the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
 when it is off the current camera view (beacon-idling fix); the `_action_to_call`
 no-spam fix (blocked Move_screen issues select_army once, then no_op on
@@ -1022,6 +1032,14 @@ with the SC2 binary.
 - client: beacon and unit reach the observation, replay extraction gives the same vector, reset clears slots; neutral maps read from replay info
 - `--play` passes the experiment's `obs_spec_preset` to the policy loader and the client
 - PySC2's own `feature_units` transform (skipped without `pysc2`)
+
+### test_sc2_slot_select.py — `select_slot_*` actions (issue #641)
+
+- slot functions are outside `FUNCTION_IDS` / `all`; `minigame_split` resolves; `move_attack_split` is `move_attack` plus ten selected flags
+- availability: only occupied slots, none with no units, a cluster needs `select_rect`; the policy never picks an empty slot
+- translation (stand-in `pysc2`): a lone unit is clicked, a cluster is boxed, a one-pixel cluster is widened, an empty slot is `no_op`; a self-play opponent selects from its own slots; selected share per slot
+- CMA-ES and genetic members save and reload with the subset; `all` weights have no slot rows; slot actions are rejected without slots in the observation; `SC2Env` steps a slot action; `--play` refreshes the mask
+- with the real PySC2 (skipped without it): `feature_units` to slot to `select_point` / `select_rect` protobuf; a recorded click still maps to `select_point`
 
 ### test_sc2_actions.py — discrete action grid + race gating
 - `TestSC2Actions`: shape (`_N_SPATIAL × N² + _N_NON_SPATIAL` rows, 4 cols) / dtype float32 / x+y in unit square

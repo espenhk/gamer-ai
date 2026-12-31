@@ -45,7 +45,13 @@ from typing import TYPE_CHECKING
 import numpy as np
 import yaml
 
-from games.sc2.actions import ACTION_CATEGORIES, CATEGORY_NAMES, FUNCTION_IDS
+from games.sc2.actions import (
+    ACTION_CATEGORIES,
+    ALL_FUNCTION_NAMES,
+    CATEGORY_NAMES,
+    FUNCTION_IDS,
+    SLOT_FUNCTION_IDS,
+)
 from games.sc2.env import SC2Env
 from games.sc2.reward import SC2RewardConfig
 
@@ -231,10 +237,10 @@ def _run_episode(
         prev_obs = obs
         action = policy(obs)
 
-        requested_fn_name = FUNCTION_IDS.get(int(action[0]), "no_op")
+        requested_fn_name = ALL_FUNCTION_NAMES.get(int(action[0]), "no_op")
         obs, reward, terminated, truncated, info = env.step(action)
         done = terminated or truncated
-        executed_fn_name = FUNCTION_IDS.get(env._client.last_fn_idx, "no_op")
+        executed_fn_name = ALL_FUNCTION_NAMES.get(env._client.last_fn_idx, "no_op")
 
         # Let policies that use available_fn_ids masks refresh them.
         # Signature: update(obs, action, reward, next_obs, done, info=...)
@@ -312,7 +318,10 @@ def _print_action_breakdown(
     header = f"  Action breakdown ({label}):" if label else "  Action breakdown:"
     print(header)
     bar_width = 30
-    for category, fn_names in _GROUPED_FN_NAMES:
+    groups = list(_GROUPED_FN_NAMES)
+    if any(action_counts.get(name, 0) for name in SLOT_FUNCTION_IDS.values()):
+        groups.append(("slot", list(SLOT_FUNCTION_IDS.values())))
+    for category, fn_names in groups:
         print(f"  [{category}]")
         for fn_name in fn_names:
             count = action_counts.get(fn_name, 0)

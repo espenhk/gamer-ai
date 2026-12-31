@@ -85,7 +85,7 @@ class TestOwnSlots(unittest.TestCase):
     def test_no_units(self):
         out = feats([])
         self.assertEqual(set(out.values()), {0.0})
-        self.assertEqual(len(out), 65)
+        self.assertEqual(len(out), 75)  # 65 move_attack values and 10 selected flags
 
     def test_one_unit_is_exact_and_other_slots_empty(self):
         out = feats([unit(10, 50, hp_ratio=51)])

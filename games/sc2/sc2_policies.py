@@ -51,6 +51,7 @@ from games.sc2.actions import (
     DISCRETE_ACTIONS,
     FUNCTION_IDS,
     N_CATEGORIES,
+    SLOT_FUNCTION_IDS,
     build_available_actions_mask,
     fn_ids_for_race,
     resolve_fn_subset,
@@ -65,6 +66,9 @@ logger = logging.getLogger(__name__)
 
 #: Number of function IDs exposed by the SC2 action set.
 N_FUNCTION_IDS: int = len(FUNCTION_IDS)
+
+#: The ``fn_subset: all`` default, which leaves the slot selections out.
+_BASE_FN_IDS: tuple[int, ...] = tuple(sorted(FUNCTION_IDS))
 
 #: Number of rows in the spatial (x, y) sigmoid head.
 N_SPATIAL_ROWS: int = 2
@@ -96,8 +100,30 @@ def _sigmoid(x: float) -> float:
 
 
 def _fn_row_mask(fn_ids: tuple[int, ...], race_fn_ids: frozenset[int], available: set[int] | None) -> np.ndarray:
-    """One bool per fn-head row: allowed for the race and currently available."""
-    return np.array([i in race_fn_ids and (available is None or i in available) for i in fn_ids], dtype=bool)
+    """One bool per fn-head row: allowed for the race and currently available.
+
+    Slot selections belong to every race.
+    """
+    return np.array(
+        [(i in race_fn_ids or i in SLOT_FUNCTION_IDS) and (available is None or i in available) for i in fn_ids],
+        dtype=bool,
+    )
+
+
+def _available_from_info(info: dict | None) -> set[int] | None:
+    """The fn_idx values usable this step, or None when the info does not say."""
+    info = info or {}
+    available = info.get("available_fn_ids")
+    return None if available is None else set(available) | set(info.get("available_slot_fn_ids") or ())
+
+
+def _check_slot_spec(fn_ids: tuple[int, ...], obs_spec: ObsSpec) -> None:
+    """Slot selections are meaningless without the own-unit slots in the observation."""
+    if set(fn_ids) & SLOT_FUNCTION_IDS.keys() and "own_0_count" not in obs_spec.names:
+        raise ValueError(
+            "fn_subset contains select_slot_* actions, which need own-unit slots in the observation. "
+            "Set obs_spec_preset: move_attack_split."
+        )
 
 
 def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
@@ -109,7 +135,7 @@ def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
     saved = cfg.get("fn_subset")
     if saved is not None:
         found = resolve_fn_subset(saved)
-    elif len(fn_ids) < N_FUNCTION_IDS:
+    elif fn_ids != _BASE_FN_IDS:
         found = tuple(sorted(int(m.group(1)) for m in map(_FN_ROW_KEY.fullmatch, cfg) if m))
     else:
         return
@@ -122,12 +148,12 @@ def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
 
 
 def _fmt_ids(fn_ids: tuple[int, ...]) -> str:
-    return "all" if len(fn_ids) == N_FUNCTION_IDS else f"ids {list(fn_ids[:12])}{' ...' if len(fn_ids) > 12 else ''}"
+    return "all" if fn_ids == _BASE_FN_IDS else f"ids {list(fn_ids[:12])}{' ...' if len(fn_ids) > 12 else ''}"
 
 
 def _check_race_subset(fn_ids: tuple[int, ...], race: str) -> None:
     """Reject a subset that leaves the race nothing but ``no_op`` to do."""
-    if not (set(fn_ids) & fn_ids_for_race(race)) - {0}:
+    if not (set(fn_ids) & (fn_ids_for_race(race) | SLOT_FUNCTION_IDS.keys())) - {0}:
         raise ValueError(
             f"fn_subset ({_fmt_ids(fn_ids)}) has no function besides no_op for agent_race {race!r}; "
             "the policy could only ever emit no_op."
@@ -185,6 +211,7 @@ class SC2MultiHeadLinearPolicy:
         obs_dim = obs_spec.dim
         rng = np.random.default_rng()
         self._fn_ids: tuple[int, ...] = resolve_fn_subset(fn_ids)
+        _check_slot_spec(self._fn_ids, obs_spec)
 
         if fn_weights is not None and fn_weights.shape != (len(self._fn_ids), obs_dim):
             raise ValueError(
@@ -210,6 +237,11 @@ class SC2MultiHeadLinearPolicy:
         # Per-step cache of fn_ids from the most recent on_episode_start() /
         # update() call.  None means all functions are available.
         self._available_fn_ids: set[int] | None = None
+
+    @property
+    def uses_slot_actions(self) -> bool:
+        """True when the fn head has ``select_slot_*`` rows."""
+        return bool(set(self._fn_ids) & SLOT_FUNCTION_IDS.keys())
 
     # ------------------------------------------------------------------
     # Callable interface
@@ -270,7 +302,7 @@ class SC2MultiHeadLinearPolicy:
         """
         names = self._obs_spec.names
         cfg: dict = {}
-        if len(self._fn_ids) < N_FUNCTION_IDS:
+        if self._fn_ids != _BASE_FN_IDS:
             cfg["fn_subset"] = list(self._fn_ids)
         for i, fn_id in enumerate(self._fn_ids):
             cfg[f"fn_idx_{fn_id}_weights"] = {n: float(self._fn_weights[i, j]) for j, n in enumerate(names)}
@@ -407,9 +439,7 @@ class SC2MultiHeadLinearPolicy:
         chosen from the correct set.  If the key is absent the mask is
         cleared (all functions enabled).
         """
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
     def update(
         self, obs: np.ndarray, action: np.ndarray, reward: float, next_obs: np.ndarray, done: bool, **kwargs
@@ -420,9 +450,7 @@ class SC2MultiHeadLinearPolicy:
         loop), not per-step.  This method only caches the available function
         IDs so that the next ``__call__`` can mask unavailable actions.
         """
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
 
 # ---------------------------------------------------------------------------
@@ -496,6 +524,7 @@ class SC2GeneticPolicy(GeneticPolicy):
     ) -> None:
         self._fn_ids = resolve_fn_subset(fn_subset)
         _check_race_subset(self._fn_ids, race)
+        _check_slot_spec(self._fn_ids, obs_spec)
         # Pass the flat row-names as head_names so the parent's
         # initialize_random() builds the correct {row_name}_weights keys.
         super().__init__(
@@ -538,7 +567,7 @@ class SC2GeneticPolicy(GeneticPolicy):
     def to_cfg(self) -> dict:
         cfg = super().to_cfg()
         cfg["policy_type"] = "sc2_genetic"
-        if len(self._fn_ids) < N_FUNCTION_IDS:
+        if self._fn_ids != _BASE_FN_IDS:
             cfg["fn_subset"] = list(self._fn_ids)
         return cfg
 
@@ -1641,9 +1670,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         return self._champion._act(obs, self._race_fn_ids, self._available_fn_ids)
 
     def on_episode_start(self, **kwargs) -> None:
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
     def update(
         self,
@@ -1654,9 +1681,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         done: bool,
         **kwargs,
     ) -> None:
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
     def on_episode_end(self) -> None:
         pass
@@ -1669,7 +1694,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             "obs_dim": self._obs_spec.dim,
             "eval_episodes": self._eval_episodes,
             "champion_reward": float(self._champion_reward),
-            **({"fn_subset": list(self._fn_ids)} if len(self._fn_ids) < N_FUNCTION_IDS else {}),
+            **({"fn_subset": list(self._fn_ids)} if self._fn_ids != _BASE_FN_IDS else {}),
         }
 
     @classmethod
@@ -1700,7 +1725,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
                     policy.load_trainer_state(ts)
                     logger.info("[SC2CMAESPolicy] loaded trainer state from %s", ts)
                 except (ValueError, KeyError) as exc:
-                    if isinstance(exc, ValueError) and len(policy._fn_ids) < N_FUNCTION_IDS:
+                    if isinstance(exc, ValueError) and policy._fn_ids != _BASE_FN_IDS:
                         raise ValueError(
                             f"{ts} does not fit the configured fn_subset ({_fmt_ids(policy._fn_ids)}): {exc}"
                         ) from exc

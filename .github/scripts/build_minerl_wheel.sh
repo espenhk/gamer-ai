@@ -12,7 +12,12 @@ VERSION=0.4.4
 SHA256=8cdaefade9eac20177044cb87c009fe5b539ef7dd74c59f4103a8b161ae19580
 # Seconds to wait before each retry; one retry per entry.
 RETRY_DELAYS="${MINERL_RETRY_DELAYS-60 180}"
-DOWNLOAD_FAILURE='Could not (find|resolve|download|get|GET|HEAD) |UnknownHostException|java\.net\.[A-Za-z]*Exception'
+# Only the artifact forms of "Could not find" / "Could not get": Gradle also says
+# "Could not find method ..." and "Could not get unknown property ..." when the
+# recipe itself is broken.
+DOWNLOAD_FAILURE='Could not (resolve|download|GET|HEAD) |Could not get resource '
+DOWNLOAD_FAILURE+='|Could not find [^ ]+\.(jar|pom|zip)|Could not find [^ :]+:[^ :]+'
+DOWNLOAD_FAILURE+='|UnknownHostException|java\.net\.[A-Za-z]*Exception'
 DOWNLOAD_FAILURE+='|Server returned HTTP response code|SSLHandshakeException|Received status code [0-9]'
 DOWNLOAD_FAILURE+='|Connection (timed out|reset|refused)|Read timed out'
 
@@ -29,7 +34,7 @@ tar xzf "$work/src/minerl-$VERSION.tar.gz" -C "$work"
 G="$work/minerl-$VERSION/minerl/Malmo/Minecraft/build.gradle"
 sed -i "s#com.github.SpongePowered:MixinGradle:dcfaf61#org.spongepowered:mixingradle:0.6-SNAPSHOT#" "$G"
 sed -i "0,/maven { url 'https:\/\/jitpack.io' }/s##maven { url 'https://jitpack.io' }\n        maven { url 'https://repo.spongepowered.org/maven' }#" "$G"
-grep -n -i -B1 -A1 "spongepowered" "$G" | head -20
+grep -n -i -B1 -A1 "spongepowered" "$G" | sed -n '1,20p'
 
 read -r -a delays <<< "$RETRY_DELAYS"
 attempts=$((${#delays[@]} + 1))
@@ -44,7 +49,8 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         exit 1
     fi
     echo "Download errors in attempt $attempt:"
-    grep -E -A3 "$DOWNLOAD_FAILURE" "$log" | head -30
+    # Not "| head": see the SIGPIPE note above.
+    grep -E -A3 "$DOWNLOAD_FAILURE" "$log" | sed -n '1,30p'
     if ((attempt == attempts)); then
         echo "::error title=MineRL build could not download a dependency::All $attempts attempts failed fetching files from an outside host (URLs above). The smoke test did not run; re-run the job once the host is back."
         exit 1

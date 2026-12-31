@@ -2,19 +2,19 @@
  "format": 1,
  "files": [
   {
-   "path": "run_progress.json",
-   "gzip": false,
-   "size": 187
-  },
-  {
    "path": "trainer_state.npz",
    "gzip": false,
-   "size": 34942
+   "size": 34937
   },
   {
    "path": "policy_weights.yaml",
    "gzip": false,
-   "size": 3367
+   "size": 3349
+  },
+  {
+   "path": "run_progress.json",
+   "gzip": false,
+   "size": 187
   },
   {
    "path": "training_params.yaml",
@@ -143,5 +143,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798712825.9301841
+ "created_at": 1798714628.7507446
 }

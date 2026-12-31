@@ -3,6 +3,7 @@
 PySC2 is not required; SC2Client is mocked throughout.
 """
 
+import io
 import os
 import tempfile
 import unittest
@@ -201,20 +202,105 @@ class TestLoadChampionPolicy(unittest.TestCase):
         finally:
             os.unlink(tmp)
 
-    def test_unknown_policy_type_loads_sc2_linear_policy(self):
-        """Unknown/cmaes types fall back to SC2LinearPolicy (per-head YAML)."""
+    def test_unloadable_champion_is_refused(self):
+        """Never a zero-weight linear policy under another policy's name (PR #676 review)."""
         from games.sc2.play import _load_champion_policy
-        from games.sc2.policies import SC2LinearPolicy
 
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-            yaml.dump({"policy_type": "cmaes"}, f)
-            tmp = f.name
+        for cfg in (
+            {"policy_type": "cmaes"},  # no weights
+            {"policy_type": "mcts", "n_bins": 3},
+            {"policy_type": "a_new_policy", "fn_idx_0_weights": {}},
+            {},
+        ):
+            with self.subTest(cfg=cfg), tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "policy_weights.yaml")
+                with open(path, "w") as f:
+                    yaml.dump(cfg, f)
+                with self.assertRaisesRegex(SystemExit, "Cannot load"):
+                    _load_champion_policy(path, "MoveToBeacon")
 
-        try:
-            policy = _load_champion_policy(tmp, "MoveToBeacon")
-            self.assertIsInstance(policy, SC2LinearPolicy)
-        finally:
-            os.unlink(tmp)
+    def test_every_sc2_policy_type_loads_as_itself_or_is_refused(self):
+        import games.sc2.cnn_policy  # noqa: F401 — registers sc2_cnn
+        from framework.policies import POLICY_REGISTRY
+        from games.sc2.actions import DISCRETE_ACTIONS
+        from games.sc2.obs_spec import get_spec
+        from games.sc2.play import _load_champion_policy
+
+        expected = {
+            "sc2_genetic": "SC2MultiHeadLinearPolicy",
+            "sc2_cmaes": "SC2MultiHeadLinearPolicy",
+            "sc2_hierarchical": "SC2HierarchicalLinearPolicy",
+            "sc2_neural_net": "SC2NeuralNetPolicy",
+            "sc2_reinforce": "SC2REINFORCEPolicy",
+            "sc2_lstm": "SC2LSTMPolicy",
+            "sc2_neural_dqn": "SC2NeuralDQNPolicy",
+            "epsilon_greedy": "EpsilonGreedyPolicy",
+            "ucb_q": "UCBQPolicy",
+            "sc2_cnn": None,  # .npz champion: refused
+        }
+        registered = {n for n, c in POLICY_REGISTRY.items() if c.compatible_with("sc2")[0]}
+        self.assertLessEqual(registered, set(expected))  # a new SC2 policy needs a loader entry
+
+        for policy_type, class_name in expected.items():
+            with self.subTest(policy_type=policy_type), tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "policy_weights.yaml")
+                policy = POLICY_REGISTRY[policy_type].make(
+                    obs_spec=get_spec("MoveToBeacon"),
+                    head_names=["fn_idx", "x", "y", "queue"],
+                    discrete_actions=DISCRETE_ACTIONS,
+                    weights_file=path,
+                    policy_params={"_n_channels": 1} if policy_type == "sc2_cnn" else {},
+                    re_initialize=True,
+                )
+                if policy_type in ("sc2_cmaes", "sc2_lstm", "sc2_cnn"):
+                    policy.update_distribution([float(i) for i in range(len(policy.sample_population()))])
+                elif policy_type in ("sc2_genetic", "sc2_hierarchical"):
+                    policy.evaluate_and_evolve([float(i) for i in range(len(policy.population))])
+                policy.save(path)
+                if class_name is None:
+                    with self.assertRaisesRegex(SystemExit, "cannot load"):
+                        _load_champion_policy(path, "MoveToBeacon")
+                else:
+                    self.assertEqual(type(_load_champion_policy(path, "MoveToBeacon")).__name__, class_name)
+
+    def test_q_table_champion_plays_its_table_greedily(self):
+        from framework.policies import EpsilonGreedyPolicy, UCBQPolicy
+        from games.sc2.actions import DISCRETE_ACTIONS
+        from games.sc2.obs_spec import get_spec
+        from games.sc2.play import _load_champion_policy
+
+        spec = get_spec("MoveToBeacon")
+        obs = np.ones(spec.dim, dtype=np.float32)
+        for cls in (EpsilonGreedyPolicy, UCBQPolicy):
+            with self.subTest(cls=cls.__name__), tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "policy_weights.yaml")
+                saved = cls(spec, DISCRETE_ACTIONS, n_bins=5)
+                saved.update(obs, DISCRETE_ACTIONS[7], 1.0, obs, True)
+                saved.save(path)
+                policy = _load_champion_policy(path, "MoveToBeacon")
+                np.testing.assert_array_equal(policy(obs), DISCRETE_ACTIONS[7])
+                self.assertEqual(policy.eval_unseen_counts, (0, 1))
+
+                os.remove(os.path.join(d, "policy_weights_qtable.npz"))
+                with self.assertRaisesRegex(SystemExit, "No Q-table"):
+                    _load_champion_policy(path, "MoveToBeacon")
+
+    def test_play_states_the_action_selection(self):
+        from games.sc2.adapter import SC2Adapter
+        from games.sc2.obs_spec import get_spec
+        from games.sc2.play import play_sc2
+        from games.sc2.sc2_policies import SC2NeuralDQNPolicy
+
+        with tempfile.TemporaryDirectory() as d:
+            SC2NeuralDQNPolicy(get_spec("MoveToBeacon"), hidden_sizes=[4]).save(os.path.join(d, "policy_weights.yaml"))
+            with (
+                patch.object(SC2Adapter, "experiment_dir", return_value=d),
+                patch("games.sc2.play.SC2Client"),
+                patch("games.sc2.play._run_episode"),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                play_sc2("x", MagicMock(track=None))
+        self.assertIn("Actions: greedy (epsilon 0", out.getvalue())
 
 
 # ---------------------------------------------------------------------------

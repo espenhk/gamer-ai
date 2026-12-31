@@ -44,6 +44,7 @@
   - [test\_next\_version.py — release-tag selection](#test_next_versionpy--release-tag-selection-githubscriptsnext_versionpy)
   - [test\_release\_script.py — `scripts/release.py`](#test_release_scriptpy--scriptsreleasepy)
   - [test\_policy\_registry.py — `POLICY_REGISTRY` + `BasePolicy` registry machinery](#test_policy_registrypy--policy_registry--basepolicy-registry-machinery)
+  - [test\_greedy\_evaluation.py — no exploration during evaluation (issue #666)](#test_greedy_evaluationpy--no-exploration-during-evaluation-issue-666)
   - [test\_dqn\_upgrades.py — Double-DQN / Huber / gradient clipping](#test_dqn_upgradespy--double-dqn--huber--gradient-clipping)
   - [test\_sb3\_policies.py — Stable-Baselines3-backed deep-RL policies](#test_sb3_policiespy--stable-baselines3-backed-deep-rl-policies)
   - [test\_alphazero\_mcts.py — AlphaZero-style model-based MCTS](#test_alphazero_mctspy--alphazero-style-model-based-mcts)
@@ -1339,9 +1340,19 @@ No SC2 binary. Training on the game with a subset is not tested.
 - _print_aggregate_summary: 66.7% win rate for 2/3 wins; 100% all wins; single episode no crash
 - _run_episode: policy called each step; step count matches env steps; on_episode_start(info=<dict>) — info kwarg present with available_fn_ids; update(prev_obs, action, reward, next_obs, done, info=info) — shapes, available_fn_ids, done=True on last step; outcome from terminal info; substitution counted when executed≠requested; no substitution when match; cumulative reward summed
 - Evaluation does not train (issue #658): `sc2_reinforce` and `sc2_neural_dqn` champions have bit-identical weights and learner state after an `--eval` and a benchmark episode; the same episode does change them when not frozen
+- Evaluation is greedy (issue #666): a `sc2_neural_dqn` champion saved at epsilon 1.0 gives one action for one observation; `--eval` prints the action selection
+
+### test_greedy_evaluation.py — no exploration during evaluation (issue #666)
+- DQN (plain and action-masked, epsilon 1.0) takes the highest-Q action and keeps its saved epsilon; `sc2_neural_dqn` likewise gives one action
+- `epsilon_greedy`: greedy action; no update, no new table state for an unseen observation (row 0), no epsilon decay
+- `ucb_q`: the UCB bonus prefers an untried action in training and is dropped in evaluation; row 0 for an unseen state
+- every registered SB3 policy (including `qr_dqn`) calls `predict(deterministic=True)` (stub model, no SB3 needed); held-out `--eval` records `action_selection`
+- `eval_atari` on saved `epsilon_greedy` and `neural_dqn` champions plays one action on a constant observation and prints it; the SC2 benchmark score file records `action_selection` (fake envs)
+- `reinforce` and `sc2_lstm` report that they sample; a frozen `reinforce` records nothing
+- not tested: a real game, or how greedy play scores
 
 ### test_sc2_play.py — `play_sc2.py` script
-- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce (clicks at the mean) / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; unknown → SC2Linear
+- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce (clicks at the mean) / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; a file with an unknown `policy_type` or no readable weights is refused; every SC2 policy type loads as its own class (`sc2_cnn` is refused); `epsilon_greedy` / `ucb_q` play their saved table and are refused without it; `--play` prints the action selection
 - Outcome handling: win / loss / draw / none
 - Episode loop: calls policy each step / client until done / on_episode_start(info=<dict>)+end / works without lifecycle hooks
 - Play-mode flag: stored / default false; `make_sc2_env` lazy on reset
@@ -1853,6 +1864,7 @@ Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only
 
 Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are not tested.
 
+- the report marks a score of an exploring policy that has no `action_selection`
 - `test_fixed_shuffle_matches_pre_311_shuffle_with_half`: the shim's shuffle reproduces `random.shuffle(x, lambda: 0.5)`
 - `test_references_cite_a_source_for_every_score`: each reference source has a URL and metric; the Reaver values from issue #486 are present
 - `test_summarise`: mean / population std / min / max

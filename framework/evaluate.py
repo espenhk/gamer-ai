@@ -102,7 +102,7 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
     Returns ``(policy, info)`` where *info* says what was loaded.
     """
     from framework.obs_fingerprint import check_obs_fingerprint
-    from framework.policies import POLICY_REGISTRY
+    from framework.policies import POLICY_REGISTRY, start_evaluation
     from framework.sb3_policies import _SB3Policy
     from framework.training import _make_policy, _mean_weights_path
 
@@ -126,7 +126,9 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
         )
         sb3_model = cls._resolve_algo().load(path, device="cpu")
         policy.set_model(sb3_model)
-        return policy, {"model": model, "model_file": path, "num_timesteps": int(sb3_model.num_timesteps)}
+        info = {"model": model, "model_file": path, "num_timesteps": int(sb3_model.num_timesteps)}
+        info["action_selection"] = start_evaluation(policy)
+        return policy, info
 
     if policy_type not in _DETERMINISTIC_CHAMPION_POLICIES:
         raise ValueError(

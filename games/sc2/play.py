@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 import yaml
 
 from framework.obs_fingerprint import check_obs_fingerprint
+from framework.policies import start_evaluation
 from games.sc2.client import SC2Client
 
 if TYPE_CHECKING:
@@ -83,6 +84,7 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
 
     obs_spec_preset = p.get("obs_spec_preset")
     policy = _load_champion_policy(weights_file, map_name, obs_spec_preset=obs_spec_preset)
+    action_note = start_evaluation(policy)
 
     print()
     print("=" * 52)
@@ -90,6 +92,8 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     print("=" * 52)
     print(f"  Map:    {map_name}")
     print(f"  Policy: {weights_file}")
+    if action_note:
+        print(f"  Actions: {action_note}")
     print("  You (Human) vs the trained AI agent")
     print("  Close the SC2 window or press Ctrl-C to quit")
     print("=" * 52)
@@ -172,6 +176,11 @@ def _load_champion_policy(
          (legacy CMA-ES champion files)
     """
     if not os.path.exists(weights_file):
+        if os.path.exists(os.path.splitext(weights_file)[0] + ".npz"):
+            raise SystemExit(
+                f"{os.path.dirname(weights_file)} holds only an .npz champion (sc2_cnn). "
+                "--play, --eval and the benchmark cannot load it."
+            )
         raise SystemExit(
             f"No champion weights found at: {weights_file}\nTrain the agent first to generate champion weights."
         )
@@ -217,6 +226,9 @@ def _load_champion_policy(
 
     if policy_type == "sc2_neural_dqn":
         return _load_neural_dqn(cfg, obs_spec)
+
+    if policy_type in ("epsilon_greedy", "ucb_q"):
+        return _load_q_table(policy_type, cfg, obs_spec, weights_file)
 
     if policy_type == "sc2_cnn":
         # SC2CNNEvolutionPolicy saves its champion as a .npz file (not YAML).
@@ -280,17 +292,49 @@ def _load_champion_policy(
         )
 
     # No explicit policy_type — detect format by key structure.
-    # SC2GeneticPolicy / SC2CMAESPolicy save via SC2MultiHeadLinearPolicy.save() →
-    # fn_idx_0_weights keys, no policy_type tag.
+    # The evolutionary champions carry no policy_type tag.  SC2HierarchicalLinearPolicy
+    # is checked first: it also has fn_idx_0_weights keys.
     # Legacy CMA-ES saves via SC2LinearPolicy.save() → fn_idx_weights / x_weights.
-    if "fn_idx_0_weights" in cfg or "fn_subset" in cfg:
+    if policy_type in (None, "sc2_hierarchical") and "meta_0_weights" in cfg:
+        from games.sc2.sc2_policies import SC2HierarchicalLinearPolicy
+
+        return SC2HierarchicalLinearPolicy.from_cfg(cfg, obs_spec)
+
+    if policy_type is None and ("fn_idx_0_weights" in cfg or "fn_subset" in cfg):
         from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
 
         return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec, fn_ids=cfg.get("fn_subset"))
 
-    from games.sc2.policies import SC2LinearPolicy
+    if policy_type in (None, "cmaes", "genetic") and "fn_idx_weights" in cfg:
+        from games.sc2.policies import SC2LinearPolicy
 
-    return SC2LinearPolicy(obs_spec, _HEAD_NAMES, weights_file)
+        return SC2LinearPolicy(obs_spec, _HEAD_NAMES, weights_file)
+
+    # Never fall back to a policy that finds none of its keys: it would play all-zero weights.
+    raise SystemExit(
+        f"Cannot load the SC2 champion at {weights_file}: policy_type={policy_type!r} with no weights this loader reads."
+    )
+
+
+def _load_q_table(policy_type: str, cfg: dict, obs_spec, weights_file: str):
+    """Q-table champion for play/eval: greedy, does not learn."""
+    from framework.policies import EpsilonGreedyPolicy, UCBQPolicy
+    from games.sc2.actions import DISCRETE_ACTIONS
+
+    table_file = os.path.splitext(weights_file)[0] + "_qtable.npz"
+    if not os.path.exists(table_file):
+        raise SystemExit(f"No Q-table at {table_file} for the {policy_type} champion.")
+    cls = EpsilonGreedyPolicy if policy_type == "epsilon_greedy" else UCBQPolicy
+    policy = cls._construct_or_resume(
+        obs_spec=obs_spec,
+        head_names=_HEAD_NAMES,
+        discrete_actions=DISCRETE_ACTIONS,
+        weights_file=weights_file,
+        policy_params={k: v for k, v in cfg.items() if k in cls.VALID_POLICY_PARAMS},
+        re_initialize=False,
+    )
+    policy.set_evaluation()
+    return policy
 
 
 def _load_reinforce(cfg: dict, obs_spec):
@@ -298,17 +342,16 @@ def _load_reinforce(cfg: dict, obs_spec):
     from games.sc2.sc2_policies import SC2REINFORCEPolicy
 
     policy = SC2REINFORCEPolicy.from_cfg(cfg, obs_spec)
-    policy.spatial_sampling = False
-    policy.frozen = True
+    policy.set_evaluation()
     return policy
 
 
 def _load_neural_dqn(cfg: dict, obs_spec):
-    """DQN champion for play/eval: does not learn."""
+    """DQN champion for play/eval: greedy, does not learn."""
     from games.sc2.sc2_policies import SC2NeuralDQNPolicy
 
     policy = SC2NeuralDQNPolicy.from_cfg(cfg, obs_spec)
-    policy.frozen = True
+    policy.set_evaluation()
     return policy
 
 

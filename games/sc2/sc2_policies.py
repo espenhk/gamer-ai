@@ -2040,6 +2040,10 @@ class SC2LSTMPolicy:
         self._h = np.zeros(self._hidden_size, dtype=np.float32)
         self._c = np.zeros(self._hidden_size, dtype=np.float32)
 
+    def set_evaluation(self) -> str:
+        """Nothing to switch off: the policy is stochastic by design."""
+        return "function and click cell sampled from the policy (not greedy)"
+
     def on_episode_start(self, **kwargs) -> None:
         if self._reset_on_episode:
             self._reset_hidden_state()

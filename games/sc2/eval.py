@@ -86,6 +86,7 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         ``--track``, ``--num-episodes``, ``--bot-difficulty``,
         ``--eval-speed``.
     """
+    from framework.policies import start_evaluation
     from games.sc2.adapter import SC2Adapter
     from games.sc2.play import _load_champion_policy
 
@@ -157,6 +158,7 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         obs_spec_preset=obs_spec_preset,
         enable_belief=enable_belief,
     )
+    action_note = start_evaluation(policy)
 
     speed_note = f"{step_mul}  (overriding config={config_step_mul})" if eval_speed is not None else f"{step_mul}"
     print()
@@ -165,6 +167,8 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     print("=" * 62)
     print(f"  Map:            {map_name}")
     print(f"  Weights:        {weights_file}")
+    if action_note:
+        print(f"  Actions:        {action_note}")
     print(f"  Episodes:       {num_episodes}")
     print(f"  Bot difficulty: {bot_difficulty}")
     print(f"  Step mul:       {speed_note}")

@@ -395,6 +395,31 @@ class TestEvaluationDoesNotTrain(unittest.TestCase):
                 for name, array in before.items():
                     np.testing.assert_array_equal(array, after[name])
 
+    def test_dqn_champion_saved_while_exploring_plays_greedily(self):
+        """Issue #666: the saved epsilon (1.0 here) must not reach --eval, --play or the benchmark."""
+        policy = self._champion("sc2_neural_dqn")
+        self.assertEqual(policy.to_cfg()["epsilon"], 1.0)
+        obs = np.ones(policy._obs_dim, dtype=np.float32)
+        self.assertEqual(len({policy(obs).tobytes() for _ in range(100)}), 1)
+
+    def test_eval_states_the_action_selection(self):
+        from games.sc2.adapter import SC2Adapter
+        from games.sc2.eval import eval_sc2
+        from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+        from games.sc2.sc2_policies import SC2NeuralDQNPolicy
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "policy_weights.yaml")
+            SC2NeuralDQNPolicy(SC2_MINIGAME_OBS_SPEC, hidden_sizes=[4]).save(path)
+            with (
+                patch.object(SC2Adapter, "experiment_dir", return_value=d),
+                patch("games.sc2.eval.SC2Env", return_value=_ShortEnv(SC2_MINIGAME_OBS_SPEC.dim)),
+                patch.object(_ShortEnv, "close", create=True),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                eval_sc2("x", _make_args())
+        self.assertIn("Actions:        greedy (epsilon 0", out.getvalue())
+
     def test_the_same_episode_trains_an_unfrozen_policy(self):
         from games.sc2.benchmark import play_episode
         from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC

@@ -144,6 +144,37 @@ needs the source's `*_sb3_replay_buffer.pkl`, which long-run snapshots leave out
 default. Under `scripts/long_run.py` the source directory must be present on the
 machine when the new run first starts.
 
+### Exploration is off in evaluation
+
+`--eval`, `--play` and the SC2 benchmark switch exploration off on the champion
+they load: the saved `epsilon` and the UCB bonus are not used, and nothing is
+learned. Policies that are stochastic by design have no such setting and keep
+sampling. The output says which. Training is unaffected.
+
+| `policy_type` | In evaluation |
+|---|---|
+| `neural_dqn`, `sc2_neural_dqn` | Highest Q value (epsilon 0); unavailable SC2 functions stay masked. |
+| `epsilon_greedy` | Highest Q value (epsilon 0); action row 0 for a state not in the table. |
+| `ucb_q` | Highest Q value, without the UCB bonus; action row 0 for a state not in the table. |
+| `qr_dqn` and the other SB3 policies | `predict(deterministic=True)`. |
+| `reinforce` | **Sampled** from the policy. |
+| `sc2_reinforce` | Function **sampled** from the policy, click at the mean. |
+| `sc2_lstm` | Function and click cell **sampled** from the policy. |
+
+The other policies act deterministically once loaded and print nothing.
+
+What a Q-table champion does depends on `n_bins`, because features are binned
+over -3..3. Features in 0..1 (all of Atari RAM, most of SC2) all fall in one bin
+with the default `n_bins: 3`, so the whole game is one state and the champion
+plays one constant action, the best of that row. A larger `n_bins` gives more
+states; a state that training never visited plays action row 0, and how often
+that happens depends on the game, `n_bins` and the amount of training. Atari
+`--eval` prints the share of such steps.
+
+Which command supports which policy is in the game READMEs: the held-out
+`--eval` of CarRacing and the Gymnasium games does not load DQN or Q-table
+policies.
+
 ### Choosing a policy
 
 | Situation | Start with | Why / constraints |

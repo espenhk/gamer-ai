@@ -17,6 +17,27 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — saved champions were scored while still exploring (issue #666)
+
+- `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,
+  `sc2_neural_dqn`) and Q-table (`epsilon_greedy`, `ucb_q`) champions greedily:
+  epsilon 0, no UCB bonus, nothing learned. Before, a champion saved at a high
+  `epsilon` was scored as mostly random play. SB3 policies were already
+  deterministic. `reinforce`, `sc2_reinforce` (function) and `sc2_lstm` are
+  stochastic by design and still sample. The output states the action choice;
+  `benchmark_score.json` and the SB3 `eval_*.json` record it as
+  `action_selection`. Atari `--eval` also prints the share of steps in states
+  a Q-table never visited.
+- SC2 `--eval`, `--play` and the benchmark now load `epsilon_greedy`, `ucb_q`
+  and `sc2_hierarchical` champions. Before, the first two were played as a
+  linear policy with all-zero weights, and the third without its meta head. A
+  champion file the loader cannot read is now refused.
+- **Scores are not comparable across this change**: re-score SC2 benchmark runs
+  of `sc2_neural_dqn`, `epsilon_greedy`, `ucb_q` (the report marks old score
+  files) and `sc2_hierarchical` (it does not). Training is unchanged.
+- New `BasePolicy.set_evaluation()` (default: does nothing) for policies that
+  explore.
+
 ### Fixed — SC2: attack orders stranded the marines, and a zero policy idled (issue #667)
 
 - **Behaviour change.** On `CollectMineralShards`, `Attack_screen`,

@@ -211,8 +211,8 @@ python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --
 - **Which saved file** (`--eval-model`; `final` and `best` are for SB3 policies):
   - `final` (default): `policy_weights_sb3_checkpoint.zip`, the state at the last checkpoint (every `checkpoint_freq` steps and at a clean end of training).
   - `best`: `policy_weights_sb3_model.zip`, saved when a **single training episode** beat the best shaped reward so far, so it is partly a lucky track. After a plain resume (no `scripts/long_run.py` budget) "so far" starts again from that invocation.
-  - `hill_climbing`, `genetic` and `neural_net` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. `cmaes` scores its champion, or with `--eval-model mean` its search mean (`policy_weights_mean.yaml`). Policies that act randomly at inference (the Q-table ones) are not supported.
-- **Output:** `results/eval_<final|best|champion|mean>.json` (or `--eval-output PATH`): per-episode rows, and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
+  - `hill_climbing`, `genetic` and `neural_net` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. `cmaes` scores its champion, or with `--eval-model mean` its search mean (`policy_weights_mean.yaml`). The DQN and Q-table policies are not supported.
+- **Output:** `results/eval_<final|best|champion|mean>.json` (or `--eval-output PATH`): for SB3 policies `action_selection` (deterministic), per-episode rows, and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
 
 `--eval` works the same way for `gym_classic` and `gym_mujoco` (their reward statistics; no lap or 900-line fields).
 

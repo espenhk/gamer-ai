@@ -118,7 +118,7 @@ class DQNPolicy(BasePolicy):
         self._seed = seed
         self._rng = np.random.default_rng(seed)
 
-        self.frozen = False  # True for evaluation: update() then learns nothing
+        self.frozen = False  # True for evaluation: act greedily, learn nothing
         self._masked = available_actions_fn is not None
         if self._masked:
             self._replay: ReplayBuffer = MaskedReplayBuffer(replay_buffer_size, self._n_actions)
@@ -432,7 +432,7 @@ class DQNPolicy(BasePolicy):
     def __call__(self, obs: np.ndarray) -> np.ndarray:
         if self._masked:
             mask = self._cached_mask
-            if self._rng.random() < self._eps:
+            if not self.frozen and self._rng.random() < self._eps:
                 available = np.where(mask)[0]
                 if len(available) == 0:
                     available = np.arange(self._n_actions)
@@ -444,11 +444,15 @@ class DQNPolicy(BasePolicy):
                 q = self._q_values(self._online, obs_norm)
             return self._actions[int(np.argmax(q))].copy()
         else:
-            if self._rng.random() < self._eps:
+            if not self.frozen and self._rng.random() < self._eps:
                 return self._actions[self._rng.integers(self._n_actions)].copy()
             obs_norm = (obs / self._scales).astype(np.float32)
             q = self._q_values(self._online, obs_norm)
             return self._actions[int(np.argmax(q))].copy()
+
+    def set_evaluation(self) -> str:
+        self.frozen = True
+        return f"greedy (epsilon 0 instead of the saved {self._eps:.3f})"
 
     def update(
         self,

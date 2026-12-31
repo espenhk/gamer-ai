@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from framework.policies import start_evaluation
 from framework.version import code_version
 
 logger = logging.getLogger(__name__)
@@ -138,6 +139,9 @@ def score_experiment(experiment_dir: str | Path, episodes: int) -> dict:
         params = yaml.safe_load(f)
 
     policy = _load_champion(str(weights_file), params)
+    action_note = start_evaluation(policy)
+    if action_note:
+        logger.info("actions: %s", action_note)
     env = make_env(
         experiment_dir=str(experiment_dir),
         map_name=params["map_name"],
@@ -164,6 +168,7 @@ def score_experiment(experiment_dir: str | Path, episodes: int) -> dict:
         "policy_type": params.get("policy_type", "sc2_genetic"),
         "run": experiment_dir.name,
         "step_mul": params.get("step_mul", 8),
+        **({"action_selection": action_note} if action_note else {}),
         "training_episodes": training_episodes(experiment_dir, params),
         "configured_episodes": configured_episodes(params),
         "code_version": code_version(),
@@ -203,6 +208,10 @@ def is_preliminary(result: dict) -> bool:
     return trained is None or trained < MIN_TRAINING_EPISODES or result["episodes"] < MIN_SCORE_EPISODES
 
 
+# A score of these without "action_selection" was not measured greedily.
+_EXPLORING_POLICY_TYPES = ("sc2_neural_dqn", "neural_dqn", "epsilon_greedy", "ucb_q")
+
+
 def status(result: dict, sources: dict) -> str:
     """What is known about a row's training budget and whether it beat random play."""
     trained = result.get("training_episodes")
@@ -222,6 +231,8 @@ def status(result: dict, sources: dict) -> str:
             if result["mean"] <= random_score:
                 label += "; **no usable result (at or below random)**"
             break
+    if result.get("policy_type") in _EXPLORING_POLICY_TYPES and "action_selection" not in result:
+        label += "; **not scored greedily (old score file): score again**"
     return label
 
 

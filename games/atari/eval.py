@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 def eval_atari(experiment_name: str, args) -> None:
     import games.atari.policies  # noqa: F401 — old class names; registration lives in framework/
     from framework.obs_fingerprint import check_obs_fingerprint
-    from framework.policies import POLICY_REGISTRY
+    from framework.policies import POLICY_REGISTRY, start_evaluation
     from games.atari.actions import DISCRETE_ACTIONS
     from games.atari.adapter import AtariAdapter
     from games.atari.env import make_env
@@ -64,6 +64,7 @@ def eval_atari(experiment_name: str, args) -> None:
         policy_params=policy_params,
         re_initialize=False,
     )
+    action_note = start_evaluation(policy)
 
     print()
     print("=" * 56)
@@ -72,6 +73,8 @@ def eval_atari(experiment_name: str, args) -> None:
     print(f"  Game:     {map_name}")
     print(f"  Policy:   {policy_type}")
     print(f"  Weights:  {weights_file}")
+    if action_note:
+        print(f"  Actions:  {action_note}")
     print(f"  Episodes: {num_episodes}")
     print("=" * 56)
     print()
@@ -98,6 +101,9 @@ def eval_atari(experiment_name: str, args) -> None:
 
     if scores:
         _print_summary(scores, lengths)
+        unseen, steps = getattr(policy, "eval_unseen_counts", (0, 0))
+        if steps:
+            print(f"  Unseen states: {unseen}/{steps} steps ({unseen / steps:.0%}) were not in the Q-table (action 0).")
 
 
 def _run_episode(env, policy, ep_idx: int, total: int) -> tuple[float, int]:

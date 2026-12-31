@@ -1,0 +1,109 @@
+{
+ "run_name": "car-racing-sac-5m",
+ "game": "car_racing",
+ "experiment": "gs_sac",
+ "branch": "runs/car-racing-sac-5m",
+ "state": "running",
+ "note": "",
+ "policy_type": "sac",
+ "unit": "timesteps",
+ "iterations_done": 1524153,
+ "target": 5000000,
+ "best_reward": 984.8,
+ "last_checkpoint": "2026-12-31 14:31:55 UTC",
+ "code_version": "0.10.12+g5e8d9cd",
+ "updated_at": 1798729031.6942117,
+ "updated": "2026-12-31 14:57:11 UTC",
+ "history": [
+  {
+   "ended": "2026-12-30 12:28:58 UTC",
+   "iterations_done": 117337,
+   "best_reward": -36.734694,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 14:19:41 UTC",
+   "iterations_done": 296263,
+   "best_reward": 369.395018,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 16:10:28 UTC",
+   "iterations_done": 483905,
+   "best_reward": 544.525547,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 19:29:21 UTC",
+   "iterations_done": 576396,
+   "best_reward": 923.6,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 21:20:05 UTC",
+   "iterations_done": 655094,
+   "best_reward": 923.6,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 23:10:50 UTC",
+   "iterations_done": 735338,
+   "best_reward": 923.6,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 01:01:34 UTC",
+   "iterations_done": 818592,
+   "best_reward": 923.6,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 02:52:17 UTC",
+   "iterations_done": 905421,
+   "best_reward": 966.0,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 04:43:01 UTC",
+   "iterations_done": 985958,
+   "best_reward": 976.2,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 06:33:46 UTC",
+   "iterations_done": 1072771,
+   "best_reward": 976.2,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 08:24:29 UTC",
+   "iterations_done": 1160637,
+   "best_reward": 976.2,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 10:15:12 UTC",
+   "iterations_done": 1245400,
+   "best_reward": 981.8,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 12:05:57 UTC",
+   "iterations_done": 1336750,
+   "best_reward": 981.8,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 13:56:40 UTC",
+   "iterations_done": 1474153,
+   "best_reward": 984.8,
+   "relaunches": 0
+  }
+ ],
+ "excluded": [
+  {
+   "path": "policy_weights_sb3_replay_buffer.pkl",
+   "reason": "replay buffer (--include-replay-buffer to store it)"
+  }
+ ]
+}

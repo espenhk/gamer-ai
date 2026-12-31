@@ -120,10 +120,10 @@ class TestSingleProcess:
         assert sleeps == []
 
     def test_clock_skew_future_timestamp_clamped_to_now(self, lock_path, caplog):
-        """If the stored timestamp is ahead of the current clock (e.g. NTP
-        rewinds the wall clock), the gate must clamp `last` to `now`
+        """If the stored timestamp is ahead of the current clock (e.g. a lock
+        file from before a reboot), the gate must clamp `last` to `now`
         rather than sleep for the entire skew + gap_s."""
-        # Store a timestamp far in the future (simulating clock rewind).
+        # Store a timestamp far in the future.
         with open(lock_path, "w") as f:
             f.write("9999999999.0\n")
 
@@ -137,6 +137,34 @@ class TestSingleProcess:
         # After clamping last → now, wait = (now + gap) - now = gap.
         assert wait == pytest.approx(5.0)
         assert sleeps == [pytest.approx(5.0)]
+
+    def test_default_clock_is_monotonic(self, lock_path):
+        """A wall clock can be stepped forward, which would grant early."""
+        before = time.monotonic()
+        acquire_map_access_slot(gap_s=5.0, lock_path=lock_path)
+        after = time.monotonic()
+        with open(lock_path) as f:
+            assert before <= float(f.read()) <= after
+
+    def test_gap_is_between_grants_not_between_caller_observations(self, lock_path):
+        """Issue #610: a caller preempted after the gate returns observes its
+        grant late, so the next caller's observation looks early."""
+        clock = [1000.0]
+
+        def sleep(seconds: float) -> None:
+            clock[0] += seconds
+
+        def acquire() -> float:
+            return acquire_map_access_slot(gap_s=1.0, lock_path=lock_path, _sleep=sleep, _now=lambda: clock[0])
+
+        acquire()
+        sleep(0.23)  # first caller is preempted before it can look at the clock
+        first_seen = clock[0]
+        wait = acquire()
+
+        assert wait == pytest.approx(0.77)
+        assert clock[0] == pytest.approx(1001.0)  # second grant: a full gap after the first
+        assert clock[0] - first_seen == pytest.approx(0.77)
 
 
 class TestEnvVarConfiguration:
@@ -206,13 +234,24 @@ class TestEnvVarConfiguration:
 def _gate_worker(
     lock_path: str,
     gap_s: float,
-    grant_queue: mp.Queue,
+    result_queue: mp.Queue,
 ) -> None:
-    """Child-process helper for multi-process serialisation test."""
+    """Child-process helper for multi-process serialisation test.
+
+    Reports ``(granted, returned)``: the clock reading the gate took as its
+    grant, and the reading after it returned. The process can be preempted
+    between the two, so only ``granted`` is meaningful for spacing.
+    """
     from games.sc2.map_access_gate import acquire_map_access_slot
 
-    acquire_map_access_slot(gap_s=gap_s, lock_path=lock_path)
-    grant_queue.put(time.time())
+    readings: list[float] = []
+
+    def now() -> float:
+        readings.append(time.monotonic())
+        return readings[-1]
+
+    acquire_map_access_slot(gap_s=gap_s, lock_path=lock_path, _now=now)
+    result_queue.put((readings[-1], time.monotonic()))
 
 
 @pytest.mark.skipif(
@@ -221,16 +260,17 @@ def _gate_worker(
 )
 class TestMultiProcess:
     def test_concurrent_workers_are_serialised_with_gap(self, lock_path):
-        """Two concurrent processes hit the gate at the same time: the
-        second must be granted ≥ gap_s after the first."""
+        """Three concurrent processes hit the gate at the same time: each
+        must be granted ≥ gap_s after the one before it."""
         gap = 1.0  # short for test runtime
         ctx = mp.get_context("fork")
         q: mp.Queue = ctx.Queue()
 
         # Seed lock file with a recent timestamp so the FIRST gate call
         # also has to wait — otherwise the test is sensitive to scheduling.
+        seeded = time.monotonic()
         with open(lock_path, "w") as f:
-            f.write(f"{time.time()}\n")
+            f.write(f"{seeded}\n")
 
         procs = [ctx.Process(target=_gate_worker, args=(lock_path, gap, q)) for _ in range(3)]
         for p in procs:
@@ -253,11 +293,17 @@ class TestMultiProcess:
                     p.kill()
                     p.join(timeout=2)
 
-        grants = sorted(q.get_nowait() for _ in range(3))
-        # Each consecutive grant must be ≥ gap apart (allow small slack
-        # for scheduling jitter on slow CI).
-        for earlier, later in zip(grants, grants[1:]):
-            assert later - earlier >= gap - 0.15, f"grants spaced {later - earlier:.3f}s apart, expected ≥ {gap}s"
+        results = [q.get(timeout=2) for _ in range(3)]
+        slack = 0.01  # float and timer granularity only; preemption cannot shorten either check
+
+        grants = sorted(granted for granted, _ in results)
+        for earlier, later in zip([seeded, *grants], grants):
+            assert later - earlier >= gap - slack, f"grants spaced {later - earlier:.3f}s apart, expected ≥ {gap}s"
+
+        # The gate must not let anyone out before their slot. A preempted
+        # worker only returns later, so this lower bound cannot flake.
+        for slot, returned in enumerate(sorted(returned for _, returned in results), start=1):
+            assert returned - seeded >= slot * gap - slack, f"caller {slot} returned before its slot"
 
 
 class TestRealSleepIntegration:
@@ -265,10 +311,10 @@ class TestRealSleepIntegration:
     test-seam wiring matches actual behaviour."""
 
     def test_actual_clock_waits_remaining_gap(self, lock_path):
-        with open(lock_path, "w") as f:
-            f.write(f"{time.time()}\n")
-
         t0 = time.monotonic()
+        with open(lock_path, "w") as f:
+            f.write(f"{t0}\n")
+
         acquire_map_access_slot(gap_s=0.3, lock_path=lock_path)
         elapsed = time.monotonic() - t0
         assert elapsed >= 0.25  # allow a little jitter on the low side

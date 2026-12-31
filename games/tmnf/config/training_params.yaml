@@ -20,6 +20,11 @@ patience: 0              # stop greedy loop if no improvement for this many sims
 #n_lookahead_points: 3
 #lookahead_step_spacing: 20
 
+# Behaviour cloning (--bc): SimplePolicy drives the demonstration laps.
+# bc_n_demo_laps: 3           # laps to record (unset: bc_max_replays, else 3); a lap must fit inside in_game_episode_s
+bc_max_demo_steps: 100000     # --bc fails if this many steps pass first
+bc_max_demo_time_s: 1800      # --bc fails if this many wall-clock seconds pass first
+
 # Episode recording for ghost replays (issue #561). See
 # docs/tmnf_recording_format.md. Written to <experiment dir>/recordings/.
 record_episodes: false
@@ -57,6 +62,10 @@ decision_offset_pct: 0.75
 # Policy algorithm for the greedy training phase.
 # Options: hill_climbing | neural_net | epsilon_greedy | mcts | genetic | neural_dqn | cmaes | reinforce | lstm
 policy_type: genetic
+
+# genetic / cmaes / lstm: extra episodes a challenger and the champion each play
+# before the champion is replaced. 0 = off. See docs/policies/README.md.
+# champion_confirm_episodes: 0
 
 # Type-specific hyperparams.  Only the block matching policy_type is used.
 # Uncomment and edit the relevant section when switching policy_type.

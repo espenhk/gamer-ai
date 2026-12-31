@@ -14,7 +14,7 @@ import logging
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -22,7 +22,9 @@ import numpy as np
 from framework.obs_spec import ObsSpec
 from games.sc2.actions import (
     DUPLICATE_FN_IDS,
+    FIRST_SLOT_FN_IDX,
     FUNCTION_IDS,
+    SLOT_FUNCTION_IDS,
     action_to_function_call,
     fn_ids_for_race,
     pysc2_function,
@@ -37,6 +39,7 @@ from games.sc2.tech_tree import (
     SelectionReq,
     fn_idx_satisfied,
 )
+from games.sc2.unit_slots import UnitSlots, unit_slot_features
 
 # fn_ids that build a vespene-extraction structure on top of a geyser.
 # 22 = Build_Refinery_screen (Terran), 51 = Build_Assimilator_screen (Protoss),
@@ -411,6 +414,10 @@ class SC2Client:
         self._use_ladder_obs: bool = "food_workers" in _obs_name_set
         # Rich preset adds per-unit-type counts, quadrants, top-k enemies, etc.
         self._use_rich_obs: bool = "screen_self_NE_count" in _obs_name_set
+        # move_attack preset: own-unit slots and nearest targets (issue #637).
+        self._use_unit_slots: bool = "own_0_count" in _obs_name_set
+        self._unit_slots = UnitSlots()
+        self._opponent_unit_slots = UnitSlots()
         self._cumulative_score: float = 0.0
         self._explored_mask: np.ndarray | None = None
         self._available_actions: set[int] | None = None
@@ -523,8 +530,10 @@ class SC2Client:
         self._geyser_screen_positions = []
         self._deferred_action = None
         self._last_state_log_wall_s = None
+        self._unit_slots.reset()
+        self._opponent_unit_slots.reset()
         if self._self_play and len(timesteps) > 1:
-            self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1])
+            self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1], self._opponent_unit_slots)
         return self._timestep_to_obs_info(timesteps[0])
 
     def check_episode_seed_support(self) -> None:
@@ -646,11 +655,11 @@ class SC2Client:
                 else np.zeros(len(self._obs_names), dtype=np.float32)
             )
             opp_action = self._opponent_policy(opp_obs)
-            opp_fn_call = self._action_to_call(np.asarray(opp_action, dtype=np.float32))
+            opp_fn_call = self._action_to_call(np.asarray(opp_action, dtype=np.float32), self._opponent_unit_slots)
             timesteps = self._sc2_env.step([fn_call, opp_fn_call])
             # Update cached opponent observation for the next step.
             if len(timesteps) > 1:
-                self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1])
+                self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1], self._opponent_unit_slots)
         else:
             timesteps = self._sc2_env.step([fn_call])
         timestep = timesteps[0]
@@ -838,6 +847,8 @@ class SC2Client:
                     minimap=self._minimap_size,
                 ),
                 use_feature_units=True,
+                # Unit tags for the own-unit slots; feature_units has none.
+                use_raw_units=self._use_unit_slots,
             ),
             step_mul=self._step_mul,
             game_steps_per_episode=0,
@@ -1020,7 +1031,52 @@ class SC2Client:
         snapped[2] = min(1.0, (float(best[1]) + 0.5) / scale)
         return snapped
 
-    def _action_to_call(self, action: np.ndarray) -> Any:
+    def _slot_select_name(self, count: int) -> str:
+        return "select_point" if count == 1 else "select_rect"
+
+    def _can_select_slot(self, count: int) -> bool:
+        """True unless PySC2 reports the slot's selection function as unavailable."""
+        fn_id = self._pysc2_fn_id(self._slot_select_name(count))
+        return self._available_actions is None or fn_id is None or fn_id in self._available_actions
+
+    def _available_slot_fn_ids(self, unit_slots: UnitSlots) -> set[int]:
+        """``select_slot_*`` fn_idx values whose slot holds a unit this step."""
+        out: set[int] = set()
+        for fn_idx in SLOT_FUNCTION_IDS:
+            selection = unit_slots.selection(fn_idx - FIRST_SLOT_FN_IDX)
+            if selection is not None and self._can_select_slot(selection[0]):
+                out.add(fn_idx)
+        return out
+
+    def _slot_selection_call(self, fn_idx: int, unit_slots: UnitSlots) -> Any:
+        """Translate ``select_slot_i`` into a PySC2 ``FunctionCall``.
+
+        A single unit is clicked (``select_point``).  A cluster is boxed
+        (``select_rect``) with the bounding box of its members, which also
+        selects any other own unit inside that box; ``own_{i}_selected`` shows
+        the policy what ended up selected.  An empty slot is a ``no_op``.
+        """
+        from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
+
+        selection = unit_slots.selection(fn_idx - FIRST_SLOT_FN_IDX)
+        if selection is None or not self._can_select_slot(selection[0]):
+            logger.debug("Action %s has nothing to select; issuing no_op.", SLOT_FUNCTION_IDS[fn_idx])
+            self._last_fn_idx = 0
+            return pysc2_actions.FunctionCall(int(pysc2_actions.FUNCTIONS.no_op.id), [])
+        count, box = selection
+        top = self._screen_size - 1
+        x0, y0, x1, y1 = (int(np.clip(round(v), 0, top)) for v in box)
+        self._last_fn_idx = fn_idx
+        fn_id = int(getattr(pysc2_actions.FUNCTIONS, self._slot_select_name(count)).id)
+        logger.debug("Action: %s  units=%d  box=(%d, %d)-(%d, %d)", SLOT_FUNCTION_IDS[fn_idx], count, x0, y0, x1, y1)
+        if count == 1:
+            return pysc2_actions.FunctionCall(fn_id, [[0], [x0, y0]])
+        if (x0, y0) == (x1, y1):
+            # All members on one pixel: widen, or the box is a single click.
+            x0, y0, x1, y1 = max(x0 - 1, 0), max(y0 - 1, 0), min(x1 + 1, top), min(y1 + 1, top)
+        return pysc2_actions.FunctionCall(fn_id, [[0], [x0, y0], [x1, y1]])
+
+    def _action_to_call(self, action: np.ndarray, unit_slots: UnitSlots | None = None) -> Any:
         """Translate a 4-vector action to a PySC2 ``FunctionCall``.
 
         Selection preconditions are handled upstream by ``_resolve_action``;
@@ -1037,6 +1093,8 @@ class SC2Client:
         """
         from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
 
+        if int(action[0]) in SLOT_FUNCTION_IDS:
+            return self._slot_selection_call(int(action[0]), self._unit_slots if unit_slots is None else unit_slots)
         action = self._snap_refinery_to_geyser(action)
         fn_call = action_to_function_call(action, self._screen_size, self._minimap_size)
 
@@ -1120,7 +1178,7 @@ class SC2Client:
             out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = self._centroid(mask)
         return out
 
-    def _timestep_to_obs_info(self, timestep: Any) -> tuple[np.ndarray, dict]:
+    def _timestep_to_obs_info(self, timestep: Any, unit_slots: UnitSlots | None = None) -> tuple[np.ndarray, dict]:
         """Convert a PySC2 TimeStep into ``(flat_obs, info)``.
 
         Builds a name-indexed feature dict from PySC2 fields then projects
@@ -1165,6 +1223,23 @@ class SC2Client:
         game_loop_arr = self._safe_array(ob, "game_loop")
         game_loop = float(game_loop_arr[0]) if game_loop_arr is not None and game_loop_arr.size > 0 else 0.0
         feats["game_loop"] = game_loop
+
+        if self._use_unit_slots:
+            feats.update(self._available_actions_features(ob))
+            feats.update(self._screen_visibility_features(feat_screen))
+            feats.update(self._weapon_cooldown_features(ob))
+            if self._unit_type_id_to_name is None:
+                self._unit_type_id_to_name = self._build_unit_type_lookup()
+            feats.update(
+                unit_slot_features(
+                    self._safe_array(ob, "feature_units"),
+                    self._unit_slots if unit_slots is None else unit_slots,
+                    raw_units=self._safe_array(ob, "raw_units"),
+                    screen_size=self._screen_size,
+                    unit_type_lookup=self._unit_type_id_to_name,
+                    neutral_targets=self._map_name in _NEUTRAL_TARGET_MAPS,
+                )
+            )
 
         # Project feature dict → ordered ndarray driven by the active spec.
         obs_feats = feats
@@ -1247,6 +1322,12 @@ class SC2Client:
             # Keys follow _RICH_UNIT_TYPES naming: "Marine", "SCV", etc.
             "unit_counts": {name: feats.get(f"unit_count_{name}", 0.0) for name in self._get_rich_unit_types()},
         }
+        if self._use_unit_slots:
+            # Kept apart from available_fn_ids: only a policy whose fn_subset
+            # names the slot selections may see them.
+            info["available_slot_fn_ids"] = self._available_slot_fn_ids(
+                self._unit_slots if unit_slots is None else unit_slots
+            )
         self_attack_range_px = self._self_attack_range_px(ob)
         if self_attack_range_px is not None:
             info["self_attack_range_px"] = self_attack_range_px
@@ -2121,6 +2202,9 @@ class _ObsExtractState:
     last_fn_idx: int = 0
     explored_mask: np.ndarray | None = None
     unit_type_lookup: dict[int, str] | None = None
+    unit_slots: UnitSlots = field(default_factory=UnitSlots)
+    #: Count neutral units as targets (beacon / shard maps).
+    neutral_targets: bool = False
 
 
 def _player_features(ob: Any) -> dict[str, float]:
@@ -2602,6 +2686,25 @@ def extract_flat_obs(
     game_loop_arr = SC2Client._safe_array(ob, "game_loop")
     game_loop = float(game_loop_arr[0]) if game_loop_arr is not None and game_loop_arr.size > 0 else 0.0
     feats["game_loop"] = game_loop
+
+    if "own_0_count" in obs_names:
+        if state.unit_type_lookup is None:
+            state.unit_type_lookup = SC2Client._build_unit_type_lookup()
+        feats.update(
+            unit_slot_features(
+                SC2Client._safe_array(ob, "feature_units"),
+                state.unit_slots,
+                raw_units=SC2Client._safe_array(ob, "raw_units"),
+                screen_size=64 if feat_screen is None else feat_screen.shape[-1],
+                unit_type_lookup=state.unit_type_lookup,
+                neutral_targets=state.neutral_targets,
+            )
+        )
+        if state.neutral_targets:
+            # As in the live client: this preset's minimap target is the neutral one.
+            layer = SC2Client._extract_player_relative(feat_minimap, screen=False)
+            if layer is not None:
+                feats["minimap_enemy_cx"], feats["minimap_enemy_cy"] = SC2Client._centroid((layer == 3) | (layer == 4))
 
     # Project feature dict → ordered ndarray driven by the active spec.
     flat = np.array(

@@ -920,6 +920,8 @@ class GeneticPolicy(BasePolicy):
         self._population: list[WeightedLinearPolicy] = []
         self._champion: WeightedLinearPolicy | None = None
         self._champion_reward: float = float("-inf")
+        # The stand-in champion of a random start: never scored, never saved.
+        self._placeholder: WeightedLinearPolicy | None = None
 
     def _make_member(self, cfg: dict) -> WeightedLinearPolicy:
         """Factory for population members.  Subclasses can override."""
@@ -951,7 +953,7 @@ class GeneticPolicy(BasePolicy):
             pop.append(self._make_member(cfg))
         self._population = pop
         if self._champion is None:
-            self._champion = pop[0]
+            self._champion = self._placeholder = pop[0]
 
     def initialize_from_champion(self, champion: WeightedLinearPolicy) -> None:
         """Seed the population by mutating the given champion.

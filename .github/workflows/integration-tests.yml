@@ -109,6 +109,7 @@ jobs:
             sc2:
               - 'games/sc2/**'
               - 'tests/integration/test_sc2.py'
+              - 'tests/test_sc2_replay_bc_realmodules.py'
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
@@ -118,6 +119,7 @@ jobs:
               - 'framework/**'
               - 'main.py'
               - '.github/workflows/integration-tests.yml'
+              - '.github/scripts/build_minerl_wheel.sh'
 
       - name: Resolve which suites to run
         id: set-outputs
@@ -289,6 +291,11 @@ jobs:
           echo "Maps installed:"
           ls -la "$MAPS_DIR"
 
+      - name: Run SC2 replay BC against the real PySC2 (no binary needed)
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_sc2_replay_bc_realmodules.py -v -rs
+
       - name: Run SC2 integration tests
         env:
           PYTHONPATH: .
@@ -327,14 +334,21 @@ jobs:
     # Minecraft starts under MINERL_HEADLESS's own xvfb wrapper, and a 5 s
     # smoke episode completes.
     #
+    # The built wheel is cached, because building it downloads jars from hosts
+    # that are sometimes down (maven.minecraftforge.net).  Only a cache miss
+    # builds: .github/scripts/build_minerl_wheel.sh, which retries failed
+    # downloads.  A cache saved by a PR run is visible to that PR only; the push
+    # run on main saves the one every PR can restore.
+    #
     # Supply-chain notes: the job runs third-party build code.  minerl 0.4.4's
     # Gradle build pins a MixinGradle commit nobody serves any more, so CI
     # points it at org.spongepowered:mixingradle:0.6-SNAPSHOT from
     # repo.spongepowered.org.  A -SNAPSHOT coordinate is mutable and cannot be
-    # pinned by hash through Gradle, so that plugin is NOT pinned; the minerl
-    # sdist itself is pinned by version + sha256 below.  Exposure is limited by
+    # pinned by hash through Gradle, so that plugin is NOT pinned (a cached
+    # wheel keeps whatever it was built with); the minerl sdist itself is pinned
+    # by version + sha256 in the build script.  Exposure is limited by
     # read-only permissions, no persisted checkout credentials and no secrets.
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
 
@@ -357,28 +371,48 @@ jobs:
         with:
           python-version: "3.11"
 
+      # ubuntu-latest moves between releases, and runner.os is only "Linux".
+      - name: Read the runner image name
+        id: runner-image
+        run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
+
+      # The key holds Python's minor version (the wheel is cp311) and, through
+      # the script hash, the minerl version, sdist hash and patches.
+      - name: Restore the cached minerl wheel
+        id: wheel-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/minerl-wheel
+          key: >-
+            minerl-wheel-${{ runner.os }}-${{ steps.runner-image.outputs.name }}-${{ runner.arch
+            }}-py3.11-${{ hashFiles('.github/scripts/build_minerl_wheel.sh') }}
+
       - name: Install Xvfb and xrandr
         # MINERL_HEADLESS=1 makes launchClient.sh wrap the client in xvfb-run;
         # LWJGL 2's Display init throws ArrayIndexOutOfBoundsException: 0 when
         # `xrandr` is missing/reports no modes, hence x11-xserver-utils.
         run: sudo apt-get update && sudo apt-get install -y xvfb x11-xserver-utils
 
-      - name: Install dependencies
+      - name: Install build tools and test dependencies
         run: |
           # minerl 0.4.x pins gym<0.20, whose sdist needs an older pip/setuptools.
           pip install "pip<24.1" "setuptools<66" "wheel<0.40"
           pip install pytest numpy scipy pyyaml gymnasium matplotlib
-          # The sdist's Gradle build pins com.github.SpongePowered:MixinGradle:dcfaf61,
-          # which no configured repository serves any more.  Verify the sdist hash,
-          # then patch it before building.
-          pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
-          echo "8cdaefade9eac20177044cb87c009fe5b539ef7dd74c59f4103a8b161ae19580  /tmp/minerl-src/minerl-0.4.4.tar.gz" | sha256sum -c -
-          mkdir /tmp/minerl-x && tar xzf /tmp/minerl-src/minerl-0.4.4.tar.gz -C /tmp/minerl-x
-          G=/tmp/minerl-x/minerl-0.4.4/minerl/Malmo/Minecraft/build.gradle
-          sed -i "s#com.github.SpongePowered:MixinGradle:dcfaf61#org.spongepowered:mixingradle:0.6-SNAPSHOT#" "$G"
-          sed -i "0,/maven { url 'https:\/\/jitpack.io' }/s##maven { url 'https://jitpack.io' }\n        maven { url 'https://repo.spongepowered.org/maven' }#" "$G"
-          grep -n -i -B1 -A1 "spongepowered" "$G" | head -20
-          pip install /tmp/minerl-x/minerl-0.4.4
+
+      - name: Build the minerl wheel (cache miss; downloads from outside hosts)
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
+        run: bash .github/scripts/build_minerl_wheel.sh ~/minerl-wheel
+
+      # Saved before the smoke test, so a failing test does not force a rebuild.
+      - name: Save the minerl wheel to the cache
+        if: steps.wheel-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/minerl-wheel
+          key: ${{ steps.wheel-cache.outputs.cache-primary-key }}
+
+      - name: Install minerl
+        run: pip install ~/minerl-wheel/minerl-*.whl
 
       - name: Shorten the smoke episode
         run: |

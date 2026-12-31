@@ -62,6 +62,7 @@ from typing import Any
 import numpy as np
 
 from framework.run_config import ProbeAction
+from games.sc2.unit_slots import N_OWN_SLOTS
 
 # ---------------------------------------------------------------------------
 # Function-id table
@@ -218,6 +219,22 @@ PYSC2_NAMES: dict[str, str] = {
 # fn_idx → the fn_idx that owns the same PySC2 function.  A PySC2 id maps back
 # to the owner only.
 DUPLICATE_FN_IDS: dict[int, int] = {106: 115}
+
+# ---------------------------------------------------------------------------
+# Slot selection (issue #641)
+# ---------------------------------------------------------------------------
+# ``select_slot_{i}`` selects the unit or cluster in own-unit slot i of the
+# observation.  These are not PySC2 functions: the client turns them into
+# ``select_point`` / ``select_rect`` from the slot tracker.  They are kept out
+# of :data:`FUNCTION_IDS` on purpose, because its size fixes the shape of rich
+# observations and of most policies' weights; only a policy whose
+# ``fn_subset`` names them can emit them.
+
+SLOT_FUNCTION_IDS: dict[int, str] = {len(FUNCTION_IDS) + i: f"select_slot_{i}" for i in range(N_OWN_SLOTS)}
+#: fn_idx of ``select_slot_0``.
+FIRST_SLOT_FN_IDX: int = min(SLOT_FUNCTION_IDS)
+#: Every name a policy action can carry: PySC2 functions plus slot selections.
+ALL_FUNCTION_NAMES: dict[int, str] = {**FUNCTION_IDS, **SLOT_FUNCTION_IDS}
 
 # ---------------------------------------------------------------------------
 # Spatial fn_id set — actions that take a screen or minimap point argument.
@@ -390,15 +407,18 @@ FN_SUBSET_PRESETS: dict[str, tuple[int, ...]] = {
     # Single-group movement minigames (MoveToBeacon):
     # no_op, select_army, Move_screen, Attack_screen.
     "minigame_move": (0, 1, 2, 3),
+    # The same plus select_slot_0..9, to order single units or clusters.
+    # Needs an observation preset with own-unit slots (move_attack_split).
+    "minigame_split": (0, 1, 2, 3, *SLOT_FUNCTION_IDS),
 }
 
 
 def resolve_fn_subset(value: Any = None) -> tuple[int, ...]:
     """Turn a ``fn_subset`` config value into a sorted tuple of fn_idx values.
 
-    Accepts ``None`` or ``"all"`` (every function), a name from
-    :data:`FN_SUBSET_PRESETS`, or a list of fn_idx values and/or function
-    names from :data:`FUNCTION_IDS`.
+    Accepts ``None`` or ``"all"`` (every function in :data:`FUNCTION_IDS`,
+    without the slot selections), a name from :data:`FN_SUBSET_PRESETS`, or a
+    list of fn_idx values and/or names from :data:`ALL_FUNCTION_NAMES`.
     """
     if value is None or value == "all":
         return tuple(sorted(FUNCTION_IDS))
@@ -411,11 +431,11 @@ def resolve_fn_subset(value: Any = None) -> tuple[int, ...]:
         )
     if not isinstance(value, (list, tuple)) or not value:
         raise ValueError(f"fn_subset must be a preset name or a non-empty list, got {value!r}.")
-    by_name = {name: fn_idx for fn_idx, name in FUNCTION_IDS.items()}
+    by_name = {name: fn_idx for fn_idx, name in ALL_FUNCTION_NAMES.items()}
     ids: list[int] = []
     for item in value:
         fn_idx = by_name.get(item) if isinstance(item, str) else item
-        if isinstance(fn_idx, bool) or not isinstance(fn_idx, int) or fn_idx not in FUNCTION_IDS:
+        if isinstance(fn_idx, bool) or not isinstance(fn_idx, int) or fn_idx not in ALL_FUNCTION_NAMES:
             raise ValueError(f"fn_subset entry {item!r} is not a known function id or name.")
         ids.append(fn_idx)
     if len(set(ids)) != len(ids):

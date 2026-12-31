@@ -184,8 +184,18 @@ issue #395).  `.Replay.Gbx` replay-file ingest is not currently
 supported — running without `--replay-dir` (SimplePolicy source) is
 the only BC mode available for TMNF today.
 
-Tune via `bc_n_demo_laps: <N>` in `training_params.yaml`; only
-`bc_target: hill_climbing` is supported.
+Settings in `training_params.yaml` (only `bc_target: hill_climbing` is
+supported):
+
+| Key | Default | Description |
+|---|---|---|
+| `bc_n_demo_laps` | `3` | Laps to record. Every finish counts, including those followed by an automatic respawn. |
+| `bc_max_demo_steps` | `100000` | Cap on recorded steps. |
+| `bc_max_demo_time_s` | `1800` | Wall-clock limit in seconds, counted from the first reset. |
+
+If either limit is reached before the laps are done, `--bc` exits with an
+error and writes no weights. A lap only finishes if it fits inside
+`in_game_episode_s`, which spans all the laps of one episode.
 
 ### Grid search
 
@@ -246,12 +256,13 @@ Only `1` and unexpected codes count towards the three failures. After `2`, `3` o
 10 minutes and tries again, for as long as it takes, so watch `STATUS.md` for a run that stops
 advancing (a refused push permission looks the same as an outage).
 
-A chunk whose final push failed leaves the branch at `running`, and the next calls exit `3`
-for about an hour (two snapshot intervals plus 2 minutes); the loop waits that out. A lost
-container looks the same from the branch: start with `--takeover` to skip the wait. Such a
-loss costs up to 30 minutes since the last snapshot, and up to 15,000 steps since the last
-checkpoint. If the final push of a *completed* run fails, `long_run.py` does not push it
-again: the loop stops with the message above, and the result is only on that machine.
+A chunk whose final push failed can leave the branch at `running`. The next call on the same
+machine is not refused for that, unless someone else has pushed to the branch since. A lost
+container looks the same from the branch: on a new machine, start with `--takeover` to skip the
+wait of about an hour (two snapshot intervals plus 2 minutes). Such a loss costs up to 30
+minutes since the last snapshot, and up to 15,000 steps since the last checkpoint. If the final
+push of a *completed* run fails, the loop's next call pushes it again and sends the completion
+alert.
 
 **Differences from `gs_sac_long_horizon.yaml`:**
 

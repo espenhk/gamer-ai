@@ -65,6 +65,10 @@ minimap_layers: []                          # optional minimap channels (sc2_cnn
 # superset that adds per-unit-type counts, screen quadrants, top-3 nearest
 # enemies and available-actions / last-action features.  Existing weight
 # files migrate via the standard "missing key → 0.0" path.
+# "move_attack" (74 dims) gives own-unit slots and nearest targets for the
+# move-and-attack minigames; train it from scratch (see games/sc2/README.md).
+# "move_attack_split" (84 dims) adds which slots are selected; use it with
+# policy_params.fn_subset: minigame_split.
 # obs_spec_preset: minigame
 enable_belief: false   # set true to activate fog-of-war belief obs + scouting reward
 
@@ -107,6 +111,10 @@ apm_burst_s: 2.0    # max burst window in seconds (default 2.0)
 # common_episode_seeds: false
 # episode_seed_base: 0           # changes which episode sequence the run draws
 
+# Extra episodes a challenger and the champion each play before the champion is
+# replaced (genetic / cmaes loops). 0 = off. See docs/policies/README.md.
+# champion_confirm_episodes: 0
+
 policy_params:
   population_size: 30      # larger search space needs bigger population
   elite_k: 5
@@ -114,6 +122,7 @@ policy_params:
   mutation_scale: 0.1
   mutation_share: 0.3      # sparse mutation — mutate 30% of weights per individual
   # fn_subset: minigame_move # sc2_genetic / sc2_cmaes only: limit the function head (see README)
+  # fn_subset: minigame_split # the same plus select_slot_0..9; needs obs_spec_preset: move_attack_split
 
 # Recommended sc2_reinforce hyperparams (uncomment policy_type: sc2_reinforce above):
 # policy_params:

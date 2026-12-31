@@ -17,6 +17,82 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — `minerl-smoke` CI no longer needs the Minecraft maven hosts on every run (issue #647)
+
+- The built `minerl` 0.4.4 wheel is cached with `actions/cache`, keyed on the runner image,
+  Python 3.11 and a hash of the new `.github/scripts/build_minerl_wheel.sh`; Gradle and its
+  downloads run only on a cache miss. A build that fails on a download is retried twice (after
+  60 s and 180 s) and then reported as an outside-download failure, not a test failure. The job
+  timeout is now 75 minutes. The smoke test itself is unchanged.
+
+### Added — SC2 actions that select one own-unit slot (issue #641)
+
+- New opt-in `fn_subset: minigame_split` for `sc2_genetic` / `sc2_cmaes`: `select_slot_0..9`
+  select the unit (`select_point`) or cluster (`select_rect`) in that slot, so the next order
+  moves only those units. Empty slots are masked out. Use it with the new observation preset
+  `move_attack_split` (84 dims): `move_attack` plus one "selected" input per slot. Plain
+  `move_attack` also works, but the policy cannot see which slots are selected.
+- Existing function subsets, `all`, the other presets and saved weights are unchanged. Not yet
+  checked in a running game, and not yet trained.
+
+### Added — SC2 `move_attack` observation preset (issue #637)
+
+- New opt-in `obs_spec_preset: move_attack` (74 dims) for the move-and-attack minigames: 10
+  own-unit slots (one per unit, or closeness clusters above 10) that keep their unit from step
+  to step, the 5 nearest targets with health and a Baneling flag, and a few scalars. No map
+  defaults to it and the other presets are unchanged. Actions cannot yet select one slot (#641).
+
+### Fixed — SC2 `--play` ignored `obs_spec_preset`
+
+- `--play` loaded the champion and built observations with the map's default preset. It now uses
+  the experiment's `obs_spec_preset`, as `--eval` does.
+
+### Fixed — SC2 replay behaviour cloning crashed with the real PySC2 (issue #592)
+
+- `--bc --replay-dir` failed before reading a step: `Size2DI` was looked up in `sc2api_pb2`
+  instead of `common_pb2`, `feature_dimensions` was passed twice to `features_from_game_info`,
+  the interface did not ask for the raw and score data, and `transform_obs` got the
+  observation instead of the whole response.
+- The replay's map data is now sent along when PySC2 finds the map, a relative `--replay-dir`
+  is no longer resolved against SC2's own replay folder, and an action PySC2 cannot reverse
+  is skipped instead of dropping the whole replay. Skipped actions are warned about per replay
+  and counted in `bc_summary.json` as `n_actions_unreversible`.
+- Verified on SC2 4.10 (Base75689) from one `Simple64` replay, cloning player 1: 832
+  state-action pairs and saved weights, 28 `move_camera` steps skipped (not in the action
+  set), no unreversible actions.
+
+### Fixed — SC2 map-access gate test and clock (issue #610)
+
+- The multi-process gate test timed each worker after the gate had returned, so a preempted
+  worker made the next gap look short. It now checks the gate's own grant timestamps, and that
+  no worker returns before its slot.
+- `acquire_map_access_slot` now spaces grants with `time.monotonic()` instead of `time.time()`,
+  so a forward wall-clock step can no longer shorten the gap between SC2 boots. Old and new
+  gates share one lock file by default but use different clocks, so an old-code worker booting
+  after a new-code one does not wait: do not boot SC2 from checkouts on both sides of this change
+  at once, or set different `GAMER_AI_SC2_MAP_LOCK_PATH` values.
+
+### Added — confirm a challenger before it replaces the champion (issue #612)
+
+- `training_params.champion_confirm_episodes` (default `0` = off, unchanged behaviour): in the genetic and CMA-ES
+  training loops a new champion must also beat the old one on that many further episodes before it is saved.
+- CMA-ES runs (`cmaes`, `sc2_cmaes`) now also write the distribution mean to `policy_weights_mean.yaml` after every
+  generation, in the champion's format.
+
+### Fixed — CarRacing convergence smoke test is now seeded (issue #619)
+
+- `tests/integration/test_convergence_smoke.py` seeds the policy's actions and the track
+  sequence. Before, every run drew new ones, and one CI run failed by chance (best reward -7.5
+  against a threshold of 0.0). The threshold and episode count are unchanged.
+
+### Fixed — TMNF `--bc` never finished collecting demonstrations (issue #608)
+
+- Laps that end with an automatic respawn are now counted. Before, no lap was, so `--bc` ran
+  until killed while the demonstration lists kept growing.
+- Collection is now bounded by two new `training_params.yaml` keys, `bc_max_demo_steps`
+  (default 100000) and `bc_max_demo_time_s` (default 1800). Reaching either before
+  `bc_n_demo_laps` laps are done ends `--bc` with an error and writes no weights.
+
 ### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
 
 - With `no_progress_patience_ticks` above 0, the count is now reset only when the car gets more
@@ -54,6 +130,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` push edge cases (#617).** A push that reached the branch without a reply no longer
+  locks the same machine out (exit 3). A completion alert is no longer lost when the final push
+  landed but reported an error. A final snapshot pushed again keeps the last chunk in the history
+  table (its relaunch count reads `unknown`).
 - **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
   config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
   unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and

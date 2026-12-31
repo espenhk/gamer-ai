@@ -231,6 +231,89 @@ def test_failed_final_push_does_not_lock_out_the_same_machine(harness, tmp_path)
     assert (status()["state"], status()["iterations_done"]) == ("complete", 5)
 
 
+# What still fails after the lost reply: the whole remote, or only pushes (``ls-remote`` answers).
+_OUTAGES = pytest.mark.parametrize("outage", [("ls-remote", "push"), ("push",)], ids=["unreachable", "push-fails"])
+
+
+def _lose_the_reply(monkeypatch, subject: str, outage: tuple[str, ...]) -> None:
+    """The first push of a *subject* commit lands but errors; the *outage* git commands fail afterwards."""
+    real = lr.GitSnapshotStore._git
+    lost = []
+
+    def flaky(self, *args, **kw):
+        if lost and args[0] in outage:
+            raise lr.SnapshotError("could not reach the remote")
+        out = real(self, *args, **kw)
+        if args[0] == "push":
+            sha = args[-1].split(":")[0]
+            if subject in real(self, "log", "-1", "--format=%s", sha).decode():
+                lost.append(sha)
+                raise lr.SnapshotError("the remote end hung up unexpectedly")
+        return out
+
+    monkeypatch.setattr(lr.GitSnapshotStore, "_git", flaky)
+
+
+@_OUTAGES
+def test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine(harness, tmp_path, monkeypatch, outage):
+    run, status, exp = harness
+    with monkeypatch.context() as broken:
+        _lose_the_reply(broken, ": running at", outage)
+        assert run("--retry-delay", "0") == 4
+    assert status()["state"] == "running"
+
+    _reject_pushes(tmp_path / "remote.git", ": running at")
+    assert run("--retry-delay", "0") == 4  # this claim never lands; the branch is still ours
+    (tmp_path / "remote.git" / "reject").unlink()
+    assert run() == 0
+    assert (status()["state"], status()["iterations_done"]) == ("paused", 3)
+
+
+@_OUTAGES
+def test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost(harness, monkeypatch, outage):
+    run, status, exp = harness
+    alerts = []
+    monkeypatch.setattr(lr.rs, "send_alert", lambda message, **kw: alerts.append(message))
+
+    def again():
+        return run("--max-iterations", "5", "--retry-delay", "0")
+
+    with monkeypatch.context() as broken:
+        _lose_the_reply(broken, ": complete at", outage)
+        assert again() == 4
+    assert status()["state"] == "complete" and not alerts
+    assert again() == 0
+    assert len(alerts) == 1 and "COMPLETE" in alerts[0]
+    assert again() == 0
+    assert len(alerts) == 1
+
+
+def test_repushed_final_snapshot_has_the_last_chunk_in_its_history(harness, tmp_path):
+    run, status, exp = harness
+    assert run() == 0
+    _reject_pushes(tmp_path / "remote.git", ": complete at")
+    assert run("--retry-delay", "0") == 4
+    assert run("--retry-delay", "0") == 4  # a second failure must not add a second row
+    (tmp_path / "remote.git" / "reject").unlink()
+    assert run() == 0
+    assert [c["iterations_done"] for c in status()["history"]] == [3, 5]
+    assert status()["history"][-1]["best_reward"] == 5
+    assert lr.status_markdown(status()).rstrip().splitlines()[-2].endswith("| 5 | 5 | unknown |")
+
+
+def test_failed_takeover_does_not_let_the_next_call_past_a_live_runner(harness, tmp_path):
+    run, status, exp = harness
+    remote = tmp_path / "remote.git"
+    _reject_pushes(remote, ": paused at")
+    assert run("--retry-delay", "0") == 4  # the branch now reports a live runner
+
+    shutil.rmtree(exp)  # as seen from another machine
+    _reject_pushes(remote, ": running at")
+    assert run("--takeover", "--retry-delay", "0") == 4
+    (remote / "reject").unlink()
+    assert run() == 3
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process groups")
 def test_lock_refuses_a_live_harness_and_stops_an_orphaned_trainer(tmp_path):
     lock = lr.RunLock(tmp_path / "exp")

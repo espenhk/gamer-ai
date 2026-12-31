@@ -38,7 +38,13 @@ from gymnasium import spaces
 from framework.base_env import BaseGameEnv
 from framework.belief import EWMABelief
 from framework.info_gain import RegionStalenessTracker
-from games.sc2.actions import DISCRETE_ACTIONS, FN_IDX_TO_CATEGORY, FUNCTION_IDS
+from games.sc2.actions import (
+    ALL_FUNCTION_NAMES,
+    DISCRETE_ACTIONS,
+    FN_IDX_TO_CATEGORY,
+    FUNCTION_IDS,
+    SLOT_FUNCTION_IDS,
+)
 from games.sc2.apm_limiter import ApmLimiter
 from games.sc2.client import SC2Client
 from games.sc2.obs_spec import MINIGAME_NAMES, get_spec
@@ -478,8 +484,13 @@ class SC2Env(BaseGameEnv):
             info["episode_resource_series"] = self._ep_resource_series
             info["episode_build_order"] = self._ep_build_order
             info["episode_action_counts"] = dict(self._ep_action_counts)
-            info["episode_action_name_map"] = FUNCTION_IDS
-            info["episode_action_category_map"] = FN_IDX_TO_CATEGORY
+            names, categories = FUNCTION_IDS, FN_IDX_TO_CATEGORY
+            if self._ep_action_counts.keys() & SLOT_FUNCTION_IDS.keys():
+                # Slot selections are listed with select_army, under "move".
+                names = ALL_FUNCTION_NAMES
+                categories = {**FN_IDX_TO_CATEGORY, **dict.fromkeys(SLOT_FUNCTION_IDS, "move")}
+            info["episode_action_name_map"] = names
+            info["episode_action_category_map"] = categories
             info["episode_xy_hist"] = self._ep_xy_hist.tolist()
             info["episode_obs_averages"] = {k: v / self._ep_obs_step_count for k, v in self._ep_obs_sums.items()}
             # Kill stats: score_cumulative counters are cumulative and reset

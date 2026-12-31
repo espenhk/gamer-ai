@@ -59,6 +59,11 @@ class Centerline:
         # KDTree for O(log N) nearest-point queries used in the default path.
         self._kdtree = KDTree(self._points)
 
+    @property
+    def length_m(self) -> float:
+        """Length of the centerline in metres."""
+        return float(self._total_length)
+
     def project_with_forward(self, pos: Vec3, hint_idx: int | None = None, window: int = 50) -> CenterlineProjection:
         """Return all centerline quantities for *pos* in one pass.
 

@@ -29,6 +29,48 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Tested with the real PySC2 and `s2clientprotocol` and a fake SC2 process. Not yet run
   against the SC2 binary.
 
+### Fixed — SC2 map-access gate test and clock (issue #610)
+
+- The multi-process gate test timed each worker after the gate had returned, so a preempted
+  worker made the next gap look short. It now checks the gate's own grant timestamps, and that
+  no worker returns before its slot.
+- `acquire_map_access_slot` now spaces grants with `time.monotonic()` instead of `time.time()`,
+  so a forward wall-clock step can no longer shorten the gap between SC2 boots. Old and new
+  gates share one lock file by default but use different clocks, so an old-code worker booting
+  after a new-code one does not wait: do not boot SC2 from checkouts on both sides of this change
+  at once, or set different `GAMER_AI_SC2_MAP_LOCK_PATH` values.
+
+### Added — confirm a challenger before it replaces the champion (issue #612)
+
+- `training_params.champion_confirm_episodes` (default `0` = off, unchanged behaviour): in the genetic and CMA-ES
+  training loops a new champion must also beat the old one on that many further episodes before it is saved.
+- CMA-ES runs (`cmaes`, `sc2_cmaes`) now also write the distribution mean to `policy_weights_mean.yaml` after every
+  generation, in the champion's format.
+
+### Fixed — CarRacing convergence smoke test is now seeded (issue #619)
+
+- `tests/integration/test_convergence_smoke.py` seeds the policy's actions and the track
+  sequence. Before, every run drew new ones, and one CI run failed by chance (best reward -7.5
+  against a threshold of 0.0). The threshold and episode count are unchanged.
+
+### Fixed — TMNF `--bc` never finished collecting demonstrations (issue #608)
+
+- Laps that end with an automatic respawn are now counted. Before, no lap was, so `--bc` ran
+  until killed while the demonstration lists kept growing.
+- Collection is now bounded by two new `training_params.yaml` keys, `bc_max_demo_steps`
+  (default 100000) and `bc_max_demo_time_s` (default 1800). Reaching either before
+  `bc_n_demo_laps` laps are done ends `--bc` with an error and writes no weights.
+
+### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
+
+- With `no_progress_patience_ticks` above 0, the count is now reset only when the car gets more
+  than 0.77 m further along the centerline than the episode's best, on every track, not by any
+  forward step, so a car rocking against a wall no longer runs to the time limit. It also
+  resets when an auto-respawn starts a new lap. More episodes end on `no_progress`. A recovery
+  that backs away from a wall must pass the episode's best within the patience window or the
+  episode ends. A run in progress picks the rule up at its next chunk or crash restart once its
+  checkout is updated. The default (`0`, off) is unaffected.
+
 ### Added — warning when weights were trained with other observation scales (issue #602)
 
 - A run now writes `policy_weights_obs_scales.json` (feature names and scales) next to the weights
@@ -56,6 +98,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` push edge cases (#617).** A push that reached the branch without a reply no longer
+  locks the same machine out (exit 3). A completion alert is no longer lost when the final push
+  landed but reported an error. A final snapshot pushed again keeps the last chunk in the history
+  table (its relaunch count reads `unknown`).
+- **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
+  config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
+  unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and
+  `centerline_path` in the TMNF README `## Rewards` table.
 - **`long_run.py` recovers from a failed final push (#614).** A completed run whose final snapshot
   could not be pushed now pushes it (and sends the completion alert) on the next call, instead of
   returning 0 and leaving the branch short of `complete`. After any such failure, the next call on

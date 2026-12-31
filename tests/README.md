@@ -88,6 +88,7 @@
   - [test\_sc2\_belief\_integration.py — fog-of-war belief system wired into SC2Env (issue #111)](#test_sc2_belief_integrationpy--fog-of-war-belief-system-wired-into-sc2env-issue-111)
   - [test\_sc2\_fn\_subset.py — SC2 function subset for the linear policies (issue #578)](#test_sc2_fn_subsetpy--sc2-function-subset-for-the-linear-policies-issue-578)
   - [test\_sc2\_common\_seeds.py — common episode seeds (issue #583)](#test_sc2_common_seedspy--common-episode-seeds-issue-583)
+  - [test\_champion\_confirm.py — confirming a new champion (issue #612)](#test_champion_confirmpy--confirming-a-new-champion-issue-612)
   - [test\_sc2\_cmaes\_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)](#test_sc2_cmaes_policypy--sc2cmaespolicy-cma-es-over-multi-head-linear-policy)
   - [test\_sc2\_lstm\_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy` (thin framework subclass)](#test_sc2_lstm_policypy--sc2lstmpolicy--sc2lstmevolutionpolicy-thin-framework-subclass)
   - [test\_sc2\_genetic\_policy.py — `SC2MultiHeadLinearPolicy` + genetic trainer](#test_sc2_genetic_policypy--sc2multiheadlinearpolicy--genetic-trainer)
@@ -414,10 +415,11 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_env_termination.py — `_classify_termination()`
 - stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
-- no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
+- no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets only on a new episode best beyond the margin (issue #613: rocking against a wall fires it, gains under the margin add up, the margin is the same distance in metres on short and long tracks, `reset()` and an auto-respawned lap start over, the countdown counts); crash still takes priority over no-progress
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
 - the reward calculator (and so curiosity) gets observations divided by the `ObsSpec` scales; the policy still gets raw ones (issue #575)
 - curiosity off by default (issue #603): the master reward config says `none`; an env built from it (client mocked) builds no ICM/RND, adds no curiosity term and passes no observations to the reward; `icm` / `rnd` still work when set
+- default paths (issue #605): `TMNFEnv()` without arguments, run from another working directory, loads the shipped master reward config and A03 centerline (client mocked)
 
 ### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
 - same race-time lap gives the same finish-time reward at speed 1 and 10
@@ -535,10 +537,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - pyirsdk and a running iRacing client are mocked via a fake `irsdk.IRSDK`, so it runs on the cross-platform suite
 
 ### test_sc2_map_access_gate.py — Cross-process SC2 map-access serialiser (issue #254)
-- single-process: first call returns 0 wait / second call within gap waits remainder / second call after gap waits 0 / `gap_s=0` short-circuits with no I/O / negative `gap_s` treated as disabled / corrupt or empty timestamp file treated as "no prior access" / future timestamp clamped to now (clock-skew robustness)
+- single-process: first call returns 0 wait / second call within gap waits remainder / second call after gap waits 0 / `gap_s=0` short-circuits with no I/O / negative `gap_s` treated as disabled / corrupt or empty timestamp file treated as "no prior access" / future timestamp clamped to now (e.g. left over from before a reboot) / the default clock is monotonic, so a wall-clock step cannot shorten the gap / a caller delayed after the gate returns observes a shorter gap than the one between grants (issue #610)
 - env-var configuration: `GAMER_AI_SC2_MAP_LOCK_PATH` overrides lock path / `GAMER_AI_SC2_MAP_GAP_S` overrides gap / invalid value falls back to default with warning / negative value falls back to default / `0` disables the gate
-- multi-process: three concurrent fork()-spawned workers are serialised so each consecutive grant is ≥ `gap_s` apart (POSIX-only)
-- real-clock integration: a single end-to-end call against the real `time.sleep` / `time.time` confirms the test-seam wiring matches actual behaviour
+- multi-process: three concurrent fork()-spawned workers are serialised so each consecutive grant, timed by the gate's own clock reading, is ≥ `gap_s` apart and no worker returns before its slot (POSIX-only)
+- real-clock integration: a single end-to-end call against the real `time.sleep` / `time.monotonic` confirms the test-seam wiring matches actual behaviour
 
 ### test_obs_fingerprint.py — observation-scale record next to weights (issue #602)
 - silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to `discarded/` and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / `train_rl` checks before connecting to the game
@@ -1139,6 +1141,16 @@ No SC2 binary. Training on the game with a subset is not tested.
 
 **Not tested.** That SC2 itself replays an episode for a seed (checked by hand on SC2 4.10 `MoveToBeacon`; no test needs the binary).
 
+### test_champion_confirm.py — confirming a new champion (issue #612)
+- genetic and CMA-ES loops, serial and parallel, with and without common seeds: a challenger that is lucky on its ranking episodes does not take the title or overwrite the saved champion, and one that also wins the confirmation does
+- off by default: no extra episodes, the lucky challenger wins as before
+- a fresh run saves its first champion, even when the genetic loop's random placeholder would win or tie the confirmation; a champion loaded from file without a reward is still defended
+- both sides play the same confirmation episodes from a seed apart from the generation's; a tie or a failed worker keeps the champion; a champion that out-scores itself does not raise the unseeded bar
+- the CMA-ES distribution mean is written to `*_mean.yaml` and loads back
+- `train_rl` passes `champion_confirm_episodes` to the loop; negative values and loops without a champion rule are rejected
+
+**Not tested.** How often confirmation rejects a really better challenger, or its cost, on a real game.
+
 ### test_sc2_cmaes_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)
 - Dimension: θ = (N_FUNCTION_IDS + N_SPATIAL_ROWS) × obs_dim for minigame and ladder obs specs
 - Sample population: count matches λ / all individuals are SC2MultiHeadLinearPolicy
@@ -1388,11 +1400,11 @@ introduced in issue #395.  Uses the in-game `SimplePolicy` as the
 demonstration source (`.Replay.Gbx` replay-file ingest not currently supported).
 
 **Tested.** Protocol surface, lstsq fit recovers a synthetic target
-policy, full pipeline through `framework.bc.run` with a stubbed env, and
-the removal of the legacy `do_pretrain: true` / `rl/pretrain.py`
-landing pad.  The real TMNF env (TMInterface + Trackmania) is not
-exercised — `_make_tmnf_env` is patched out and a fake env emits the
-episodes.
+policy, full pipeline through `framework.bc.run` with a stubbed env, the
+lap counting and step/time limits of demonstration collection, and the
+removal of the legacy `do_pretrain: true` / `rl/pretrain.py` landing pad.
+The real TMNF env (TMInterface + Trackmania) is not exercised —
+`_make_tmnf_env` is patched out and a fake env emits the episodes.
 
 ### test_tmnf_bc.py — TMNF BC adapter (SimplePolicy source) + `do_pretrain` removal (issue #395)
 - Protocol surface: `name="tmnf"`, `supported_targets=("hill_climbing",)`,
@@ -1409,6 +1421,12 @@ episodes.
   raise `ValueError`
 - `collect_demos` produces the requested number of laps (`n_laps × ep_steps`
   rows, float32)
+- `collect_demos` counts laps reported without `terminated`/`truncated`
+  (auto-respawn), within one episode and across time-limit resets
+- `collect_demos` raises `ValueError` at the step limit or the wall-clock limit
+  when the laps are not done, and accepts a last lap that lands on the step limit
+- `build_dataset` applies `bc_max_demo_steps` / `bc_max_demo_time_s`, closes the
+  env and writes no dataset when one is hit, and rejects non-positive values
 - `build_dataset` writes a framework-loadable NPZ: `meta["source"] ==
   "simple_policy"`, single contiguous episode, dimensions match the
   obs_spec
@@ -1637,6 +1655,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_completed_run_is_pushed_again_after_its_final_push_failed`, `test_failed_final_push_does_not_lock_out_the_same_machine` — a bare remote whose hook rejects the final push (#614).
+- `test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine`, `test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost` (each with the remote unreachable afterwards, and with only the pushes failing), `test_repushed_final_snapshot_has_the_last_chunk_in_its_history`, `test_failed_takeover_does_not_let_the_next_call_past_a_live_runner` — lost push replies, the re-pushed history row and the guard on a failed `--takeover` (#617).
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
 - `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).
@@ -1847,14 +1866,17 @@ reward above `0.0` — a conservative threshold well below CarRacing's
 published "solved" benchmark (900 reward / 100 episodes), chosen with a wide
 empirical margin: learning runs scored in the tens-to-hundreds once ε decays
 enough to exploit, while a "never learns" control (ε pinned at 1.0) topped
-out around -18 across repeated trials. `epsilon_greedy` was chosen over a
+out around -18 across repeated trials. The run is seeded (issue #619): the
+global `np.random` for the policy's actions, and one `env.reset(seed=...)`
+before the loop for the track sequence, so a given install gets the same
+result every time. `epsilon_greedy` was chosen over a
 from-scratch continuous-weight search (`hill_climbing` / `genetic` /
 `cmaes`) because CarRacing's `brake` observation feature is self-referential
 — independent random-initialised `accel`/`brake` linear heads tend to lock
 into an "always braking" attractor that small-budget evolutionary search
 cannot reliably escape, whereas Q-learning selects directly from
-`DISCRETE_ACTIONS` (one row is plain "accelerate straight") and reliably
-learns to prefer it. Since CarRacing's observation gained track-relative
+`DISCRETE_ACTIONS` (one row is plain "accelerate straight") and can
+learn to prefer it. Since CarRacing's observation gained track-relative
 perception features (lateral offset, heading error, progress, lookahead —
 see `games/car_racing/obs_spec.py`), the test uses a lookahead-free,
 coarser-binned `ObsSpec` (`build_car_racing_obs_spec_from_steps([])`,

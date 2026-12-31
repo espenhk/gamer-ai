@@ -119,13 +119,18 @@ def write_state(exp_dir: Path, sha: str | None, pending: str | None = None, *, p
         Path(tmp).write_text(json.dumps(state), encoding="utf-8")
 
 
-def left_unpushed(state: dict, tip: str | None) -> bool:
-    """True when this machine gave up pushing and nobody else has pushed since.
+def left_by_this_machine(state: dict, tip: str | None) -> bool:
+    """True when the branch may say ``running`` only because a push from here went wrong.
 
-    The branch then still says ``running`` although its runner was this one.
+    ``pending_sha`` is always a commit made on this machine, so finding it on the
+    branch is enough.  ``snapshot_sha`` may be a restored commit of another
+    machine, so it counts only after this machine gave up pushing on top of it.
     """
-    ours = (state.get("snapshot_sha"), state.get("pending_sha"))
-    return bool(state.get("push_failed")) and tip is not None and tip in ours
+    if tip is None:
+        return False
+    if tip == state.get("pending_sha"):
+        return True
+    return bool(state.get("push_failed")) and tip == state.get("snapshot_sha")
 
 
 def restore_experiment(store: GitSnapshotStore, tip: str | None, exp_dir: Path) -> str:
@@ -199,6 +204,26 @@ def build_status(exp_dir: Path, *, meta: dict, state: str, history: list, note: 
     }
 
 
+def history_row(progress: dict, *, relaunches: int | None, ended: float | None = None) -> dict:
+    """One chunk in the status history; *relaunches* is None when it is not known."""
+    return {
+        "ended": now_iso(ended),
+        "iterations_done": progress.get("iterations_done", 0),
+        "best_reward": progress.get("best_reward"),
+        "relaunches": relaunches,
+    }
+
+
+def send_run_alert(args, run_name: str, exp_dir: Path, state: str) -> None:
+    progress = run_budget.read_progress(str(exp_dir / PROGRESS_FILE))
+    rs.send_alert(
+        f"[gamer-ai] long run '{run_name}' {state.upper()}: {progress.get('iterations_done', 0)} iterations, "
+        f"best reward {progress.get('best_reward')}.",
+        webhook_url=args.alert_webhook,
+        alert_format=args.alert_format,
+    )
+
+
 def unit_for(policy_type: str | None) -> str:
     """What one "iteration" means for *policy_type*."""
     from framework.policies import POLICY_REGISTRY
@@ -227,7 +252,9 @@ def status_markdown(status: dict) -> str:
     if status["history"]:
         out += "\n## Recent chunks\n\n| Ended | Done | Best reward | Relaunches |\n|---|---|---|---|\n"
         for chunk in reversed(status["history"]):
-            row = (chunk["ended"], chunk["iterations_done"], chunk["best_reward"], chunk.get("relaunches", 0))
+            relaunches = chunk.get("relaunches", 0)  # absent in statuses written before it was counted
+            relaunches = "unknown" if relaunches is None else relaunches
+            row = (chunk["ended"], chunk["iterations_done"], chunk["best_reward"], relaunches)
             out += "| " + " | ".join(str(v) for v in row) + " |\n"
     return out
 
@@ -598,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     if (
         not args.takeover
         and other_runner_active(previous, 2 * interval_s + 120, time.time())
-        and not left_unpushed(read_state(exp_dir), tip)
+        and not left_by_this_machine(read_state(exp_dir), tip)
     ):
         logger.error(
             "%s reports a live runner (last update %s). If that machine is gone, re-run with --takeover.",
@@ -642,7 +669,13 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     if marker.exists():
         if args.ignore_marker:
             marker.unlink()
-        elif tip is None or previous.get("state") == "complete":  # no tip: the branch was deleted
+        elif tip is None:  # the branch was deleted
+            logger.info("%s exists - run already complete; nothing to do.", marker)
+            return 0
+        elif previous.get("state") == "complete":
+            if left_by_this_machine(read_state(exp_dir), tip):  # the final push landed unconfirmed: no alert yet
+                send_run_alert(args, run_name, exp_dir, "complete")
+                write_state(exp_dir, tip)
             logger.info("%s exists - run already complete; nothing to do.", marker)
             return 0
         else:
@@ -653,10 +686,12 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     expected = tip
     attempted = read_state(exp_dir).get("pending_sha")
     #: The branch's newest commit is ours, so a failed push may be retried at once.
-    owns_branch = bool(read_state(exp_dir).get("push_failed"))
+    owns_branch = left_by_this_machine(read_state(exp_dir), tip)
 
     def on_attempt(parent: str | None, sha: str) -> None:
-        nonlocal expected, attempted
+        nonlocal expected, attempted, owns_branch
+        if parent is not None and parent == attempted:  # an earlier push from here landed unconfirmed
+            owns_branch = True
         expected, attempted = parent, sha
         write_state(exp_dir, parent, sha)  # before the push, in case we never hear back
 
@@ -698,21 +733,15 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
             write_state(exp_dir, expected, attempted, push_failed=True)
         return 4
 
-    def alert(state: str) -> None:
-        progress = run_budget.read_progress(str(exp_dir / PROGRESS_FILE))
-        rs.send_alert(
-            f"[gamer-ai] long run '{run_name}' {state.upper()}: {progress.get('iterations_done', 0)} iterations, "
-            f"best reward {progress.get('best_reward')}.",
-            webhook_url=args.alert_webhook,
-            alert_format=args.alert_format,
-        )
-
     if unsent:
         logger.info("%s exists but %s is not complete; pushing the final snapshot", marker, store.branch)
+        # The branch never got the last chunk's row (its relaunch count is not kept).
+        progress = run_budget.read_progress(str(exp_dir / PROGRESS_FILE))
+        history.append(history_row(progress, ended=marker.stat().st_mtime, relaunches=None))
         failure = snapshot_with_retries("complete")
         if failure:
             return failure
-        alert("complete")
+        send_run_alert(args, run_name, exp_dir, "complete")
         return 0
 
     # Claim the run (and prove the push works) before spending any time training.
@@ -801,14 +830,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
         elif runner.late_failure is not None:
             note = f"Training exited with code {runner.late_failure} after the budget was spent."
     archive_chunk(exp_dir, int(args.max_history_mb * 1_000_000))
-    history.append(
-        {
-            "ended": now_iso(),
-            "iterations_done": progress.get("iterations_done", 0),
-            "best_reward": progress.get("best_reward"),
-            "relaunches": max(runner.attempts - 1, 0),
-        }
-    )
+    history.append(history_row(progress, relaunches=max(runner.attempts - 1, 0)))
 
     failure = snapshot_with_retries(state, note)
     if failure:
@@ -817,7 +839,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
         return failure
 
     if state in ("complete", "failed"):
-        alert(state)
+        send_run_alert(args, run_name, exp_dir, state)
     logger.info("chunk finished: %s", state)
     return 1 if state == "failed" else 0
 

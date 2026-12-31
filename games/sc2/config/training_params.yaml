@@ -107,6 +107,10 @@ apm_burst_s: 2.0    # max burst window in seconds (default 2.0)
 # common_episode_seeds: false
 # episode_seed_base: 0           # changes which episode sequence the run draws
 
+# Extra episodes a challenger and the champion each play before the champion is
+# replaced (genetic / cmaes loops). 0 = off. See docs/policies/README.md.
+# champion_confirm_episodes: 0
+
 policy_params:
   population_size: 30      # larger search space needs bigger population
   elite_k: 5

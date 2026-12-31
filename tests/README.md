@@ -82,6 +82,7 @@
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
+  - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
   - [test\_sc2\_actions.py — discrete action grid + race gating](#test_sc2_actionspy--discrete-action-grid--race-gating)
   - [test\_sc2\_tech\_tree.py — hardcoded tech-tree preconditions (issue #346)](#test_sc2_tech_treepy--hardcoded-tech-tree-preconditions-issue-346)
   - [test\_sc2\_reward.py — SC2 reward calc](#test_sc2_rewardpy--sc2-reward-calc)
@@ -954,9 +955,10 @@ section because both the minigame and Simple64 ladder paths,
 plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
-**Tested.** All five observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
-84-dim move_attack_split, 103-dim rich) and the get-spec dispatch; the `select_slot_*` actions
-up to the PySC2 protobuf (not their effect in a running game); the minimap enemy centroid
+**Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
+84-dim move_attack_split, 94-dim move_attack_targets, 103-dim rich) and the get-spec dispatch; the `select_slot_*` and
+`*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
+split with them); the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
 when it is off the current camera view (beacon-idling fix); the `_action_to_call`
 no-spam fix (blocked Move_screen issues select_army once, then no_op on
@@ -1044,6 +1046,16 @@ with the SC2 binary.
 - translation (stand-in `pysc2`): a lone unit is clicked, a cluster is boxed, a one-pixel cluster is widened, an empty slot is `no_op`; a self-play opponent selects from its own slots; selected share per slot
 - CMA-ES and genetic members save and reload with the subset; `all` weights have no slot rows; slot actions are rejected without slots in the observation; `SC2Env` steps a slot action; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): `feature_units` to slot to `select_point` / `select_rect` protobuf; a recorded click still maps to `select_point`
+
+### test_sc2_target_orders.py — `move_target_*` / `attack_target_*` actions (issue #649)
+
+- the functions are outside `FUNCTION_IDS` / `all`; `minigame_targets` resolves; `move_attack_targets` is `move_attack_split` plus ten busy flags; other presets reject the functions
+- targets are ranked from the selected units (any own unit with all or none selected), live and in replay extraction; `move_attack_split` keeps its ranking
+- availability: only targets that exist and orders PySC2 lists; the policy never picks an absent one
+- translation (stand-in `pysc2`): move and attack click the target's pixel and ignore `x` / `y`; absent target is `no_op`; targets forgotten between episodes; a self-play opponent uses its own
+- splitting: a scripted `SC2Env` sequence sends two marines to two shards, with reward shaping seeing the real order and click; hand-set linear weights produce that sequence and send a marine on again after its shard is taken; episode action names and categories
+- CMA-ES and genetic save and resume with the subset; `--play` refreshes the mask
+- with the real PySC2 (skipped without it): two marines click two shards through `transform_obs` / `transform_action`, and `order_length` sets the busy flag
 
 ### test_sc2_actions.py — discrete action grid + race gating
 - `TestSC2Actions`: shape (`_N_SPATIAL × N² + _N_NON_SPATIAL` rows, 4 cols) / dtype float32 / x+y in unit square

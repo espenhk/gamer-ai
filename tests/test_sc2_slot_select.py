@@ -34,7 +34,7 @@ MARINE = 48
 SPLIT = "move_attack_split"
 SLOT = [FIRST_SLOT_FN_IDX + i for i in range(10)]
 #: PySC2's ids for the functions used here.
-NO_OP, SELECT_POINT, SELECT_RECT, SELECT_ARMY, MOVE = 0, 2, 3, 7, 331
+NO_OP, SELECT_POINT, SELECT_RECT, SELECT_ARMY, MOVE, ATTACK = 0, 2, 3, 7, 331, 12
 
 
 def fake_pysc2():
@@ -47,6 +47,7 @@ def fake_pysc2():
         "select_rect": SELECT_RECT,
         "select_army": SELECT_ARMY,
         "Move_screen": MOVE,
+        "Attack_screen": ATTACK,
     }
     actions.FUNCTIONS = SimpleNamespace(**{name: SimpleNamespace(id=i, name=name) for name, i in ids.items()})
     actions.FunctionCall = lambda function, arguments: SimpleNamespace(function=function, arguments=arguments)

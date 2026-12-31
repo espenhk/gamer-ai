@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — SC2 actions that order the selected units onto a target (issue #649)
+
+- New opt-in `fn_subset: minigame_targets` for `sc2_genetic` / `sc2_cmaes`: `minigame_split`
+  plus `move_target_0..4` and `attack_target_0..4`, which send `Move_screen` / `Attack_screen`
+  to the j-th nearest target to the selected units. After `select_slot_i` this lets two units
+  be sent to different targets.
+- It needs the new observation preset `move_attack_targets` (94 dims): `move_attack_split`
+  with the target inputs ranked from the selected units, plus one "has an order" input per
+  own-unit slot.
+- Existing function subsets, presets and saved weights are unchanged. Not yet checked in a
+  running game, and not yet trained.
+
 ### Fixed — `minerl-smoke` CI no longer needs the Minecraft maven hosts on every run (issue #647)
 
 - The built `minerl` 0.4.4 wheel is cached with `actions/cache`, keyed on the runner image,

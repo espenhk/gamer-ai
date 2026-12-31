@@ -103,6 +103,7 @@ def play_episode(env, policy) -> float:
 
 
 def _load_champion(weights_file: str, training_params: dict):
+    from framework.obs_fingerprint import check_obs_fingerprint
     from games.sc2.obs_spec import get_spec
     from games.sc2.play import _load_champion_policy
 
@@ -114,9 +115,11 @@ def _load_champion(weights_file: str, training_params: dict):
 
         # Loaded here rather than through _load_champion_policy to keep the
         # race action mask the champion was trained with.
+        obs_spec = get_spec(map_name, preset=preset)
+        check_obs_fingerprint(weights_file, obs_spec)
         return SC2MultiHeadLinearPolicy.load(
             weights_file,
-            get_spec(map_name, preset=preset),
+            obs_spec,
             race=training_params.get("agent_race", "random"),
             fn_ids=(training_params.get("policy_params") or {}).get("fn_subset"),
         )

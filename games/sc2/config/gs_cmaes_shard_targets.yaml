@@ -26,7 +26,7 @@ training_params:
   policy_params:
     eval_episodes: 4
     fn_subset: [no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]
-    initial_fn_bias: {move_target_0: 5.0}
+    initial_fn_bias: {move_target_0: 3.0}
 
 # Raw-score reward: everything except score_weight is zeroed so the merged
 # reward_config.yaml (master + these overrides) shapes nothing. These overrides

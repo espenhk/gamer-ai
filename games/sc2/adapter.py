@@ -47,7 +47,9 @@ def _check_masked_map_actions(map_name: str, policy_type: str, fn_subset, initia
             "the policy could only ever idle or select."
         )
     by_name = {name: i for i, name in ALL_FUNCTION_NAMES.items()}
-    biased = {by_name.get(name, name) for name in initial_fn_bias or {}}
+    # Any other type is left to the policy, which says what the key must hold.
+    bias_names = initial_fn_bias if isinstance(initial_fn_bias, dict) else {}
+    biased = {by_name.get(name, name) for name in bias_names}
     if biased & masked:
         names = ", ".join(ALL_FUNCTION_NAMES[i] for i in sorted(biased & masked))
         raise ValueError(f"initial_fn_bias names actions masked on {map_name}: {names}.")

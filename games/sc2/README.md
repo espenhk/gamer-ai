@@ -135,7 +135,8 @@ anyway is sent as `no_op`. Function rows are kept, so saved weights load unchang
 that chose an attack now takes its next-best function (which may be `no_op` or `select_army`):
 re-score it. A `--bc` policy cloned from replays that attack-ordered is affected the same way.
 `MoveToBeacon` is **not** masked: an attack order moves the marine to the beacon (scripted
-`Attack_screen` scored 29, `Move_screen` 27, one episode each).
+`Attack_screen` scored 29, `Move_screen` 27, one episode each). A finished `long_cmaes_mtb` champion,
+which plays `Attack_screen` on 239 of 240 steps, scored 13, 24, 21, 16 and 2 (mean 15.2).
 
 **Why target orders on `CollectMineralShards`.** With the `x` / `y` head, `x = sigmoid(k * target_0_x)`
 scored 96.5 at k = 2.4 but 38.8 at 2.0 and 14.8 at 3.0: a click a few pixels short leaves the marines
@@ -940,7 +941,7 @@ and `no_op`. On `CollectMineralShards` `Attack_screen` is masked
 obs_spec_preset: move_attack_targets   # or move_attack, move_attack_split, rich
 policy_params:
   fn_subset: [no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]
-  initial_fn_bias: {move_target_0: 5.0}
+  initial_fn_bias: {move_target_0: 3.0}
 ```
 
 `games/sc2/config/gs_cmaes_shard_targets.yaml` is this setup for `CollectMineralShards`:
@@ -951,10 +952,20 @@ python grid_search.py games/sc2/config/gs_cmaes_shard_targets.yaml --game sc2 --
 
 - **`sc2_cmaes`**: the initial mean is the prior, so candidates are sampled around it.
   **`sc2_genetic`**: the first population is the prior and mutations of it, instead of random weights.
-- **Size it against the noise.** At `initial_sigma: 0.3`, a simulation on stand-in observations (no
-  game) had candidates play `move_target_0` on about 52% of steps with a bias of 2.0 and 97% with 5.0.
-  A real run at 2.0 had a first-generation mean score of 24, against 93 for the prior itself
-  ([#638](https://github.com/espenhk/gamer-ai/issues/638)). No run has used 5.0 yet.
+- **Size it against the noise.** Candidates for `CollectMineralShards` with the action set above,
+  `initial_sigma: 0.3`, 24 per bias, one episode each with the same noise and episode seeds (SC2
+  4.10, issue #667):
+
+  | `move_target_0` bias | Mean score | Median | Scored 0 | Scored 60 or more (random play: 60) |
+  |---|---|---|---|---|
+  | none | 8.5 | 0 | 15 | 1 |
+  | 2.0 | 46.7 | 36.5 | 6 | 10 |
+  | 3.0 | 62.2 | 90.5 | 3 | 14 |
+  | 5.0 | 88.2 | 94 | 0 | 22 |
+
+  A larger bias keeps more candidates alive, but at 5.0 nearly all of them just play the prior, so
+  their ranking is mostly episode noise and the search starts far from anything else. 3.0, the
+  shipped value, keeps most alive with a real spread.
 - **This is prior knowledge put in.** `move_target_0` alone scores about 93, so a result near that is
   the starting point, not something training found.
 - Only a new run (or `--re-initialize`) uses it. A resumed run takes its saved weights, which already

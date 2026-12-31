@@ -164,23 +164,23 @@ class TestZeroWeights(_FakePySC2Case):
 
 
 class TestInitialFnBias(_FakePySC2Case):
-    """``policy_params.initial_fn_bias``, with the values of the shipped grid config."""
+    """``policy_params.initial_fn_bias``.
+
+    The shares asserted here hold for ``BIAS`` at ``SIGMA``, set here so that
+    the shipped grid config can change without touching them.
+    """
+
+    SUBSET = ["no_op", "select_army", "select_slot_0", "select_slot_1", "move_target_0", "move_target_1"]
+    BIAS = {"move_target_0": 5.0}
+    SIGMA = 0.3
 
     def setUp(self):
         super().setUp()
-        with open(GRID_CONFIG, encoding="utf-8") as f:
-            self.training = yaml.safe_load(f)["training_params"]
-        self.params = self.training["policy_params"]
-        self.spec = get_spec(CMS, preset=self.training["obs_spec_preset"])
+        self.spec = get_spec(CMS, preset=TARGETS)
 
     def cmaes(self, **kwargs):
-        kwargs = {"fn_subset": self.params["fn_subset"], "seed": 0, **kwargs}
-        return SC2CMAESPolicy(
-            obs_spec=self.spec,
-            population_size=self.training["population_size"],
-            initial_sigma=self.training["initial_sigma"],
-            **kwargs,
-        )
+        kwargs = {"fn_subset": self.SUBSET, "seed": 0, **kwargs}
+        return SC2CMAESPolicy(obs_spec=self.spec, population_size=24, initial_sigma=self.SIGMA, **kwargs)
 
     def states(self, n=60):
         """Seeded (obs, info) pairs: two marines, either or both selected, several shards."""
@@ -213,7 +213,7 @@ class TestInitialFnBias(_FakePySC2Case):
             np.testing.assert_array_equal(a.to_flat(), b.to_flat())
 
     def test_cmaes_candidates_mostly_play_the_biased_function(self):
-        biased = self.cmaes(initial_fn_bias=self.params["initial_fn_bias"])
+        biased = self.cmaes(initial_fn_bias=self.BIAS)
         plain = self.cmaes()
         for search in (biased, plain):
             search.initialize_random()
@@ -226,30 +226,43 @@ class TestInitialFnBias(_FakePySC2Case):
             obs_spec=self.spec,
             population_size=8,
             elite_k=2,
-            fn_subset=self.params["fn_subset"],
-            initial_fn_bias=self.params["initial_fn_bias"],
+            fn_subset=self.SUBSET,
+            initial_fn_bias=self.BIAS,
         )
         search.initialize_random()
         prior = search._population[0]
         self.assertIs(search._champion, prior)
         self.assertIs(search._placeholder, prior)
-        self.assertEqual(float(np.abs(prior.to_flat()).sum()), 5.0)
+        self.assertEqual(float(np.abs(prior.to_flat()).sum()), self.BIAS["move_target_0"])
         self.assertEqual(self.share_of_move_target_0([prior]), 1.0)
         self.assertGreater(self.share_of_move_target_0(search._population), 0.9)
 
     def test_resume_keeps_the_weights_and_does_not_reapply_the_bias(self):
         for cls in (SC2CMAESPolicy, SC2GeneticPolicy):
-            saved = SC2MultiHeadLinearPolicy(self.spec, fn_ids=self.params["fn_subset"])
+            params = {"fn_subset": self.SUBSET, "initial_fn_bias": self.BIAS}
+            saved = SC2MultiHeadLinearPolicy(self.spec, fn_ids=self.SUBSET)
             build = {"obs_spec": self.spec, "head_names": [], "discrete_actions": np.zeros(0)}
             with tempfile.TemporaryDirectory() as tmp:
                 path = os.path.join(tmp, "weights.yaml")
                 saved.save(path)
                 resumed = cls._construct_or_resume(
-                    weights_file=path, re_initialize=False, policy_params=dict(self.params), **build
+                    weights_file=path, re_initialize=False, policy_params=params, **build
                 )
             np.testing.assert_allclose(resumed._champion.to_flat(), saved.to_flat(), rtol=1e-6)
             if cls is SC2CMAESPolicy:
                 np.testing.assert_allclose(resumed._mean, saved.to_flat(), rtol=1e-6)
+
+    def test_shipped_grid_config_starts_from_its_prior(self):
+        with open(GRID_CONFIG, encoding="utf-8") as f:
+            training = yaml.safe_load(f)["training_params"]
+        params = training["policy_params"]
+        search = SC2CMAESPolicy(
+            obs_spec=get_spec(CMS, preset=training["obs_spec_preset"]),
+            fn_subset=params["fn_subset"],
+            initial_fn_bias=params["initial_fn_bias"],
+        )
+        search.initialize_random()
+        self.assertEqual(float(np.abs(search._mean).sum()), sum(params["initial_fn_bias"].values()))
 
     def test_bad_values_are_rejected(self):
         bad = {
@@ -277,6 +290,13 @@ class TestAdapterCheck(unittest.TestCase):
         for extra in ([], ["select_army", "select_slot_0"]):
             with self.assertRaisesRegex(ValueError, "masked"):
                 self.check(fn_subset=["no_op", "attack_target_0", *extra])
+
+    def test_a_bias_that_is_not_a_mapping_is_left_to_the_policy(self):
+        self.check(fn_subset=["no_op", "move_target_0"], initial_fn_bias=5.0)
+        with self.assertRaisesRegex(ValueError, "must map function names"):
+            SC2CMAESPolicy(
+                obs_spec=get_spec(CMS, preset=TARGETS), fn_subset=["no_op", "move_target_0"], initial_fn_bias=5.0
+            )
 
     def test_biasing_a_masked_action_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "Attack_screen"):

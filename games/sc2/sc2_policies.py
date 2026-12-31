@@ -51,6 +51,7 @@ from games.sc2.actions import (
     DISCRETE_ACTIONS,
     EXTRA_FUNCTION_IDS,
     FUNCTION_IDS,
+    MOVE_TARGET_FUNCTION_IDS,
     N_CATEGORIES,
     SLOT_FUNCTION_IDS,
     SPATIAL_FN_IDS,
@@ -111,6 +112,26 @@ def _fn_row_mask(fn_ids: tuple[int, ...], race_fn_ids: frozenset[int], available
         [(i in race_fn_ids or i in EXTRA_FUNCTION_IDS) and (available is None or i in available) for i in fn_ids],
         dtype=bool,
     )
+
+
+_MOVE_SCREEN_FN_IDX = next(i for i, name in FUNCTION_IDS.items() if name == "Move_screen")
+#: Who wins a tie against ``no_op``, best first; then the lowest other id.
+_TIE_PREFERENCE: tuple[int, ...] = (min(MOVE_TARGET_FUNCTION_IDS), _MOVE_SCREEN_FN_IDX)
+
+
+def _pick_fn_idx(fn_ids: tuple[int, ...], scores: np.ndarray) -> int:
+    """The fn_idx with the highest score; an exact tie never goes to ``no_op``.
+
+    All-zero weights (CMA-ES's initial mean) tie every row, and plain argmax
+    would then play ``no_op`` for ever (issue #667).  Masked rows are ``-inf``.
+    """
+    best = int(np.argmax(scores))
+    if fn_ids[best] != 0:
+        return fn_ids[best]
+    tied = [fn_ids[k] for k in np.flatnonzero(scores == scores[best]) if fn_ids[k] != 0]
+    if not tied:
+        return 0
+    return next((i for i in _TIE_PREFERENCE if i in tied), tied[0])
 
 
 def _available_from_info(info: dict | None) -> set[int] | None:
@@ -289,7 +310,7 @@ class SC2MultiHeadLinearPolicy:
         fn_scores[~mask] = -np.inf
         # If all masked (e.g. race set is empty or nothing available), fall
         # back to no_op (idx 0) which is always a valid PySC2 action.
-        fn_idx = self._fn_ids[int(np.argmax(fn_scores))] if mask.any() else 0
+        fn_idx = _pick_fn_idx(self._fn_ids, fn_scores) if mask.any() else 0
         x = _sigmoid(float(sp_scores[0]))
         y = _sigmoid(float(sp_scores[1]))
         return np.array([fn_idx, x, y, 0.0], dtype=np.float32)

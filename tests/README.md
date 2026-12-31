@@ -86,6 +86,7 @@
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
   - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
+  - [test\_sc2\_neutral\_attack\_mask.py — attack mask and zero-weight start (issue #667)](#test_sc2_neutral_attack_maskpy--attack-mask-and-zero-weight-start-issue-667)
   - [test\_sc2\_actions.py — discrete action grid + race gating](#test_sc2_actionspy--discrete-action-grid--race-gating)
   - [test\_sc2\_tech\_tree.py — hardcoded tech-tree preconditions (issue #346)](#test_sc2_tech_treepy--hardcoded-tech-tree-preconditions-issue-346)
   - [test\_sc2\_reward.py — SC2 reward calc](#test_sc2_rewardpy--sc2-reward-calc)
@@ -1004,7 +1005,7 @@ have to be covered.
 **Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
 84-dim move_attack_split, 94-dim move_attack_targets, 103-dim rich) and the get-spec dispatch; the `select_slot_*` and
 `*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
-split with them); the minimap enemy centroid
+split with them); the neutral-map attack mask and the no-`no_op` tie break (not measured in a game); the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
 when it is off the current camera view (beacon-idling fix); the `_action_to_call`
 no-spam fix (blocked Move_screen issues select_army once, then no_op on
@@ -1100,6 +1101,12 @@ with the SC2 binary.
 - availability: only targets that exist and orders PySC2 lists; the policy never picks an absent one
 - translation (stand-in `pysc2`): move and attack click the target's pixel and ignore `x` / `y`; absent target is `no_op`; targets forgotten between episodes; a self-play opponent uses its own
 - splitting: a scripted `SC2Env` sequence sends two marines to two shards, with reward shaping seeing the real order and click; hand-set linear weights produce that sequence and send a marine on again after its shard is taken; episode action names and categories
+
+### test_sc2_neutral_attack_mask.py — attack mask and zero-weight start (issue #667)
+
+- attack orders and `attack_target_j` are masked on `MoveToBeacon` / `CollectMineralShards` only: not offered, never sampled by extreme-random, sent as `no_op` if they arrive, no selection made for them
+- an exact tie never goes to `no_op`; CMA-ES's saved initial mean orders both marines to a shard; a champion that preferred attack moves instead
+- the adapter rejects an attack-only subset and warns about listed masked actions and shards without `move_target_*`
 - CMA-ES and genetic save and resume with the subset; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): two marines click two shards through `transform_obs` / `transform_action`, and `order_length` sets the busy flag
 

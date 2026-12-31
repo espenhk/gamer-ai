@@ -30,6 +30,8 @@ SELF, NEUTRAL, ENEMY = 1, 3, 4
 MARINE, SHARD, BANELING = 48, 1680, 9
 TARGETS = "move_attack_targets"
 MAP = "CollectMineralShards"
+#: Attack orders are masked on MAP (issue #667), so they are tested on this one.
+COMBAT_MAP = "DefeatZerglingsAndBanelings"
 AVAILABLE = (NO_OP, SELECT_POINT, SELECT_RECT, SELECT_ARMY, MOVE, ATTACK)
 TWO_MARINES = ["no_op", "select_army", "select_slot_0", "select_slot_1", "move_target_0", "move_target_1"]
 
@@ -50,6 +52,10 @@ def marine(x, y, **kwargs):
 
 def shard(x, y):
     return unit(x, y, alliance=NEUTRAL, unit_type=SHARD)
+
+
+def enemy(x, y):
+    return unit(x, y, alliance=ENEMY, unit_type=BANELING)
 
 
 def timestep(units, available=AVAILABLE):
@@ -111,8 +117,8 @@ class _FakePySC2Case(unittest.TestCase):
         cache.start()
         self.addCleanup(cache.stop)
 
-    def make_client(self, preset=TARGETS):
-        self.client = sc2_client.SC2Client(map_name=MAP, obs_spec_preset=preset)
+    def make_client(self, preset=TARGETS, map_name=MAP):
+        self.client = sc2_client.SC2Client(map_name=map_name, obs_spec_preset=preset)
         return self.client
 
     def observe(self, units, preset=TARGETS, **kwargs):
@@ -205,7 +211,8 @@ class TestMask(_FakePySC2Case):
         return {ALL_FUNCTION_NAMES[i] for i in info["available_target_fn_ids"]}
 
     def test_only_present_targets_are_available(self):
-        _, info = self.observe([marine(10, 10, selected=True), shard(20, 20), shard(30, 30)])
+        self.make_client(map_name=COMBAT_MAP)
+        _, info = self.observe([marine(10, 10, selected=True), enemy(20, 20), enemy(30, 30)])
         self.assertEqual(self.targets(info), {f"{k}_target_{j}" for k in ("move", "attack") for j in range(2)})
         self.assertFalse(info["available_target_fn_ids"] & info["available_fn_ids"])
         _, info = self.observe([marine(10, 10, selected=True)])
@@ -238,6 +245,7 @@ class TestMask(_FakePySC2Case):
 
 class TestTranslation(_FakePySC2Case):
     def test_move_and_attack_click_the_target_and_ignore_xy(self):
+        self.make_client(map_name=COMBAT_MAP)
         self.observe([marine(10, 10, selected=True), unit(40, 21, alliance=ENEMY, unit_type=BANELING)])
         for name, sent, fn_idx in (("move_target_0", MOVE, 2), ("attack_target_0", ATTACK, 3)):
             call = self.call(name, x=0.9, y=0.9)
@@ -254,8 +262,9 @@ class TestTranslation(_FakePySC2Case):
         self.assertEqual(self.client.last_fn_idx, 0)
 
     def test_unavailable_order_is_no_op(self):
+        self.make_client(map_name=COMBAT_MAP)
         # PySC2 raises ValueError for an unavailable function, so none may be sent.
-        self.observe([marine(10, 10, selected=True), shard(20, 20)], available=(NO_OP, SELECT_ARMY))
+        self.observe([marine(10, 10, selected=True), enemy(20, 20)], available=(NO_OP, SELECT_ARMY))
         for name in ("move_target_0", "attack_target_0"):
             call = self.call(name)
             self.assertEqual((call.function, call.arguments), (NO_OP, []))

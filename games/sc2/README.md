@@ -113,6 +113,41 @@ Default observation preset: `minigame` (15 dims).
 | `CollectMineralsAndGas` | Economy management minigame |
 | `BuildMarines` | Production-chain minigame |
 
+### Recommended action set per minigame
+
+For `sc2_genetic` and `sc2_cmaes` (the policies that take [`fn_subset`](#function-subset-fn_subset)).
+
+| Map | `obs_spec_preset` | `policy_params.fn_subset` | Evidence |
+|---|---|---|---|
+| `MoveToBeacon` | `minigame` | `minigame_move` | trained well above random ([benchmark](#minigame-benchmark-issue-486)) |
+| `CollectMineralShards` | `move_attack_targets` | `[no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]` | about 90 in training |
+| `FindAndDefeatZerglings` | `move_attack` | `minigame_move` | untested |
+| `DefeatRoaches` | `move_attack_targets` | `minigame_targets` | untested |
+| `DefeatZerglingsAndBanelings` | `move_attack_targets` | `minigame_targets` | untested |
+| `CollectMineralsAndGas` | `minigame` | unset (`all`) | untested |
+| `BuildMarines` | `minigame` | unset (`all`) | untested |
+
+**Attack orders are masked on `MoveToBeacon` and `CollectMineralShards`** (issue #667), whose
+targets are neutral. An attack order on a mineral shard does not move the marines: on
+`CollectMineralShards` hand-set aiming weights scored 96.5 with `Move_screen` and 4.0 with
+`Attack_screen`. The beacon map is masked the same way without its own measurement. There,
+`Attack_screen`, `Attack_minimap` and `attack_target_j` are left out of `info["available_fn_ids"]` /
+`info["available_target_fn_ids"]` for every policy, and one that arrives anyway is sent as `no_op`.
+Function rows are kept, so saved weights load unchanged, but a saved policy that chose an attack now
+takes its next-best function (which may be `no_op` or `select_army`): re-score it. A `--bc` policy
+cloned from replays that attack-ordered is affected the same way.
+
+**Why target orders on `CollectMineralShards`.** With the `x` / `y` head, `x = sigmoid(k * target_0_x)`
+scored 96.5 at k = 2.4 but 38.8 at 2.0 and 14.8 at 3.0: a click a few pixels short leaves the marines
+short of the shard, the inputs stop changing and the same click repeats. Two CMA-ES arms over `x` / `y`
+scored 6 and 9, random play 13 and a scripted nearest-shard player 95 (30 episodes each). Starting
+such a run logs a warning.
+
+**Start of a search.** Where function scores tie, as with CMA-ES's all-zero initial mean, the policy
+takes `move_target_0`, else `Move_screen`, else the first function that is not `no_op` (it used to take
+`no_op` for ever). Only exact ties with `no_op` change. Candidates sampled around the mean are not
+affected, and with `x` / `y` the zero mean only walks to the screen centre.
+
 ### Ladder maps
 
 Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simple64`, `AbyssalReef`) runs the agent against a built-in bot and uses the extended observation that adds economy, score-cumulative and minimap-visibility features.
@@ -454,7 +489,7 @@ So `select_slot_0`, `move_target_0`, `select_slot_1`, `move_target_0` sends two 
 
 **Translation** (`SC2Client`): the click is the pixel of target `j` in the last observation; the action's `x` / `y` are ignored. Reward shaping and analytics see what was sent (`action_fn_idx` 2 or 3 and the real click); the action counts keep the function's own name.
 
-**Mask.** A function is offered only while target `j` exists and PySC2 lists `Move_screen` / `Attack_screen` (`info["available_target_fn_ids"]`). One that arrives anyway, or under another preset, is a `no_op`. The functions are rejected at start-up without this preset, because the other presets rank targets differently.
+**Mask.** A function is offered only while target `j` exists and PySC2 lists `Move_screen` / `Attack_screen` (`info["available_target_fn_ids"]`). `attack_target_j` is never offered on [neutral-target maps](#recommended-action-set-per-minigame). One that arrives anyway, or under another preset, is a `no_op`. The functions are rejected at start-up without this preset, because the other presets rank targets differently.
 
 **Weights** (CMA-ES or genetic, per function row one weight per input, plus the two `x` / `y` rows):
 
@@ -473,7 +508,7 @@ So `select_slot_0`, `move_target_0`, `select_slot_1`, `move_target_0` sends two 
 
 **What is scripted and what is learned.** `move_target_0` does the pathing: the nearest shard to a selected marine needs no learning. The policy still has to learn which slot to select, when to order and when to leave it, which target rank (two marines can have the same nearest shard, and nothing in the observation says where the other one is heading), move or attack, and, with `Move_screen` still in the subset, where to run from Banelings. Hand-set weights in `tests/test_sc2_target_orders.py` show that a linear policy can express the two-marine split; no run has shown that training finds it.
 
-**Not checked in a running game**: that the click on a target collects a shard or attacks the unit, and that `order_length` behaves as described.
+**Not checked in a running game**: that the click on a target collects a shard or attacks the unit (nor that `move_target_j` never gets stuck), and that `order_length` behaves as described.
 
 **Other policies.** Only `sc2_genetic` and `sc2_cmaes`. With `--bc`, no replay action maps to a target order, so those rows start at zero.
 
@@ -860,7 +895,7 @@ functions a map needs. It changes the action head only; observations are unaffec
 | Value | Functions | Parameters (`minigame` obs, 15 dims) |
 |---|---|---|
 | unset or `all` (default) | all 116 | 1,770 |
-| `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` | 90 |
+| `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` (masked on neutral-target maps) | 90 |
 | `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs own-unit slots, use it with `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
 | `minigame_targets` | `minigame_split` plus `move_target_0..4` and `attack_target_0..4`; needs `move_attack_targets` ([target orders](#target-orders-issue-649)) | not usable (needs slots) |
 | a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
@@ -875,7 +910,8 @@ policy_params:
 `no_op`, `move_camera` and the `select_*` functions before the marine is selected; after
 `select_army` it adds `Move_*`, `Attack_*`, `Stop_quick`, `HoldPosition_quick`, `Smart_*` and
 `Patrol_*`. The preset keeps one way to select, the two ways to send the marine to a screen point,
-and `no_op`. `CollectMineralShards` can use it too.
+and `no_op`. On `MoveToBeacon` and `CollectMineralShards` `Attack_screen` is masked
+([why](#recommended-action-set-per-minigame)); a list without it saves its weights.
 
 - Set it under `policy_params`. At the top level of `training_params` the run stops with an error (a list there would be a grid axis).
 - Weights saved with a subset hold only its `fn_idx_{id}` rows plus a `fn_subset` list. Loading
@@ -883,7 +919,8 @@ and `no_op`. `CollectMineralShards` can use it too.
   error; retrain with `--re-initialize` or set the matching value. `--play` / `--eval` follow the
   file; `benchmark score` follows the experiment's `training_params.yaml`.
 - `--bc` fits only the subset's rows and drops demonstration steps that use other functions.
-- A subset with nothing but `no_op` for `agent_race` is rejected. If none of the subset is
+- A subset with nothing but `no_op` for `agent_race` (or nothing but `no_op` and masked attack
+  orders for the map) is rejected. If none of the subset is
   available at a given step, the policy emits `no_op`.
 
 ---

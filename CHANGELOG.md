@@ -17,6 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — SC2: attack orders stranded the marines, and a zero policy idled (issue #667)
+
+- **Behaviour change.** On `MoveToBeacon` and `CollectMineralShards`,
+  `Attack_screen`, `Attack_minimap` and `attack_target_j` are masked for every
+  policy and sent as `no_op` if one arrives. Weight files load unchanged, but a
+  saved policy that attack-ordered now takes its next-best function; re-score it
+  before comparing with old runs. Other maps are unaffected.
+- `SC2MultiHeadLinearPolicy` (`sc2_genetic`, `sc2_cmaes`) no longer picks
+  `no_op` on an exact tie, so CMA-ES's all-zero mean issues orders.
+- Startup warns about masked actions listed in `fn_subset`, and about
+  `CollectMineralShards` without `move_target_*`. A recommended action set per
+  minigame is in `games/sc2/README.md`.
+
 ### Added — start an SB3 experiment from another's saved model (issue #657)
 
 - `policy_params.warm_start_from` (an experiment directory or model `.zip`),

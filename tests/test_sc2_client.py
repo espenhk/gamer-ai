@@ -1316,7 +1316,7 @@ class TestSC2ClientAvailableFnIds(unittest.TestCase):
         old_cache = sc2_client_mod._pysc2_id_to_fn_idx
         try:
             sc2_client_mod._pysc2_id_to_fn_idx = {}
-            client = SC2Client(map_name="MoveToBeacon")
+            client = SC2Client(map_name="DefeatRoaches")  # no map mask (issue #667)
             client._unit_type_id_to_race = {1: "terran"}
             # {} prevents _compute_owned_buildings from rebuilding the lookup via
             # pysc2 (which would activate the tech-tree filter and block most actions).

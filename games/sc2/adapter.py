@@ -28,6 +28,38 @@ register_continuous_action_incompatible(
 )
 
 
+def _check_neutral_map_actions(map_name: str, policy_type: str, fn_subset) -> None:
+    """Say so when a neutral-target map's action set cannot work as configured (issue #667).
+
+    Only for the policies that take ``fn_subset``.
+    """
+    from games.sc2.actions import ALL_FUNCTION_NAMES, MOVE_TARGET_FUNCTION_IDS, resolve_fn_subset
+    from games.sc2.client import masked_fn_ids
+
+    masked = masked_fn_ids(map_name)
+    if policy_type not in ("sc2_genetic", "sc2_cmaes") or not masked:
+        return
+    ids = set(resolve_fn_subset(fn_subset))
+    if not ids - masked - {0}:
+        raise ValueError(
+            f"fn_subset has only no_op and attack orders, which are masked on {map_name}; "
+            "the policy could only ever emit no_op."
+        )
+    if fn_subset not in (None, "all") and ids & masked:
+        logger.warning(
+            "[SC2Adapter] %s: attack orders do not move units onto neutral targets, so these fn_subset "
+            "actions are masked and their weights unused: %s",
+            map_name,
+            ", ".join(ALL_FUNCTION_NAMES[i] for i in sorted(ids & masked)),
+        )
+    if map_name == "CollectMineralShards" and not ids & MOVE_TARGET_FUNCTION_IDS.keys():
+        logger.warning(
+            "[SC2Adapter] %s without move_target_* actions: searches that regress x / y scored below random play "
+            "in short runs. See 'Recommended action set per minigame' in games/sc2/README.md.",
+            map_name,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Picklable env factory (used by framework.parallel_eval for issue #229)
 # ---------------------------------------------------------------------------
@@ -160,6 +192,7 @@ class SC2Adapter:
             pp = {}
             training_params["policy_params"] = pp
         pp["_agent_race"] = training_params.get("agent_race", "random")
+        _check_neutral_map_actions(map_name, policy_type, pp.get("fn_subset"))
 
         if policy_type == "sc2_cnn":
             screen_layers = training_params.get("screen_layers") or []

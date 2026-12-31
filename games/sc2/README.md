@@ -1010,7 +1010,9 @@ policy_params:
 python grid_search.py games/sc2/config/gs_sc2_cnn_template.yaml --game sc2
 ```
 
-The provided template sweeps `population_size ∈ {10, 20}`, `initial_sigma ∈ {0.005, 0.01}`, and `idle_bonus ∈ {0.0, 0.5}` on DefeatRoaches with the minigame flat-obs preset and two screen channels (`player_relative` + `unit_hit_points`). That is 2 × 2 × 2 = 8 combinations, each running 40 generations.
+The provided template sweeps `population_size ∈ {10, 20, 50}` and `initial_sigma ∈ {0.005, 0.01}` on Simple64 with the `rich` flat-obs preset, nine screen and two minimap channels. That is 3 × 2 = 6 combinations, each running 100 generations.
+
+In a grid config, a plain list for `screen_layers` / `minimap_layers` is one set of channels, not a sweep. To compare sets, give a list of lists, e.g. `screen_layers: [[player_relative], [player_relative, unit_hit_points]]`. Use the PySC2 layer names exactly: an unknown name silently gives an all-zero channel.
 
 Champion weights are saved as `<experiment_dir>/weights.npz`. Trainer state (ES mean vector and current σ) is saved as `<experiment_dir>/trainer_state.npz` and is reloaded automatically on restart.
 

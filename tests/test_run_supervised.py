@@ -247,6 +247,30 @@ def test_grid_with_a_one_value_list_is_refused(tmp_path):
     assert rs.resolve_experiment_dir(game="sc2", grid_config=cfg).name == "x"
 
 
+def test_refusal_says_where_a_list_valued_setting_goes(tmp_path):
+    """A top-level hidden_sizes list is a sweep; the message points at policy_params (#673)."""
+    cfg = tmp_path / "g.yaml"
+    text = "base_name: x\ngame: sc2\ntraining_params:\n  policy_type: sc2_reinforce\n  {}\n"
+    for line in ("hidden_sizes: [[16, 16]]", "hidden_sizes: [16, 32, 16]"):
+        cfg.write_text(text.format(line))
+        with pytest.raises(SystemExit, match=r"hidden_sizes.*training_params\.policy_params"):
+            rs.resolve_experiment_dir(game="sc2", grid_config=cfg)
+    cfg.write_text(text.format("policy_params: {hidden_sizes: [16, 32, 16]}"))
+    assert rs.resolve_experiment_dir(game="sc2", grid_config=cfg).name == "x"
+    template = rs.REPO_ROOT / "games/sc2/config/gs_reinforce_template.yaml"
+    assert rs.resolve_experiment_dir(game="sc2", grid_config=template).name == "v2"
+
+
+def test_grid_with_top_level_spatial_layers_is_accepted(tmp_path):
+    """screen_layers / minimap_layers cannot go under policy_params; a flat list is a value (#673)."""
+    cfg = tmp_path / "g.yaml"
+    cfg.write_text(
+        "base_name: x\ngame: sc2\ntraining_params:\n  policy_type: sc2_cnn\n"
+        "  screen_layers: [player_relative, selected]\n  minimap_layers: []\n"
+    )
+    assert rs.resolve_experiment_dir(game="sc2", grid_config=cfg).name == "x"
+
+
 def test_same_named_dirs_do_not_collide_marker_follows_resolved_dir(tmp_path, monkeypatch):
     """Two same-named dirs exist; only the resolved one's marker matters."""
     sac, gen = tmp_path / "sac" / "e", tmp_path / "genetic" / "e"

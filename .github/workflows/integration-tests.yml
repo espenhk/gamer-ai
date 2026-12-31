@@ -74,6 +74,8 @@ jobs:
               - 'tests/test_car_racing_analytics.py'
               - 'tests/test_car_racing_evaluate.py'
               - 'tests/test_car_racing_render_skip.py'
+              - 'tests/test_car_racing_policies.py'
+              - 'games/tmnf/policies.py'
               - 'tests/integration/test_convergence_smoke.py'
               - 'framework/**'
               - 'main.py'
@@ -197,6 +199,12 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/test_car_racing_render_skip.py -v
+
+      # The ppo / sac cases need SB3 and run in tests.yml:test-sb3.
+      - name: Run CarRacing policy training tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_car_racing_policies.py -v -rs
 
   # -----------------------------------------------------------------
   # Gymnasium classic control — pure Python, no external binary.  The

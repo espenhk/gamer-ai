@@ -192,10 +192,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--eval-model",
         default=None,
-        choices=["final", "best"],
+        choices=["final", "best", "mean"],
         help=(
             "Which SB3 model --eval loads: 'final' (default, the last resume checkpoint) or "
-            "'best' (saved at the best single training episode).  car_racing / gym_* only."
+            "'best' (saved at the best single training episode), or 'mean' for the CMA-ES search "
+            "mean instead of its champion.  car_racing / gym_* only."
         ),
     )
     parser.add_argument(

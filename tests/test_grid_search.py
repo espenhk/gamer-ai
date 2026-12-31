@@ -847,7 +847,6 @@ class TestContinuousGameGridTemplates:
 
     TEMPLATES = [
         ("games/car_racing/config/gs_genetic.yaml", "car_racing", 6),
-        ("games/car_racing/config/gs_cmaes.yaml", "car_racing", 4),
         ("games/car_racing/config/gs_hill_climbing.yaml", "car_racing", 6),
         ("games/beamng/config/gs_genetic.yaml", "beamng", 6),
         ("games/beamng/config/gs_cmaes.yaml", "beamng", 6),
@@ -864,6 +863,9 @@ class TestContinuousGameGridTemplates:
         ("games/gym_mujoco/config/gs_sac.yaml", "gym_mujoco", 4),
         ("games/gym_mujoco/config/gs_ppo.yaml", "gym_mujoco", 4),
     ]
+
+    #: Configs for one long run: no axis, so scripts/long_run.py can drive them.
+    SINGLE_RUNS = [("games/car_racing/config/gs_cmaes.yaml", "car_racing", 1)]
 
     @staticmethod
     def _header_combo_count(path):
@@ -891,7 +893,15 @@ class TestContinuousGameGridTemplates:
             f"{path} header documents {header_count} combos but the grid expands to {len(combos)}"
         )
 
-    @pytest.mark.parametrize("path,game,n_combos", TEMPLATES)
+    @pytest.mark.parametrize("path,game,n_combos", SINGLE_RUNS)
+    def test_single_run_config_is_one_unswept_combination(self, path, game, n_combos):
+        _, loaded_game, _track, training, reward, _dist, _bc = _load_grid_config(path)
+        assert loaded_game == game
+        combos, varied_keys = _expand_grid(training, reward)
+        assert len(combos) == n_combos == self._header_combo_count(path)
+        assert varied_keys == []
+
+    @pytest.mark.parametrize("path,game,n_combos", TEMPLATES + SINGLE_RUNS)
     def test_template_reward_keys_are_valid_for_game(self, path, game, n_combos):
         """Every reward_params key must be accepted by the game's RewardConfig."""
         import dataclasses

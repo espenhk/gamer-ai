@@ -36,7 +36,7 @@ HELD_OUT_SEED_COUNT = 10_000
 DEFAULT_EVAL_EPISODES = 100
 
 #: Numpy policies that act deterministically once loaded from their weights file.
-_DETERMINISTIC_CHAMPION_POLICIES = ("hill_climbing", "genetic", "neural_net")
+_DETERMINISTIC_CHAMPION_POLICIES = ("hill_climbing", "genetic", "neural_net", "cmaes")
 
 
 def held_out_seeds(n: int) -> list[int]:
@@ -96,14 +96,15 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
 
     *model* selects the SB3 file: ``"final"`` (default; the resume checkpoint,
     i.e. the state at the last save) or ``"best"`` (saved at the best single
-    training episode).  The numpy policies keep only their champion.
+    training episode).  The numpy policies keep their champion; ``cmaes`` also
+    has ``"mean"``, the search mean saved after every generation.
 
     Returns ``(policy, info)`` where *info* says what was loaded.
     """
     from framework.obs_fingerprint import check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY
     from framework.sb3_policies import _SB3Policy
-    from framework.training import _make_policy
+    from framework.training import _make_policy, _mean_weights_path
 
     weights_file = game_spec.weights_file
     cls = POLICY_REGISTRY.get(policy_type)
@@ -112,6 +113,8 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
 
     policy: Any
     if issubclass(cls, _SB3Policy):
+        if model == "mean":
+            raise ValueError(f"--eval-model mean applies to cmaes, not {policy_type!r}.")
         model = model or "final"
         path = saved_model_path(weights_file, model)
         check_obs_fingerprint(weights_file, game_spec.obs_spec)
@@ -130,22 +133,24 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
             f"--eval does not support policy_type={policy_type!r}: it supports the SB3 policies and "
             f"{', '.join(_DETERMINISTIC_CHAMPION_POLICIES)}."
         )
-    if model is not None:
-        raise ValueError(f"--eval-model applies to SB3 policies; {policy_type!r} saves only its champion.")
-    if not os.path.exists(weights_file):
-        raise FileNotFoundError(f"No saved weights at {weights_file}")
+    use_mean = model == "mean" and policy_type == "cmaes"
+    if model is not None and not use_mean:
+        raise ValueError(f"--eval-model {model} does not apply to {policy_type!r}.")
+    load_file = _mean_weights_path(weights_file) if use_mean else weights_file
+    if not os.path.exists(load_file):
+        raise FileNotFoundError(f"No saved weights at {load_file}")
     check_obs_fingerprint(weights_file, game_spec.obs_spec)
     policy = _make_policy(
         policy_type,
         obs_spec=game_spec.obs_spec,
         head_names=game_spec.head_names,
         discrete_actions=game_spec.discrete_actions,
-        weights_file=weights_file,
+        weights_file=load_file,
         policy_params=policy_params,
         re_initialize=False,
         game_name=game_spec.game_name,
     )
-    return policy, {"model": "champion", "model_file": weights_file}
+    return policy, {"model": "mean" if use_mean else "champion", "model_file": load_file}
 
 
 def _run_episode(env: Any, policy: Any, seed: int) -> dict:

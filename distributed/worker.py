@@ -405,7 +405,6 @@ def run_worker(
         # For TMNF the track comes from training_params["track"]; for other
         # games spec.track carries an explicit override (may be None).
         track_override = spec.track if spec.track else None
-        experiment_dir, weights_file, reward_cfg_file = _setup_experiment_dir(adapter, spec.name, t, r, track_override)
 
         # --- start heartbeat ---
         hb = _HeartbeatThread(base, spec.name, worker_id, heartbeat_interval, auth_headers)
@@ -415,6 +414,9 @@ def run_worker(
         t_with_pp = dict(t)
         t_with_pp["policy_params"] = _build_policy_params(t)
         try:
+            experiment_dir, weights_file, reward_cfg_file = _setup_experiment_dir(
+                adapter, spec.name, t, r, track_override, keep_weights=not re_initialize
+            )
             game_spec = adapter.build_game_spec(
                 spec.name,
                 experiment_dir,

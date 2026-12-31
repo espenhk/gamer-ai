@@ -300,7 +300,9 @@ def resolve_experiment_dir(
       exactly as ``main.py::_run_one``.
     * grid mode: ``adapter.experiment_dir(base_name, <the single combo>, track)``
       exactly as ``grid_search.py::_setup_experiment_dir``.  The grid must
-      expand to a single combination.
+      expand to a single combination written with plain values: a one-value
+      list makes ``grid_search.py`` train in a sub-folder these scripts would
+      not watch or snapshot.
     """
     import yaml
 
@@ -315,6 +317,9 @@ def resolve_experiment_dir(
         combos, varied = gs._expand_grid(t_spec, r_spec)
         if len(combos) != 1:
             raise SystemExit(f"--grid-config must expand to exactly one combination (got {len(combos)})")
+        swept = [k for k in varied if k not in gs._MAP_AXIS_KEYS]  # a map list adds no sub-folder
+        if swept:
+            raise SystemExit(f"--grid-config: write plain values, not one-value lists, for {', '.join(swept)}")
         rel = adapter.experiment_dir(base_name, combos[0]["training_params"], track or cfg_track)
     else:
         with open(os.path.join(REPO_ROOT, adapter.config_dir, "training_params.yaml")) as f:

@@ -56,11 +56,17 @@ _EXPECTED_DEFAULTS = {
         "mutation_scale": "0.1",
         "mutation_share": "1.0",
         "eval_episodes": "1",
+        "bias_term": "False",
+        "proportional_pedals": "False",
     },
     "CMAESPolicy": {
         "population_size": "20",
         "initial_sigma": "0.3",
         "eval_episodes": "1",
+        "bias_term": "False",
+        "proportional_pedals": "False",
+        "initial_accel_bias": "0.0",
+        "initial_brake_bias": "0.0",
     },
     "NeuralDQNPolicy": {
         "hidden_sizes": "[64, 64]",

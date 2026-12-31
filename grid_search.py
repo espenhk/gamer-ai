@@ -40,6 +40,7 @@ import yaml
 
 from framework.env_loader import load_dotenv
 from framework.obs_fingerprint import fingerprint_path
+from framework.policies import LINEAR_OUTPUT_KEYS, check_linear_output
 
 load_dotenv()
 
@@ -706,12 +707,27 @@ def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _check_saved_linear_weights(weights_file: str, t: dict[str, Any]) -> None:
+    """Raise if saved linear weights do not fit this combo's output options."""
+    if t.get("policy_type", "hill_climbing") not in ("hill_climbing", "genetic", "cmaes"):
+        return
+    if not os.path.exists(weights_file):
+        return
+    with open(weights_file) as f:
+        cfg = yaml.safe_load(f)
+    if isinstance(cfg, dict) and cfg:
+        params = _build_policy_params(t)
+        asked = {k: bool(params.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
+        check_linear_output(cfg, **asked, source=weights_file)
+
+
 def _setup_experiment_dir(
     adapter,
     name: str,
     t: dict[str, Any],
     r: dict[str, Any],
     track_override: str | None,
+    keep_weights: bool = True,
 ) -> tuple[str, str, str]:
     """Create experiment dir, write config files. Returns (experiment_dir, weights_file, reward_cfg_file)."""
     base_name, param_suffix = _split_grid_run_name(name)
@@ -723,6 +739,9 @@ def _setup_experiment_dir(
     training_params_file = f"{experiment_dir}/training_params.yaml"
 
     os.makedirs(experiment_dir, exist_ok=True)
+    # Before the config files are overwritten: an old folder must stay as it was.
+    if keep_weights:
+        _check_saved_linear_weights(weights_file, t)
 
     reward_master = os.path.join(adapter.config_dir, "reward_config.yaml")
     with open(reward_master) as f:
@@ -756,7 +775,9 @@ def _run_local(
         r = combo["reward_params"]
         logger.info("=== Run %d/%d: %s ===", i, n, name)
 
-        experiment_dir, weights_file, reward_cfg_file = _setup_experiment_dir(adapter, name, t, r, track_override)
+        experiment_dir, weights_file, reward_cfg_file = _setup_experiment_dir(
+            adapter, name, t, r, track_override, keep_weights=not re_initialize and bc_warmstart_dir is None
+        )
 
         if bc_warmstart_dir is not None:
             _copy_bc_weights(bc_warmstart_dir, experiment_dir)
@@ -819,7 +840,9 @@ def _run_distributed(
     for combo, name in zip(combos, names):
         t = combo["training_params"]
         r = combo["reward_params"]
-        experiment_dir, _, _ = _setup_experiment_dir(adapter, name, t, r, track_override)
+        experiment_dir, _, _ = _setup_experiment_dir(
+            adapter, name, t, r, track_override, keep_weights=not re_initialize and bc_warmstart_dir is None
+        )
         if bc_warmstart_dir is not None:
             _copy_bc_weights(bc_warmstart_dir, experiment_dir)
         track = adapter.track_label(t, track_override)

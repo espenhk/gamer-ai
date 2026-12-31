@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Grid configs: list-valued settings (#673)
+
+- In a grid config, a plain list for `screen_layers` / `minimap_layers` is now one set of layers;
+  it used to sweep over the single names, and each run got an all-zero input. A list of lists still
+  sweeps. This also lets `long_run.py` / `run_supervised.py` accept `sc2_cnn` grid configs.
+- `gs_sc2_cnn_template.yaml` expands to 6 runs (was 108), and four layer names that PySC2 does not
+  have are corrected (`unit_hit_points`, `unit_shields`, `unit_energy`, `visibility_map`).
+- `gs_reinforce_template.yaml` has `hidden_sizes` under `policy_params`, so the long-run scripts
+  accept it. **It now trains in `.../DefeatRoaches/v2/`**, not `v2/hs[16, 256, 256, 256, 16]/`.
+  To continue an earlier run, move the files from that sub-folder up into `v2/`.
+- The long-run scripts' refusal message now says where a list-valued setting goes.
+
 ### Added — start an SB3 experiment from another's saved model (issue #657)
 
 - `policy_params.warm_start_from` (an experiment directory or model `.zip`),

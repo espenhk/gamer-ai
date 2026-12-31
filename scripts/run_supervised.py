@@ -302,7 +302,9 @@ def resolve_experiment_dir(
       exactly as ``grid_search.py::_setup_experiment_dir``.  The grid must
       expand to a single combination written with plain values: a one-value
       list makes ``grid_search.py`` train in a sub-folder these scripts would
-      not watch or snapshot.
+      not watch or snapshot.  A setting that is itself a list (``hidden_sizes``)
+      goes under ``policy_params``; ``screen_layers`` / ``minimap_layers`` are
+      plain lists at the top level.
     """
     import yaml
 
@@ -315,11 +317,20 @@ def resolve_experiment_dir(
 
         base_name, _g, cfg_track, t_spec, r_spec, _d, _b = gs._load_grid_config(str(grid_config))
         combos, varied = gs._expand_grid(t_spec, r_spec)
+        list_hint = (
+            "A setting that is itself a list (such as hidden_sizes) goes as a plain list "
+            "under training_params.policy_params."
+        )
         if len(combos) != 1:
-            raise SystemExit(f"--grid-config must expand to exactly one combination (got {len(combos)})")
+            raise SystemExit(
+                f"--grid-config must expand to exactly one combination (got {len(combos)} "
+                f"from {', '.join(varied)}). {list_hint}"
+            )
         swept = [k for k in varied if k not in gs._MAP_AXIS_KEYS]  # a map list adds no sub-folder
         if swept:
-            raise SystemExit(f"--grid-config: write plain values, not one-value lists, for {', '.join(swept)}")
+            raise SystemExit(
+                f"--grid-config: write plain values, not one-value lists, for {', '.join(swept)}. {list_hint}"
+            )
         rel = adapter.experiment_dir(base_name, combos[0]["training_params"], track or cfg_track)
     else:
         with open(os.path.join(REPO_ROOT, adapter.config_dir, "training_params.yaml")) as f:

@@ -611,9 +611,22 @@ def _load_grid_config(
     return base_name, game, track, training_spec, reward_spec, distribute_cfg, bc_cfg
 
 
+# training_params whose value is itself a list, read only from the top level (not
+# from policy_params): a flat list is the value, a list of lists sweeps over sets.
+_LIST_VALUED_KEYS = ("screen_layers", "minimap_layers")
+
+
+def _is_sweep(key: str, val: Any) -> bool:
+    """True if the grid varies *key* over the items of *val*."""
+    if not isinstance(val, list):
+        return False
+    return key not in _LIST_VALUED_KEYS or any(isinstance(v, list) for v in val)
+
+
 def _expand_grid(training_spec: dict[str, Any], reward_spec: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
     """
-    Expand all list-valued params into a Cartesian product.
+    Expand all list-valued params into a Cartesian product
+    (``_LIST_VALUED_KEYS`` only when given a list of lists).
     Each element of the returned list is a flat dict:
         {"training_params": {...}, "reward_params": {...}}
     Also returns the list of varied keys (in order) for name generation.
@@ -621,7 +634,7 @@ def _expand_grid(training_spec: dict[str, Any], reward_spec: dict[str, Any]) -> 
     # Collect axes: (key, [values], "training"|"reward")
     axes = []
     for key, val in training_spec.items():
-        if isinstance(val, list):
+        if _is_sweep(key, val):
             axes.append((key, val, "training"))
     for key, val in reward_spec.items():
         if isinstance(val, list):

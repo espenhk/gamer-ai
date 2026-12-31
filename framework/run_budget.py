@@ -13,6 +13,9 @@ loops
 * flush learner state every ``$GAMER_AI_FLUSH_S`` seconds, when the best
   changes and when they stop.
 
+SB3 also records ``last_step``, the step at the last finished episode, which
+can be ahead of ``iterations_done`` (the saved state).
+
 An "iteration" is a sim, generation or episode for the framework loops and an
 env timestep for SB3.
 """
@@ -76,6 +79,15 @@ class RunBudget:
         self.target: int | None = data.get("target")
         #: Episode length (s) the best reward was measured at, for games that ramp it.
         self.baseline_s: float | None = data.get("baseline_s")
+        #: Newest step this invocation logged (SB3 only); see :meth:`note_step`.
+        self.last_step: int | None = None
+
+    def note_step(self, step: int) -> None:
+        """Record that training has logged *step*, without moving ``iterations_done``."""
+        if not self.active:
+            return
+        self.last_step = int(step)
+        self.flush()
 
     @classmethod
     def from_env(cls) -> RunBudget:
@@ -150,6 +162,7 @@ class RunBudget:
             "best_reward": self.best_reward if math.isfinite(self.best_reward) else None,
             "mutation_scale": self.mutation_scale,
             "baseline_s": self.baseline_s,
+            "last_step": self.last_step,
             "complete": bool(complete),
             "updated_at": self._clock(),
         }

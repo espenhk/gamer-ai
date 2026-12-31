@@ -86,21 +86,14 @@ def write_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
         logger.warning("Could not write observation-scale record %s: %s", path, exc)
 
 
-def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
-    """Log one message if saved weights may not match *obs_spec*.
+def obs_fingerprint_diffs(weights_file: str, obs_spec: ObsSpec) -> list[str] | None:
+    """How the record of *weights_file* differs from *obs_spec* (empty: it matches).
 
-    Silent when there are no saved weights or the record matches.
+    None when there is no readable record to compare with.
     """
-    if not any(os.path.exists(p) for p in _saved_model_paths(weights_file)):
-        return
     path = fingerprint_path(weights_file)
     if not os.path.exists(path):
-        logger.info(
-            "No observation-scale record for %s (saved by an older version): "
-            "cannot check that it was trained with the current scales.",
-            weights_file,
-        )
-        return
+        return None
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -108,7 +101,7 @@ def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
         saved_names = list(data["names"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         logger.warning("Unreadable observation-scale record %s: %s", path, exc)
-        return
+        return None
 
     names = obs_spec.names
     current = dict(zip(names, map(float, obs_spec.scales), strict=True))
@@ -119,6 +112,24 @@ def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
     diffs += [f"{n}: removed" for n in saved_names if n not in current]
     if not diffs and names != saved_names:
         diffs = ["feature order changed"]
+    return diffs
+
+
+def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
+    """Log one message if saved weights may not match *obs_spec*.
+
+    Silent when there are no saved weights or the record matches.
+    """
+    if not any(os.path.exists(p) for p in _saved_model_paths(weights_file)):
+        return
+    if not os.path.exists(fingerprint_path(weights_file)):
+        logger.info(
+            "No observation-scale record for %s (saved by an older version): "
+            "cannot check that it was trained with the current scales.",
+            weights_file,
+        )
+        return
+    diffs = obs_fingerprint_diffs(weights_file, obs_spec)
     if not diffs:
         return
     listed = ", ".join(diffs[:_MAX_LISTED])

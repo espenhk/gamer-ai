@@ -8,6 +8,12 @@ SB3 timesteps on a tiny dummy environment — no game binary required.
 from __future__ import annotations
 
 import dataclasses
+import json
+import logging
+import os
+import shutil
+import signal
+import zipfile
 
 import numpy as np
 import pytest
@@ -16,11 +22,16 @@ pytest.importorskip("stable_baselines3")
 pytest.importorskip("sb3_contrib")
 
 import gymnasium as gym
+from stable_baselines3.common.monitor import Monitor
 
+from framework import sb3_support
 from framework.base_env import BaseGameEnv
+from framework.obs_fingerprint import fingerprint_path
 from framework.obs_spec import ObsDim, ObsSpec
 from framework.policies import POLICY_REGISTRY
 from framework.run_config import GameSpec, RunConfig
+from framework.sb3_policies import _checkpoint_zip_path, _model_zip_path, _replay_buffer_path
+from framework.sb3_support import wrap_env_for_sb3
 from framework.training import train_rl
 
 _OBS_DIM = 3
@@ -476,3 +487,346 @@ def test_sb3_loop_records_progress_finish_and_trace(tmp_path):
     assert sim.extra("finish_time_clock") == "race"
     assert sim.canonical_score is not None
     assert sim.trace is not None and sim.trace.speed_trace
+
+
+# --------------------------------------------------------------------------- #
+# Graceful stop (issue #662)                                                   #
+# --------------------------------------------------------------------------- #
+
+
+class _SignalEnv(_DummyEnv):
+    """Sends this process *sig* during its *at*-th step (counted across episodes)."""
+
+    def __init__(self, sig: int, at: int) -> None:
+        super().__init__()
+        self._sig, self._at, self._total = sig, at, 0
+
+    def step(self, action):
+        self._total += 1
+        if self._total == self._at:
+            os.kill(os.getpid(), self._sig)
+        return super().step(action)
+
+
+def _checkpoint_steps(weights_file: str) -> int:
+    with zipfile.ZipFile(_checkpoint_zip_path(weights_file)) as zf:
+        return json.loads(zf.read("data"))["num_timesteps"]
+
+
+_SAC = {"total_timesteps": 200, "buffer_size": 500, "learning_starts": 10, "batch_size": 8, "seed": 0}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+@pytest.mark.parametrize(("sig", "ignored"), [(signal.SIGTERM, False), (signal.SIGINT, False), (signal.SIGINT, True)])
+def test_stopped_run_saves_and_resumes_at_the_same_step(tmp_path, monkeypatch, caplog, sig, ignored):
+    """A stop between checkpoints saves everything; SIGINT ignored is how a background job starts."""
+    progress = tmp_path / "run_progress.json"
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(progress))
+    spec = _game_spec(tmp_path)
+    config = _run_config("sac", **_SAC, checkpoint_freq=1000)  # no periodic checkpoint before the stop
+    previous = signal.signal(sig, signal.SIG_IGN) if ignored else signal.getsignal(sig)
+    try:
+        train_rl(dataclasses.replace(spec, make_env_fn=lambda: _SignalEnv(sig, 37)), config, no_interrupt=True)
+        assert signal.getsignal(sig) == (signal.SIG_IGN if ignored else previous)
+    finally:
+        signal.signal(sig, previous)
+
+    assert _checkpoint_steps(spec.weights_file) == 37
+    record = json.loads(progress.read_text())
+    assert (record["iterations_done"], record["last_step"], record["complete"]) == (37, 32, False)
+    assert os.path.exists(_replay_buffer_path(spec.weights_file))
+
+    monkeypatch.setenv("GAMER_AI_STOP_AT", "50")
+    with caplog.at_level(logging.INFO):
+        train_rl(spec, config, no_interrupt=True)
+    assert "resuming at 37/200 timesteps" in caplog.text
+    assert _checkpoint_steps(spec.weights_file) == 50
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+@pytest.mark.parametrize("budgeted", [True, False])
+def test_a_second_signal_during_the_save(tmp_path, monkeypatch, budgeted):
+    """A container stop signals harness and trainer alike; the harness then signals the trainer again."""
+    progress = tmp_path / "run_progress.json"
+    if budgeted:
+        monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(progress))
+    else:
+        monkeypatch.delenv("GAMER_AI_PROGRESS_FILE", raising=False)
+    real_save, hit = sb3_support._atomic_save, []
+
+    def _save_while_signalled(save_fn, final_path):
+        if final_path.endswith(("_sb3_checkpoint.zip", "_sb3_replay_buffer.pkl")):
+            hit.append(final_path)
+            os.kill(os.getpid(), signal.SIGINT)
+            os.kill(os.getpid(), signal.SIGTERM)
+        real_save(save_fn, final_path)
+
+    monkeypatch.setattr(sb3_support, "_atomic_save", _save_while_signalled)
+    spec = _game_spec(tmp_path)
+    stopping = dataclasses.replace(spec, make_env_fn=lambda: _SignalEnv(signal.SIGTERM, 37))
+    config = _run_config("sac", **_SAC, checkpoint_freq=1000)
+    previous = signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
+
+    if budgeted:
+        train_rl(stopping, config, no_interrupt=True)
+        assert len(hit) == 2
+        assert _checkpoint_steps(spec.weights_file) == 37
+        assert os.path.exists(_replay_buffer_path(spec.weights_file))
+        assert json.loads(progress.read_text())["iterations_done"] == 37
+    else:
+        with pytest.raises(KeyboardInterrupt):  # a second Ctrl+C gives up
+            train_rl(stopping, config, no_interrupt=True)
+        assert not os.path.exists(_checkpoint_zip_path(spec.weights_file))
+    assert (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == previous
+
+
+def test_resume_after_a_save_cut_short_between_model_and_buffer(tmp_path, monkeypatch, caplog):
+    progress = tmp_path / "run_progress.json"
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(progress))
+    spec = _game_spec(tmp_path)
+    config = _run_config("sac", **_SAC, checkpoint_freq=20)
+    monkeypatch.setenv("GAMER_AI_STOP_AT", "20")
+    train_rl(spec, config, no_interrupt=True)
+    real_save = sb3_support._atomic_save
+
+    def _die_on_the_buffer(save_fn, final_path):
+        if final_path.endswith("_sb3_replay_buffer.pkl"):
+            raise OSError("killed here")
+        real_save(save_fn, final_path)
+
+    monkeypatch.setattr(sb3_support, "_atomic_save", _die_on_the_buffer)
+    monkeypatch.setenv("GAMER_AI_STOP_AT", "100")
+    with pytest.raises(OSError, match="killed here"):
+        train_rl(spec, config, no_interrupt=True)
+    # The model is one checkpoint ahead of the buffer; the progress record follows the model.
+    assert _checkpoint_steps(spec.weights_file) == 40
+    assert json.loads(progress.read_text())["iterations_done"] == 40
+
+    monkeypatch.setattr(sb3_support, "_atomic_save", real_save)
+    progress.write_text(json.dumps({"iterations_done": 20}))  # as if killed before the record was written
+    monkeypatch.setenv("GAMER_AI_STOP_AT", "50")
+    with caplog.at_level(logging.INFO):
+        train_rl(spec, config, no_interrupt=True)
+    assert "progress record says step 20 but the model is at 40" in caplog.text
+    assert "replay buffer was saved at step 20 but the model at step 40" in caplog.text
+    assert "resuming at 40/200 timesteps" in caplog.text
+    assert json.loads(progress.read_text())["iterations_done"] == 50
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+@pytest.mark.parametrize("policy_type", ["sac", "ppo"])
+def test_stop_without_a_run_budget_saves_then_interrupts(tmp_path, policy_type):
+    params = _SAC if policy_type == "sac" else {"total_timesteps": 200, "n_steps": 16, "batch_size": 8}
+    spec = _game_spec(tmp_path)
+    stopping = dataclasses.replace(spec, make_env_fn=lambda: _SignalEnv(signal.SIGINT, 21))
+    with pytest.raises(KeyboardInterrupt):
+        train_rl(stopping, _run_config(policy_type, **params), no_interrupt=True)
+    assert _checkpoint_steps(spec.weights_file) == 21
+
+
+# --------------------------------------------------------------------------- #
+# Warm start (issue #657)                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def _tree_bytes(root) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _trained(tmp_path, policy_type: str = "sac", **params):
+    source = tmp_path / "source"
+    source.mkdir()
+    spec = _game_spec(source)
+    params = params or (dict(_SAC, total_timesteps=64) if policy_type == "sac" else {"seed": 0})
+    train_rl(spec, _run_config(policy_type, **params), no_interrupt=True)
+    return source, spec
+
+
+def _built(tmp_path, spec, policy_type: str = "sac", **params):
+    """A policy of a new experiment under *tmp_path*/new with its model built."""
+    new = tmp_path / "new"
+    new.mkdir(exist_ok=True)
+    policy = POLICY_REGISTRY[policy_type].make(
+        obs_spec=spec.obs_spec,
+        head_names=spec.head_names,
+        discrete_actions=spec.discrete_actions,
+        weights_file=str(new / "policy_weights.yaml"),
+        policy_params=params,
+        re_initialize=False,
+    )
+    env = Monitor(wrap_env_for_sb3(_DummyEnv(), policy, spec.obs_spec))
+    return policy, policy.build_model(env)
+
+
+_PROBE_OBS = np.random.default_rng(0).uniform(-1.0, 1.0, size=(16, _OBS_DIM)).astype(np.float32)
+
+
+def _actions(model) -> np.ndarray:
+    return model.predict(_PROBE_OBS, deterministic=True)[0]
+
+
+@pytest.mark.parametrize("policy_type", ["sac", "td3", "ppo", "a2c", "qr_dqn", "recurrent_ppo"])
+def test_warm_start_acts_like_the_source_and_leaves_it_untouched(tmp_path, policy_type):
+    params = {
+        "sac": dict(_SAC, total_timesteps=64),
+        "td3": dict(_SAC, total_timesteps=64),
+        "qr_dqn": {"seed": 0, "buffer_size": 200, "learning_starts": 10, "batch_size": 8, "n_quantiles": 5},
+        "ppo": {"seed": 0, "n_steps": 16, "batch_size": 8},
+        "a2c": {"seed": 0, "n_steps": 8},
+        "recurrent_ppo": {"seed": 0, "n_steps": 16, "batch_size": 8, "hidden_sizes": [8]},
+    }[policy_type]
+    source, spec = _trained(tmp_path, policy_type, **params)
+    before = _tree_bytes(source)
+    old = POLICY_REGISTRY[policy_type]._resolve_algo().load(_checkpoint_zip_path(spec.weights_file))
+
+    _, model = _built(tmp_path, spec, policy_type, warm_start_from=str(source), seed=5)
+
+    np.testing.assert_array_equal(_actions(model), _actions(old))
+    assert model.num_timesteps == 0
+    if POLICY_REGISTRY[policy_type].OFF_POLICY:
+        assert model.replay_buffer.size() == 0
+    if policy_type == "sac":
+        assert model.log_ent_coef.item() == old.log_ent_coef.item() != 0.0
+        assert not model.actor.optimizer.state  # optimisers start afresh
+    if policy_type == "qr_dqn":
+        assert model.exploration_initial_eps == model.exploration_final_eps
+    assert _tree_bytes(source) == before
+
+
+@pytest.mark.parametrize(
+    ("source_type", "new_type", "optimiser"),
+    [("a2c", "ppo", "Adam"), ("ppo", "a2c", "RMSprop")],
+)
+def test_warm_start_across_ppo_and_a2c_uses_the_new_algorithms_optimiser(tmp_path, source_type, new_type, optimiser):
+    source, spec = _trained(tmp_path, source_type, seed=0, n_steps=8)
+    _, model = _built(tmp_path, spec, new_type, warm_start_from=str(source), n_steps=8)
+    assert type(model.policy.optimizer).__name__ == optimiser
+    if new_type == "ppo":
+        assert model.policy.optimizer.defaults["eps"] == 1e-5
+        assert "optimizer_kwargs" not in model.policy_kwargs
+    old = POLICY_REGISTRY[source_type]._resolve_algo().load(_checkpoint_zip_path(spec.weights_file))
+    np.testing.assert_array_equal(_actions(model), _actions(old))
+
+
+def test_warm_start_does_not_carry_the_sources_optimiser_eps(tmp_path):
+    params = {"seed": 0, "buffer_size": 200, "learning_starts": 10, "n_quantiles": 5}
+    source, spec = _trained(tmp_path, "qr_dqn", **params, batch_size=8)
+    _, model = _built(tmp_path, spec, "qr_dqn", warm_start_from=str(source), batch_size=16)
+    assert model.policy.optimizer.defaults["eps"] == 0.01 / 16
+    assert model.policy.quantile_net.n_quantiles == 5  # part of the network's shape
+
+
+def test_warm_start_warm_up_is_filled_by_the_policy(tmp_path, monkeypatch):
+    source, spec = _trained(tmp_path)
+    _, model = _built(tmp_path, spec, warm_start_from=str(source), learning_starts=100, buffer_size=200)
+
+    def _no_random_actions():
+        raise AssertionError("sampled a random action during the warm-up")
+
+    monkeypatch.setattr(model.action_space, "sample", _no_random_actions)
+    model.learn(total_timesteps=20)
+    assert model.replay_buffer.size() == 20
+    assert model._n_updates == 0  # learning_starts still holds back the updates
+
+    # The flag is saved with the model, so a resume without the buffer does the same.
+    path = str(tmp_path / "again.zip")
+    model.save(path)
+    assert type(model).__mro__[1].load(path).warm_started_from
+
+
+def test_resume_after_warm_start_does_not_warm_start_again(tmp_path, caplog):
+    source, spec = _trained(tmp_path)
+    before = _tree_bytes(source)
+    new = _game_spec(tmp_path)  # experiment at tmp_path, the source one level below
+    config = _run_config("sac", **dict(_SAC, total_timesteps=40), warm_start_from=str(source))
+    train_rl(new, config, no_interrupt=True)
+    assert _checkpoint_steps(new.weights_file) == 40  # counted from 0
+    assert _tree_bytes(source) == before
+
+    shutil.rmtree(source)  # not needed any more
+    with caplog.at_level(logging.INFO):
+        train_rl(
+            new, _run_config("sac", **dict(_SAC, total_timesteps=56), warm_start_from=str(source)), no_interrupt=True
+        )
+    assert "resuming at 40/56 timesteps" in caplog.text
+    assert "warm_start_from ignored" in caplog.text
+    assert "warm start:" not in caplog.text
+    assert _checkpoint_steps(new.weights_file) == 56
+
+
+def test_warm_start_picks_best_or_final_and_can_carry_the_buffer(tmp_path):
+    source, spec = _trained(tmp_path)
+    for model, path in (("final", _checkpoint_zip_path), ("best", _model_zip_path)):
+        policy, built = _built(tmp_path, spec, warm_start_from=str(source), warm_start_model=model)
+        assert built.warm_started_from == path(spec.weights_file)
+    # A model file can be named directly.
+    _, built = _built(tmp_path, spec, warm_start_from=_model_zip_path(spec.weights_file))
+    np.testing.assert_array_equal(
+        _actions(built), _actions(POLICY_REGISTRY["sac"]._resolve_algo().load(_model_zip_path(spec.weights_file)))
+    )
+    _, built = _built(tmp_path, spec, warm_start_from=str(source), warm_start_replay_buffer=True)
+    assert built.replay_buffer.size() == 64
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ("scale", "different observations"),
+        ("dim", "different observations"),
+        ("dim_without_record", "observation_space differs"),
+        ("action_bounds", "action_space differs"),
+        ("algo", "it holds a"),
+        ("hidden", "hidden_sizes"),
+    ],
+)
+def test_warm_start_refuses_a_mismatched_source(tmp_path, change, match):
+    source, spec = _trained(tmp_path)
+    before = _tree_bytes(source)
+    policy_type, params = "sac", {"warm_start_from": str(source)}
+    obs_spec, env_fn = spec.obs_spec, _DummyEnv
+    if change == "scale":
+        obs_spec = ObsSpec([ObsDim(f"f{i}", 2.0, "dummy") for i in range(_OBS_DIM)])
+    elif change.startswith("dim"):
+        obs_spec = ObsSpec([ObsDim(f"f{i}", 1.0, "dummy") for i in range(_OBS_DIM + 1)])
+
+        class _Wider(_DummyEnv):
+            def __init__(self):
+                super().__init__()
+                self.observation_space = gym.spaces.Box(-1.0, 1.0, shape=(_OBS_DIM + 1,), dtype=np.float32)
+
+        env_fn = _Wider
+        if change == "dim_without_record":
+            os.remove(fingerprint_path(spec.weights_file))
+            before = _tree_bytes(source)
+    elif change == "action_bounds":
+
+        class _OtherBounds(_DummyEnv):
+            def __init__(self):
+                super().__init__()
+                low = np.array([-1.0, 0.0], dtype=np.float32)
+                self.action_space = gym.spaces.Box(low, 1.0, shape=(_ACT_DIM,), dtype=np.float32)
+
+        env_fn = _OtherBounds
+    elif change == "algo":
+        policy_type = "td3"
+    else:
+        params["hidden_sizes"] = [16]
+    new = dataclasses.replace(_game_spec(tmp_path), obs_spec=obs_spec, make_env_fn=env_fn)
+
+    with pytest.raises(ValueError, match=match):
+        train_rl(new, _run_config(policy_type, **params), no_interrupt=True)
+    assert _tree_bytes(source) == before
+
+
+@pytest.mark.parametrize(
+    ("policy_type", "params", "error", "match"),
+    [
+        ("sac", {"warm_start_from": "nowhere"}, FileNotFoundError, "No experiment directory"),
+        ("sac", {"warm_start_model": "latest"}, ValueError, "'final' or 'best'"),
+        ("ppo", {"warm_start_replay_buffer": True}, ValueError, "no effect"),
+    ],
+)
+def test_warm_start_bad_config_fails_early(tmp_path, policy_type, params, error, match):
+    source, spec = _trained(tmp_path)
+    with pytest.raises(error, match=match):
+        _built(tmp_path, spec, policy_type, **{"warm_start_from": str(source), **params})

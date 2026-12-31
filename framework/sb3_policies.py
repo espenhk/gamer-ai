@@ -31,6 +31,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from framework.fsio import atomic_path
+from framework.obs_fingerprint import obs_fingerprint_diffs
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy, register_policy
 
@@ -57,6 +58,39 @@ def _replay_buffer_path(weights_file: str) -> str:
     """Canonical path for an off-policy algo's persisted replay buffer."""
     base, _ = os.path.splitext(os.path.abspath(weights_file))
     return base + "_sb3_replay_buffer.pkl"
+
+
+#: Model attribute naming the warm-start source; part of the saved zip.
+_WARM_START_ATTR = "warm_started_from"
+
+#: Saved ``policy_kwargs`` a warm start takes from its source: what shapes the networks.
+_NETWORK_KWARGS = frozenset(
+    {
+        "net_arch",
+        "activation_fn",
+        "n_quantiles",
+        "lstm_hidden_size",
+        "n_lstm_layers",
+        "shared_lstm",
+        "enable_critic_lstm",
+    }
+)
+
+
+def _act_with_policy_during_warmup(model: Any) -> None:
+    """Fill an off-policy model's warm-up with its policy, not random actions.
+
+    SB3 samples at random while ``num_timesteps < learning_starts``.  The class
+    is swapped (not an instance attribute, which ``save`` would serialise);
+    ``learning_starts`` still holds back the gradient updates.
+    """
+    cls: Any = type(model)
+
+    class _PolicyWarmup(cls):
+        def _sample_action(self, learning_starts, action_noise=None, n_envs=1):
+            return super()._sample_action(0, action_noise, n_envs)
+
+    model.__class__ = _PolicyWarmup
 
 
 # --------------------------------------------------------------------------- #
@@ -100,6 +134,8 @@ class _SB3Policy(BasePolicy):
             "seed",
             "verbose",
             "checkpoint_freq",
+            "warm_start_from",
+            "warm_start_model",
         }
     )
     # Per-algo extra constructor kwargs (subclasses extend).
@@ -109,7 +145,8 @@ class _SB3Policy(BasePolicy):
         # Single source of truth for accepted params: common knobs + this
         # algo's extras.  Drives BasePolicy._validate_params.
         super().__init_subclass__(**kwargs)
-        cls.VALID_POLICY_PARAMS = cls._COMMON_PARAMS | cls._ALGO_PARAMS
+        replay = {"warm_start_replay_buffer"} if cls.OFF_POLICY else set()
+        cls.VALID_POLICY_PARAMS = cls._COMMON_PARAMS | cls._ALGO_PARAMS | replay
 
     def __init__(
         self,
@@ -197,6 +234,8 @@ class _SB3Policy(BasePolicy):
         obj._resume_path = resume_path if obj._resume else None
         if obj._resume:
             logger.info("[%s] will resume from saved model %s", cls.__name__, resume_path)
+        elif params.get("warm_start_from"):
+            obj._warm_start_source()  # fail on a bad path before the training loop starts
         return obj
 
     # ------------------------------------------------------------------
@@ -238,7 +277,10 @@ class _SB3Policy(BasePolicy):
         """Construct (or load) the SB3 model bound to *env*. Returns the model."""
         algo = self._resolve_algo()
         verbose = int(self._params.get("verbose", 0))
+        source = self._params.get("warm_start_from")
         if getattr(self, "_resume", False):
+            if source:
+                logger.info("[%s] resuming this experiment's own model; warm_start_from ignored", type(self).__name__)
             zip_path = self._resume_path or _model_zip_path(self._weights_file)
             self._model = algo.load(zip_path, env=env)
             logger.info(
@@ -257,6 +299,16 @@ class _SB3Policy(BasePolicy):
                         rb_path,
                         self._model.replay_buffer.size(),
                     )
+                    saved_at = getattr(self._model.replay_buffer, "saved_at_timesteps", None)
+                    if saved_at is not None and saved_at != self._model.num_timesteps:
+                        logger.warning(
+                            "[%s] the replay buffer was saved at step %d but the model at step %d (a save was "
+                            "cut short); resuming from step %d with that buffer",
+                            type(self).__name__,
+                            saved_at,
+                            self._model.num_timesteps,
+                            self._model.num_timesteps,
+                        )
                 else:
                     logger.info(
                         "[%s] no replay buffer found at %s; resuming with an empty buffer.",
@@ -265,9 +317,105 @@ class _SB3Policy(BasePolicy):
                     )
                 if self._model.replay_buffer.size() == 0:
                     self._defer_updates(algo)
+        elif source:
+            self._model = self._warm_start(algo, env, verbose)
         else:
             self._model = algo(self.SB3_NET, env, verbose=verbose, **self._build_kwargs())
+        if self.OFF_POLICY and getattr(self._model, _WARM_START_ATTR, None):
+            _act_with_policy_during_warmup(self._model)
         return self._model
+
+    def _warm_start_source(self) -> tuple[str, str]:
+        """``(model_zip, weights_file)`` named by ``warm_start_from``."""
+        from framework.evaluate import resolve_model_source
+
+        source = str(self._params["warm_start_from"])
+        path, weights_file = resolve_model_source(source, self._params.get("warm_start_model"))
+        if self._weights_file and os.path.realpath(os.path.dirname(os.path.abspath(path))) == os.path.realpath(
+            os.path.dirname(os.path.abspath(self._weights_file))
+        ):
+            raise ValueError(f"warm_start_from={source!r} is this experiment itself; start under a new name.")
+        buffer_path = _replay_buffer_path(weights_file)
+        if self._params.get("warm_start_replay_buffer") and not os.path.exists(buffer_path):
+            raise FileNotFoundError(f"warm_start_replay_buffer: no replay buffer at {buffer_path}")
+        return path, weights_file
+
+    def _warm_start(self, algo: Any, env: Any, verbose: int) -> Any:
+        """A new model for this experiment, starting from another run's networks.
+
+        Built from this experiment's own ``policy_params``, so the step counter,
+        schedules and replay buffer start empty; only the networks (and SAC's
+        entropy coefficient) come from the source, which is only read.
+        """
+        from stable_baselines3.common.save_util import load_from_zip_file
+
+        path, source_weights = self._warm_start_source()
+        diffs = obs_fingerprint_diffs(source_weights, self._obs_spec)
+        if diffs:
+            raise ValueError(
+                f"Cannot warm-start from {path}: it was trained with different observations ({', '.join(diffs[:8])})."
+            )
+        if diffs is None:
+            logger.warning(
+                "[%s] no observation-scale record beside %s: cannot check that it was trained with the current "
+                "feature names and scales (only that the spaces match).",
+                type(self).__name__,
+                path,
+            )
+        data, params, variables = load_from_zip_file(path, device="cpu")
+        expected = algo.policy_aliases[self.SB3_NET]
+        if data["policy_class"] is not expected:
+            raise ValueError(
+                f"Cannot warm-start {self.POLICY_TYPE!r} from {path}: it holds a {data['policy_class'].__name__}, "
+                f"not a {expected.__name__}."
+            )
+        for space in ("observation_space", "action_space"):
+            if data[space] != getattr(env, space):
+                raise ValueError(
+                    f"Cannot warm-start from {path}: {space} differs "
+                    f"(saved {data[space]}, this experiment {getattr(env, space)})."
+                )
+
+        kwargs = self._build_kwargs()
+        # Only what shapes the networks: algorithms also write their optimiser there
+        # (A2C: RMSprop; QR-DQN: Adam's eps), which must not follow into this run.
+        shape = {k: v for k, v in (data.get("policy_kwargs") or {}).items() if k in _NETWORK_KWARGS}
+        kwargs["policy_kwargs"] = {**shape, **kwargs.get("policy_kwargs", {})}
+        parameters = inspect.signature(algo.__init__).parameters
+        if "exploration_initial_eps" in parameters:
+            # Otherwise the epsilon schedule restarts at 1.0 and the loaded policy acts at random.
+            kwargs["exploration_initial_eps"] = kwargs.get(
+                "exploration_final_eps", parameters["exploration_final_eps"].default
+            )
+        # SAC: keep the source's entropy coefficient unless this experiment sets one.
+        carry_entropy = self.SB3_ALGO.endswith(":SAC") and "ent_coef" not in self._params
+        if carry_entropy and "ent_coef_tensor" in variables:  # the source held it fixed
+            kwargs["ent_coef"] = float(variables["ent_coef_tensor"])
+        model = algo(self.SB3_NET, env, verbose=verbose, **kwargs)
+        try:
+            # The optimisers are not loaded: their moments belong to the old reward.
+            model.policy.load_state_dict(params["policy"])
+        except RuntimeError as exc:
+            raise ValueError(
+                f"Cannot warm-start from {path}: the network shapes differ (check hidden_sizes). {exc}"
+            ) from exc
+        if carry_entropy and "log_ent_coef" in variables:
+            model.log_ent_coef.data.copy_(variables["log_ent_coef"])
+        setattr(model, _WARM_START_ATTR, path)  # saved with the model, so a resume knows
+        logger.info(
+            "[%s] warm start: networks from %s (%d timesteps there; this run counts from 0)",
+            type(self).__name__,
+            path,
+            int(data.get("num_timesteps", 0)),
+        )
+        if self._params.get("warm_start_replay_buffer"):
+            model.load_replay_buffer(_replay_buffer_path(source_weights))
+            logger.warning(
+                "[%s] carried over %d transitions; their rewards come from the source run's reward config",
+                type(self).__name__,
+                model.replay_buffer.size(),
+            )
+        return model
 
     def _defer_updates(self, algo: Any) -> None:
         """Collect ``learning_starts`` fresh steps before updating on an empty buffer.
@@ -275,7 +423,8 @@ class _SB3Policy(BasePolicy):
         A resumed model is already past ``learning_starts``, so SB3 would take
         gradient steps on one or two transitions.  The offset is computed from
         the configured value (not the one saved in the checkpoint), so it does
-        not compound over repeated resumes.  SB3 samples random actions meanwhile.
+        not compound over repeated resumes.  SB3 samples random actions meanwhile,
+        except for a warm-started model, whose policy acts.
         """
         configured = self._params.get("learning_starts")
         if configured is None:

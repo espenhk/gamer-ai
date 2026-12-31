@@ -17,6 +17,7 @@ policy_params:
   elite_k: 3
   bias_term: true
   proportional_pedals: true
+  # warm_start_from: experiments/...  # SB3 policy_types only, see docs/policies/README.md#warm-start
 
 # n_lookahead_points: 3      # override the number of lookahead waypoints in the observation
 # lookahead_step_spacing: 10 # track-checkpoint-index spacing between lookahead waypoints

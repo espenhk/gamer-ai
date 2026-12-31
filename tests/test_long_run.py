@@ -643,3 +643,34 @@ def test_budget_variables_reach_the_windows_python_but_the_webhook_does_not(tmp_
     assert out.returncode == 0, out.stderr
     assert "GAMER_AI_STOP_AT=7" in out.stdout.splitlines()
     assert "secret.invalid" not in out.stdout and "canary" not in out.stdout
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+def test_trainer_takes_sigint_although_the_harness_ignores_it(tmp_path):
+    """A background job ignores SIGINT; the trainer it starts must still be stoppable with it."""
+    out = tmp_path / "handler"
+    code = (
+        "import signal\n"
+        "from pathlib import Path\n"
+        f"Path({str(out)!r}).write_text(str(signal.getsignal(signal.SIGINT) is signal.default_int_handler))\n"
+    )
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        runner = lr.ChunkRunner(env=dict(os.environ), hard_deadline=None, interval_s=999, snapshot=None)
+        assert runner([sys.executable, "-c", code]).returncode == 0
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert out.read_text() == "True"
+
+
+@pytest.mark.parametrize(("last_step", "warns"), [(5000, True), (3, False), (None, False)])
+def test_warns_when_the_saved_state_is_behind_the_last_logged_step(harness, caplog, last_step, warns):
+    run, status, exp = harness
+    record = {"iterations_done": 3, "target": 5, "best_reward": 1, "complete": False, "last_step": last_step}
+    (lr.REPO_ROOT / "main.py").write_text(
+        "import json, os\nfrom pathlib import Path\n"
+        f"Path(os.environ['GAMER_AI_PROGRESS_FILE']).write_text(json.dumps(json.loads({json.dumps(record)!r})))\n"
+    )
+    assert run() == 0
+    assert ("4997 steps behind the last logged step 5000" in status()["note"]) is warns
+    assert ("steps behind" in caplog.text) is warns

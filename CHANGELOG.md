@@ -17,6 +17,24 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — start an SB3 experiment from another's saved model (issue #657)
+
+- `policy_params.warm_start_from` (an experiment directory or model `.zip`),
+  `warm_start_model` (`final` / `best`) and, for off-policy algorithms,
+  `warm_start_replay_buffer`. Networks and SAC's entropy coefficient are copied;
+  optimisers, replay buffer and step counter start fresh, and the loaded policy
+  (not random actions) fills the warm-up. Mismatched observations, actions or
+  networks are refused; the source is only read. See `docs/policies/README.md`.
+
+### Fixed — stopping an SB3 run lost the steps since the last checkpoint (issue #662)
+
+- SIGINT and SIGTERM now stop SB3 training between env steps and save model,
+  replay buffer and optimiser state. Before, the signal unwound `learn()` without
+  saving; and under a `long_run.py` started as a background job the trainer
+  ignored SIGINT and was killed after 120 s.
+- `long_run.py` warns, also in the status note, when the saved state is more than
+  1,000 steps behind the last logged one; `run_progress.json` gains `last_step`.
+
 ### Fixed — CarRacing: `cmaes` and other listed policies were not registered (issue #661)
 
 - `cmaes`, `neural_dqn`, `reinforce` and `lstm` now work with `--game car_racing`; the README's `mcts` row is now

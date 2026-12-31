@@ -130,8 +130,8 @@ TMNF_MAP=A03-Race python scripts/long_run.py --grid-config my_tmnf.yaml --game t
   kills `run.sh` only 60 s after that, then pushes the final snapshot. Further Ctrl+C or SIGTERM
   while stopping is ignored.
 - **What an interrupt saves.** The greedy loops of `genetic`, `cmaes`, `q_learning` and
-  `hill_climbing` (and `neural_net`) catch it and save. SB3 does not: it goes back to its last
-  periodic checkpoint. `hill_climbing`'s probe and cold-start do not either, and do not look at
+  `hill_climbing` (and `neural_net`) catch it and save, and so does SB3 (see
+  [Stopping an SB3 run](#stopping-an-sb3-run)). `hill_climbing`'s probe and cold-start do not either, and do not look at
   the budget, so there `--max-minutes` plus `--grace-minutes` should cover the whole cold start.
 - A chunk stopped for overrunning that finished no iteration is `failed`, with an alert.
 - **After `kill -9` of the harness** the trainer keeps running. The next call with `--takeover`
@@ -187,11 +187,29 @@ the file if the process is unrelated). A push whose outcome was never learnt (dr
 connection) is recognised as this run's own. Local resume files that no longer read back are
 replaced by the snapshot's (the old directory is kept as `*.pre-restore-*`).
 
+## Stopping an SB3 run
+
+On Linux and macOS, and through a `--runner` script, every graceful stop (`--max-minutes`,
+`--max-iterations`, SIGINT or SIGTERM to the harness, a `--grace-minutes` overrun) saves model, optimiser state, replay buffer and
+timestep count, and the harness waits for the trainer before the final snapshot: 120 s, or
+`--stop-wait` + 60 s with `--runner`. The time includes writing the chunk's results. The log
+line `[sb3] saved ... at N timesteps` gives the step. If the saved state is more than 1,000 steps
+behind the last finished episode, because the trainer was killed, the harness warns and puts it
+in the status note. A warm-started run ([warm start](policies/README.md#warm-start)) needs its
+source experiment on the machine when it first starts.
+
+**Native Windows** (no `--runner`): only the budget stops (`--max-minutes`, `--max-iterations`)
+save. Stopping the harness, and a grace overrun, end the trainer with `proc.terminate()`, which
+runs no Python handler, so everything since the last checkpoint is lost. Rely on the budget, keep
+`--grace-minutes` generous, and keep `checkpoint_freq` as small as what you can afford to lose.
+A proper fix would start the trainer in its own process group, send it `CTRL_BREAK_EVENT` and
+handle `SIGBREAK` like SIGINT.
+
 ## What each policy family keeps
 
 | Policy family | Restored on resume | Lost at a chunk boundary |
 |---|---|---|
-| SB3 (`sac`, `td3`, `ppo`, `a2c`, `qr_dqn`, `recurrent_ppo`) | model, optimiser, timestep count | replay buffer (see below); the unfinished episode |
+| SB3 (`sac`, `td3`, `ppo`, `a2c`, `qr_dqn`, `recurrent_ppo`) | model, optimiser, timestep count (as of the stop; after a kill, of the last checkpoint) | replay buffer (see below); the unfinished episode; for `ppo`, `a2c` and `recurrent_ppo` also the unfinished rollout, whose steps are counted but never trained on (up to `n_steps`, 2,048 by default for PPO) |
 | Q-learning family and `reinforce` (`epsilon_greedy`, `ucb_q`, `neural_dqn`, ...) | latest table or network and trainer state (under `resume/`), saved on a timer, on a new best and at the end of a chunk; `policy_weights.yaml` stays the best-scoring one | nothing significant after a clean stop |
 | `cmaes`, `lstm`, CNN evolution | champion, search distribution, best score | the unfinished generation |
 | `genetic` | champion, best score, mutation scale | population diversity: it is re-seeded from the champion |

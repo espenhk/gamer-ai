@@ -42,6 +42,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- TMNF `SimplePolicy` (the `--bc` demonstrator): heading gain 5 → 350, a 25 m/s speed cap (it lifts, and brakes above 30 m/s), and constructor arguments for the gains and the cap. Lap completion in the real game is not verified; `--bc` needs `in_game_episode_s` of about 120 to record full laps (#609).
 - **Behaviour change (TMNF, #603):** curiosity is off by default (`curiosity_type: "none"` in
   `games/tmnf/config/reward_config.yaml`, was `icm`), so new TMNF runs on the default config get no
   intrinsic reward and build no curiosity network. Experiment directories continued with `main.py`

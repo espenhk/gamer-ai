@@ -176,8 +176,11 @@ python main.py my_experiment --game tmnf --bc
 python main.py my_experiment --game tmnf
 ```
 
-`SimplePolicy` is a weak demonstrator: in the headless check of issue #601
-it did not finish a lap of A01, A02, A03 or A05.
+`SimplePolicy` caps its speed at 25 m/s, so a lap takes roughly 30 s on A05
+and 95 s on A01.  A lap only counts when it finishes inside the episode: set
+`in_game_episode_s: 120` for the BC run.  With the default of 30 s no lap
+finishes and `--bc` keeps driving until you stop it.  Whether it finishes laps
+in the real game is not verified (see [SimplePolicy](#simplepolicy-hand-written-driver)).
 
 This replaces the legacy `do_pretrain: true` config knob (removed in
 issue #395).  `.Replay.Gbx` replay-file ingest is not currently
@@ -186,6 +189,38 @@ the only BC mode available for TMNF today.
 
 Tune via `bc_n_demo_laps: <N>` in `training_params.yaml`; only
 `bc_target: hill_climbing` is supported.
+
+### SimplePolicy (hand-written driver)
+
+```
+steer = clip(-(16 * lateral_m + 8 * Δlateral_m + 350 * yaw_error_rad) / 100, -1, 1)
+accel = speed < 25 m/s
+brake = speed > 30 m/s
+```
+
+The policy reads the raw observation (metres, radians, m/s), so observation
+scales do not enter.  `SimplePolicy(lateral_gain=..., derivative_gain=...,
+heading_gain=..., max_speed_ms=...)` overrides the values.
+
+**Heading gain.**  Let `u = -(kψ·ψ + ke·e)` be the steer, with `ke` = 0.16 per
+metre and `kψ` the heading gain per radian, and let `κ` be the path curvature
+(1/m) of the car at full steer.  Then `de/ds = ψ` and `dψ/ds = κ·u` over
+distance `s`, so `e'' + κ·kψ·e' + κ·ke·e = 0`, with damping ratio
+`ζ = (kψ/2)·√(κ/ke)`.  `κ` was estimated from the steering inputs and positions
+in `games/tmnf/replays/`:
+
+| Speed (m/s) | 15 | 25 | 35 | 45 | 65 |
+|---|---|---|---|---|---|
+| `κ` at full steer (1/m, approx.) | 0.07 | 0.045 | 0.025 | 0.018 | 0.013 |
+
+`ζ = 1/√2` at 35 m/s gives `kψ = √2·√(0.16/0.025)` = 3.6, i.e. a gain of
+about 350 (full steer at 16° of heading error).  It keeps `ζ` between 0.5 and
+1.2 over the table.  The old gain of 5 gave `ζ` below 0.02.
+
+**Speed cap.**  In a model of the car built from the table (not the game), full
+throttle leaves the road on A01, A02 and A05 with a heading gain of 100, 350 or
+1000; with the cap the car stays within 6 m of the centreline on A01, A02, A03
+and A05.
 
 ### Grid search
 

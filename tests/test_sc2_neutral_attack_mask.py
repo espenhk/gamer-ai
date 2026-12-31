@@ -1,4 +1,4 @@
-"""Attack orders on neutral-target maps and the all-zero start (issue #667).
+"""Attack orders on CollectMineralShards and the start of a search (issue #667).
 
 Uses the stand-in ``pysc2.lib.actions`` and game of the target-order tests.
 """
@@ -11,17 +11,19 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import yaml
 
 import games.sc2.adapter as sc2_adapter
 import games.sc2.client as sc2_client
 from games.sc2.actions import ALL_FUNCTION_NAMES, resolve_fn_subset
 from games.sc2.env import SC2Env
 from games.sc2.obs_spec import get_spec
-from games.sc2.sc2_policies import SC2CMAESPolicy, SC2MultiHeadLinearPolicy
+from games.sc2.sc2_policies import SC2CMAESPolicy, SC2GeneticPolicy, SC2MultiHeadLinearPolicy
 from tests.test_sc2_slot_select import ATTACK, MOVE, NO_OP
-from tests.test_sc2_target_orders import TARGETS, ShardGame, _FakePySC2Case, fn, marine, shard
+from tests.test_sc2_target_orders import TARGETS, ShardGame, _FakePySC2Case, enemy, fn, marine, shard, timestep
 
 CMS = "CollectMineralShards"
+GRID_CONFIG = os.path.join("games", "sc2", "config", "gs_cmaes_shard_targets.yaml")
 UNITS = [marine(10, 10, selected=True), shard(20, 20)]
 ATTACKS = {"Attack_screen", "Attack_minimap", *(f"attack_target_{j}" for j in range(5))}
 
@@ -31,10 +33,9 @@ def names(ids):
 
 
 class TestMaskedIds(unittest.TestCase):
-    def test_only_neutral_target_maps_mask_the_attacks(self):
-        for map_name in ("MoveToBeacon", CMS):
-            self.assertEqual(names(sc2_client.masked_fn_ids(map_name)), ATTACKS)
-        for map_name in ("DefeatRoaches", "DefeatZerglingsAndBanelings", "Simple64"):
+    def test_only_the_shard_map_masks_the_attacks(self):
+        self.assertEqual(names(sc2_client.masked_fn_ids(CMS)), ATTACKS)
+        for map_name in ("MoveToBeacon", "DefeatRoaches", "DefeatZerglingsAndBanelings", "Simple64"):
             self.assertEqual(sc2_client.masked_fn_ids(map_name), frozenset())
 
 
@@ -72,11 +73,28 @@ class TestClientMask(_FakePySC2Case):
         action = np.array([fn("Attack_screen"), 0.5, 0.5, 0], dtype=np.float32)
         self.assertEqual(client._action_to_call(action).function, ATTACK)
 
+    def test_move_to_beacon_still_offers_and_sends_attacks(self):
+        client = sc2_client.SC2Client(map_name="MoveToBeacon", obs_spec_preset=TARGETS)
+        _, info = client._timestep_to_obs_info(timestep(UNITS))
+        self.assertIn(fn("Attack_screen"), info["available_fn_ids"])
+        self.assertIn(fn("attack_target_0"), info["available_target_fn_ids"])
+        for name in ("Attack_screen", "attack_target_0"):
+            action = np.array([fn(name), 0.5, 0.5, 0], dtype=np.float32)
+            self.assertEqual(client._action_to_call(action).function, ATTACK, name)
+
+    def test_attacks_are_not_offered_with_unit_types_known(self):
+        # The path a real game takes: the tech-tree filter runs, and caches.
+        client = self.make_client()
+        client._unit_type_id_to_name = {48: "Marine"}
+        for observation in ("first", "cached"):
+            _, info = client._timestep_to_obs_info(timestep(UNITS))
+            self.assertIsNotNone(client._fn_ids_cache_keys)
+            self.assertIn(fn("Move_screen"), info["available_fn_ids"], observation)
+            self.assertFalse(names(info["available_fn_ids"]) & ATTACKS, observation)
+
     @staticmethod
     def _combat_timestep():
-        from tests.test_sc2_target_orders import ENEMY, timestep, unit
-
-        return timestep([marine(10, 10, selected=True), unit(20, 20, alliance=ENEMY)])
+        return timestep([marine(10, 10, selected=True), enemy(20, 20)])
 
 
 class TestZeroWeights(_FakePySC2Case):
@@ -145,17 +163,129 @@ class TestZeroWeights(_FakePySC2Case):
         self.assertEqual(policy(obs)[0], fn("Move_screen"))
 
 
-class TestAdapterCheck(unittest.TestCase):
-    def check(self, map_name=CMS, policy_type="sc2_cmaes", fn_subset=None):
-        sc2_adapter._check_neutral_map_actions(map_name, policy_type, fn_subset)
+class TestInitialFnBias(_FakePySC2Case):
+    """``policy_params.initial_fn_bias``, with the values of the shipped grid config."""
 
-    def test_only_attack_actions_is_an_error(self):
-        with self.assertRaisesRegex(ValueError, "masked"):
-            self.check(fn_subset=["no_op", "attack_target_0"])
+    def setUp(self):
+        super().setUp()
+        with open(GRID_CONFIG, encoding="utf-8") as f:
+            self.training = yaml.safe_load(f)["training_params"]
+        self.params = self.training["policy_params"]
+        self.spec = get_spec(CMS, preset=self.training["obs_spec_preset"])
+
+    def cmaes(self, **kwargs):
+        kwargs = {"fn_subset": self.params["fn_subset"], "seed": 0, **kwargs}
+        return SC2CMAESPolicy(
+            obs_spec=self.spec,
+            population_size=self.training["population_size"],
+            initial_sigma=self.training["initial_sigma"],
+            **kwargs,
+        )
+
+    def states(self, n=60):
+        """Seeded (obs, info) pairs: two marines, either or both selected, several shards."""
+        rng = np.random.default_rng(1)
+        client = self.make_client()
+        out = []
+        for _ in range(n):
+            chosen = rng.integers(3)
+            units = [marine(*rng.integers(2, 62, 2), selected=chosen in (0, i + 1)) for i in range(2)]
+            units += [shard(*rng.integers(2, 62, 2)) for _ in range(rng.integers(5, 20))]
+            out.append(client._timestep_to_obs_info(timestep(units)))
+        return out
+
+    def share_of_move_target_0(self, members):
+        chosen = []
+        for obs, info in self.states():
+            for member in members:
+                member.on_episode_start(info=info)
+                chosen.append(member(obs)[0] == fn("move_target_0"))
+        return float(np.mean(chosen))
+
+    def test_off_by_default(self):
+        for cls in (SC2CMAESPolicy, SC2GeneticPolicy):
+            self.assertIsNone(cls(obs_spec=self.spec, fn_subset="minigame_targets")._prior)
+        plain, unset = self.cmaes(), self.cmaes(initial_fn_bias={})
+        for search in (plain, unset):
+            search.initialize_random()
+        self.assertFalse(plain._mean.any())
+        for a, b in zip(plain.sample_population(), unset.sample_population()):
+            np.testing.assert_array_equal(a.to_flat(), b.to_flat())
+
+    def test_cmaes_candidates_mostly_play_the_biased_function(self):
+        biased = self.cmaes(initial_fn_bias=self.params["initial_fn_bias"])
+        plain = self.cmaes()
+        for search in (biased, plain):
+            search.initialize_random()
+        self.assertEqual(self.share_of_move_target_0([biased._policy_factory(biased._mean, self.spec)]), 1.0)
+        self.assertGreater(self.share_of_move_target_0(biased.sample_population()), 0.9)
+        self.assertLess(self.share_of_move_target_0(plain.sample_population()), 0.4)
+
+    def test_genetic_population_is_the_prior_and_mutations_of_it(self):
+        search = SC2GeneticPolicy(
+            obs_spec=self.spec,
+            population_size=8,
+            elite_k=2,
+            fn_subset=self.params["fn_subset"],
+            initial_fn_bias=self.params["initial_fn_bias"],
+        )
+        search.initialize_random()
+        prior = search._population[0]
+        self.assertIs(search._champion, prior)
+        self.assertIs(search._placeholder, prior)
+        self.assertEqual(float(np.abs(prior.to_flat()).sum()), 5.0)
+        self.assertEqual(self.share_of_move_target_0([prior]), 1.0)
+        self.assertGreater(self.share_of_move_target_0(search._population), 0.9)
+
+    def test_resume_keeps_the_weights_and_does_not_reapply_the_bias(self):
+        for cls in (SC2CMAESPolicy, SC2GeneticPolicy):
+            saved = SC2MultiHeadLinearPolicy(self.spec, fn_ids=self.params["fn_subset"])
+            build = {"obs_spec": self.spec, "head_names": [], "discrete_actions": np.zeros(0)}
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "weights.yaml")
+                saved.save(path)
+                resumed = cls._construct_or_resume(
+                    weights_file=path, re_initialize=False, policy_params=dict(self.params), **build
+                )
+            np.testing.assert_allclose(resumed._champion.to_flat(), saved.to_flat(), rtol=1e-6)
+            if cls is SC2CMAESPolicy:
+                np.testing.assert_allclose(resumed._mean, saved.to_flat(), rtol=1e-6)
+
+    def test_bad_values_are_rejected(self):
+        bad = {
+            "not a function": {"move_target_9": 1.0},
+            "outside the subset": {"move_target_1": 1.0},
+            "not a number": {"move_target_0": "high"},
+            "not finite": {"move_target_0": float("inf")},
+            "not a mapping": ["move_target_0"],
+        }
+        for reason, value in bad.items():
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, "initial_fn_bias"):
+                SC2CMAESPolicy(obs_spec=self.spec, fn_subset=["no_op", "move_target_0"], initial_fn_bias=value)
+
+    def test_a_preset_without_a_constant_input_is_rejected(self):
+        for cls in (SC2CMAESPolicy, SC2GeneticPolicy):
+            with self.assertRaisesRegex(ValueError, "constant input"):
+                cls(obs_spec=get_spec(CMS), fn_subset="minigame_move", initial_fn_bias={"Move_screen": 2.0})
+
+
+class TestAdapterCheck(unittest.TestCase):
+    def check(self, map_name=CMS, policy_type="sc2_cmaes", fn_subset=None, initial_fn_bias=None):
+        sc2_adapter._check_masked_map_actions(map_name, policy_type, fn_subset, initial_fn_bias)
+
+    def test_no_order_besides_attacks_is_an_error(self):
+        for extra in ([], ["select_army", "select_slot_0"]):
+            with self.assertRaisesRegex(ValueError, "masked"):
+                self.check(fn_subset=["no_op", "attack_target_0", *extra])
+
+    def test_biasing_a_masked_action_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "Attack_screen"):
+            self.check(initial_fn_bias={"Attack_screen": 2.0})
+        self.check("MoveToBeacon", initial_fn_bias={"Attack_screen": 2.0})
 
     def test_listed_attack_actions_are_named_in_a_warning(self):
         with self.assertLogs(sc2_adapter.logger, "WARNING") as logs:
-            self.check("MoveToBeacon", fn_subset="minigame_move")
+            self.check(fn_subset="minigame_move")
         self.assertIn("Attack_screen", logs.output[0])
 
     def test_shards_without_target_orders_warns(self):
@@ -167,7 +297,7 @@ class TestAdapterCheck(unittest.TestCase):
     def test_quiet_when_nothing_is_wrong(self):
         with self.assertNoLogs(sc2_adapter.logger, "WARNING"):
             self.check(fn_subset=["no_op", "select_army", "move_target_0"])
-            self.check("MoveToBeacon")
+            self.check("MoveToBeacon", fn_subset="minigame_move")
             self.check("DefeatRoaches", fn_subset="minigame_move")
             self.check(policy_type="sc2_reinforce", fn_subset=["no_op", "Attack_screen"])
 

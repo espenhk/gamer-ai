@@ -124,7 +124,8 @@ policy_params:
   mutation_scale: 0.1
   mutation_share: 0.3      # sparse mutation — mutate 30% of weights per individual
   # fn_subset: minigame_move # sc2_genetic / sc2_cmaes only: limit the function head (see README)
-  #                          # Attack orders are masked on MoveToBeacon / CollectMineralShards.
+  #                          # Attack orders are masked on CollectMineralShards.
+  # initial_fn_bias: {move_target_0: 5.0} # sc2_genetic / sc2_cmaes only: start a new run from this (see README)
   # fn_subset: minigame_split # the same plus select_slot_0..9; needs obs_spec_preset: move_attack_split
   # fn_subset: minigame_targets # plus move_/attack_target_0..4; needs obs_spec_preset: move_attack_targets
 

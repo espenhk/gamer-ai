@@ -473,7 +473,9 @@ These take the parameters of `GeneticPolicy` / `CMAESPolicy` above (with their o
 [SC2 README](../../games/sc2/README.md#supported-policies)) plus `fn_subset`, which limits the
 function-id head to a named preset (`minigame_move`) or an explicit list of ids / names; unset means
 all functions. Details and the matching rules for saved weights:
-[Function subset](../../games/sc2/README.md#function-subset-fn_subset).
+[Function subset](../../games/sc2/README.md#function-subset-fn_subset). They also take `initial_fn_bias`
+(function name to starting weight on the constant input, unset by default); see
+[Starting prior](../../games/sc2/README.md#starting-prior-initial_fn_bias).
 
 ## SC2 REINFORCE (`sc2_reinforce`)
 

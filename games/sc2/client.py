@@ -310,18 +310,20 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
 # Minigames whose objective (beacon, mineral shards) is player_relative NEUTRAL.
 _NEUTRAL_TARGET_MAPS = frozenset({"MoveToBeacon", "CollectMineralShards"})
 
-# An attack order on a neutral pickup does not move the units (issue #667).
+# Maps where an attack order on a target leaves the units standing (issue #667).
+# Not _NEUTRAL_TARGET_MAPS: on MoveToBeacon an attack order does move the marine.
+_ATTACK_MASKED_MAPS = frozenset({"CollectMineralShards"})
 _ATTACK_ORDER_FN_IDS = frozenset(idx for idx, name in FUNCTION_IDS.items() if name.startswith("Attack_"))
 
 
 def masked_fn_ids(map_name: str) -> frozenset[int]:
     """fn_idx values never offered or sent on *map_name*.
 
-    On maps with neutral targets these are the attack orders, including
+    On ``CollectMineralShards`` these are the attack orders, including
     ``attack_target_*``: there is nothing to attack, and an attack order on a
-    target leaves the units standing still.
+    shard does not move the marines.
     """
-    if map_name in _NEUTRAL_TARGET_MAPS:
+    if map_name in _ATTACK_MASKED_MAPS:
         return _ATTACK_ORDER_FN_IDS | frozenset(ATTACK_TARGET_FUNCTION_IDS)
     return frozenset()
 

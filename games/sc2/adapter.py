@@ -28,8 +28,8 @@ register_continuous_action_incompatible(
 )
 
 
-def _check_neutral_map_actions(map_name: str, policy_type: str, fn_subset) -> None:
-    """Say so when a neutral-target map's action set cannot work as configured (issue #667).
+def _check_masked_map_actions(map_name: str, policy_type: str, fn_subset, initial_fn_bias=None) -> None:
+    """Say so when the action set cannot work on a map that masks attacks (issue #667).
 
     Only for the policies that take ``fn_subset``.
     """
@@ -40,14 +40,20 @@ def _check_neutral_map_actions(map_name: str, policy_type: str, fn_subset) -> No
     if policy_type not in ("sc2_genetic", "sc2_cmaes") or not masked:
         return
     ids = set(resolve_fn_subset(fn_subset))
-    if not ids - masked - {0}:
+    orders = {i for i in ids - masked if i != 0 and not ALL_FUNCTION_NAMES[i].startswith("select_")}
+    if not orders:
         raise ValueError(
-            f"fn_subset has only no_op and attack orders, which are masked on {map_name}; "
-            "the policy could only ever emit no_op."
+            f"fn_subset has no order besides attacks, which are masked on {map_name}; "
+            "the policy could only ever idle or select."
         )
+    by_name = {name: i for i, name in ALL_FUNCTION_NAMES.items()}
+    biased = {by_name.get(name, name) for name in initial_fn_bias or {}}
+    if biased & masked:
+        names = ", ".join(ALL_FUNCTION_NAMES[i] for i in sorted(biased & masked))
+        raise ValueError(f"initial_fn_bias names actions masked on {map_name}: {names}.")
     if fn_subset not in (None, "all") and ids & masked:
         logger.warning(
-            "[SC2Adapter] %s: attack orders do not move units onto neutral targets, so these fn_subset "
+            "[SC2Adapter] %s: an attack order does not move the marines onto a shard, so these fn_subset "
             "actions are masked and their weights unused: %s",
             map_name,
             ", ".join(ALL_FUNCTION_NAMES[i] for i in sorted(ids & masked)),
@@ -168,11 +174,12 @@ class SC2Adapter:
         from games.sc2.actions import DISCRETE_ACTIONS
         from games.sc2.analytics import save_experiment_results
 
-        if "fn_subset" in training_params:
-            # It would be ignored here (and a list would expand as a grid axis).
-            raise ValueError(
-                "fn_subset must be set under training_params.policy_params, not at the top level of training_params."
-            )
+        for key in ("fn_subset", "initial_fn_bias"):
+            if key in training_params:
+                # It would be ignored here (and a list would expand as a grid axis).
+                raise ValueError(
+                    f"{key} must be set under training_params.policy_params, not at the top level of training_params."
+                )
         map_name = self._map_name(training_params, track_override)
         obs_spec_preset = training_params.get("obs_spec_preset")
         enable_belief = training_params.get("enable_belief", False)
@@ -192,7 +199,7 @@ class SC2Adapter:
             pp = {}
             training_params["policy_params"] = pp
         pp["_agent_race"] = training_params.get("agent_race", "random")
-        _check_neutral_map_actions(map_name, policy_type, pp.get("fn_subset"))
+        _check_masked_map_actions(map_name, policy_type, pp.get("fn_subset"), pp.get("initial_fn_bias"))
 
         if policy_type == "sc2_cnn":
             screen_layers = training_params.get("screen_layers") or []

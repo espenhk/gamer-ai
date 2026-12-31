@@ -47,6 +47,7 @@ from framework.reinforce import (
 )
 from games.sc2.actions import (
     ACTION_CATEGORIES,
+    ALL_FUNCTION_NAMES,
     CATEGORY_NAMES,
     DISCRETE_ACTIONS,
     EXTRA_FUNCTION_IDS,
@@ -199,6 +200,38 @@ def _check_champion_subset(champion: Any, fn_ids: tuple[int, ...]) -> None:
         raise ValueError(
             f"champion covers {_fmt_ids(found)} but the configured fn_subset is {_fmt_ids(fn_ids)}; they must match."
         )
+
+
+#: Observation input that is always 1 (``no_op`` is always available), so a
+#: weight on it is a bias.  Only the presets with ``available_fn_*`` have it.
+_CONSTANT_INPUT = "available_fn_0"
+
+
+def _prior_weights(value: Any, fn_ids: tuple[int, ...], obs_spec: ObsSpec, race: str) -> np.ndarray | None:
+    """Fn-head weights holding ``initial_fn_bias`` and zeros elsewhere; None when unset."""
+    if value is None or value == {}:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"initial_fn_bias must map function names to numbers, got {value!r}.")
+    if _CONSTANT_INPUT not in obs_spec.names:
+        raise ValueError(
+            f"initial_fn_bias needs the constant input {_CONSTANT_INPUT}, which this observation preset lacks. "
+            "Set obs_spec_preset to move_attack, move_attack_split, move_attack_targets or rich."
+        )
+    by_name = {name: fn_idx for fn_idx, name in ALL_FUNCTION_NAMES.items()}
+    race_fn_ids = fn_ids_for_race(race) | EXTRA_FUNCTION_IDS.keys()
+    weights = np.zeros((len(fn_ids), obs_spec.dim), dtype=np.float32)
+    for name, bias in value.items():
+        fn_idx = by_name.get(name, name)
+        if fn_idx not in fn_ids or fn_idx not in race_fn_ids:
+            raise ValueError(
+                f"initial_fn_bias entry {name!r} is not a function of the configured fn_subset "
+                f"({_fmt_ids(fn_ids)}) usable by agent_race {race!r}."
+            )
+        if isinstance(bias, bool) or not isinstance(bias, (int, float)) or not np.isfinite(bias):
+            raise ValueError(f"initial_fn_bias[{name!r}] must be a finite number, got {bias!r}.")
+        weights[fn_ids.index(fn_idx), obs_spec.names.index(_CONSTANT_INPUT)] = bias
+    return weights
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +555,10 @@ class SC2GeneticPolicy(GeneticPolicy):
     fn_subset :
         Function ids the action head covers (preset name or list); ``None``
         means all.
+    initial_fn_bias :
+        Function name to bias on the constant input.  When set, a new run's
+        population is that prior (all other weights zero) and mutations of it,
+        instead of random weights.
     """
 
     POLICY_TYPE = "sc2_genetic"
@@ -534,6 +571,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             "mutation_share",
             "eval_episodes",
             "fn_subset",
+            "initial_fn_bias",
         }
     )
 
@@ -556,10 +594,12 @@ class SC2GeneticPolicy(GeneticPolicy):
         eval_episodes: int = 2,
         race: str = "random",
         fn_subset: Any = None,
+        initial_fn_bias: dict | None = None,
     ) -> None:
         self._fn_ids = resolve_fn_subset(fn_subset)
         _check_race_subset(self._fn_ids, race)
         _check_slot_spec(self._fn_ids, obs_spec)
+        self._prior = _prior_weights(initial_fn_bias, self._fn_ids, obs_spec, race)
         # Pass the flat row-names as head_names so the parent's
         # initialize_random() builds the correct {row_name}_weights keys.
         super().__init__(
@@ -584,6 +624,21 @@ class SC2GeneticPolicy(GeneticPolicy):
     def initialize_from_champion(self, champion: SC2MultiHeadLinearPolicy) -> None:
         _check_champion_subset(champion, self._fn_ids)
         super().initialize_from_champion(champion)
+
+    def initialize_random(self) -> None:
+        """A random population, or the ``initial_fn_bias`` prior and mutations of it."""
+        if self._prior is None:
+            super().initialize_random()
+            return
+        prior = SC2MultiHeadLinearPolicy(
+            self._obs_spec,
+            self._prior,
+            np.zeros((N_SPATIAL_ROWS, self._obs_spec.dim), dtype=np.float32),
+            race=self._race,
+            fn_ids=self._fn_ids,
+        )
+        self.initialize_from_champion(prior)
+        self._placeholder = prior  # never scored: the first winner takes the title
 
     # ------------------------------------------------------------------
     # Population seed from a saved champion file
@@ -657,6 +712,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             eval_episodes=int(pp.get("eval_episodes", 2)),
             fn_subset=pp.get("fn_subset"),
             race=pp.get("_agent_race", "random"),
+            initial_fn_bias=pp.get("initial_fn_bias"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy.initialize_from_file(weights_file)
@@ -1696,7 +1752,9 @@ class SC2CMAESPolicy(_FrameworkCMAES):
 
     POLICY_TYPE = "sc2_cmaes"
     LOOP_TYPE = "cmaes"
-    VALID_POLICY_PARAMS = frozenset({"population_size", "initial_sigma", "eval_episodes", "fn_subset"})
+    VALID_POLICY_PARAMS = frozenset(
+        {"population_size", "initial_sigma", "eval_episodes", "fn_subset", "initial_fn_bias"}
+    )
 
     def __init__(
         self,
@@ -1707,6 +1765,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         seed: int | None = None,
         race: str = "random",
         fn_subset: Any = None,
+        initial_fn_bias: dict | None = None,
     ) -> None:
         fn_ids = resolve_fn_subset(fn_subset)
         _check_race_subset(fn_ids, race)
@@ -1727,6 +1786,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         # Parallel evaluation (n_workers > 1) rebuilds candidates in the
         # workers via ``_template.with_flat``.
         self._template = SC2MultiHeadLinearPolicy(obs_spec, fn_ids=fn_ids)
+        self._prior = _prior_weights(initial_fn_bias, fn_ids, obs_spec, race)
         self._fn_ids = fn_ids
         self._race: str = race
         self._race_fn_ids: frozenset[int] = fn_ids_for_race(race)
@@ -1735,6 +1795,14 @@ class SC2CMAESPolicy(_FrameworkCMAES):
     def initialize_from_champion(self, champion: SC2MultiHeadLinearPolicy) -> None:
         _check_champion_subset(champion, self._fn_ids)
         super().initialize_from_champion(champion)
+
+    def initialize_random(self) -> None:
+        """Zero search mean, except the ``initial_fn_bias`` prior when configured."""
+        super().initialize_random()
+        if self._prior is not None:
+            spatial = np.zeros((N_SPATIAL_ROWS, self._obs_spec.dim), dtype=np.float32)
+            prior = SC2MultiHeadLinearPolicy(self._obs_spec, self._prior, spatial, fn_ids=self._fn_ids)
+            self._dist._mean = prior.to_flat().astype(np.float64)
 
     def _build_fn_mask(self, available_fn_ids: set[int] | None) -> np.ndarray:
         """Mask over the fn-head rows (the ``fn_subset`` ids), as applied at inference."""
@@ -1785,6 +1853,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             initial_sigma=pp.get("initial_sigma", 0.5),
             eval_episodes=pp.get("eval_episodes", 2),
             race=pp.get("_agent_race", "random"),
+            initial_fn_bias=pp.get("initial_fn_bias"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as _f:

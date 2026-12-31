@@ -70,6 +70,17 @@ def test_report_picks_best_run_per_map_and_policy():
     assert ">= 2,000 training episodes" in table
 
 
+def test_report_marks_old_scores_of_exploring_policies():
+    def table(**extra):
+        result = {"map_name": "MoveToBeacon", "policy_type": "sc2_neural_dqn", "run": "r", "mean": 5.0}
+        result |= {"std": 0.0, "min": 5, "max": 5, "episodes": 100, **extra}
+        return benchmark.format_report([result], benchmark.load_references())
+
+    assert "not scored greedily" in table()
+    assert "not scored greedily" not in table(action_selection="greedy")
+    assert "not scored greedily" not in table(policy_type="sc2_genetic")
+
+
 def test_report_flags_preliminary_results():
     assert not benchmark.is_preliminary(_result())
     assert benchmark.is_preliminary(_result(training_episodes=80))

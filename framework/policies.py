@@ -118,7 +118,8 @@ class BasePolicy(ABC):
         and one way.  Saved settings (``epsilon``, ...) are left as they are.
 
         Returns a description of the action choice for the evaluation output, or
-        ``None`` (the default) for a policy with no exploration to switch off.
+        ``None`` (the default) for a policy that acts deterministically anyway.
+        A policy that stays stochastic in evaluation must say so here.
         """
         return None
 
@@ -690,6 +691,8 @@ class QTablePolicy(BasePolicy):
         self._last_obs = None
         self._last_action = None
         self.frozen = False  # True for evaluation: act greedily on Q, learn nothing
+        self._eval_steps = 0
+        self._eval_unseen = 0  # evaluation steps in states missing from the table
 
     def _q(self, s: tuple) -> np.ndarray:
         row = self._q_table.get(s)
@@ -737,11 +740,19 @@ class QTablePolicy(BasePolicy):
     def _greedy_action(self, state_key: tuple) -> int:
         """Highest-Q action; 0 for an unseen state.  Does not add the state to the table."""
         row = self._q_table.get(state_key)
+        self._eval_steps += 1
+        self._eval_unseen += row is None
         return 0 if row is None else int(np.argmax(row))
 
     def set_evaluation(self) -> str:
         self.frozen = True
+        self._eval_steps = self._eval_unseen = 0
         return "greedy on Q (no exploration)"
+
+    @property
+    def eval_unseen_counts(self) -> tuple[int, int]:
+        """(evaluation steps in states missing from the table, all evaluation steps)."""
+        return self._eval_unseen, self._eval_steps
 
     def update(self, obs: np.ndarray, action, reward: float, next_obs: np.ndarray, done: bool, **kwargs) -> None:
         if self.frozen:

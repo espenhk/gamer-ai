@@ -88,7 +88,8 @@ commands state in their output, or `None` (the default) when there is nothing
 to switch off. Saved settings such as `epsilon` are left unchanged.
 
 A policy that explores while it acts (epsilon, a UCB bonus, action noise)
-must override it.
+must override it. So must one that stays stochastic in evaluation (it samples
+its action): it returns a line that says so.
 
 ## How loading works (there is no `load()` method)
 

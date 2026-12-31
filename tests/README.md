@@ -590,6 +590,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - BC weight copy (`_copy_bc_weights`): copies `policy_weights.yaml` / copies `policy_weights.npz` (sc2_cnn) / copies `trainer_state.npz` when present / copies `policy_weights_qtable.npz` when present / silently skips absent optional files / copies the observation-scale record and removes a stale one (issue #602) / raises `FileNotFoundError` when no weight files at all / never copies `bc_summary.json`
 - multi-map axis (`_extract_map_axis`): `map_name` list returns key+values / `track` list returns key+values / scalar `map_name` returns `(None, None)` / no map key returns `(None, None)` / `_MAP_AXIS_KEYS` contains expected keys / after extraction, inner `_expand_grid` does not include the map key in `varied_keys` / two maps × two inner values → 2 independent combo sets of 2 each / both map-axis keys list-valued raises `ValueError` / empty map-axis list raises `ValueError`
 - continuous-game templates (issue #446): each `gs_genetic` / `gs_cmaes` / `gs_hill_climbing` template for car_racing, beamng, iracing and assetto_corsa parses through `_load_grid_config`, expands to the combo count documented in its header, and sweeps ≥1 axis / every `reward_params` key is a valid field of that game's RewardConfig dataclass
+- list-valued settings (#673): a flat `screen_layers` / `minimap_layers` list is a value and a list of lists is a sweep; `gs_sc2_cnn_template.yaml` expands to 6 runs that each use all its layers, all names known to the SC2 client
 - sc2_neural_net template: every `reward_params` key in `gs_sc2_neural_net_template.yaml` is a valid `SC2RewardConfig` field (tuning values intentionally not pinned — they change between runs)
 - TMNF long-horizon SAC templates (issue #489, both files): parse and expand to one A03 combo, build a `RunConfig` (they need `n_sims`), use only master reward keys and accepted `sac` params; the headless one has no LIDAR rays or wall penalty and ends stuck episodes (600 / 1000 ticks)
 - TMNF headless SAC reward (issue #489): on synthetic steps, including the clipped finish-time penalty, the resolved config pays exactly 0.2 x the unscaled weights; every `RewardConfig` field must be classified as weight or not
@@ -1326,7 +1327,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - _print_aggregate_summary: 66.7% win rate for 2/3 wins; 100% all wins; single episode no crash
 - _run_episode: policy called each step; step count matches env steps; on_episode_start(info=<dict>) — info kwarg present with available_fn_ids; update(prev_obs, action, reward, next_obs, done, info=info) — shapes, available_fn_ids, done=True on last step; outcome from terminal info; substitution counted when executed≠requested; no substitution when match; cumulative reward summed
 - Evaluation does not train (issue #658): `sc2_reinforce` and `sc2_neural_dqn` champions have bit-identical weights and learner state after an `--eval` and a benchmark episode; the same episode does change them when not frozen
-- Evaluation is greedy (issue #666): a `sc2_neural_dqn` champion saved at epsilon 1.0 gives one action for one observation
+- Evaluation is greedy (issue #666): a `sc2_neural_dqn` champion saved at epsilon 1.0 gives one action for one observation; `--eval` prints the action selection
 
 ### test_greedy_evaluation.py — no exploration during evaluation (issue #666)
 - DQN (plain and action-masked, epsilon 1.0) takes the highest-Q action and keeps its saved epsilon; `sc2_neural_dqn` likewise gives one action
@@ -1334,10 +1335,11 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `ucb_q`: the UCB bonus prefers an untried action in training and is dropped in evaluation; row 0 for an unseen state
 - every registered SB3 policy (including `qr_dqn`) calls `predict(deterministic=True)` (stub model, no SB3 needed); held-out `--eval` records `action_selection`
 - `eval_atari` on saved `epsilon_greedy` and `neural_dqn` champions plays one action on a constant observation and prints it; the SC2 benchmark score file records `action_selection` (fake envs)
+- `reinforce` and `sc2_lstm` report that they sample; a frozen `reinforce` records nothing
 - not tested: a real game, or how greedy play scores
 
 ### test_sc2_play.py — `play_sc2.py` script
-- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce (clicks at the mean) / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; unknown → SC2Linear
+- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce (clicks at the mean) / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; a file with an unknown `policy_type` or no readable weights is refused; every SC2 policy type loads as its own class (`sc2_cnn` is refused); `epsilon_greedy` / `ucb_q` play their saved table and are refused without it; `--play` prints the action selection
 - Outcome handling: win / loss / draw / none
 - Episode loop: calls policy each step / client until done / on_episode_start(info=<dict>)+end / works without lifecycle hooks
 - Play-mode flag: stored / default false; `make_sc2_env` lazy on reset
@@ -1782,7 +1784,7 @@ real episode rollouts and goal-detection signals from the game process.
 Not tested here: SB3 resume through the harness (needs `deep_rl`; stop and resume of `train_rl` itself are in `test_sb3_policies.py`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
-- a grid config with a one-value list is refused (a map list is not); `gs_cmaes.yaml` is one unswept combination (`test_grid_search.py`); a distributed worker reports a refused experiment folder (`test_distributed.py`)
+- a grid config with a one-value list is refused (a map list is not); the refusal says to put a list-valued setting such as `hidden_sizes` under `policy_params`, and the SC2 REINFORCE template is accepted; top-level `screen_layers` / `minimap_layers` lists are accepted; `gs_cmaes.yaml` is one unswept combination (`test_grid_search.py`); a distributed worker reports a refused experiment folder (`test_distributed.py`)
 
 - `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.
 - `test_supervise_gives_up_after_max_restarts` — `max_restarts` bounds restarts.
@@ -1849,6 +1851,7 @@ Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only
 
 Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are not tested.
 
+- the report marks a score of an exploring policy that has no `action_selection`
 - `test_fixed_shuffle_matches_pre_311_shuffle_with_half`: the shim's shuffle reproduces `random.shuffle(x, lambda: 0.5)`
 - `test_references_cite_a_source_for_every_score`: each reference source has a URL and metric; the Reaver values from issue #486 are present
 - `test_summarise`: mean / population std / min / max

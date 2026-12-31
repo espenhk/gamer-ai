@@ -752,11 +752,10 @@ SC2-compatible policies are listed below. The framework's generic `hill_climbing
 | `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Recommended over legacy `lstm` for SC2 |
 | `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES | **Requires `screen_layers` to be non-empty**; processes raw feature-layer pixels; fundamentally different observation pipeline from every other policy |
 | `epsilon_greedy` | Tabular Q-learning, ε-greedy | Classical RL baseline; selects from `DISCRETE_ACTIONS` |
-| `mcts` | UCT-style Q-learning (UCB1 exploration) | More systematic exploration than ε-greedy |
-| `cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2LinearPolicy` weights *(legacy)* | Prefer `sc2_cmaes` |
-| `neural_dqn` | Deep Q-network, experience replay *(legacy)* | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
-| `reinforce` | Monte Carlo policy gradient *(legacy)* | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
-| `lstm` | LSTM + isotropic ES *(legacy)* | Prefer `sc2_lstm` |
+| `ucb_q` | UCB1 online Q-learning | More systematic exploration than ε-greedy |
+| `sc2_neural_dqn` | Deep Q-network with experience replay | Selects from `DISCRETE_ACTIONS` |
+
+`--play`, `--eval` and the benchmark load champions of all of these except `sc2_cnn`, whose champion is an `.npz` file they refuse with an error. They also refuse any other file they cannot read, rather than playing a different policy.
 
 Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`. See the root `README.md` or `games/tmnf/README.md` for full param reference.
 
@@ -794,7 +793,7 @@ Two-head REINFORCE (Monte Carlo policy gradient) for SC2. A **shared MLP trunk**
 
 Both heads are trained together by the policy gradient, once per episode. By default (`baseline: value`) each step is scored with generalised advantage estimation against a linear value head on the trunk; `running_mean` and `none` use normalised discounted returns, which did not learn at `gamma` `0.995` on a toy task (see the [hyperparameter notes](../../docs/policies/hyperparameters.md#sc2-reinforce-sc2_reinforce)). Only steps whose function takes a screen or minimap point update the spatial head.
 
-`--play`, `--eval` and the benchmark click at the mean (the function is still sampled, as before) and do not learn: weights are left unchanged. A `sc2_neural_dqn` champion does not learn there either and plays greedily (epsilon 0, whatever `epsilon` it was saved with). Each command states how actions are chosen, and `benchmark_score.json` records it as `action_selection`. A `sc2_neural_dqn` score written without that field was measured while still exploring: score the run again before comparing.
+`--play`, `--eval` and the benchmark click at the mean (the function is still sampled, as before) and do not learn: weights are left unchanged. A `sc2_neural_dqn` champion does not learn there either and plays greedily (epsilon 0, whatever `epsilon` it was saved with). Each command states how actions are chosen, and `benchmark_score.json` records it as `action_selection`. `sc2_lstm` samples its function and click cell there. A `sc2_neural_dqn`, `epsilon_greedy` or `ucb_q` score written without that field was not measured greedily: score the run again before comparing (`report` marks such rows).
 
 Weight files saved before `spatial_std` existed, including those written by `--bc`, load unchanged: their spatial weights become the Gaussian mean and the std comes from `policy_params` (default `0.1`). Spatial weights *trained* before this change were not updated by a policy gradient (issue #652), so retrain with `--re-initialize` for a fair comparison. Spatial weights cloned by `--bc` are a valid starting point.
 
@@ -1010,7 +1009,9 @@ policy_params:
 python grid_search.py games/sc2/config/gs_sc2_cnn_template.yaml --game sc2
 ```
 
-The provided template sweeps `population_size ∈ {10, 20}`, `initial_sigma ∈ {0.005, 0.01}`, and `idle_bonus ∈ {0.0, 0.5}` on DefeatRoaches with the minigame flat-obs preset and two screen channels (`player_relative` + `unit_hit_points`). That is 2 × 2 × 2 = 8 combinations, each running 40 generations.
+The provided template sweeps `population_size ∈ {10, 20, 50}` and `initial_sigma ∈ {0.005, 0.01}` on Simple64 with the `rich` flat-obs preset, nine screen and two minimap channels. That is 3 × 2 = 6 combinations, each running 100 generations.
+
+In a grid config, a plain list for `screen_layers` / `minimap_layers` is one set of channels, not a sweep. To compare sets, give a list of lists, e.g. `screen_layers: [[player_relative], [player_relative, unit_hit_points]]`. Use the PySC2 layer names exactly: an unknown name silently gives an all-zero channel.
 
 Champion weights are saved as `<experiment_dir>/weights.npz`. Trainer state (ES mean vector and current σ) is saved as `<experiment_dir>/trainer_state.npz` and is reloaded automatically on restart.
 

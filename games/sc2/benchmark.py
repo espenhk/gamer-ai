@@ -208,6 +208,10 @@ def is_preliminary(result: dict) -> bool:
     return trained is None or trained < MIN_TRAINING_EPISODES or result["episodes"] < MIN_SCORE_EPISODES
 
 
+# A score of these without "action_selection" was not measured greedily.
+_EXPLORING_POLICY_TYPES = ("sc2_neural_dqn", "neural_dqn", "epsilon_greedy", "ucb_q")
+
+
 def status(result: dict, sources: dict) -> str:
     """What is known about a row's training budget and whether it beat random play."""
     trained = result.get("training_episodes")
@@ -227,6 +231,8 @@ def status(result: dict, sources: dict) -> str:
             if result["mean"] <= random_score:
                 label += "; **no usable result (at or below random)**"
             break
+    if result.get("policy_type") in _EXPLORING_POLICY_TYPES and "action_selection" not in result:
+        label += "; **not scored greedily (old score file): score again**"
     return label
 
 

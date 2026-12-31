@@ -116,6 +116,7 @@ class REINFORCEPolicy(BasePolicy):
         self._entropy_coeff = float(entropy_coeff)
         self._baseline_type = baseline
         self._avail_fn = available_actions_fn
+        self.frozen = False  # True for evaluation: nothing is recorded, so nothing is learned
 
         # Attributes accessed by tests and downstream code
         self._obs_dim = obs_spec.dim
@@ -207,7 +208,8 @@ class REINFORCEPolicy(BasePolicy):
         else:
             action_idx = int(self._rng.choice(self._output_dim, p=probs))
             stored_probs = probs.copy()
-        self._ep_grads.append((l_in, pre_r, stored_probs, action_idx))
+        if not self.frozen:
+            self._ep_grads.append((l_in, pre_r, stored_probs, action_idx))
         return self._action_decoder(action_idx).copy()
 
     def update(
@@ -219,12 +221,17 @@ class REINFORCEPolicy(BasePolicy):
         done: bool,
         **kwargs,
     ) -> None:
-        self._ep_rewards.append(float(reward))
+        if not self.frozen:
+            self._ep_rewards.append(float(reward))
         if self._avail_fn is not None:
             info = kwargs.get("info") or {}
             result = self._avail_fn(info)
             if result is not None:
                 self._available_mask = np.asarray(result, dtype=bool)
+
+    def set_evaluation(self) -> str:
+        self.frozen = True
+        return "action sampled from the policy (not greedy)"
 
     def on_episode_end(self) -> None:
         T = min(len(self._ep_grads), len(self._ep_rewards))

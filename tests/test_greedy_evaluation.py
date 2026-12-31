@@ -109,6 +109,23 @@ class TestQTableEvaluation(unittest.TestCase):
         self.assertEqual(_actions(policy, unseen), {0})
 
 
+class TestStochasticPoliciesSaySo(unittest.TestCase):
+    def test_reinforce_samples_and_records_nothing(self):
+        from framework.reinforce import REINFORCEPolicy
+
+        policy = REINFORCEPolicy(_SPEC, lambda i: _ACTIONS[i], output_dim=len(_ACTIONS), seed=0)
+        self.assertIn("sampled", start_evaluation(policy))
+        self.assertGreater(len(_actions(policy)), 1)
+        policy.update(_OBS, _ACTIONS[0], 1.0, _OBS, False)
+        self.assertEqual((policy._ep_grads, policy._ep_rewards), ([], []))
+
+    def test_sc2_lstm(self):
+        from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+        from games.sc2.sc2_policies import SC2LSTMPolicy
+
+        self.assertIn("sampled", start_evaluation(SC2LSTMPolicy(SC2_MINIGAME_OBS_SPEC, hidden_size=4)))
+
+
 class _RecordingModel:
     """Stands in for an SB3 model: explores unless asked to be deterministic."""
 
@@ -184,6 +201,7 @@ class TestAtariEval(unittest.TestCase):
         for policy_type, params in (
             ("epsilon_greedy", {"epsilon": 1.0}),
             ("neural_dqn", {"epsilon_start": 1.0, "epsilon_end": 1.0, "hidden_sizes": [4]}),
+            ("reinforce", {"hidden_sizes": [4]}),
         ):
             with self.subTest(policy_type=policy_type), tempfile.TemporaryDirectory() as d:
                 weights_file = os.path.join(d, "policy_weights.yaml")
@@ -206,8 +224,13 @@ class TestAtariEval(unittest.TestCase):
                     patch("sys.stdout", new_callable=io.StringIO) as out,
                 ):
                     eval_atari("x", args)
+                if policy_type == "reinforce":
+                    self.assertIn("Actions:  action sampled from the policy", out.getvalue())
+                    continue
                 self.assertEqual(len(set(env.actions)), 1)
                 self.assertIn("Actions:  greedy (epsilon 0", out.getvalue())
+                if policy_type == "epsilon_greedy":
+                    self.assertIn("Unseen states: 30/30 steps (100%)", out.getvalue())
 
 
 class TestSC2BenchmarkScore(unittest.TestCase):

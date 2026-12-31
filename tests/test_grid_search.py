@@ -617,6 +617,33 @@ class TestSc2NeuralNetTemplate:
         assert not unknown, f"unknown SC2RewardConfig keys in template: {sorted(unknown)}"
 
 
+class TestSpatialLayerLists:
+    """screen_layers / minimap_layers are sets of layers, not sweeps (#673)."""
+
+    def test_flat_list_is_a_value_and_list_of_lists_is_a_sweep(self):
+        layers = ["player_relative", "selected"]
+        combos, varied = _expand_grid({"screen_layers": layers, "minimap_layers": []}, {})
+        assert varied == []
+        assert combos == [{"training_params": {"screen_layers": layers, "minimap_layers": []}, "reward_params": {}}]
+
+        combos, varied = _expand_grid({"screen_layers": [["player_relative"], layers]}, {})
+        assert varied == ["screen_layers"]
+        assert [c["training_params"]["screen_layers"] for c in combos] == [["player_relative"], layers]
+
+    def test_sc2_cnn_template_trains_every_listed_layer_together(self):
+        from games.sc2.client import _LAYER_SCALE
+
+        *_, training, reward, _d, _b = _load_grid_config("games/sc2/config/gs_sc2_cnn_template.yaml")
+        combos, varied = _expand_grid(training, reward)
+        assert varied == ["population_size", "initial_sigma"]
+        assert len(combos) == 6
+        for combo in combos:
+            t = combo["training_params"]
+            assert len(t["screen_layers"]) == 9 and len(t["minimap_layers"]) == 2
+            # A name the client does not know would silently become an all-zero channel.
+            assert set(t["screen_layers"] + t["minimap_layers"]) <= set(_LAYER_SCALE)
+
+
 class TestLoadGridConfigBcSection:
     """_load_grid_config returns bc_cfg as the 7th element."""
 

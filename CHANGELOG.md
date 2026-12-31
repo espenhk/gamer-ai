@@ -23,12 +23,32 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `sc2_neural_dqn`) and Q-table (`epsilon_greedy`, `ucb_q`) champions greedily:
   epsilon 0, no UCB bonus, nothing learned. Before, a champion saved at a high
   `epsilon` was scored as mostly random play. SB3 policies were already
-  deterministic. The output states the action choice; `benchmark_score.json`
-  and the SB3 `eval_*.json` record it as `action_selection`.
-- **Scores are not comparable across this change** for those policies: re-score
-  `sc2_neural_dqn` benchmark runs. Training is unchanged.
+  deterministic. `reinforce`, `sc2_reinforce` (function) and `sc2_lstm` are
+  stochastic by design and still sample. The output states the action choice;
+  `benchmark_score.json` and the SB3 `eval_*.json` record it as
+  `action_selection`. Atari `--eval` also prints the share of steps in states
+  a Q-table never visited.
+- SC2 `--eval`, `--play` and the benchmark now load `epsilon_greedy`, `ucb_q`
+  and `sc2_hierarchical` champions. Before, the first two were played as a
+  linear policy with all-zero weights, and the third without its meta head. A
+  champion file the loader cannot read is now refused.
+- **Scores are not comparable across this change**: re-score SC2 benchmark runs
+  of `sc2_neural_dqn`, `epsilon_greedy`, `ucb_q` (the report marks old score
+  files) and `sc2_hierarchical` (it does not). Training is unchanged.
 - New `BasePolicy.set_evaluation()` (default: does nothing) for policies that
   explore.
+
+### Grid configs: list-valued settings (#673)
+
+- In a grid config, a plain list for `screen_layers` / `minimap_layers` is now one set of layers;
+  it used to sweep over the single names, and each run got an all-zero input. A list of lists still
+  sweeps. This also lets `long_run.py` / `run_supervised.py` accept `sc2_cnn` grid configs.
+- `gs_sc2_cnn_template.yaml` expands to 6 runs (was 108), and four layer names that PySC2 does not
+  have are corrected (`unit_hit_points`, `unit_shields`, `unit_energy`, `visibility_map`).
+- `gs_reinforce_template.yaml` has `hidden_sizes` under `policy_params`, so the long-run scripts
+  accept it. **It now trains in `.../DefeatRoaches/v2/`**, not `v2/hs[16, 256, 256, 256, 16]/`.
+  To continue an earlier run, move the files from that sub-folder up into `v2/`.
+- The long-run scripts' refusal message now says where a list-valued setting goes.
 
 ### Added — start an SB3 experiment from another's saved model (issue #657)
 

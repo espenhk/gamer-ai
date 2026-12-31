@@ -29,7 +29,8 @@ Do a short chunk of your own run first and check its `STATUS.md`.
    with pip: `pip install numpy gymnasium pyyaml matplotlib` (add `stable-baselines3 sb3-contrib`
    for the SB3 policies).
 2. Describe the run in a single-combination grid config with plain values, no one-value lists (this is how to pick a policy without
-   editing the master config). `n_sims` (or `policy_params.total_timesteps` for SB3) is the
+   editing the master config). A setting that is itself a list, such as `hidden_sizes`, goes under
+   `policy_params`; `screen_layers` / `minimap_layers` stay at the top level as plain lists. `n_sims` (or `policy_params.total_timesteps` for SB3) is the
    **total** for the whole run, not per chunk, so set it high:
 
    ```yaml

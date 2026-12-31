@@ -119,7 +119,9 @@ Results saved to `experiments/atari/genetic/Pong-v5/pong_genetic/results/`.
 
 ### Watch the champion play (eval mode)
 
-Load the best saved weights and watch the agent play rendered in real time — no weight updates. DQN and Q-table champions play greedily (epsilon 0, no UCB bonus), whatever `epsilon` they were saved with; the header's `Actions:` line says so. A Q-table champion plays action 0 (NOOP) in states it never visited, which on the 128-byte RAM observation is most of them:
+Load the best saved weights and watch the agent play rendered in real time — no weight updates. DQN and Q-table champions play greedily (epsilon 0, no UCB bonus), whatever `epsilon` they were saved with; `reinforce` champions still sample. The header's `Actions:` line says which.
+
+For Q-table champions `n_bins` decides what you see. With the default `n_bins: 3` every RAM byte falls in the same bin, so the whole game is one state and the champion plays one constant action (the best of that row, not necessarily NOOP). A larger `n_bins` gives more states, and a state that training never visited plays action 0 (NOOP); how often that happens depends on the game, `n_bins` and the amount of training. The `Unseen states:` line after the results gives the share of such steps. Greedy play can also stall: in Breakout a champion whose row never picks FIRE after a lost ball waits until the episode's step limit.
 
 ```bash
 python main.py pong_genetic --game atari --eval

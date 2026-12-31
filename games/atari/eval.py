@@ -101,6 +101,9 @@ def eval_atari(experiment_name: str, args) -> None:
 
     if scores:
         _print_summary(scores, lengths)
+        unseen, steps = getattr(policy, "eval_unseen_counts", (0, 0))
+        if steps:
+            print(f"  Unseen states: {unseen}/{steps} steps ({unseen / steps:.0%}) were not in the Q-table (action 0).")
 
 
 def _run_episode(env, policy, ep_idx: int, total: int) -> tuple[float, int]:

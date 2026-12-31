@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — `minerl-smoke` CI no longer needs the Minecraft maven hosts on every run (issue #647)
+
+- The built `minerl` 0.4.4 wheel is cached with `actions/cache`, keyed on the runner image,
+  Python 3.11 and a hash of the new `.github/scripts/build_minerl_wheel.sh`; Gradle and its
+  downloads run only on a cache miss. A build that fails on a download is retried twice (after
+  60 s and 180 s) and then reported as an outside-download failure, not a test failure. The job
+  timeout is now 60 minutes. The smoke test itself is unchanged.
+
 ### Added — SC2 `move_attack` observation preset (issue #637)
 
 - New opt-in `obs_spec_preset: move_attack` (74 dims) for the move-and-attack minigames: 10

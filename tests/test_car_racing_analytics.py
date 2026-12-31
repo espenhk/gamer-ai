@@ -81,15 +81,29 @@ class TestCarRacingSaveExperimentResults(unittest.TestCase):
             report = Path(tmp, "results.md").read_text(encoding="utf-8")
             self.assertIn("## Reward Moving Average", report)
             self.assertIn("reward_moving_average.png", report)
-            self.assertIn("not yet solved", report)
             self.assertTrue(Path(tmp, "reward_moving_average.png").exists())
 
     def test_reports_solved_when_threshold_met(self):
         data = _make_data([950.0] * 5)
+        for s in data.greedy_sims:
+            s.game_extras = {"standard_score": 940.0, "lap_completed": True}
+            s.finish_time_s = 14.0
         with tempfile.TemporaryDirectory() as tmp:
             save_experiment_results(data, tmp)
             report = Path(tmp, "results.md").read_text(encoding="utf-8")
             self.assertIn("**solved**", report)
+            self.assertIn("| Share at 900 or more | 100.0% |", report)
+            self.assertIn("| Laps completed | 100.0% (5/5) |", report)
+            self.assertTrue(Path(tmp, "standard_score.png").exists())
+
+    def test_shaped_reward_is_never_compared_with_900(self):
+        data = _make_data([950.0] * 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            save_experiment_results(data, tmp)
+            report = Path(tmp, "results.md").read_text(encoding="utf-8")
+        self.assertIn("Not recorded for this run", report)
+        self.assertNotIn("**solved**", report)
+        self.assertNotIn("Solved threshold", report)
 
     def test_no_moving_average_section_without_greedy_sims(self):
         data = _make_data([])

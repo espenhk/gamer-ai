@@ -77,6 +77,7 @@
   - [test\_torcs\_reward.py — TORCS reward calc](#test_torcs_rewardpy--torcs-reward-calc)
   - [test\_torcs\_analytics.py — TORCS plots/report](#test_torcs_analyticspy--torcs-plotsreport)
 - [CarRacing](#carracing)
+  - [test\_car\_racing\_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)](#test_car_racing_evaluatepy--carracing-standard-score-and-held-out-evaluation-issue-655)
   - [test\_car\_racing\_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)](#test_car_racing_analyticspy--carracing-specific-analytics-plots-and-report-issues-482-461)
 - [SC2](#sc2)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
@@ -925,10 +926,17 @@ files are written without crashing).
 - lookahead `lat` features are across-track with the same sign convention
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
+### test_car_racing_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)
+- held-out seeds are a fixed list that a longer run extends; a training `seed` in the reserved range is rejected for seeded-eval games only
+- `episode_metrics` reach `game_extras` and the log line; a greedy record without them still loads; `summarise` mean / std / median / share at 900 / lap rate / lap time
+- real env (needs `gymnasium[box2d]`, else skipped): `native_return` equals the reward sum of a raw `CarRacing-v3` replay of the same seed and actions; shaped = native + step penalty x steps; the off-track crash charges the steps not run to `standard_score`; tile 0 is visited at reset, one missing tile does not finish the lap, all tiles do (lap time, finish bonus)
+- `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; `--eval-model` rejected for champion policies and for a missing file. Run by the `car-racing` job in `integration-tests.yml`
+- not tested: a lap actually driven to the finish, evaluation quality of a trained model, GPU determinism
+
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
 - CI: run by `test-framework` (without Box2D, where the real-env `TestEnvOffTrackCounters` class is skipped) and again by the `car-racing` job in `integration-tests.yml` (its own un-marked pytest step, in that job's `detect-changes` filter), which has Box2D and actually runs those tests
-- `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing-v2's published "solved" benchmark (900 reward / 100 episodes)
-- `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims
+- `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing's published "solved" line (standard score 900 / 100 episodes); the standard-score section judges it from `standard_score` only and says "not recorded" for data without it
+- `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; of the shaped reward, with no "solved" line (that is judged in the standard-score section); section omitted when there are no greedy sims
 - issue #461: report includes `greedy_action_dist.png` / `greedy_best_run.png` / `termination_reasons.png` (reused from `games/torcs/analytics.py`, which only touch generic `ExperimentData`/`RunTrace` fields) plus the two new CarRacing plots `action_histograms.png` (gas/brake/steer value histograms of the best run) and `speed_trace.png` (best-run speed over time); these and `greedy_best_run.png` are gated on the best sim having a populated `trace`/`speed_trace` and omitted from the report (no crash, no file, no broken link) when that data is absent
 
 - issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's crash termination "Crash (off track / left playfield)"; a real-env test checks that steps farther than `crash_threshold_m` from the centreline are counted, including a full-gas no-steer drive that leaves the road (fails on a dead signal) and that counters reset between episodes (skipped without box2d)

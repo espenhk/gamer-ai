@@ -8,6 +8,7 @@ from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
 class CarRacingAdapter:
     name = "car_racing"
     config_dir = "games/car_racing/config"
+    eval_solved_score = 900.0  # on the standard score (Gymnasium's reward_threshold)
 
     def experiment_dir(
         self,

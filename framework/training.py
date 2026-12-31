@@ -36,6 +36,7 @@ from framework.analytics import (
     compute_canonical_score,
     save_experiment_data_json,
 )
+from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
 from framework.obs_fingerprint import check_or_record_obs_fingerprint
@@ -382,6 +383,9 @@ def _run_episode(
 
 
 def _print_episode_summary(info: dict, steps: int, total_reward: float, truncated: bool) -> None:
+    metrics = _episode_metrics_suffix(info)
+    if metrics:
+        logger.info("ep end  r=%+.1f  steps=%d%s", total_reward, steps, metrics)
     finished = bool(info.get("finished", False))
     outcome = "truncated" if truncated else ("finished" if finished else "terminated")
     skipped_frames = _episode_skipped_frames(info)
@@ -413,6 +417,18 @@ def _print_episode_summary(info: dict, steps: int, total_reward: float, truncate
         )
         return
     logger.debug("ep end  %s  r=%+.1f  steps=%d%s", outcome, total_reward, steps, skipped_suffix)
+
+
+def _episode_metrics_suffix(info: dict) -> str:
+    """Log-line text for a game's ``episode_metrics`` (``""`` when it reports none)."""
+    metrics = dict(info.get("episode_metrics") or {})
+    if not metrics:
+        return ""
+    if "episode_native_return" in info:
+        metrics = {"native_return": info["episode_native_return"], **metrics}
+    if info.get("finish_time_s") is not None:
+        metrics["finish_time_s"] = info["finish_time_s"]
+    return "".join(f"  {k}={v:.1f}" if isinstance(v, float) else f"  {k}={v}" for k, v in metrics.items())
 
 
 def _episode_skipped_frames(info: dict) -> int | None:
@@ -447,6 +463,9 @@ def _task_outcome(info: dict) -> tuple[float, bool]:
 def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
     """Collect per-game telemetry from an episode ``info`` dict (issue #444).
 
+    Games may also put a small dict of scalars in ``info["episode_metrics"]``;
+    its entries are copied in as they are.
+
     Returns the ``GreedySimResult.game_extras`` payload, or ``None`` when the
     game reports none of it.  The large series / build-order lists are kept
     only for improving sims so memory stays bounded across a long run.
@@ -467,6 +486,7 @@ def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
         extras["build_order"] = info.get("episode_build_order")
         extras["army_count_series"] = info.get("episode_army_series")
         extras["resource_series"] = info.get("episode_resource_series")
+    extras.update(info.get("episode_metrics") or {})
     extras = {k: v for k, v in extras.items() if v is not None}
     return extras or None
 
@@ -1809,7 +1829,10 @@ def _greedy_loop_cmaes(
                     # With shared seeds the record's info and trace are those of
                     # the individual whose reward it holds, never an appended
                     # champion's.
-                    described = seed is None or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
+                    # A game with episode_metrics shows them next to the reward, so
+                    # they must come from the individual that earned it.
+                    legacy = seed is None and not (ep_last and "episode_metrics" in ep_last.info)
+                    described = legacy or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
                     if ep_last is not None and described:
                         last_info = ep_last.info
                         last_trace = ep_last.trace
@@ -2208,7 +2231,10 @@ def _greedy_loop_genetic(
                     # With shared seeds the record's info and trace are those of
                     # the individual whose reward it holds, never an appended
                     # champion's.
-                    described = seed is None or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
+                    # A game with episode_metrics shows them next to the reward, so
+                    # they must come from the individual that earned it.
+                    legacy = seed is None and not (ep_last and "episode_metrics" in ep_last.info)
+                    described = legacy or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
                     if ep_last is not None and described:
                         last_info = ep_last.info
                         last_trace = ep_last.trace
@@ -2547,6 +2573,7 @@ def train_rl(
         _assert_policy_compatible(_preflight_cls, policy_type, game_name)
         _preflight_cls._validate_params(policy_params)
 
+    check_training_seed(game_name, policy_params)
     check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize)
 
     if cold_start and not no_interrupt:

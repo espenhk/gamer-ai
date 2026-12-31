@@ -11,6 +11,8 @@ Gymnasium `CarRacing-v3` integration for the tmnf-ai reinforcement learning fram
 - [Action space](#action-space)
 - [Rewards](#rewards)
 - [Termination](#termination)
+- [Standard score](#standard-score)
+- [Held-out evaluation](#held-out-evaluation)
 - [Example commands](#example-commands)
   - [Single experiment](#single-experiment)
   - [Grid search](#grid-search)
@@ -96,7 +98,7 @@ Configured in `games/car_racing/config/reward_config.yaml`.
 |---|---|---|
 | `native_reward_scale` | 1.0 | Multiplier applied to the raw per-step reward from Gymnasium's `CarRacing-v3`. The native signal is positive for track tiles driven over and turns negative if the episode ends without completing the track. |
 | `step_penalty` | −0.1 | Flat per-step time cost added on top of the scaled native reward. Encourages faster completion. |
-| `finish_bonus` | 100.0 | One-time reward when all track tiles have been visited. |
+| `finish_bonus` | 100.0 | One-time reward when all track tiles have been visited (see [Standard score](#standard-score) for what finishing needs). |
 | `crash_threshold_m` | 25.0 | Off-track distance (world units): the Euclidean distance from the car to the nearest centreline point (not the `lateral_offset_m` observation feature). Steps beyond it are counted for the off-track analytics, and `off_track_patience_steps` consecutive such steps end the episode as a crash (see [Termination](#termination)). `0` or negative disables the termination. The road half-width is about 6.7, so the default only fires well off the road; values below about 8 can false-positive on the road because the distance is taken to discrete centreline points. Terminating charges the remaining-time cost (see [Termination](#termination)). |
 | `off_track_patience_steps` | 25 | Consecutive steps the car must stay beyond `crash_threshold_m` before the episode ends (25 steps is about half a second at 50 steps/s). The run resets when the car is back within the threshold and at `reset()`. Values below 1 behave as 1. |
 
@@ -125,9 +127,58 @@ Gymnasium's `CarRacing-v3` on its own only ends an episode on a lap finish or a 
 
 ---
 
+## Standard score
+
+The training reward is **not** the CarRacing score that published results and the "solved" line (mean of 900 or more over 100 episodes) use.
+
+With the default config the training (shaped) reward of an episode is
+
+```
+shaped = native_reward_scale x native + step_penalty x steps
+         + finish_bonus (if finished)
+         + remaining_steps x (native_reward_scale x (-0.1) + step_penalty)   (off-track crash only)
+```
+
+where `native` is the sum of Gymnasium's own step rewards: `+1000/N` per new tile (N tiles on the track), `-0.1` per step, and `-100` on the step the car leaves the playfield. For a finished lap of T steps the standard score is `1000 - 0.1T` and the default shaped reward is `1100 - 0.2T`.
+
+Every episode therefore also records:
+
+| Field (`game_extras`) | Meaning |
+|---|---|
+| `native_return` | Sum of Gymnasium's step rewards. |
+| `standard_score` | `native_return`, except after this repo's off-track crash: `0.1` is taken off for each step not run, because Gymnasium would have kept going and charging it. So ending early never raises the score (it assumes no further tile would have been visited). |
+| `tiles_visited`, `tiles_total` | Track tiles driven over, and tiles on the track. |
+| `lap_completed` | The episode ended by finishing the lap. |
+
+A finished lap also sets `finish_time_s` (steps / 50). The same values are on the training log line. For population policies (`genetic`) a `greedy_sims` record holds the values of the generation's best individual (its last episode when `eval_episodes` is above 1), while `reward` is that individual's mean.
+
+**What finishing needs.** In Gymnasium 1.4.0 a lap ends only when **every** tile has been visited. `lap_complete_percent` (default 0.95) has no effect: its check (`FrictionDetector._contact` in `gymnasium/envs/box2d/car_racing.py`) runs only on the *first* visit of tile 0, and the car starts on tile 0, so that visit happens during `reset()`.
+
+## Held-out evaluation
+
+```bash
+python main.py <experiment> --game car_racing --eval                      # final model, 100 tracks
+python main.py <experiment> --game car_racing --eval --eval-model best --num-episodes 100
+python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --eval   # by directory
+```
+
+`<experiment>` is a name or an experiment directory. A name is looked up under the `policy_type` of the **master** `training_params.yaml` (as in training with `main.py`), so pass the directory for grid-search runs of another policy.
+
+- **Tracks:** seeds `1_000_000_000 + i`, `i = 0 .. num_episodes-1` (default 100, at most 10 000). Training never uses them: it resets without a seed (OS entropy), or, for SB3 with `policy_params.seed`, from that seed's stream. A training seed inside the reserved range is rejected.
+- **Environment:** built by the game adapter from the experiment's own `training_params.yaml` and `reward_config.yaml`, with the same observation wrappers as training. Actions are deterministic. Nothing is trained or changed.
+- **Which saved file** (SB3 policies, `--eval-model`):
+  - `final` (default): `policy_weights_sb3_checkpoint.zip`, the state at the last checkpoint (every `checkpoint_freq` steps and at a clean end of training).
+  - `best`: `policy_weights_sb3_model.zip`, saved when a **single training episode** beat the best shaped reward so far, so it is partly a lucky track. After a plain resume (no `scripts/long_run.py` budget) "so far" starts again from that invocation.
+  - `hill_climbing`, `genetic` and `neural_net` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. Policies that act randomly at inference (the Q-table ones) are not supported.
+- **Output:** `results/eval_<final|best|champion>.json` (or `--eval-output PATH`): per-episode rows, and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
+
+`--eval` works the same way for `gym_classic` and `gym_mujoco` (their reward statistics; no lap or 900-line fields).
+
+---
+
 ## Analytics
 
-`results/results.md` reports the best episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the reward curve with best-so-far and the 100-episode moving average against the "solved" threshold (900), and an off-track table (share of episodes that went off track and mean off-track step fraction, from `crash_threshold_m`) plus the termination breakdown (crash / lap finished / timeout; crash covers both the off-track termination and a playfield exit). The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and finish-time panels off (the env reports no world position or finish time).
+`results/results.md` reports the best shaped episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the shaped reward curve with best-so-far and its 100-episode moving average, a [standard score](#standard-score) section (mean, median, share at 900 or more, laps, lap time and a plot over the recorded training episodes; runs recorded before these fields say so instead), and an off-track table (share of episodes that went off track and mean off-track step fraction, from `crash_threshold_m`) plus the termination breakdown (crash / lap finished / timeout; crash covers both the off-track termination and a playfield exit). The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and racing finish-time panels off (the env reports no world position; lap time is a column of the greedy table). Grid-search summaries and `cross_grid_report.py` rank by the shaped reward.
 
 ## Example commands
 
@@ -137,13 +188,10 @@ Gymnasium's `CarRacing-v3` on its own only ends an episode on a lap finish or a 
 python main.py my_car_run --game car_racing
 ```
 
-Results are saved to `experiments/car_racing/my_car_run/results/`. Alongside the
-generic reward/timing plots, `results.md` includes a **Reward Moving Average**
-section — the mean episode reward over a trailing 100-episode window, checked
-against CarRacing-v2's published "solved" benchmark (average reward >= 900 over
-100 consecutive episodes; see `reward_moving_average.png`). This is the metric
-to check after a long SAC/PPO run (e.g. `gs_sac.yaml`) instead of eyeballing the
-raw per-episode scatter.
+Results are saved to `experiments/car_racing/<policy_type>/car_racing/my_car_run/results/`.
+To check a long SAC/PPO run (e.g. `gs_sac.yaml`) against the "solved" line, run
+the [held-out evaluation](#held-out-evaluation); the training curves include
+exploration noise.
 
 ### Grid search
 
@@ -155,9 +203,9 @@ python grid_search.py my_car_grid.yaml --game car_racing
 
 Model the YAML structure on `games/torcs/config/grid_search_template.yaml`.
 
-A checked-in `sac` config is available for a quick training-loop sanity check
-against CarRacing's published "solved" benchmark (average reward >= 900 over
-100 consecutive episodes):
+A checked-in `sac` config is available for a training-loop sanity check against
+CarRacing's published "solved" line (mean [standard score](#standard-score) of
+900 or more over 100 episodes):
 
 ```bash
 python grid_search.py games/car_racing/config/gs_sac.yaml --game car_racing

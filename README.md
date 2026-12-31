@@ -99,6 +99,10 @@ python main.py my_experiment --game rocket_league  # Rocket League (requires rlg
 python main.py my_experiment --game iracing        # iRacing (requires pyirsdk)
 python main.py my_experiment --game vizdoom        # ViZDoom pixels + CNN policy (requires vizdoom; headless on Linux)
 
+# Evaluate a saved policy on held-out seeds (car_racing, gym_classic, gym_mujoco)
+# See games/car_racing/README.md#held-out-evaluation
+python main.py my_experiment --game car_racing --eval
+
 # Show all available options
 python main.py --help
 

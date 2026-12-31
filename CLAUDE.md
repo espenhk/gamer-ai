@@ -181,8 +181,11 @@ Other useful flags: `--track <name>` overrides the config's track/map
 (e.g. `aalborg`, `CollectMineralShards`); `--workers N` overrides
 `n_workers` for SC2 intra-run parallel evaluation; `--log-level` sets
 verbosity (`DEBUG` / `INFO` / `WARNING` / `ERROR`, default `INFO`).
-SC2-only modes `--play` and `--eval` are covered in the StarCraft 2
-section.
+`--play` is SC2-only (see the StarCraft 2 section). `--eval` evaluates a saved policy without
+training: SC2 and Atari have their own modes; `car_racing`, `gym_classic` and `gym_mujoco` play
+fixed held-out seeds (`framework/evaluate.py`, reserved from training) and write a JSON summary.
+Games can add scalar per-episode results to `GreedySimResult.game_extras` through
+`info["episode_metrics"]` (CarRacing: the standard, unshaped score).
 
 **Behaviour cloning (`--bc`).** Any game whose `GameAdapter` exposes a
 `BCAdapter` can pre-train a policy from demonstration data before the RL

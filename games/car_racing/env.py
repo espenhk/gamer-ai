@@ -33,7 +33,7 @@ from gymnasium import spaces
 
 from framework.base_env import BaseGameEnv
 from games.car_racing.obs_spec import LOOKAHEAD_STEPS, build_car_racing_obs_spec_from_steps
-from games.car_racing.reward import CarRacingRewardCalculator, CarRacingRewardConfig
+from games.car_racing.reward import NATIVE_STEP_REWARD, CarRacingRewardCalculator, CarRacingRewardConfig
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +113,7 @@ class CarRacingEnv(BaseGameEnv):
         )
 
         self._step_count: int = 0
+        self._native_return: float = 0.0
         self._prev_info: dict = {}
         self._last_action: np.ndarray = np.zeros(3, dtype=np.float32)
         # Cached centreline, resolved on reset() from env.unwrapped.track:
@@ -130,6 +131,7 @@ class CarRacingEnv(BaseGameEnv):
 
         _raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
+        self._native_return = 0.0
         self._off_track_steps = 0
         self._off_track_run = 0
         self._prev_info = info
@@ -159,6 +161,7 @@ class CarRacingEnv(BaseGameEnv):
         self._last_action = car_action
 
         info["native_reward"] = float(native_reward)
+        self._native_return += float(native_reward)
         car = self._env.unwrapped.car
         vx, vy = car.hull.linearVelocity
         info["speed_ms"] = float(np.hypot(vx, vy))
@@ -205,7 +208,30 @@ class CarRacingEnv(BaseGameEnv):
         info["centreline_dist_m"] = self._last_centre_dist
         info["episode_off_track_step_fraction"] = self._off_track_steps / self._step_count
         info["episode_ever_off_track"] = self._off_track_steps > 0
+        if terminated or truncated:
+            self._add_episode_summary(info)
         return obs, reward, terminated, truncated, info
+
+    def _add_episode_summary(self, info: dict) -> None:
+        """Put the unshaped outcome of the finished episode into *info*.
+
+        ``episode_native_return`` is the sum of Gymnasium's own step rewards.
+        ``standard_score`` equals it, except after this repo's off-track
+        termination: Gymnasium would have kept running (and charging 0.1 a
+        step), so the steps not run are charged here and ending early cannot
+        raise the score.
+        """
+        finished = info["termination_reason"] == "finish"
+        remaining = int(info.get("off_track_remaining_steps", 0))
+        info["episode_native_return"] = self._native_return
+        info["episode_metrics"] = {
+            "standard_score": self._native_return + remaining * NATIVE_STEP_REWARD,
+            "tiles_visited": int(self._env.unwrapped.tile_visited_count),
+            "tiles_total": len(self._env.unwrapped.track),
+            "lap_completed": finished,
+        }
+        if finished:
+            info["finish_time_s"] = self._step_count / 50.0  # CarRacing runs at 50 steps/s
 
     def close(self) -> None:
         self._env.close()

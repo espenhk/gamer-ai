@@ -62,7 +62,7 @@ class AtariAdapter:
         training_params: dict,
         track_override: str | None,
     ) -> GameSpec:
-        import games.atari.policies  # noqa: F401 — side-effect: registers Atari policy types
+        import games.atari.policies  # noqa: F401 — old class names; registration lives in framework/
 
         map_name = track_override or training_params.get("map_name", "Pong-v5")
         render_mode = training_params.get("render_mode")

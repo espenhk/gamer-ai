@@ -7,7 +7,7 @@ in [0, 1] across all features.
 
 A fixed-size flat vector lets all framework flat-observation policies
 (``hill_climbing``, ``neural_net``, ``genetic``, ``cmaes``, ``epsilon_greedy``,
-``mcts``, ``neural_dqn``, ``reinforce``, ``lstm``, ``ppo``) run on Atari
+``ucb_q``, ``neural_dqn``, ``reinforce``, ``lstm``, ``ppo``) run on Atari
 without any pixel-CNN machinery.
 """
 

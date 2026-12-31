@@ -63,9 +63,6 @@ class GymMujocoAdapter:
         from games.gym_mujoco.analytics import save_experiment_results
         from games.gym_mujoco.env import check_dependencies, make_env
         from games.gym_mujoco.obs_spec import build_obs_spec_for
-        from games.gym_mujoco.policies import ensure_policies_registered
-
-        ensure_policies_registered()
 
         map_name = track_override or training_params.get("map_name", DEFAULT_MAP_NAME)
         env_spec = resolve_env_spec(map_name)  # ValueError for unsupported ids, before any env is built

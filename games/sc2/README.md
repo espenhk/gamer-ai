@@ -421,7 +421,7 @@ Continuous: `Box([0, 0, 0, 0], [5, 1, 1, 1], shape=(4,))`
 
 `SC2MultiHeadLinearPolicy` (the `sc2_genetic` default) emits **continuous** `(x, y)` via a sigmoid head, so it can target any pixel on the screen rather than collapsing onto a fixed grid (issue #122).
 
-Tabular / discrete-output policies (`epsilon_greedy`, `mcts`, `neural_dqn`, `reinforce`, the discrete LSTM head) read from `DISCRETE_ACTIONS` in `games/sc2/actions.py`, which has `2 + N×N` rows (default `N = SCREEN_GRID_RESOLUTION = 8`, so 66 rows):
+Tabular / discrete-output policies (`epsilon_greedy`, `ucb_q`, `sc2_neural_dqn`, the discrete LSTM head) read from `DISCRETE_ACTIONS` in `games/sc2/actions.py`, which has `2 + N×N` rows (default `N = SCREEN_GRID_RESOLUTION = 8`, so 66 rows):
 
 - Row 0: `no_op` (issue #127 — required for "stand still and shoot" tactics)
 - Row 1: `select_army` (also the warmup action; the deferred-action queue described below auto-emits it when a chosen action requires any unit selected and none is)
@@ -787,16 +787,16 @@ SC2-compatible policies are listed below. The framework's generic `hill_climbing
 | `sc2_genetic` | Population of `SC2MultiHeadLinearPolicy`, evolutionary crossover+mutation | **Recommended default.** SC2-native multi-head individuals; separate fn_idx (6×obs_dim) and sigmoid spatial (2×obs_dim) heads |
 | `sc2_hierarchical` | Population of `SC2HierarchicalLinearPolicy`, same evolutionary mechanics | **Hierarchical action space (issue #388).** First selects a meta-category (move/attack/build/train/upgrade), then a specific fn_idx within it; also learns a queue flag. Narrower effective action space at each stage. |
 | `sc2_neural_net` | TMNF-style hill-climbing MLP | Uses `hidden_sizes` list (e.g. `[16, 64, 64, 16]`); outputs SC2-native `[fn_idx, x, y, queue]` |
-| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | Gradient-trained; recommended over legacy `reinforce` for SC2 |
-| `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | Recommended over legacy `cmaes` for SC2 |
-| `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Recommended over legacy `lstm` for SC2 |
+| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | Gradient-trained |
+| `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | CMA-ES search |
+| `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Memory across steps |
 | `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES | **Requires `screen_layers` to be non-empty**; processes raw feature-layer pixels; fundamentally different observation pipeline from every other policy |
 | `epsilon_greedy` | Tabular Q-learning, ε-greedy | Classical RL baseline; selects from `DISCRETE_ACTIONS` |
-| `mcts` | UCT-style Q-learning (UCB1 exploration) | More systematic exploration than ε-greedy |
-| `cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2LinearPolicy` weights *(legacy)* | Prefer `sc2_cmaes` |
-| `neural_dqn` | Deep Q-network, experience replay *(legacy)* | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
-| `reinforce` | Monte Carlo policy gradient *(legacy)* | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
-| `lstm` | LSTM + isotropic ES *(legacy)* | Prefer `sc2_lstm` |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | More systematic exploration than ε-greedy |
+| `sc2_neural_dqn` | Deep Q-network, experience replay | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
+
+The bare names `cmaes`, `reinforce`, `lstm` and `neural_dqn` are rejected for SC2 with a pointer to the
+`sc2_` type that replaces them.
 
 Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`. See the root `README.md` or `games/tmnf/README.md` for full param reference.
 
@@ -878,7 +878,7 @@ python grid_search.py games/sc2/config/gs_sc2_neural_net_template.yaml --game sc
 
 ### `sc2_cmaes` — SC2CMAESPolicy
 
-(μ/μ_w, λ)-CMA-ES over the concatenated flat weight vector of `SC2MultiHeadLinearPolicy` — recommended over the legacy `cmaes` type for SC2.
+(μ/μ_w, λ)-CMA-ES over the concatenated flat weight vector of `SC2MultiHeadLinearPolicy` .
 
 ```yaml
 policy_type: sc2_cmaes
@@ -1596,7 +1596,7 @@ length per generation.  Budget your `n_workers` accordingly.
 
 **Scope.**  Only the four population-based SC2 policies are eligible.
 Setting `n_workers > 1` for tabular / gradient-based policies
-(`epsilon_greedy`, `ucb_q`, `sc2_reinforce`, `neural_dqn`, `reinforce`)
+(`epsilon_greedy`, `ucb_q`, `sc2_reinforce`, `sc2_neural_dqn`)
 fails fast in `train_rl` before any binary spawns.  This is intra-run
 parallelism; for inter-run parallelism (one experiment per worker)
 keep using `python grid_search.py --local-workers N` (PR #244).

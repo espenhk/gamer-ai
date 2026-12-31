@@ -216,9 +216,7 @@ def _load_champion_policy(
         return SC2LSTMPolicy.from_cfg(cfg, obs_spec)
 
     if policy_type == "sc2_neural_dqn":
-        from games.sc2.sc2_policies import SC2NeuralDQNPolicy
-
-        return SC2NeuralDQNPolicy.from_cfg(cfg, obs_spec)
+        return _load_neural_dqn(cfg, obs_spec)
 
     if policy_type == "sc2_cnn":
         # SC2CNNEvolutionPolicy saves its champion as a .npz file (not YAML).
@@ -245,9 +243,7 @@ def _load_champion_policy(
             DeprecationWarning,
             stacklevel=2,
         )
-        from games.sc2.sc2_policies import SC2NeuralDQNPolicy
-
-        return SC2NeuralDQNPolicy.from_cfg(cfg, obs_spec)
+        return _load_neural_dqn(cfg, obs_spec)
 
     if policy_type == "reinforce":
         warnings.warn(
@@ -298,11 +294,21 @@ def _load_champion_policy(
 
 
 def _load_reinforce(cfg: dict, obs_spec):
-    """REINFORCE champion for play/eval: clicks at the mean, without exploration noise."""
+    """REINFORCE champion for play/eval: clicks at the mean and does not learn."""
     from games.sc2.sc2_policies import SC2REINFORCEPolicy
 
     policy = SC2REINFORCEPolicy.from_cfg(cfg, obs_spec)
     policy.spatial_sampling = False
+    policy.frozen = True
+    return policy
+
+
+def _load_neural_dqn(cfg: dict, obs_spec):
+    """DQN champion for play/eval: does not learn."""
+    from games.sc2.sc2_policies import SC2NeuralDQNPolicy
+
+    policy = SC2NeuralDQNPolicy.from_cfg(cfg, obs_spec)
+    policy.frozen = True
     return policy
 
 

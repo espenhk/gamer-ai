@@ -390,7 +390,11 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         Entropy regularisation weight for the fn head (default ``0.05``).  The
         spatial head's entropy is constant because its std is fixed.
     baseline :
-        ``"running_mean"`` (EMA) or ``"none"``.
+        ``"running_mean"`` (EMA), ``"none"``, or ``"value"``: a linear value
+        head on the trunk features with generalised advantage estimation.
+    gae_lambda :
+        GAE lambda in ``[0, 1]``, used only with ``baseline="value"``
+        (default ``0.95``).
     spatial_std :
         Standard deviation of the spatial Gaussian, as a fraction of the
         coordinate range (default ``0.1``).  Must be positive.
@@ -407,7 +411,15 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
     spatial_sampling :
         ``True`` (default) samples the coordinate.  Set ``False`` to play the
         Gaussian mean; such steps do not update the spatial head.
+    frozen :
+        ``False`` (default) learns.  Set ``True`` for evaluation: no step is
+        recorded and no weight changes.
     """
+
+    # The value head is a ridge regression over decayed per-episode statistics,
+    # so it needs no learning rate and its memory does not grow with run length.
+    _VALUE_DECAY = 0.9
+    _VALUE_RIDGE = 1e-2
 
     def __init__(
         self,
@@ -421,6 +433,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         gamma: float = 0.995,
         entropy_coeff: float = 0.05,
         baseline: str = "running_mean",
+        gae_lambda: float = 0.95,
         spatial_std: float = 0.1,
         spatial_fn_ids: Collection[int] | None = None,
         available_fn_ids_fn: Callable[..., set[int] | None] | None = None,
@@ -428,6 +441,10 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
     ) -> None:
         if not spatial_std > 0:
             raise ValueError(f"spatial_std must be positive, got {spatial_std}")
+        if not 0.0 <= gae_lambda <= 1.0:
+            raise ValueError(f"gae_lambda must be in [0, 1], got {gae_lambda}")
+        self._gae_lambda = float(gae_lambda)
+        self.frozen = False
         self._spatial_std = float(spatial_std)
         self._spatial_fn_ids = None if spatial_fn_ids is None else frozenset(spatial_fn_ids)
         self.spatial_sampling = True
@@ -460,6 +477,14 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
 
         self._baseline_val = 0.0
         self._baseline_alpha = 0.05
+
+        n_value = (self._hidden[-1] if self._hidden else self._obs_dim) + 1  # features plus bias
+        self._value_w = np.zeros(n_value, dtype=np.float64)
+        self._value_a = np.zeros((n_value, n_value), dtype=np.float64)
+        self._value_b = np.zeros(n_value, dtype=np.float64)
+        # Last step's next_obs and whether the game was decided there.
+        self._last_next_obs: np.ndarray | None = None
+        self._game_over = False
 
         self._available_fn_ids: set[int] | None = None
 
@@ -536,9 +561,14 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
     # Policy interface
     # ------------------------------------------------------------------
 
-    def on_episode_start(self, **kwargs) -> None:
+    def _clear_episode(self) -> None:
         self._ep_grads.clear()
         self._ep_rewards.clear()
+        self._last_next_obs = None
+        self._game_over = False
+
+    def on_episode_start(self, **kwargs) -> None:
+        self._clear_episode()
         info = kwargs.get("info") or {}
         if self._avail_fn_ids_fn is not None:
             available = self._avail_fn_ids_fn(info)
@@ -570,6 +600,10 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             sp_sample = sp_sig + self._spatial_std * self._rng.standard_normal(self._n_spatial).astype(np.float32)
         sp_used = self.spatial_sampling and (self._spatial_fn_ids is None or fn_idx in self._spatial_fn_ids)
 
+        action = self._action_fn(fn_idx, np.clip(sp_sample, 0.0, 1.0))
+        if self.frozen:
+            return action
+
         self._ep_grads.append(
             _GradEntry(
                 trunk_layer_inputs=l_in,
@@ -584,7 +618,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             )
         )
 
-        return self._action_fn(fn_idx, np.clip(sp_sample, 0.0, 1.0))
+        return action
 
     def update(
         self,
@@ -595,8 +629,13 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         done: bool,
         **kwargs,
     ) -> None:
-        self._ep_rewards.append(float(reward))
         info = kwargs.get("info") or {}
+        if not self.frozen:
+            self._ep_rewards.append(float(reward))
+            if self._baseline_type == "value":
+                self._last_next_obs = np.array(next_obs, dtype=np.float32)
+                # A won or lost game has no future; any other end is a time limit.
+                self._game_over = done and bool(info.get("player_outcome"))
         if self._avail_fn_ids_fn is not None:
             available = self._avail_fn_ids_fn(info)
         else:
@@ -607,10 +646,25 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
     def on_episode_end(self) -> None:
         T = min(len(self._ep_grads), len(self._ep_rewards))
         if T == 0:
-            self._ep_grads.clear()
-            self._ep_rewards.clear()
+            self._clear_episode()
             return
 
+        advantages = self._value_advantages(T) if self._baseline_type == "value" else self._return_advantages(T)
+        dW_trunk, dB_trunk, dW_fn, dB_fn, dW_sp, dB_sp = self._episode_gradients(advantages)
+
+        lr_t = self._lr / T
+        for i in range(len(self._trunk_w)):
+            self._trunk_w[i] += (lr_t * dW_trunk[i]).astype(np.float32)
+            self._trunk_b[i] += (lr_t * dB_trunk[i]).astype(np.float32)
+        self._fn_w += (lr_t * dW_fn).astype(np.float32)
+        self._fn_b += (lr_t * dB_fn).astype(np.float32)
+        self._sp_w += (lr_t * dW_sp).astype(np.float32)
+        self._sp_b += (lr_t * dB_sp).astype(np.float32)
+
+        self._clear_episode()
+
+    def _return_advantages(self, T: int) -> np.ndarray:
+        """Discounted returns, normalised over the episode."""
         G = np.zeros(T, dtype=np.float64)
         running = 0.0
         for t in reversed(range(T)):
@@ -623,23 +677,45 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
 
         G_std = float(G.std())
         if G_std > 1e-6:
-            G_norm = (G - G.mean()) / (G_std + 1e-8)
-        else:
-            G_norm = G - baseline_for_advantages
+            return (G - G.mean()) / (G_std + 1e-8)
+        return G - baseline_for_advantages
 
-        dW_trunk, dB_trunk, dW_fn, dB_fn, dW_sp, dB_sp = self._episode_gradients(G_norm)
+    def _value_advantages(self, T: int) -> np.ndarray:
+        """GAE advantages from the value head, normalised over the episode.
 
-        lr_t = self._lr / T
-        for i in range(len(self._trunk_w)):
-            self._trunk_w[i] += (lr_t * dW_trunk[i]).astype(np.float32)
-            self._trunk_b[i] += (lr_t * dB_trunk[i]).astype(np.float32)
-        self._fn_w += (lr_t * dW_fn).astype(np.float32)
-        self._fn_b += (lr_t * dB_fn).astype(np.float32)
-        self._sp_w += (lr_t * dW_sp).astype(np.float32)
-        self._sp_b += (lr_t * dB_sp).astype(np.float32)
+        The value head is then refitted to the lambda-returns.
+        """
+        features = np.ones((T, len(self._value_w)), dtype=np.float64)
+        for t in range(T):
+            features[t, :-1] = self._ep_grads[t].h_last
+        values = features @ self._value_w
 
-        self._ep_grads.clear()
-        self._ep_rewards.clear()
+        bootstrap = 0.0
+        if not self._game_over and self._last_next_obs is not None:
+            h_next = self._trunk_forward(self._last_next_obs / self._scales)[0]
+            bootstrap = float(np.append(h_next, 1.0) @ self._value_w)
+        next_values = np.append(values[1:], bootstrap)
+        deltas = np.asarray(self._ep_rewards[:T]) + self._gamma * next_values - values
+
+        advantages = np.zeros(T, dtype=np.float64)
+        running = 0.0
+        for t in reversed(range(T)):
+            running = deltas[t] + self._gamma * self._gae_lambda * running
+            advantages[t] = running
+
+        self._fit_value(features, advantages + values)
+
+        std = float(advantages.std())
+        if std > 1e-6:
+            return (advantages - advantages.mean()) / (std + 1e-8)
+        return advantages
+
+    def _fit_value(self, features: np.ndarray, targets: np.ndarray) -> None:
+        """Ridge regression of *targets* on *features*, forgetting old episodes."""
+        n = len(targets)
+        self._value_a = self._VALUE_DECAY * self._value_a + features.T @ features / n
+        self._value_b = self._VALUE_DECAY * self._value_b + features.T @ targets / n
+        self._value_w = np.linalg.solve(self._value_a + self._VALUE_RIDGE * np.eye(len(self._value_b)), self._value_b)
 
     def _episode_gradients(
         self, advantages: np.ndarray
@@ -712,6 +788,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             "gamma": float(self._gamma),
             "entropy_coeff": float(self._entropy_coeff),
             "baseline": self._baseline_type,
+            "gae_lambda": float(self._gae_lambda),
             "spatial_std": float(self._spatial_std),
             "n_fn_ids": self._n_fn_ids,
             "n_spatial": self._n_spatial,
@@ -723,6 +800,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             "fn_biases": self._fn_b.tolist(),
             "sp_weights": self._sp_w.tolist(),
             "sp_biases": self._sp_b.tolist(),
+            "value_weights": self._value_w.tolist(),
         }
 
     @classmethod
@@ -744,6 +822,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             gamma=cfg.get("gamma", 0.995),
             entropy_coeff=cfg.get("entropy_coeff", 0.05),
             baseline=cfg.get("baseline", "running_mean"),
+            gae_lambda=cfg.get("gae_lambda", 0.95),
             spatial_std=cfg.get("spatial_std", 0.1),
             spatial_fn_ids=spatial_fn_ids,
             available_fn_ids_fn=available_fn_ids_fn,
@@ -759,11 +838,23 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             obj._sp_b = np.array(cfg["sp_biases"], dtype=np.float32)
         if "baseline_value" in cfg:
             obj._baseline_val = float(cfg["baseline_value"])
+        obj._load_value_weights(cfg)
         return obj
+
+    def _load_value_weights(self, cfg: dict) -> None:
+        """Take the value head from *cfg*; files saved without one keep zeros."""
+        if "value_weights" in cfg:
+            self._value_w = np.array(cfg["value_weights"], dtype=np.float64)
 
     def save_trainer_state(self, path: str) -> None:
         with atomic_path(path) as tmp:
-            np.savez(tmp, baseline_val=np.float64(self._baseline_val), obs_dim=np.int64(self._obs_dim))
+            np.savez(
+                tmp,
+                baseline_val=np.float64(self._baseline_val),
+                obs_dim=np.int64(self._obs_dim),
+                value_a=self._value_a,
+                value_b=self._value_b,
+            )
 
     def load_trainer_state(self, path: str) -> None:
         with np.load(path) as data:
@@ -775,4 +866,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
                     f"Use --re-initialize to restart from scratch."
                 )
             self._baseline_val = float(data["baseline_val"])
+            if "value_a" in data and data["value_a"].shape == self._value_a.shape:
+                self._value_a = data["value_a"]
+                self._value_b = data["value_b"]
         logger.info("[TwoHeadREINFORCEPolicy] trainer state loaded from %s", path)

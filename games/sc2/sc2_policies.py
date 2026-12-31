@@ -1490,7 +1490,10 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
     entropy_coeff :
         Entropy regularisation weight for the fn head (default ``0.05``).
     baseline :
-        ``"running_mean"`` (EMA of episode returns) or ``"none"``.
+        ``"value"`` (default; linear value head with GAE), ``"running_mean"``
+        (EMA of episode returns) or ``"none"``.
+    gae_lambda :
+        GAE lambda for ``baseline="value"`` (default ``0.95``).
     spatial_std :
         Standard deviation of the click position, as a fraction of the screen
         (default ``0.1``).
@@ -1507,6 +1510,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             "gamma",
             "entropy_coeff",
             "baseline",
+            "gae_lambda",
             "spatial_std",
         }
     )
@@ -1524,7 +1528,8 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
         learning_rate: float = 0.0003,
         gamma: float = 0.995,
         entropy_coeff: float = 0.05,
-        baseline: str = "running_mean",
+        baseline: str = "value",
+        gae_lambda: float = 0.95,
         spatial_std: float = 0.1,
         seed: int | None = None,
         race: str = "random",
@@ -1539,6 +1544,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             gamma=gamma,
             entropy_coeff=entropy_coeff,
             baseline=baseline,
+            gae_lambda=gae_lambda,
             spatial_std=spatial_std,
             spatial_fn_ids=SPATIAL_FN_IDS,
             available_fn_ids_fn=_sc2_available_fn_ids_fn,
@@ -1573,7 +1579,9 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             learning_rate=cfg.get("learning_rate", 0.0003),
             gamma=cfg.get("gamma", 0.995),
             entropy_coeff=cfg.get("entropy_coeff", 0.05),
+            # Files without the key predate "value".
             baseline=cfg.get("baseline", "running_mean"),
+            gae_lambda=cfg.get("gae_lambda", 0.95),
             spatial_std=cfg.get("spatial_std", 0.1),
             race=cfg.get("race", "random"),
         )
@@ -1588,6 +1596,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             obj._sp_b = np.array(cfg["sp_biases"], dtype=np.float32)
         if "baseline_value" in cfg:
             obj._baseline_val = float(cfg["baseline_value"])
+        obj._load_value_weights(cfg)
         return obj
 
     @classmethod
@@ -1601,6 +1610,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_reinforce":
                 # Weights saved before spatial_std existed take it from the config.
                 cfg.setdefault("spatial_std", pp.get("spatial_std", 0.1))
+                cfg.setdefault("gae_lambda", pp.get("gae_lambda", 0.95))
                 policy = cls.from_cfg(cfg, obs_spec)
                 ts = trainer_state_path(weights_file)
                 if os.path.exists(ts):
@@ -1616,7 +1626,8 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             learning_rate=pp.get("learning_rate", 0.0003),
             gamma=pp.get("gamma", 0.995),
             entropy_coeff=pp.get("entropy_coeff", 0.05),
-            baseline=pp.get("baseline", "running_mean"),
+            baseline=pp.get("baseline", "value"),
+            gae_lambda=pp.get("gae_lambda", 0.95),
             spatial_std=pp.get("spatial_std", 0.1),
             race=pp.get("_agent_race", "random"),
         )

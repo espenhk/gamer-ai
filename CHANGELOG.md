@@ -17,6 +17,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — CarRacing convergence smoke test is now seeded (issue #619)
+
+- `tests/integration/test_convergence_smoke.py` seeds the policy's actions and the track
+  sequence. Before, every run drew new ones, and one CI run failed by chance (best reward -7.5
+  against a threshold of 0.0). The threshold and episode count are unchanged.
+
 ### Fixed — TMNF `--bc` never finished collecting demonstrations (issue #608)
 
 - Laps that end with an automatic respawn are now counted. Before, no lap was, so `--bc` ran

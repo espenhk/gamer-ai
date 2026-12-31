@@ -458,6 +458,8 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 | `crash_threshold_m` | 25.0 | Episode terminates when `|lateral_offset_m|` exceeds this value. |
 | `no_progress_patience_ticks` | 0 | Opt-in grace-period termination (issue #492): end the episode when `track_progress` hasn't advanced for this many consecutive game ticks, independent of `crash_threshold_m`. `0` disables the check (pre-#492 behaviour). Both tmrl (`FAILURE_COUNTDOWN=10` steps at 20 Hz) and Linesight tolerate brief off-line excursions rather than terminating instantly on a lateral-offset threshold — see [`docs/research/tmrl-linesight-reward-obs.md`](../../docs/research/tmrl-linesight-reward-obs.md). A patience of a few seconds' worth of ticks is a reasonable starting point. |
 | `no_progress_min_ticks` | 0 | Minimum game ticks that must elapse in the episode before `no_progress_patience_ticks` can end it (mirrors tmrl's `MIN_STEPS=70`). Only relevant when `no_progress_patience_ticks > 0`. |
+| `track_name` | `a03` | Track the run is on. Picks the par time from `tracks/registry.yaml` when `par_time_s` is `null`, and is stored as `track` in episode recordings. Do not set it by hand: each run writes the track here from `--track` or `training_params.yaml`'s `track` (e.g. `a03_centerline`). |
+| `centerline_path` | `tracks/a03_centerline.npy` | Centerline file the env loads. Do not set it by hand: each run overwrites it with `games/tmnf/tracks/<track>.npy` (an `aNN_centerline` track loads the shipped `aNN.npy`). Choose the track with `training_params.yaml`'s `track` or `--track`. |
 
 ### Curiosity (intrinsic exploration)
 

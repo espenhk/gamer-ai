@@ -418,6 +418,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
 - the reward calculator (and so curiosity) gets observations divided by the `ObsSpec` scales; the policy still gets raw ones (issue #575)
 - curiosity off by default (issue #603): the master reward config says `none`; an env built from it (client mocked) builds no ICM/RND, adds no curiosity term and passes no observations to the reward; `icm` / `rnd` still work when set
+- default paths (issue #605): `TMNFEnv()` without arguments, run from another working directory, loads the shipped master reward config and A03 centerline (client mocked)
 
 ### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
 - same race-time lap gives the same finish-time reward at speed 1 and 10

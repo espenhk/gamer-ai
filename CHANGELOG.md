@@ -52,6 +52,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
+  config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
+  unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and
+  `centerline_path` in the TMNF README `## Rewards` table.
 - **`long_run.py` recovers from a failed final push (#614).** A completed run whose final snapshot
   could not be pushed now pushes it (and sends the completion alert) on the next call, instead of
   returning 0 and leaving the branch short of `complete`. After any such failure, the next call on

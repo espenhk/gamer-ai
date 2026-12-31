@@ -172,9 +172,12 @@ can push: the other stops with exit code 3.
 What a loss costs: whatever happened since the last snapshot (`--snapshot-interval-min`,
 default 10), plus for SB3 the steps since the last `checkpoint_freq` checkpoint.
 
-A push that fails for good (exit code 4) is noted beside the experiment, so the next call on the
-same machine is not refused because of the `running` status that push left behind, as long as
-nobody else has pushed to the branch since.
+A push that fails for good (exit code 4), or that reached the branch without this machine
+hearing back, is noted beside the experiment, so the next call on the same machine is not refused
+because of the `running` status it left behind, as long as nobody else has pushed to the branch
+since. After a failed final push of a completed run, run the same command again: it pushes the
+snapshot if the branch lacks it, and sends the completion alert. The chunk table then shows that
+chunk's relaunch count as `unknown` if the snapshot had to be pushed again.
 
 On the same machine, a lock file beside the experiment directory refuses a second harness
 (exit 3, `--takeover` included). If the harness died and left its trainer running, the next call

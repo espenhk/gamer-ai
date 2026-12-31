@@ -1392,11 +1392,11 @@ introduced in issue #395.  Uses the in-game `SimplePolicy` as the
 demonstration source (`.Replay.Gbx` replay-file ingest not currently supported).
 
 **Tested.** Protocol surface, lstsq fit recovers a synthetic target
-policy, full pipeline through `framework.bc.run` with a stubbed env, and
-the removal of the legacy `do_pretrain: true` / `rl/pretrain.py`
-landing pad.  The real TMNF env (TMInterface + Trackmania) is not
-exercised — `_make_tmnf_env` is patched out and a fake env emits the
-episodes.
+policy, full pipeline through `framework.bc.run` with a stubbed env, the
+lap counting and step/time limits of demonstration collection, and the
+removal of the legacy `do_pretrain: true` / `rl/pretrain.py` landing pad.
+The real TMNF env (TMInterface + Trackmania) is not exercised —
+`_make_tmnf_env` is patched out and a fake env emits the episodes.
 
 ### test_tmnf_bc.py — TMNF BC adapter (SimplePolicy source) + `do_pretrain` removal (issue #395)
 - Protocol surface: `name="tmnf"`, `supported_targets=("hill_climbing",)`,
@@ -1413,6 +1413,12 @@ episodes.
   raise `ValueError`
 - `collect_demos` produces the requested number of laps (`n_laps × ep_steps`
   rows, float32)
+- `collect_demos` counts laps reported without `terminated`/`truncated`
+  (auto-respawn), within one episode and across time-limit resets
+- `collect_demos` raises `ValueError` at the step limit or the wall-clock limit
+  when the laps are not done, and accepts a last lap that lands on the step limit
+- `build_dataset` applies `bc_max_demo_steps` / `bc_max_demo_time_s`, closes the
+  env and writes no dataset when one is hit, and rejects non-positive values
 - `build_dataset` writes a framework-loadable NPZ: `meta["source"] ==
   "simple_policy"`, single contiguous episode, dimensions match the
   obs_spec
@@ -1641,6 +1647,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_completed_run_is_pushed_again_after_its_final_push_failed`, `test_failed_final_push_does_not_lock_out_the_same_machine` — a bare remote whose hook rejects the final push (#614).
+- `test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine`, `test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost` (each with the remote unreachable afterwards, and with only the pushes failing), `test_repushed_final_snapshot_has_the_last_chunk_in_its_history`, `test_failed_takeover_does_not_let_the_next_call_past_a_live_runner` — lost push replies, the re-pushed history row and the guard on a failed `--takeover` (#617).
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
 - `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).

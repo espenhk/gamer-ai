@@ -33,6 +33,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Do not compare times or rewards directly with earlier runs, and do not update an off-policy
   run (such as SAC) that is in progress: its replay buffer keeps the old rewards.
 
+### Fixed — TMNF `--bc` never finished collecting demonstrations (issue #608)
+
+- Laps that end with an automatic respawn are now counted. Before, no lap was, so `--bc` ran
+  until killed while the demonstration lists kept growing.
+- Collection is now bounded by two new `training_params.yaml` keys, `bc_max_demo_steps`
+  (default 100000) and `bc_max_demo_time_s` (default 1800). Reaching either before
+  `bc_n_demo_laps` laps are done ends `--bc` with an error and writes no weights.
+
 ### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
 
 - With `no_progress_patience_ticks` above 0, the count is now reset only when the car gets more
@@ -70,6 +78,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` push edge cases (#617).** A push that reached the branch without a reply no longer
+  locks the same machine out (exit 3). A completion alert is no longer lost when the final push
+  landed but reported an error. A final snapshot pushed again keeps the last chunk in the history
+  table (its relaunch count reads `unknown`).
 - **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
   config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
   unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and

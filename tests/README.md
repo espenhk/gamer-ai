@@ -87,6 +87,7 @@
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
   - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
+  - [test\_sc2\_neutral\_attack\_mask.py — attack mask and the start of a search (issue #667)](#test_sc2_neutral_attack_maskpy--attack-mask-and-the-start-of-a-search-issue-667)
   - [test\_sc2\_actions.py — discrete action grid + race gating](#test_sc2_actionspy--discrete-action-grid--race-gating)
   - [test\_sc2\_tech\_tree.py — hardcoded tech-tree preconditions (issue #346)](#test_sc2_tech_treepy--hardcoded-tech-tree-preconditions-issue-346)
   - [test\_sc2\_reward.py — SC2 reward calc](#test_sc2_rewardpy--sc2-reward-calc)
@@ -278,7 +279,7 @@ fails otherwise):
 `sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file (with the
 `car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`). It is
 gated by its own `sb3` path filter in `detect-changes` (`framework/**`, its test
-files, `games/car_racing/**`, `games/gym_classic/**`, `games/tmnf/policies.py`, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
+files, `games/car_racing/**`, `games/gym_classic/**`, game READMEs and adapters, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
 `poetry.lock`, the workflow); `framework/**` rather than a narrow list because
 the SB3 path imports `obs_spec`, `analytics`, `run_config`, etc. and the job
 takes about two minutes. `test-framework` still collects the file and skips it; that is fine
@@ -294,11 +295,15 @@ expression as unsupported. Out of scope for a static guard, not handled:
 a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
 `--ignore-glob='./...'`.
 
-### test_readme_policies.py — README policy tables are real (issue #661)
-- every `policy_type` in the CarRacing and `gym_classic` "Supported policies" tables can be constructed for that game (SB3 rows skip without SB3; `test-sb3` runs them)
+### test_readme_policies.py — README policy tables are real (issues #661, #671)
+- every `policy_type` in every game's "Supported policies" table can be constructed for that game, and (except SB3 rows, which have no model until training) takes one action with at least one value per action head
+- SB3 rows skip without SB3; `test-sb3` runs them
+- no engine is started. The gym_mujoco package check and ViZDoom's scenario read are stubbed, so those two adapters' engine calls are not covered
+- every game in `GAME_ADAPTERS` has a table
 - the checked-in `gs_cmaes.yaml` builds a 57-weight, population-32 policy
-- in a fresh interpreter, building the adapter alone registers every listed type
-- not covered: the other games' tables (several list policies their adapter does not register), training
+- in a fresh interpreter, building the adapter alone registers every listed type, and the four shared policies register whichever `framework` module is imported first
+- Rocket League rejects `lstm`
+- not covered: training, stepping any env
 
 ### test_linear_output.py — `bias_term` / `proportional_pedals` of the linear policies (issue #661)
 - defaults keep on/off pedals and the old file keys; proportional clipping and bias; round trip, pickle and mutation keep the options
@@ -704,6 +709,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - SC2-native registry policies (`sc2_genetic`/`sc2_neural_net`/`sc2_neural_dqn`/`sc2_cnn`) require `game_name=="sc2"` and reject non-SC2 game names with an explicit hint
 - every registered policy with a non-empty `VALID_POLICY_PARAMS` rejects a bogus key
 - SC2 policies (after importing every game's policy module): the three Phase-D-migrated types (`sc2_cnn`, `sc2_neural_net`, `sc2_neural_dqn`) are registered with the expected `LOOP_TYPE`; per-type `VALID_POLICY_PARAMS` rejects unknown keys (sc2_genetic/sc2_neural_net/sc2_cmaes/sc2_lstm/sc2_reinforce/sc2_neural_dqn/cmaes) and accepts valid + empty params — replaces the SC2 `build_extras` validation cases removed from test_game_adapter.py
+- the old `games.tmnf.policies` / `games.atari.policies` names are the registered `framework/` classes (issue #671)
 
 ### test_sc2_legacy_names_rejected.py — SC2 bare legacy policy names rejected
 - `_make_policy(..., game_name="sc2")` rejects TMNF bare-name `cmaes`/`reinforce`/`lstm`/`neural_dqn` with a "not compatible" ValueError
@@ -742,8 +748,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ## TMNF policies
 
-Trackmania-Nations-Forever-specific code under `games/tmnf/`. Policies live
-in `games/tmnf/policies.py`; the bridge to the live game is in
+Trackmania-Nations-Forever-specific code under `games/tmnf/`. The TMNF policy
+variants live in `games/tmnf/policies.py`; the bridge to the live game is in
 `games/tmnf/clients/`.
 
 **Tested.** Every policy listed in `docs/policies/README.md` (`WeightedLinearPolicy`,
@@ -1006,7 +1012,7 @@ have to be covered.
 **Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
 84-dim move_attack_split, 94-dim move_attack_targets, 103-dim rich) and the get-spec dispatch; the `select_slot_*` and
 `*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
-split with them); the minimap enemy centroid
+split with them); the shard-map attack mask, the no-`no_op` tie break and `initial_fn_bias`; the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
 when it is off the current camera view (beacon-idling fix); the `_action_to_call`
 no-spam fix (blocked Move_screen issues select_army once, then no_op on
@@ -1104,6 +1110,13 @@ with the SC2 binary.
 - splitting: a scripted `SC2Env` sequence sends two marines to two shards, with reward shaping seeing the real order and click; hand-set linear weights produce that sequence and send a marine on again after its shard is taken; episode action names and categories
 - CMA-ES and genetic save and resume with the subset; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): two marines click two shards through `transform_obs` / `transform_action`, and `order_length` sets the busy flag
+
+### test_sc2_neutral_attack_mask.py — attack mask and the start of a search (issue #667)
+
+- attack orders and `attack_target_j` are masked on `CollectMineralShards` only (`MoveToBeacon` still sends them): not offered, also with unit types known and from the cache, never sampled by extreme-random, sent as `no_op` if they arrive, no selection made for them
+- an exact tie never goes to `no_op`; CMA-ES's saved initial mean orders both marines to a shard; a champion that preferred attack moves instead
+- `initial_fn_bias` (values of `gs_cmaes_shard_targets.yaml`): off by default and bit-identical; sampled CMA-ES candidates and the genetic population play `move_target_0` on over 90% of seeded stand-in states; a resume keeps the saved weights; bad names, values and presets are rejected
+- the adapter rejects a subset with no order besides attacks and a bias on a masked action, and warns about listed masked actions and shards without `move_target_*`
 
 ### test_sc2_actions.py — discrete action grid + race gating
 - `TestSC2Actions`: shape (`_N_SPATIAL × N² + _N_NON_SPATIAL` rows, 4 cols) / dtype float32 / x+y in unit square

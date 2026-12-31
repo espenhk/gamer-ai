@@ -310,6 +310,24 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
 # Minigames whose objective (beacon, mineral shards) is player_relative NEUTRAL.
 _NEUTRAL_TARGET_MAPS = frozenset({"MoveToBeacon", "CollectMineralShards"})
 
+# Maps where an attack order on a target leaves the units standing (issue #667).
+# Not _NEUTRAL_TARGET_MAPS: on MoveToBeacon an attack order does move the marine.
+_ATTACK_MASKED_MAPS = frozenset({"CollectMineralShards"})
+_ATTACK_ORDER_FN_IDS = frozenset(idx for idx, name in FUNCTION_IDS.items() if name.startswith("Attack_"))
+
+
+def masked_fn_ids(map_name: str) -> frozenset[int]:
+    """fn_idx values never offered or sent on *map_name*.
+
+    On ``CollectMineralShards`` these are the attack orders, including
+    ``attack_target_*``: there is nothing to attack, and an attack order on a
+    shard does not move the marines.
+    """
+    if map_name in _ATTACK_MASKED_MAPS:
+        return _ATTACK_ORDER_FN_IDS | frozenset(ATTACK_TARGET_FUNCTION_IDS)
+    return frozenset()
+
+
 # Restarts between consecutive episodes of one seed.  A restart moves the game's
 # random stream on by only a marine start and a first beacon, so neighbouring
 # restarts share nearly all their beacons; this many clears a whole episode.
@@ -383,6 +401,7 @@ class SC2Client:
         opponent_policy: Any = None,
     ) -> None:
         self._map_name = map_name
+        self._masked_fn_ids = masked_fn_ids(map_name)
         self._step_mul = step_mul
         self._screen_size = screen_size
         self._minimap_size = minimap_size
@@ -926,7 +945,7 @@ class SC2Client:
     def _needs_selection(self, fn_idx: int) -> bool:
         """True when *fn_idx* cannot run until something else is selected."""
         pre = PRECONDITIONS.get(fn_idx)
-        if pre is None or pre.required_selection == SelectionReq.NONE:
+        if fn_idx in self._masked_fn_ids or pre is None or pre.required_selection == SelectionReq.NONE:
             return False
         if pre.required_selection == SelectionReq.ANY_UNIT:
             return self._selected_count < 1.0
@@ -1098,8 +1117,11 @@ class SC2Client:
         return _MOVE_FN_IDX if fn_idx in MOVE_TARGET_FUNCTION_IDS else _ATTACK_FN_IDX
 
     def _can_order_target(self, fn_idx: int) -> bool:
-        """True unless PySC2 reports the underlying order as unavailable."""
-        pysc2_id = self._pysc2_fn_id(FUNCTION_IDS[self._target_order_function(fn_idx)])
+        """True unless the map masks the order or PySC2 reports it as unavailable."""
+        sent = self._target_order_function(fn_idx)
+        if sent in self._masked_fn_ids:
+            return False
+        pysc2_id = self._pysc2_fn_id(FUNCTION_IDS[sent])
         return self._available_actions is None or pysc2_id is None or pysc2_id in self._available_actions
 
     def _target_rank(self, fn_idx: int) -> int:
@@ -1161,6 +1183,11 @@ class SC2Client:
             return self._target_order_call(int(action[0]), action[3], slots)
         if int(action[0]) in SLOT_FUNCTION_IDS:
             return self._slot_selection_call(int(action[0]), self._unit_slots if unit_slots is None else unit_slots)
+        if int(action[0]) in self._masked_fn_ids:
+            # Policies that ignore the mask must not fall into the trap either.
+            logger.debug("Action %s is masked on %s; issuing no_op.", FUNCTION_IDS[int(action[0])], self._map_name)
+            self._last_fn_idx = 0
+            return pysc2_actions.FunctionCall(int(pysc2_actions.FUNCTIONS.no_op.id), [])
         action = self._snap_refinery_to_geyser(action)
         fn_call = action_to_function_call(action, self._screen_size, self._minimap_size)
 
@@ -1767,6 +1794,7 @@ class SC2Client:
           3. Tech-tree filter: building prereqs, upgrade prereqs,
              selection-type requirements, and resource costs (see
              :func:`games.sc2.tech_tree.fn_idx_satisfied`).
+          4. Map mask: :func:`masked_fn_ids`.
 
         Note: the resource filter uses the agent's current mineral/vespene
         bank as of this step.  It does not account for resources already
@@ -1812,7 +1840,7 @@ class SC2Client:
         # selected_unit_types, so the tech filter would drop everything
         # that requires a specific selection.  Fall back to race ∩ PySC2.
         if not self._unit_type_id_to_name:
-            out = set(candidate)
+            out = set(candidate) - self._masked_fn_ids
             if WORKER_NAMES & self._selected_unit_types:
                 out.discard(4)
             return out
@@ -1854,6 +1882,8 @@ class SC2Client:
             self._fn_ids_cache_keys = cache_keys
             self._fn_ids_cache_result = result
             out = set(result)
+
+        out -= self._masked_fn_ids
 
         # Issue #383: suppress select_idle_worker (fn_idx 4) when a worker is
         # already in the current selection.  The policy would otherwise waste

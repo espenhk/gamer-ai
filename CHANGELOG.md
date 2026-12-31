@@ -38,6 +38,36 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - New `BasePolicy.set_evaluation()` (default: does nothing) for policies that
   explore.
 
+### Fixed — SC2: attack orders stranded the marines, and a zero policy idled (issue #667)
+
+- **Behaviour change.** On `CollectMineralShards`, `Attack_screen`,
+  `Attack_minimap` and `attack_target_j` are masked for every policy and sent as
+  `no_op` if one arrives. Weight files load unchanged, but a saved policy that
+  attack-ordered there now takes its next-best function; re-score it before
+  comparing with old runs. Other maps, `MoveToBeacon` included, are unaffected.
+- **Behaviour change.** `SC2MultiHeadLinearPolicy` (`sc2_genetic`, `sc2_cmaes`)
+  no longer picks `no_op` on an exact tie, so CMA-ES's all-zero mean issues
+  orders. This holds on every map: a `--bc` policy whose never-demonstrated
+  (all-zero) rows tie `no_op` for the top score now orders instead of idling.
+- New `policy_params.initial_fn_bias` for `sc2_genetic` / `sc2_cmaes`: start a
+  new run from a preference for some functions (off by default). New grid config
+  `gs_cmaes_shard_targets.yaml` uses it.
+- Startup warns about masked actions listed in `fn_subset`, and about
+  `CollectMineralShards` without `move_target_*`. A recommended action set per
+  minigame is in `games/sc2/README.md`.
+
+### Changed: game-agnostic policies moved to `framework/` (issue #671)
+
+- `cmaes`, `neural_dqn`, `reinforce` and `lstm` are now registered by `framework/` for every game. Before, only TMNF,
+  Atari (not `cmaes`), CarRacing, `gym_classic` and `gym_mujoco` had them, so TORCS, BeamNG, Assetto Corsa, iRacing,
+  Rocket League and MineRL stopped with "Unknown policy_type". Algorithms, defaults and file formats are unchanged.
+- The old names in `games/tmnf/policies.py` and `games/atari/policies.py` still import.
+  `games/car_racing/policies.py` and `games/gym_classic/policies.py` are removed.
+- Rocket League rejects `lstm`, whose three fixed outputs do not fit its eight-value action.
+- Every game README's "Supported policies" table now lists only policies that can be constructed (`mcts` is `ucb_q`;
+  the bare `cmaes` / `neural_dqn` / `reinforce` / `lstm` rows are gone from SC2); TMNF and Rocket League gained one.
+- `gs_mcts.yaml` (TMNF) and `gs_mcts_template.yaml` (Rocket League) use `policy_type: ucb_q`; `mcts` no longer exists.
+
 ### Grid configs: list-valued settings (#673)
 
 - In a grid config, a plain list for `screen_layers` / `minimap_layers` is now one set of layers;

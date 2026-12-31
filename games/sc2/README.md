@@ -113,6 +113,45 @@ Default observation preset: `minigame` (15 dims).
 | `CollectMineralsAndGas` | Economy management minigame |
 | `BuildMarines` | Production-chain minigame |
 
+### Recommended action set per minigame
+
+For `sc2_genetic` and `sc2_cmaes` (the policies that take [`fn_subset`](#function-subset-fn_subset)).
+
+| Map | `obs_spec_preset` | `policy_params.fn_subset` | Evidence |
+|---|---|---|---|
+| `MoveToBeacon` | `minigame` | `minigame_move` | trained well above random ([benchmark](#minigame-benchmark-issue-486)) |
+| `CollectMineralShards` | `move_attack_targets` | `[no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]` plus the [starting prior](#starting-prior-initial_fn_bias) | 92 from a hand-set `move_target_0` start; not shown from the default start |
+| `FindAndDefeatZerglings` | `move_attack` | `minigame_move` | untested |
+| `DefeatRoaches` | `move_attack_targets` | `minigame_targets` | untested |
+| `DefeatZerglingsAndBanelings` | `move_attack_targets` | `minigame_targets` | untested |
+| `CollectMineralsAndGas` | `minigame` | unset (`all`) | untested |
+| `BuildMarines` | `minigame` | unset (`all`) | untested |
+
+**Attack orders are masked on `CollectMineralShards`** (issue #667). An attack order on a mineral
+shard does not move the marines: hand-set aiming weights scored 96.5 with `Move_screen` and 4.0 with
+`Attack_screen`. There, `Attack_screen`, `Attack_minimap` and `attack_target_j` are left out of
+`info["available_fn_ids"]` / `info["available_target_fn_ids"]` for every policy, and one that arrives
+anyway is sent as `no_op`. Function rows are kept, so saved weights load unchanged, but a saved policy
+that chose an attack now takes its next-best function (which may be `no_op` or `select_army`):
+re-score it. A `--bc` policy cloned from replays that attack-ordered is affected the same way.
+`MoveToBeacon` is **not** masked: an attack order moves the marine to the beacon (scripted
+`Attack_screen` scored 29, `Move_screen` 27, one episode each). A finished `long_cmaes_mtb` champion,
+which plays `Attack_screen` on 239 of 240 steps, scored 13, 24, 21, 16 and 2 (mean 15.2).
+
+**Why target orders on `CollectMineralShards`.** With the `x` / `y` head, `x = sigmoid(k * target_0_x)`
+scored 96.5 at k = 2.4 but 38.8 at 2.0 and 14.8 at 3.0: a click a few pixels short leaves the marines
+short of the shard, the inputs stop changing and the same click repeats. Two CMA-ES arms over `x` / `y`
+scored 6 and 9, random play 13 and a scripted nearest-shard player 95 (30 episodes each). Starting
+such a run logs a warning. `move_target_j` showed no such stuck case in the
+[in-game check on #649](https://github.com/espenhk/gamer-ai/issues/649): 96% of 124 orders collected
+the shard, and no click was repeated without the score changing in 224 consecutive orders.
+
+**Ties.** Where function scores tie, as with CMA-ES's all-zero initial mean, the policy takes
+`move_target_0`, else `Move_screen`, else the first function that is not `no_op` (it used to take
+`no_op` for ever). Only exact ties with `no_op` change. This does not move the start of a search:
+CMA-ES evaluates candidates sampled around the mean, not the mean, and for those use the starting
+prior below.
+
 ### Ladder maps
 
 Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simple64`, `AbyssalReef`) runs the agent against a built-in bot and uses the extended observation that adds economy, score-cumulative and minimap-visibility features.
@@ -383,7 +422,7 @@ Continuous: `Box([0, 0, 0, 0], [5, 1, 1, 1], shape=(4,))`
 
 `SC2MultiHeadLinearPolicy` (the `sc2_genetic` default) emits **continuous** `(x, y)` via a sigmoid head, so it can target any pixel on the screen rather than collapsing onto a fixed grid (issue #122).
 
-Tabular / discrete-output policies (`epsilon_greedy`, `mcts`, `neural_dqn`, `reinforce`, the discrete LSTM head) read from `DISCRETE_ACTIONS` in `games/sc2/actions.py`, which has `2 + N×N` rows (default `N = SCREEN_GRID_RESOLUTION = 8`, so 66 rows):
+Tabular / discrete-output policies (`epsilon_greedy`, `ucb_q`, `sc2_neural_dqn`, the discrete LSTM head) read from `DISCRETE_ACTIONS` in `games/sc2/actions.py`, which has `2 + N×N` rows (default `N = SCREEN_GRID_RESOLUTION = 8`, so 66 rows):
 
 - Row 0: `no_op` (issue #127 — required for "stand still and shoot" tactics)
 - Row 1: `select_army` (also the warmup action; the deferred-action queue described below auto-emits it when a chosen action requires any unit selected and none is)
@@ -454,7 +493,7 @@ So `select_slot_0`, `move_target_0`, `select_slot_1`, `move_target_0` sends two 
 
 **Translation** (`SC2Client`): the click is the pixel of target `j` in the last observation; the action's `x` / `y` are ignored. Reward shaping and analytics see what was sent (`action_fn_idx` 2 or 3 and the real click); the action counts keep the function's own name.
 
-**Mask.** A function is offered only while target `j` exists and PySC2 lists `Move_screen` / `Attack_screen` (`info["available_target_fn_ids"]`). One that arrives anyway, or under another preset, is a `no_op`. The functions are rejected at start-up without this preset, because the other presets rank targets differently.
+**Mask.** A function is offered only while target `j` exists and PySC2 lists `Move_screen` / `Attack_screen` (`info["available_target_fn_ids"]`). `attack_target_j` is never offered on [`CollectMineralShards`](#recommended-action-set-per-minigame). One that arrives anyway, or under another preset, is a `no_op`. The functions are rejected at start-up without this preset, because the other presets rank targets differently.
 
 **Weights** (CMA-ES or genetic, per function row one weight per input, plus the two `x` / `y` rows):
 
@@ -473,7 +512,9 @@ So `select_slot_0`, `move_target_0`, `select_slot_1`, `move_target_0` sends two 
 
 **What is scripted and what is learned.** `move_target_0` does the pathing: the nearest shard to a selected marine needs no learning. The policy still has to learn which slot to select, when to order and when to leave it, which target rank (two marines can have the same nearest shard, and nothing in the observation says where the other one is heading), move or attack, and, with `Move_screen` still in the subset, where to run from Banelings. Hand-set weights in `tests/test_sc2_target_orders.py` show that a linear policy can express the two-marine split; no run has shown that training finds it.
 
-**Not checked in a running game**: that the click on a target collects a shard or attacks the unit, and that `order_length` behaves as described.
+**Checked in a running game** ([#649](https://github.com/espenhk/gamer-ai/issues/649)): the click on a
+shard and on a roach, `order_length` behind `own_{i}_busy`, and `attack_target_0` on a shard (no
+movement in 12 trials). **Not settled**: whether a move onto a unit follows it once it walks away.
 
 **Other policies.** Only `sc2_genetic` and `sc2_cmaes`. With `--bc`, no replay action maps to a target order, so those rows start at zero.
 
@@ -747,15 +788,18 @@ SC2-compatible policies are listed below. The framework's generic `hill_climbing
 | `sc2_genetic` | Population of `SC2MultiHeadLinearPolicy`, evolutionary crossover+mutation | **Recommended default.** SC2-native multi-head individuals; separate fn_idx (6×obs_dim) and sigmoid spatial (2×obs_dim) heads |
 | `sc2_hierarchical` | Population of `SC2HierarchicalLinearPolicy`, same evolutionary mechanics | **Hierarchical action space (issue #388).** First selects a meta-category (move/attack/build/train/upgrade), then a specific fn_idx within it; also learns a queue flag. Narrower effective action space at each stage. |
 | `sc2_neural_net` | TMNF-style hill-climbing MLP | Uses `hidden_sizes` list (e.g. `[16, 64, 64, 16]`); outputs SC2-native `[fn_idx, x, y, queue]` |
-| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | Gradient-trained; recommended over legacy `reinforce` for SC2 |
-| `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | Recommended over legacy `cmaes` for SC2 |
-| `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Recommended over legacy `lstm` for SC2 |
+| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | Gradient-trained |
+| `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | CMA-ES search |
+| `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Memory across steps |
 | `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES | **Requires `screen_layers` to be non-empty**; processes raw feature-layer pixels; fundamentally different observation pipeline from every other policy |
 | `epsilon_greedy` | Tabular Q-learning, ε-greedy | Classical RL baseline; selects from `DISCRETE_ACTIONS` |
-| `ucb_q` | UCB1 online Q-learning | More systematic exploration than ε-greedy |
-| `sc2_neural_dqn` | Deep Q-network with experience replay | Selects from `DISCRETE_ACTIONS` |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | More systematic exploration than ε-greedy |
+| `sc2_neural_dqn` | Deep Q-network, experience replay | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
 
 `--play`, `--eval` and the benchmark load champions of all of these except `sc2_cnn`, whose champion is an `.npz` file they refuse with an error. They also refuse any other file they cannot read, rather than playing a different policy.
+
+The bare names `cmaes`, `reinforce`, `lstm` and `neural_dqn` are rejected for SC2 with a pointer to the
+`sc2_` type that replaces them.
 
 Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`. See the root `README.md` or `games/tmnf/README.md` for full param reference.
 
@@ -837,7 +881,7 @@ python grid_search.py games/sc2/config/gs_sc2_neural_net_template.yaml --game sc
 
 ### `sc2_cmaes` — SC2CMAESPolicy
 
-(μ/μ_w, λ)-CMA-ES over the concatenated flat weight vector of `SC2MultiHeadLinearPolicy` — recommended over the legacy `cmaes` type for SC2.
+(μ/μ_w, λ)-CMA-ES over the concatenated flat weight vector of `SC2MultiHeadLinearPolicy` .
 
 ```yaml
 policy_type: sc2_cmaes
@@ -859,7 +903,7 @@ functions a map needs. It changes the action head only; observations are unaffec
 | Value | Functions | Parameters (`minigame` obs, 15 dims) |
 |---|---|---|
 | unset or `all` (default) | all 116 | 1,770 |
-| `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` | 90 |
+| `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` (`Attack_screen` is masked on `CollectMineralShards`) | 90 |
 | `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs own-unit slots, use it with `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
 | `minigame_targets` | `minigame_split` plus `move_target_0..4` and `attack_target_0..4`; needs `move_attack_targets` ([target orders](#target-orders-issue-649)) | not usable (needs slots) |
 | a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
@@ -874,7 +918,8 @@ policy_params:
 `no_op`, `move_camera` and the `select_*` functions before the marine is selected; after
 `select_army` it adds `Move_*`, `Attack_*`, `Stop_quick`, `HoldPosition_quick`, `Smart_*` and
 `Patrol_*`. The preset keeps one way to select, the two ways to send the marine to a screen point,
-and `no_op`. `CollectMineralShards` can use it too.
+and `no_op`. On `CollectMineralShards` `Attack_screen` is masked
+([why](#recommended-action-set-per-minigame)); a list without it saves its weights.
 
 - Set it under `policy_params`. At the top level of `training_params` the run stops with an error (a list there would be a grid axis).
 - Weights saved with a subset hold only its `fn_idx_{id}` rows plus a `fn_subset` list. Loading
@@ -882,10 +927,55 @@ and `no_op`. `CollectMineralShards` can use it too.
   error; retrain with `--re-initialize` or set the matching value. `--play` / `--eval` follow the
   file; `benchmark score` follows the experiment's `training_params.yaml`.
 - `--bc` fits only the subset's rows and drops demonstration steps that use other functions.
-- A subset with nothing but `no_op` for `agent_race` is rejected. If none of the subset is
+- A subset with nothing but `no_op` for `agent_race` (or nothing but `no_op` and masked attack
+  orders for the map) is rejected. If none of the subset is
   available at a given step, the policy emits `no_op`.
 
 ---
+
+### Starting prior (`initial_fn_bias`)
+
+`sc2_cmaes` and `sc2_genetic` can start a new run from a preference for some functions:
+`policy_params.initial_fn_bias` maps function names to a weight on the constant input
+`available_fn_0`, with all other weights zero. It is off by default, and then nothing changes.
+
+```yaml
+obs_spec_preset: move_attack_targets   # or move_attack, move_attack_split, rich
+policy_params:
+  fn_subset: [no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]
+  initial_fn_bias: {move_target_0: 3.0}
+```
+
+`games/sc2/config/gs_cmaes_shard_targets.yaml` is this setup for `CollectMineralShards`:
+
+```bash
+python grid_search.py games/sc2/config/gs_cmaes_shard_targets.yaml --game sc2 --no-interrupt
+```
+
+- **`sc2_cmaes`**: the initial mean is the prior, so candidates are sampled around it.
+  **`sc2_genetic`**: the first population is the prior and mutations of it, instead of random weights.
+- **Size it against the noise.** Candidates for `CollectMineralShards` with the action set above,
+  `initial_sigma: 0.3`, 24 per bias, one episode each with the same noise and episode seeds (SC2
+  4.10, issue #667):
+
+  | `move_target_0` bias | Mean score | Median | Scored 0 | Scored 60 or more (random play: 60) |
+  |---|---|---|---|---|
+  | none | 8.5 | 0 | 15 | 1 |
+  | 2.0 | 46.7 | 36.5 | 6 | 10 |
+  | 3.0 | 62.2 | 90.5 | 3 | 14 |
+  | 5.0 | 88.2 | 94 | 0 | 22 |
+
+  A larger bias keeps more candidates alive, but at 5.0 nearly all of them just play the prior, so
+  their ranking is mostly episode noise and the search starts far from anything else. 3.0, the
+  shipped value, keeps most alive with a real spread.
+- **This is prior knowledge put in.** `move_target_0` alone scores about 93, so a result near that is
+  the starting point, not something training found.
+- Only a new run (or `--re-initialize`) uses it. A resumed run takes its saved weights, which already
+  contain it.
+- A function that is not in `fn_subset` (or not usable by the race), one masked on the map, or a
+  preset without the constant input (`minigame`, `ladder`) stops the run with an error.
+- The other SC2 evolutionary policies (`sc2_hierarchical`, `sc2_lstm`, `sc2_cnn`) do not take it, nor
+  `fn_subset`, so they have no target orders.
 
 ### `sc2_lstm` — SC2LSTMEvolutionPolicy
 
@@ -1519,7 +1609,7 @@ length per generation.  Budget your `n_workers` accordingly.
 
 **Scope.**  Only the four population-based SC2 policies are eligible.
 Setting `n_workers > 1` for tabular / gradient-based policies
-(`epsilon_greedy`, `ucb_q`, `sc2_reinforce`, `neural_dqn`, `reinforce`)
+(`epsilon_greedy`, `ucb_q`, `sc2_reinforce`, `sc2_neural_dqn`)
 fails fast in `train_rl` before any binary spawns.  This is intra-run
 parallelism; for inter-run parallelism (one experiment per worker)
 keep using `python grid_search.py --local-workers N` (PR #244).

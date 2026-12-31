@@ -101,6 +101,28 @@ scales.
 
 ---
 
+## Supported policies
+
+Set `policy_type` in `games/rocket_league/config/training_params.yaml`. `tests/test_readme_policies.py` checks that every row can be constructed.
+None of them has been checked against the running game by that test.
+
+| `policy_type` | Algorithm | Notes |
+|---|---|---|
+| `hill_climbing` | Mutate-and-keep linear policy | Only `throttle` is continuous; see below |
+| `neural_net` | MLP mutate-and-keep | Only `throttle` is continuous |
+| `genetic` | Population of linear policies, evolutionary | Master-config default. Only `throttle` is continuous |
+| `cmaes` | CMA-ES over the linear policy's weights | Only `throttle` is continuous |
+| `epsilon_greedy` | Tabular Q-learning, ε-greedy | Picks rows of the discrete action table |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | Picks rows of the discrete action table |
+| `neural_dqn` | Deep Q-network | Picks rows of the discrete action table |
+| `reinforce` | Monte Carlo policy gradient | Picks rows of the discrete action table |
+
+The linear and MLP policies clip the first output to [-1, 1] and switch every other one on or off (0 or 1), so
+they cannot steer left or pitch, yaw or roll in the negative direction. `lstm` has three fixed outputs and is
+rejected for this game; `alphazero_mcts` is rejected because the env cannot be cloned.
+
+---
+
 ## Rewards
 
 Configured in `games/rocket_league/config/reward_config.yaml`.
@@ -127,7 +149,7 @@ Configured in `games/rocket_league/config/reward_config.yaml`.
 | `in_game_episode_s` | `300.0` | 5 minutes per episode (RLGym default match length). |
 | `tick_skip` | `8` | Physics frames per `step()` call; 8 ≈ 15 Hz. |
 | `n_sims` | `100` | Greedy generations for genetic/CMA-ES. |
-| `policy_type` | `genetic` | Supported: `hill_climbing`, `neural_net`, `epsilon_greedy`, `mcts`, `genetic`. |
+| `policy_type` | `genetic` | See [Supported policies](#supported-policies). |
 
 ---
 

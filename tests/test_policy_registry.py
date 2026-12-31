@@ -1,5 +1,7 @@
 """Tests for the POLICY_REGISTRY and BasePolicy registry-related machinery."""
 
+import importlib
+
 import pytest
 
 from framework.policies import (
@@ -308,3 +310,20 @@ def test_sc2_policy_accepts_valid_policy_params(policy_type, good_params):
     cls = POLICY_REGISTRY[policy_type]
     cls._validate_params(good_params)
     cls._validate_params({})
+
+
+@pytest.mark.parametrize(
+    ("old_module", "old_name", "policy_type"),
+    [
+        ("games.tmnf.policies", "CMAESPolicy", "cmaes"),
+        ("games.tmnf.policies", "NeuralDQNPolicy", "neural_dqn"),
+        ("games.tmnf.policies", "REINFORCEPolicy", "reinforce"),
+        ("games.tmnf.policies", "LSTMEvolutionPolicy", "lstm"),
+        ("games.atari.policies", "NeuralDQNPolicy", "neural_dqn"),
+        ("games.atari.policies", "REINFORCEPolicy", "reinforce"),
+        ("games.atari.policies", "LSTMEvolutionPolicy", "lstm"),
+    ],
+)
+def test_old_import_paths_give_the_registered_classes(old_module, old_name, policy_type):
+    """The policies moved to framework/; scripts importing the old names still work."""
+    assert getattr(importlib.import_module(old_module), old_name) is POLICY_REGISTRY[policy_type]

@@ -17,14 +17,24 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from collections.abc import Callable
 from typing import Any, TypeVar
 
 import numpy as np
+import yaml
 
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
-from framework.policies import BasePolicy
+from framework.policies import (
+    LINEAR_OUTPUT_KEYS,
+    BasePolicy,
+    WeightedLinearPolicy,
+    check_continuous_action_compatible,
+    check_linear_output,
+    register_policy,
+    trainer_state_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -478,3 +488,124 @@ class CMAESPolicy(BasePolicy):
         logger.info(
             "[CMAESPolicy] trainer state loaded from %s (gen=%d, sigma=%.4f)", path, self._dist._gen, self._dist._sigma
         )
+
+
+# ---------------------------------------------------------------------------
+# Registered policy type (the generic algorithm bound to a game's GameSpec)
+# ---------------------------------------------------------------------------
+
+
+@register_policy
+class LinearCMAESPolicy(CMAESPolicy):
+    """``cmaes``: CMA-ES over the weights of a WeightedLinearPolicy.
+
+    Inheriting from CMAESPolicy ensures the constructed instance carries
+    LOOP_TYPE='cmaes' so train_rl dispatches to _greedy_loop_cmaes correctly.
+    """
+
+    POLICY_TYPE = "cmaes"
+    LOOP_TYPE = "cmaes"
+    VALID_POLICY_PARAMS = frozenset(
+        {
+            "population_size",
+            "initial_sigma",
+            "eval_episodes",
+            "initial_accel_bias",
+            "initial_brake_bias",
+            *LINEAR_OUTPUT_KEYS,
+        }
+    )
+
+    @classmethod
+    def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
+        return check_continuous_action_compatible(game_name, cls.POLICY_TYPE)
+
+    def __init__(
+        self,
+        obs_spec,
+        head_names: list,
+        population_size: int = 20,
+        initial_sigma: float = 0.3,
+        eval_episodes: int = 1,
+        seed=None,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
+        initial_accel_bias: float = 0.0,
+        initial_brake_bias: float = 0.0,
+    ) -> None:
+        _heads = list(head_names)
+        flags = {"bias_term": bool(bias_term), "proportional_pedals": bool(proportional_pedals)}
+        if (initial_accel_bias or initial_brake_bias) and not (bias_term and len(_heads) == 3):
+            raise ValueError("initial_accel_bias / initial_brake_bias need bias_term: true and steer/accel/brake heads")
+
+        def _factory(flat: np.ndarray, spec) -> WeightedLinearPolicy:
+            return WeightedLinearPolicy.from_cfg({}, spec, _heads, **flags).with_flat(flat)
+
+        template = WeightedLinearPolicy.from_cfg({}, obs_spec, _heads, **flags)
+        n_params = len(template.to_flat())
+        super().__init__(
+            obs_spec,
+            _factory,
+            n_params,
+            population_size=population_size,
+            initial_sigma=initial_sigma,
+            eval_episodes=eval_episodes,
+            seed=seed,
+        )
+        # Picklable stand-in that parallel evaluation rebuilds candidates from.
+        self._template = template
+        self._initial_bias = {1: float(initial_accel_bias), 2: float(initial_brake_bias)}
+
+    def initialize_random(self) -> None:
+        """Zero search mean, except the pedal biases when configured."""
+        super().initialize_random()
+        head_len = self._n // len(self._template._head_names)
+        for head, value in self._initial_bias.items():
+            if value:  # the bias is the last weight of its head
+                self._dist._mean[(head + 1) * head_len - 1] = value
+                logger.info("[CMAESPolicy] initial mean: head %d bias = %+.2f", head, value)
+
+    def to_cfg(self) -> dict:
+        cfg = super().to_cfg()
+        cfg["policy_type"] = "cmaes"
+        return cfg
+
+    @classmethod
+    def _construct_or_resume(
+        cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
+    ):
+        pp = policy_params
+        _heads = list(head_names)
+        policy = cls(
+            obs_spec=obs_spec,
+            head_names=_heads,
+            population_size=pp.get("population_size", 20),
+            initial_sigma=pp.get("initial_sigma", 0.3),
+            eval_episodes=pp.get("eval_episodes", 1),
+            bias_term=pp.get("bias_term", False),
+            proportional_pedals=pp.get("proportional_pedals", False),
+            initial_accel_bias=pp.get("initial_accel_bias", 0.0),
+            initial_brake_bias=pp.get("initial_brake_bias", 0.0),
+        )
+        if os.path.exists(weights_file) and not re_initialize:
+            with open(weights_file) as _f:
+                cfg = yaml.safe_load(_f) or {}
+            flags = {k: bool(pp.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
+            check_linear_output(cfg, **flags, source=weights_file)
+            champion = WeightedLinearPolicy.from_cfg(cfg, obs_spec, _heads, **flags)
+            policy.initialize_from_champion(champion)
+            ts = trainer_state_path(weights_file)
+            if os.path.exists(ts):
+                try:
+                    policy.load_trainer_state(ts)
+                    logger.info("[CMAESPolicy] loaded trainer state from %s", ts)
+                except (ValueError, KeyError) as exc:
+                    logger.warning(
+                        "[CMAESPolicy] could not load trainer state from %s — %s; "
+                        "continuing with champion weights and default distribution.",
+                        ts,
+                        exc,
+                    )
+        else:
+            policy.initialize_random()
+        return policy

@@ -73,7 +73,6 @@ class CarRacingAdapter:
         from games.car_racing.actions import DISCRETE_ACTIONS
         from games.car_racing.analytics import save_experiment_results
         from games.car_racing.obs_spec import build_car_racing_obs_spec_from_steps, build_lookahead_steps
-        from games.car_racing.policies import ensure_policies_registered
 
         # Configurable lookahead schedule (mirrors games/tmnf/adapter.py).
         # Leaving both keys unset reproduces the legacy 3-point schedule exactly.
@@ -82,7 +81,6 @@ class CarRacingAdapter:
             lookahead_step_spacing=training_params.get("lookahead_step_spacing"),
         )
         obs_spec = build_car_racing_obs_spec_from_steps(lookahead_steps)
-        ensure_policies_registered()
 
         make_env_fn = _CarRacingEnvFactory(
             experiment_dir=experiment_dir,

@@ -137,14 +137,14 @@ Model the YAML structure on `games/torcs/config/grid_search_template.yaml`.
 
 ## Supported policies
 
-All policies in the framework work with Assetto Corsa. Set `policy_type` in `games/assetto_corsa/config/training_params.yaml`.
+Every policy below can be constructed for Assetto Corsa. Set `policy_type` in `games/assetto_corsa/config/training_params.yaml`.
 
 | `policy_type` | Algorithm | Notes |
 |---|---|---|
 | `hill_climbing` | Mutate-and-keep linear policy (WeightedLinearPolicy) | Good starting point; includes probe + cold-start phases |
 | `neural_net` | MLP mutate-and-keep | Non-linear behaviour; configure `hidden_sizes` |
 | `epsilon_greedy` | Tabular Q-learning, ε-greedy | Classical RL baseline |
-| `mcts` | UCT-style Q-learning (UCB1 exploration) | More systematic exploration than ε-greedy |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | More systematic exploration than ε-greedy |
 | `genetic` | Population of WeightedLinearPolicy, evolutionary crossover+mutation | Good for escaping local optima |
 | `cmaes` | (μ/μ_w, λ)-CMA-ES over flat weight vector | Best general-purpose choice for linear policies |
 | `neural_dqn` | Deep Q-network, experience replay, target network | Gradient-based neural training |

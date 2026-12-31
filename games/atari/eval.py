@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 def eval_atari(experiment_name: str, args) -> None:
-    import games.atari.policies  # noqa: F401 — registers Atari policy types
+    import games.atari.policies  # noqa: F401 — old class names; registration lives in framework/
     from framework.obs_fingerprint import check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
     from games.atari.actions import DISCRETE_ACTIONS

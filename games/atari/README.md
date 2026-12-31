@@ -91,7 +91,7 @@ Pixel-based observations and CNN policies are deferred to a follow-up (see issue
 The integration accepts a 1-D action vector and maps it to the underlying ALE `Discrete(N)` space (N varies per game; 18 is the maximum):
 
 * Continuous policies (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, …) emit `action[0] ∈ [-1, 1]`, which is linearly mapped to `[0, N − 1]`.
-* Tabular policies (`epsilon_greedy`, `mcts`) use `DISCRETE_ACTIONS = [[0], [1], …, [17]]`. Out-of-range indices for games with smaller legal sets (e.g. `Pong-v5` has 6 actions) clamp to `NOOP` (0).
+* Tabular policies (`epsilon_greedy`, `ucb_q`) use `DISCRETE_ACTIONS = [[0], [1], …, [17]]`. Out-of-range indices for games with smaller legal sets (e.g. `Pong-v5` has 6 actions) clamp to `NOOP` (0).
 
 ---
 
@@ -154,7 +154,7 @@ All flat-observation framework policies work on Atari. Set `policy_type` in `gam
 | `genetic` | Population of WeightedLinearPolicy, evolutionary |
 | `cmaes` | (μ/μ_w, λ)-CMA-ES over flat weight vector |
 | `epsilon_greedy` | Tabular Q-learning |
-| `mcts` | UCT-style Q-learning |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) |
 | `neural_dqn` | Deep Q-network |
 | `reinforce` | Monte Carlo policy gradient |
 | `lstm` | LSTM + isotropic ES |

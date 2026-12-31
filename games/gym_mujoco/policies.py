@@ -1,4 +1,4 @@
-"""Policy registration and compatibility gate for gym_mujoco.
+"""Policy compatibility gate for gym_mujoco.
 
 MuJoCo envs have 3-17 continuous action dimensions, every one of which must be
 able to take any value in ``[-1, 1]``.  Five of the framework's policies emit
@@ -39,11 +39,3 @@ register_continuous_action_incompatible(
     },
     only=GATED_POLICY_TYPES,
 )
-
-
-def ensure_policies_registered() -> None:
-    """Import the shell modules whose side effect registers the policy types.
-
-    The SB3 policies are registered when ``framework.policies`` loads.
-    """
-    import games.tmnf.policies  # noqa: F401 — registers cmaes / neural_dqn / reinforce / lstm (the gate needs them registered)

@@ -81,7 +81,6 @@ class TMNFAdapter:
         training_params: dict,
         track_override: str | None,
     ) -> GameSpec:
-        import games.tmnf.policies  # noqa: F401 — side-effect: registers TMNF policy types
         from games.tmnf.actions import DISCRETE_ACTIONS
         from games.tmnf.analytics import save_experiment_results
         from games.tmnf.obs_spec import build_lookahead_steps, build_tmnf_obs_spec_from_steps

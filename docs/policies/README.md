@@ -248,6 +248,12 @@ it, copy it over `policy_weights.yaml` in a **copy** of the experiment directory
   `total_episodes = n_sims × population_size × eval_episodes`, plus
   `eval_episodes` champion re-score episodes at each of the 3 episode-length
   ramp steps (none until a champion exists).
+  With hundreds of weights CMA-ES's covariance learning rates are tiny (about
+  1e-5 to 5e-5 at 444 weights), so over tens of generations the search is
+  effectively isotropic: fewer weights (a smaller `fn_subset`) help more than
+  more generations. Measure episode noise too: at 444 weights and sigma 0.3 on
+  SC2 `CollectMineralShards` two episodes of one policy correlated only 0.13, so
+  an early ranking on 4 episodes per candidate was mostly noise.
 - **LSTM evolution (`lstm`)**:
   `total_episodes = n_sims × population_size`, plus `eval_episodes` (1) champion
   re-score episodes at each of the 3 ramp steps.

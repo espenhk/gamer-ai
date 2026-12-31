@@ -75,7 +75,6 @@ jobs:
               - 'tests/test_car_racing_evaluate.py'
               - 'tests/test_car_racing_render_skip.py'
               - 'tests/test_car_racing_policies.py'
-              - 'games/tmnf/policies.py'
               - 'tests/integration/test_convergence_smoke.py'
               - 'framework/**'
               - 'main.py'

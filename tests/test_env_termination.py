@@ -2,6 +2,7 @@
 
 import os
 import sys
+import tempfile
 import time
 import types
 import unittest
@@ -34,6 +35,7 @@ from games.tmnf.curiosity import ICM, RND
 from games.tmnf.env import TMNFEnv
 from games.tmnf.reward import RewardConfig
 from games.tmnf.state import Vec3
+from games.tmnf.track import Centerline
 
 _MASTER_REWARD_CONFIG = os.path.join(os.path.dirname(__file__), "..", "games", "tmnf", "config", "reward_config.yaml")
 
@@ -361,6 +363,27 @@ class TestNoProgressTermination(unittest.TestCase):
         _, _, terminated, _, info = _do_step(env, _make_step_state(track_progress=0.5, lateral_offset=15.0))
         self.assertTrue(terminated)
         self.assertEqual(info["termination_reason"], "crash")
+
+
+class TestDefaultPaths(unittest.TestCase):
+    """TMNFEnv's default config and centerline do not depend on the working directory (issue #605)."""
+
+    def test_no_argument_env_uses_shipped_files(self):
+        cwd = os.getcwd()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("games.tmnf.env.RLClient") as client_cls,
+            patch("games.tmnf.env.TMInterface"),
+            patch.object(TMNFEnv, "_run_iface_loop"),
+        ):
+            os.chdir(tmp)
+            try:
+                env = TMNFEnv()
+                centerline = Centerline(client_cls.call_args.args[0])  # raises if the file is missing
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(env._reward_config, RewardConfig.from_yaml(_MASTER_REWARD_CONFIG))
+        self.assertIsNotNone(centerline)
 
 
 if __name__ == "__main__":

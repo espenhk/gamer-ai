@@ -30,7 +30,7 @@ TARGET_FIELDS = ("present", "x", "y", "hp", "baneling")
 
 # pysc2.lib.features.FeatureUnit columns.
 _UNIT_TYPE, _ALLIANCE, _HEALTH_RATIO, _X, _Y = 0, 1, 7, 12, 13
-_TAG, _IS_ON_SCREEN = 29, 35
+_IS_SELECTED, _TAG, _IS_ON_SCREEN = 17, 29, 35
 # pysc2.lib.features.PlayerRelative values.
 _SELF, _NEUTRAL, _ENEMY = 1, 3, 4
 
@@ -65,6 +65,14 @@ def cluster_units(
     group centroids are merged until *k* are left (agglomerative, centroid
     linkage).  The result does not depend on the order of the input rows.
     """
+    groups, members, _ = _group_units(units, tags, k)
+    return groups, members
+
+
+def _group_units(
+    units: np.ndarray, tags: np.ndarray | None, k: int
+) -> tuple[np.ndarray, list[frozenset[int]], list[list[int]]]:
+    """:func:`cluster_units`, plus the input row numbers in each group."""
     units = np.asarray(units, dtype=np.float64).reshape(-1, 3)
     tags = np.zeros(len(units), dtype=np.int64) if tags is None else np.asarray(tags)
     order = np.lexsort((tags, units[:, 2], units[:, 1], units[:, 0]))
@@ -74,6 +82,7 @@ def cluster_units(
     count = np.ones(n)
     hp_sum = units[:, 2].copy()
     members = [{int(t)} - {0} for t in tags]
+    rows = [[int(i)] for i in order]
     alive = np.ones(n, dtype=bool)
     if n > k:
         diff = pos[:, None, :] - pos[None, :, :]
@@ -86,6 +95,7 @@ def cluster_units(
             count[i] += count[j]
             hp_sum[i] += hp_sum[j]
             members[i] |= members[j]
+            rows[i] += rows[j]
             alive[j] = False
             row = ((pos - pos[i]) ** 2).sum(axis=1)
             row[~alive] = np.inf
@@ -93,7 +103,11 @@ def cluster_units(
             dist[i, :] = dist[:, i] = row
             dist[j, :] = dist[:, j] = np.inf
     groups = np.column_stack([pos[alive], count[alive], hp_sum[alive] / count[alive]])
-    return groups, [frozenset(m) for m, keep in zip(members, alive) if keep]
+    return (
+        groups,
+        [frozenset(m) for m, keep in zip(members, alive) if keep],
+        [r for r, keep in zip(rows, alive) if keep],
+    )
 
 
 @dataclass(frozen=True)
@@ -111,21 +125,32 @@ class UnitSlots:
     slot whose anchor unit it holds, then the closest.  Groups and slots left
     over (and every one when no tags are known) are matched by position,
     closest pair first.  A group still unmatched takes the lowest free slot, in
-    left-to-right then top-to-bottom order.  The only state is one position and
-    the current member tags per slot, so memory is bounded by the units on
-    screen.  Call :meth:`reset` between episodes.
+    left-to-right then top-to-bottom order.  The only state is one position, the
+    current member tags and the member bounding box per slot, so memory is
+    bounded by the units on screen.  Call :meth:`reset` between episodes.
     """
 
     def __init__(self) -> None:
         self._previous: list[_Slot | None] = [None] * N_OWN_SLOTS
+        self._selections: list[tuple[int, tuple[float, float, float, float]] | None] = [None] * N_OWN_SLOTS
 
     def reset(self) -> None:
         self._previous = [None] * N_OWN_SLOTS
+        self._selections = [None] * N_OWN_SLOTS
+
+    def selection(self, slot: int) -> tuple[int, tuple[float, float, float, float]] | None:
+        """``(unit count, (x_min, y_min, x_max, y_max))`` of *slot*, or None if empty.
+
+        The box spans the screen positions of the slot's members at the last
+        :meth:`assign`.  Only rows that carry a box (columns 4-7) have one.
+        """
+        return self._selections[slot]
 
     def assign(self, groups: np.ndarray, members: list[frozenset[int]] | None = None) -> list[np.ndarray | None]:
         """Place ``[x, y, count, hp]`` rows (at most one per slot) into slots.
 
-        *members* holds the unit tags of each row of *groups*.
+        *members* holds the unit tags of each row of *groups*.  Columns 4-7, if
+        present, are the group's bounding box, kept for :meth:`selection`.
         """
         members = [frozenset()] * len(groups) if members is None else members
         order = np.lexsort((groups[:, 1], groups[:, 0]))
@@ -159,6 +184,10 @@ class UnitSlots:
             anchor = prev.anchor if prev is not None and prev.anchor in tags else min(tags, default=0)
             current[slot] = _Slot((float(group[0]), float(group[1])), tags, anchor)
         self._previous = current
+        self._selections = [
+            None if g is None or len(g) < 8 else (int(g[2]), (float(g[4]), float(g[5]), float(g[6]), float(g[7])))
+            for g in out
+        ]
         return out
 
 
@@ -188,9 +217,11 @@ def unit_slot_features(
     *feat_units* is PySC2's ``feature_units``.  Targets are enemy units, plus
     neutral ones when *neutral_targets* is set (beacon and shard minigames).
     *raw_units* supplies the unit tags that keep the own-unit slots.
+    ``own_{i}_selected`` is the share of the slot's units that are selected.
     Absent slots and targets are all zeros.
     """
     out = {f"own_{i}_{f}": 0.0 for i in range(N_OWN_SLOTS) for f in OWN_FIELDS}
+    out.update({f"own_{i}_selected": 0.0 for i in range(N_OWN_SLOTS)})
     out.update({f"target_{i}_{f}": 0.0 for i in range(N_TARGETS) for f in TARGET_FIELDS})
     units: Any = None if feat_units is None else np.asarray(feat_units)
     if units is None or units.ndim != 2 or units.shape[0] == 0 or units.shape[1] <= _Y:
@@ -205,14 +236,20 @@ def unit_slot_features(
     is_own = units[:, _ALLIANCE] == _SELF
     own = units[is_own]
     own_rows = np.column_stack([own[:, _X], own[:, _Y], own[:, _HEALTH_RATIO] / 255.0])
-    for i, group in enumerate(slots.assign(*cluster_units(own_rows, unit_tags(units, raw_units)[is_own]))):
+    selected = own[:, _IS_SELECTED] != 0
+    groups, members, rows = _group_units(own_rows, unit_tags(units, raw_units)[is_own], N_OWN_SLOTS)
+    extra = np.array(
+        [[*own_rows[r, :2].min(axis=0), *own_rows[r, :2].max(axis=0), selected[r].mean()] for r in rows]
+    ).reshape(len(rows), 5)
+    for i, group in enumerate(slots.assign(np.column_stack([groups, extra]), members)):
         if group is None:
             continue
-        x, y, count, hp = group
+        x, y, count, hp = group[:4]
         out[f"own_{i}_count"] = float(count)
         out[f"own_{i}_x"] = axis(x)
         out[f"own_{i}_y"] = axis(y)
         out[f"own_{i}_hp"] = float(hp)
+        out[f"own_{i}_selected"] = float(group[8])
 
     wanted = units[:, _ALLIANCE] == _ENEMY
     if neutral_targets:

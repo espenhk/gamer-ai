@@ -17,6 +17,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — SC2 actions that select one own-unit slot (issue #641)
+
+- New opt-in `fn_subset: minigame_split` for `sc2_genetic` / `sc2_cmaes`: `select_slot_0..9`
+  select the unit (`select_point`) or cluster (`select_rect`) in that slot, so the next order
+  moves only those units. Empty slots are masked out. Use it with the new observation preset
+  `move_attack_split` (84 dims): `move_attack` plus one "selected" input per slot. Plain
+  `move_attack` also works, but the policy cannot see which slots are selected.
+- Existing function subsets, `all`, the other presets and saved weights are unchanged. Not yet
+  checked in a running game, and not yet trained.
+
 ### Added — SC2 `move_attack` observation preset (issue #637)
 
 - New opt-in `obs_spec_preset: move_attack` (74 dims) for the move-and-attack minigames: 10

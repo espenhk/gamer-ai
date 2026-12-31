@@ -5,6 +5,18 @@ from __future__ import annotations
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
 
 
+class _CarRacingEnvFactory:
+    """Zero-arg env factory that survives pickle, for ``n_workers > 1``."""
+
+    def __init__(self, **kwargs):
+        self._kwargs = kwargs
+
+    def __call__(self):
+        from games.car_racing.env import make_env
+
+        return make_env(**self._kwargs)
+
+
 class CarRacingAdapter:
     name = "car_racing"
     config_dir = "games/car_racing/config"
@@ -61,6 +73,7 @@ class CarRacingAdapter:
         from games.car_racing.actions import DISCRETE_ACTIONS
         from games.car_racing.analytics import save_experiment_results
         from games.car_racing.obs_spec import build_car_racing_obs_spec_from_steps, build_lookahead_steps
+        from games.car_racing.policies import ensure_policies_registered
 
         # Configurable lookahead schedule (mirrors games/tmnf/adapter.py).
         # Leaving both keys unset reproduces the legacy 3-point schedule exactly.
@@ -69,21 +82,19 @@ class CarRacingAdapter:
             lookahead_step_spacing=training_params.get("lookahead_step_spacing"),
         )
         obs_spec = build_car_racing_obs_spec_from_steps(lookahead_steps)
+        ensure_policies_registered()
 
-        def _make_env():
-            from games.car_racing.env import make_env
-
-            return make_env(
-                experiment_dir=experiment_dir,
-                max_episode_time_s=training_params["in_game_episode_s"],
-                lookahead_steps=lookahead_steps,
-                skip_state_render=training_params.get("skip_state_render", True),
-            )
+        make_env_fn = _CarRacingEnvFactory(
+            experiment_dir=experiment_dir,
+            max_episode_time_s=training_params["in_game_episode_s"],
+            lookahead_steps=lookahead_steps,
+            skip_state_render=training_params.get("skip_state_render", True),
+        )
 
         return GameSpec(
             experiment_name=experiment_name,
             track=self.track_label(training_params, track_override),
-            make_env_fn=_make_env,
+            make_env_fn=make_env_fn,
             obs_spec=obs_spec,
             head_names=["steer", "accel", "brake"],
             discrete_actions=DISCRETE_ACTIONS,

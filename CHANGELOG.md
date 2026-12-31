@@ -17,6 +17,24 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — CarRacing: `cmaes` and other listed policies were not registered (issue #661)
+
+- `cmaes`, `neural_dqn`, `reinforce` and `lstm` now work with `--game car_racing`; the README's `mcts` row is now
+  `ucb_q`. `tests/test_readme_policies.py` checks the CarRacing and `gym_classic` README policy tables.
+
+### Added — proportional pedals, bias term and shared track seeds for CarRacing (issue #661)
+
+- `policy_params.bias_term` and `proportional_pedals` for `hill_climbing`, `genetic` and `cmaes` (off by default,
+  other games unchanged). CarRacing's master config and grid configs turn them on for **new** experiments.
+- `cmaes` also takes `initial_accel_bias` / `initial_brake_bias`.
+- CarRacing supports `common_episode_seeds` and `n_workers > 1`, and `--eval` accepts `cmaes`; `--eval-model mean`
+  scores its search mean.
+- The CarRacing `genetic` and `hill_climbing` grids have new `_v2` names, so reruns do not land in old folders. A grid
+  rerun whose saved linear weights do not fit the new options now stops before overwriting that folder's configs.
+- `games/car_racing/config/gs_cmaes.yaml` is now a single long-run config (was a 4-combo sweep).
+- `scripts/long_run.py` and `scripts/run_supervised.py` refuse a grid config with a one-value list (map / track lists
+  excepted): `grid_search.py` trains such a run in a sub-folder they did not watch, losing per-chunk history.
+
 ### Fixed — `sc2_reinforce` did not learn at the default `gamma` (issue #658)
 
 - New default `baseline: value` for `sc2_reinforce`: a linear value head on the trunk with

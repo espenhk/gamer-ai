@@ -234,7 +234,11 @@ jobs:
               - 'tests/test_sb3_policies.py'
               - 'tests/test_game_analytics_wiring.py'
               - 'tests/test_car_racing_evaluate.py'
+              - 'tests/test_car_racing_policies.py'
+              - 'tests/test_readme_policies.py'
               - 'games/car_racing/**'
+              - 'games/gym_classic/**'
+              - 'games/tmnf/policies.py'
               - 'main.py'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
@@ -579,4 +583,6 @@ jobs:
       - name: Run SB3 policy tests
         env:
           PYTHONPATH: .
-        run: python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py tests/test_car_racing_evaluate.py -v -rs
+        run: >-
+          python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py tests/test_car_racing_evaluate.py
+          tests/test_car_racing_policies.py tests/test_readme_policies.py -v -rs

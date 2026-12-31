@@ -1142,6 +1142,18 @@ class TestWorkerRobustness:
         assert coord._done_event.is_set()
         assert "RuntimeError: game crashed" in coord.failed_runs()["a"]
 
+    def test_refused_experiment_folder_is_reported(self, coord_factory, fake_training, tmp_path, monkeypatch):
+        import grid_search
+
+        def refuse(*a, **k):
+            raise ValueError("weights were saved with other options")
+
+        monkeypatch.setattr(grid_search, "_setup_experiment_dir", refuse)
+        coord = coord_factory([_make_combo("a")], max_attempts=1)
+        self._run(coord, tmp_path)
+        assert fake_training["calls"] == 0
+        assert "weights were saved with" in coord.failed_runs()["a"]
+
     def test_result_post_is_retried_with_backoff(self, coord_factory, fake_training, tmp_path, monkeypatch):
         import urllib.error
 

@@ -126,7 +126,7 @@ yet, so its first winner is saved without this test.
   A larger `N` lowers the chance further.
 - Cost: `2 × N` episodes in each generation that has a challenger. They are not part of the budgets below. With
   `n_workers > 1` the two sides run on one worker each.
-- Extra cost with `common_episode_seeds` (SC2): each process that plays a confirmation first creates another game
+- `common_episode_seeds` works on SC2 minigames and CarRacing. Extra cost with it on SC2: each process that plays a confirmation first creates another game
   (seconds), and episode `k` is reached by `30 × k` restarts, so the rewinding grows with `N²`: 1,350 restarts per
   side at `N = 10`, 5,700 at `N = 20`. Extrapolating from the rewind times in the
   [SC2 README](../../games/sc2/README.md#common-episode-seeds-minigames), that is about 18 s and 76 s per side on

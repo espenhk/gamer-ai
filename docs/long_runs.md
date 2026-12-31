@@ -28,7 +28,7 @@ Do a short chunk of your own run first and check its `STATUS.md`.
 1. Install the dependencies in the session, e.g. `poetry install --with deep_rl,car_racing`, or
    with pip: `pip install numpy gymnasium pyyaml matplotlib` (add `stable-baselines3 sb3-contrib`
    for the SB3 policies).
-2. Describe the run in a single-combination grid config (this is how to pick a policy without
+2. Describe the run in a single-combination grid config with plain values, no one-value lists (this is how to pick a policy without
    editing the master config). `n_sims` (or `policy_params.total_timesteps` for SB3) is the
    **total** for the whole run, not per chunk, so set it high:
 

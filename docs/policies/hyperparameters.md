@@ -462,11 +462,13 @@ all functions. Details and the matching rules for saved weights:
 
 ## SC2 REINFORCE (`sc2_reinforce`)
 
-`hidden_sizes`, `learning_rate`, `gamma`, `entropy_coeff` and `baseline` mean what they do for
-`reinforce` above (defaults `[128, 64]`, `0.0003`, `0.995`, `0.05`, `"running_mean"`), plus:
+`hidden_sizes`, `learning_rate`, `gamma` and `entropy_coeff` mean what they do for `reinforce` above
+(defaults `[128, 64]`, `0.0003`, `0.995`, `0.05`), plus:
 
 | Param | Default | Description |
 |---|---|---|
+| `baseline` | `"value"` | `"value"`: a linear value head on the trunk and generalised advantage estimation. `"running_mean"` or `"none"`: discounted returns normalised over the episode, as before |
+| `gae_lambda` | `0.95` | Lambda of the advantage estimate, in `[0, 1]`; used only by `"value"` |
 | `spatial_std` | `0.1` | Standard deviation of the click position, as a fraction of the screen (`0.1` is about 6 px at `screen_size: 64`). Must be positive |
 
 The click is sampled from a Gaussian around the spatial head's sigmoid output and clipped to the
@@ -476,10 +478,24 @@ clicks more precisely but explores less, and makes each update larger (the gradi
 function head only. Like the other hyperparameters, the value saved in `policy_weights.yaml` wins
 on resume; edit that file to change it for an existing run.
 
-**Learning rate and discount.** The gradient is unbiased, but at the default `gamma` `0.995` each
-click is credited with the whole remaining episode, so noise dominates: on a 60-step toy task the
-spatial head learned at `gamma` `0` and `0.9` and did not at `0.995`. Try a lower `gamma` when the
-reward follows a click quickly, and avoid high learning rates at high `gamma`. The spatial head also
-takes larger steps than before, so a high learning rate can wander away from clicks cloned by `--bc`.
-Keep `learning_rate` at `0.003` or below: in a synthetic check with a reward unrelated to the click,
-`0.01` and above drove the mean click to the screen edge on some seeds, where it recovers very slowly.
+**Baseline.** With `"running_mean"` or `"none"` a step is scored by the whole discounted rest of the
+episode, normalised over the episode. That score falls towards the end of every episode whatever the
+agent does, and at `gamma` `0.995` the trend swamps the effect of a click: on a 60-step toy task the
+click moved away from its target. `"value"` scores a step by how much better things went than the
+value head expected, weighting later steps by `(gamma * gae_lambda)^k`, and learns the same task. The
+value head is a ridge regression on the trunk's output, so it has no learning rate of its own. The
+evidence is from toy tasks only; nothing has been checked in a game.
+
+At a time limit the value of the last step's next observation is added on. An episode that ends
+for good gets nothing added: a won or lost ladder game, or one that ends with no own units left (no
+army unit and no own pixel on screen). Value predictions are clipped to the largest absolute reward
+seen divided by `(1 - gamma)`, which no discounted return can exceed, so the head cannot run away.
+
+A run resumes with the `baseline` saved in its `policy_weights.yaml`, so runs started before
+`"value"` existed keep `"running_mean"`. To switch one, edit that file.
+
+**Learning rate.** The spatial head takes large steps, so a high learning rate can wander away from
+clicks cloned by `--bc`. Keep `learning_rate` at `0.003` or below: in a synthetic check with a reward
+unrelated to the click, `0.01` and above drove the mean click to the screen edge on some seeds, where
+it recovers very slowly. `0.003` is not a guarantee. A run already stuck at the edge does not recover
+by lowering the rate; restart it with `--re-initialize`.

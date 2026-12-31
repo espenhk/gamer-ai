@@ -792,9 +792,9 @@ Two-head REINFORCE (Monte Carlo policy gradient) for SC2. A **shared MLP trunk**
 - **fn_head** — 6 logits, softmax → `fn_idx ∈ {0…5}`; unavailable function IDs are masked to `−∞` before sampling.
 - **spatial_head** — 2 logits, sigmoid → mean of a Gaussian with standard deviation `spatial_std`; the sampled `(x, y)` is clipped to `[0, 1]²` screen coordinates.
 
-Both heads are trained jointly by REINFORCE with discounted returns and an optional running-mean baseline. Only steps whose function takes a screen or minimap point update the spatial head.
+Both heads are trained together by the policy gradient, once per episode. By default (`baseline: value`) each step is scored with generalised advantage estimation against a linear value head on the trunk; `running_mean` and `none` use normalised discounted returns, which did not learn at `gamma` `0.995` on a toy task (see the [hyperparameter notes](../../docs/policies/hyperparameters.md#sc2-reinforce-sc2_reinforce)). Only steps whose function takes a screen or minimap point update the spatial head.
 
-`--play` and `--eval` click at the mean (the function is still sampled, as before).
+`--play`, `--eval` and the benchmark click at the mean (the function is still sampled, as before) and do not learn: weights are left unchanged. A `sc2_neural_dqn` champion does not learn there either, but still explores with its saved `epsilon`, which no longer decays during evaluation: one saved while `epsilon` is high plays mostly at random.
 
 Weight files saved before `spatial_std` existed, including those written by `--bc`, load unchanged: their spatial weights become the Gaussian mean and the std comes from `policy_params` (default `0.1`). Spatial weights *trained* before this change were not updated by a policy gradient (issue #652), so retrain with `--re-initialize` for a fair comparison. Spatial weights cloned by `--bc` are a valid starting point.
 
@@ -805,11 +805,12 @@ policy_params:
   learning_rate: 0.0003
   gamma: 0.995
   entropy_coeff: 0.05       # entropy regularisation for the function head
-  baseline: running_mean    # "running_mean" or "none"
+  baseline: value           # "value", "running_mean" or "none"
+  gae_lambda: 0.95          # "value" only
   spatial_std: 0.1          # std of the click position (fraction of the screen)
 ```
 
-Network weights are saved to `policy_weights.yaml`; the running-mean baseline is saved to `trainer_state.npz`. Both are reloaded on restart.
+Network weights, including the value head, are saved to `policy_weights.yaml`; the running-mean baseline and the value head's regression statistics are saved to `trainer_state.npz`. Both are reloaded on restart.
 
 ---
 
@@ -1329,7 +1330,7 @@ The first run creates `experiments/sc2_<map>/<name>/` and copies both master con
 
 `--play` launches a two-player PySC2 session; you control one side via the SC2 UI while the trained champion policy drives the other. No weight updates occur.
 
-`--eval` (SC2 only) loads the champion and runs it against the AI bot for `--num-episodes` episodes, reporting aggregate statistics. `--bot-difficulty` overrides the opponent difficulty and `--eval-speed` overrides `step_mul` for the eval run.
+`--eval` (SC2 only) loads the champion and runs it against the AI bot for `--num-episodes` episodes, reporting aggregate statistics. Nothing is learned during these episodes; a `sc2_neural_dqn` champion still explores with its saved `epsilon`. `--bot-difficulty` overrides the opponent difficulty and `--eval-speed` overrides `step_mul` for the eval run.
 
 `--bc` runs SC2 offline behaviour cloning into the experiment directory.
 SC2 reads `.SC2Replay` files (with `--replay-dir`, `--bc-race`,

@@ -413,10 +413,11 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_env_termination.py — `_classify_termination()`
 - stubs `tminterface` / `cv2` / `win32` / `mss` when not installed (only then) so the file imports on a Linux CI runner and runs in `test-framework`
 - finish / crash / hard-crash / timeout / still-running; finish > crash priority; reason key always present
-- no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets on any progress delta; crash still takes priority over no-progress
+- no-progress grace-period termination (issue #492): disabled by default; fires after `no_progress_patience_ticks` stagnant ticks; gated by `no_progress_min_ticks`; resets only on a new episode best beyond the margin (issue #613: rocking against a wall fires it, gains under the margin add up, the margin is the same distance in metres on short and long tracks, `reset()` and an auto-respawned lap start over, the countdown counts); crash still takes priority over no-progress
 - lap times with auto-respawn (issue #560): the best lap's race-clock time reaches the terminal info after a later crash and counts as finished for the canonical score; none without a finish
 - the reward calculator (and so curiosity) gets observations divided by the `ObsSpec` scales; the policy still gets raw ones (issue #575)
 - curiosity off by default (issue #603): the master reward config says `none`; an env built from it (client mocked) builds no ICM/RND, adds no curiosity term and passes no observations to the reward; `icm` / `rnd` still work when set
+- default paths (issue #605): `TMNFEnv()` without arguments, run from another working directory, loads the shipped master reward config and A03 centerline (client mocked)
 
 ### test_tmnf_race_time.py — TMNF timing on the race clock (issue #567)
 - same race-time lap gives the same finish-time reward at speed 1 and 10
@@ -1382,11 +1383,11 @@ introduced in issue #395.  Uses the in-game `SimplePolicy` as the
 demonstration source (`.Replay.Gbx` replay-file ingest not currently supported).
 
 **Tested.** Protocol surface, lstsq fit recovers a synthetic target
-policy, full pipeline through `framework.bc.run` with a stubbed env, and
-the removal of the legacy `do_pretrain: true` / `rl/pretrain.py`
-landing pad.  The real TMNF env (TMInterface + Trackmania) is not
-exercised — `_make_tmnf_env` is patched out and a fake env emits the
-episodes.
+policy, full pipeline through `framework.bc.run` with a stubbed env, the
+lap counting and step/time limits of demonstration collection, and the
+removal of the legacy `do_pretrain: true` / `rl/pretrain.py` landing pad.
+The real TMNF env (TMInterface + Trackmania) is not exercised —
+`_make_tmnf_env` is patched out and a fake env emits the episodes.
 
 ### test_tmnf_bc.py — TMNF BC adapter (SimplePolicy source) + `do_pretrain` removal (issue #395)
 - Protocol surface: `name="tmnf"`, `supported_targets=("hill_climbing",)`,
@@ -1403,6 +1404,12 @@ episodes.
   raise `ValueError`
 - `collect_demos` produces the requested number of laps (`n_laps × ep_steps`
   rows, float32)
+- `collect_demos` counts laps reported without `terminated`/`truncated`
+  (auto-respawn), within one episode and across time-limit resets
+- `collect_demos` raises `ValueError` at the step limit or the wall-clock limit
+  when the laps are not done, and accepts a last lap that lands on the step limit
+- `build_dataset` applies `bc_max_demo_steps` / `bc_max_demo_time_s`, closes the
+  env and writes no dataset when one is hit, and rejects non-positive values
 - `build_dataset` writes a framework-loadable NPZ: `meta["source"] ==
   "simple_policy"`, single contiguous episode, dimensions match the
   obs_spec
@@ -1631,6 +1638,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_completed_run_is_pushed_again_after_its_final_push_failed`, `test_failed_final_push_does_not_lock_out_the_same_machine` — a bare remote whose hook rejects the final push (#614).
+- `test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine`, `test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost` (each with the remote unreachable afterwards, and with only the pushes failing), `test_repushed_final_snapshot_has_the_last_chunk_in_its_history`, `test_failed_takeover_does_not_let_the_next_call_past_a_live_runner` — lost push replies, the re-pushed history row and the guard on a failed `--takeover` (#617).
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
 - `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).
@@ -1850,7 +1858,7 @@ from-scratch continuous-weight search (`hill_climbing` / `genetic` /
 — independent random-initialised `accel`/`brake` linear heads tend to lock
 into an "always braking" attractor that small-budget evolutionary search
 cannot reliably escape, whereas Q-learning selects directly from
-`DISCRETE_ACTIONS` (one row is plain "accelerate straight") and reliably
+`DISCRETE_ACTIONS` (one row is plain "accelerate straight") and can
 learns to prefer it. Since CarRacing's observation gained track-relative
 perception features (lateral offset, heading error, progress, lookahead —
 see `games/car_racing/obs_spec.py`), the test uses a lookahead-free,

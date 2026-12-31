@@ -21,7 +21,7 @@ random-initialised ``accel``/``brake`` linear heads tend to lock into an
 "always braking" attractor that small-budget evolutionary search cannot
 reliably escape, whereas discrete Q-learning selects directly from
 ``DISCRETE_ACTIONS`` (one of which is plain "accelerate straight") and
-reliably learns to prefer it within a few dozen episodes.
+can learn to prefer it within a few dozen episodes.
 
 CarRacing's observation now includes track-relative perception features
 (lateral offset, heading error, progress — see games/car_racing/obs_spec.py)
@@ -35,11 +35,11 @@ CLAUDE.md). This test therefore builds a lookahead-free, coarser-binned
 ObsSpec (``build_car_racing_obs_spec_from_steps([])``, ``n_bins=2`` — 12
 dims, 4096 states) that still includes the core track-perception features,
 keeping the table tractable while still exercising real perception signal.
-Empirically this reliably scores in the tens-to-hundreds within 45 episodes
-once epsilon decays enough to exploit, while a "never learns" control (ε
-permanently pinned at 1.0, i.e. pure random action selection) tops out
-around -18. The threshold below (``0.0``) sits with a wide margin on both
-sides of that split.
+Learning runs typically score in the tens-to-hundreds within 45 episodes
+once epsilon decays enough to exploit, but not always: an unseeded CI run
+scored -7.5 (issue #619). A "never learns" control (ε permanently pinned at
+1.0, i.e. pure random action selection) tops out around -18. The threshold
+below (``0.0``) lies between the two.
 
 The run is seeded (issue #619): without it every run drew new tracks and new
 actions, and an unlucky one could miss the threshold with nothing broken. The
@@ -79,12 +79,17 @@ _skip_no_box2d = pytest.mark.skipif(
 )
 
 # Best reward observed over the run must clear this to pass. Empirically,
-# learning runs land in the tens-to-hundreds once epsilon decays enough to
+# learning runs usually land in the tens-to-hundreds once epsilon decays enough to
 # exploit; a never-learns control (epsilon permanently 1.0) tops out around
 # -18. See module docstring for the full margin analysis.
 _BEST_REWARD_THRESHOLD = 0.0
 _N_EPISODES = 45
 _MAX_EPISODE_STEPS = 200
+# Expected on CI's pinned versions (gymnasium 1.2.3, numpy 2.4.4, box2d 2.3.10):
+# seed 0 gives a best reward of 100.79 (12 of 45 episodes above 0), seed 2 gives
+# 57.6, and seed 0 with alpha=0 (no learning) gives -25.8 and fails. A change to
+# the order of random draws (policy, loop or gymnasium) gives a different run,
+# which can miss 0.0 by chance: compare with these before blaming the learning.
 _SEED = 0
 
 

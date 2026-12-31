@@ -23,6 +23,24 @@ formatting, internal refactors with no behaviour change — can be skipped.
   sequence. Before, every run drew new ones, and one CI run failed by chance (best reward -7.5
   against a threshold of 0.0). The threshold and episode count are unchanged.
 
+### Fixed — TMNF `--bc` never finished collecting demonstrations (issue #608)
+
+- Laps that end with an automatic respawn are now counted. Before, no lap was, so `--bc` ran
+  until killed while the demonstration lists kept growing.
+- Collection is now bounded by two new `training_params.yaml` keys, `bc_max_demo_steps`
+  (default 100000) and `bc_max_demo_time_s` (default 1800). Reaching either before
+  `bc_n_demo_laps` laps are done ends `--bc` with an error and writes no weights.
+
+### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
+
+- With `no_progress_patience_ticks` above 0, the count is now reset only when the car gets more
+  than 0.77 m further along the centerline than the episode's best, on every track, not by any
+  forward step, so a car rocking against a wall no longer runs to the time limit. It also
+  resets when an auto-respawn starts a new lap. More episodes end on `no_progress`. A recovery
+  that backs away from a wall must pass the episode's best within the patience window or the
+  episode ends. A run in progress picks the rule up at its next chunk or crash restart once its
+  checkout is updated. The default (`0`, off) is unaffected.
+
 ### Added — warning when weights were trained with other observation scales (issue #602)
 
 - A run now writes `policy_weights_obs_scales.json` (feature names and scales) next to the weights
@@ -50,6 +68,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` push edge cases (#617).** A push that reached the branch without a reply no longer
+  locks the same machine out (exit 3). A completion alert is no longer lost when the final push
+  landed but reported an error. A final snapshot pushed again keeps the last chunk in the history
+  table (its relaunch count reads `unknown`).
+- **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
+  config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
+  unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and
+  `centerline_path` in the TMNF README `## Rewards` table.
 - **`long_run.py` recovers from a failed final push (#614).** A completed run whose final snapshot
   could not be pushed now pushes it (and sends the completion alert) on the next call, instead of
   returning 0 and leaving the branch short of `complete`. After any such failure, the next call on

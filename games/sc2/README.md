@@ -407,7 +407,7 @@ policy_params:
   fn_subset: minigame_split       # no_op, select_army, Move_screen, Attack_screen, select_slot_0..9
 ```
 
-**`move_attack_split` (84 dims)** is `move_attack` (inputs 0–73, unchanged) plus `own_{i}_selected` (inputs 74–83): the share of slot `i`'s units that are selected. It is a separate preset so that weights already saved under `move_attack` keep their shape. Slot actions are rejected with a preset that has no slots.
+**`move_attack_split` (84 dims)** is `move_attack` (inputs 0–73, unchanged) plus `own_{i}_selected` (inputs 74–83): the share of slot `i`'s units that are selected. It is a separate preset so that weights already saved under `move_attack` keep their shape. Slot actions are rejected with a preset that has no slots. Plain `move_attack` has them, so it is accepted too, but the policy then sees only how many units are selected (`selected_count`), not which slots.
 
 **Translation** (`SC2Client`, from the slot tracker's last observation):
 
@@ -420,7 +420,7 @@ policy_params:
 
 **Cost.** Every function row is one weight per input: `minigame_split` is (14 + 2) × 84 = 1,344 weights, against 444 for `move_attack` with `minigame_move`. CMA-ES keeps a 1,344² covariance matrix (about 14 MB) and adapts it slowly. A list with only the slots a map can fill is cheaper, e.g. two marines on `CollectMineralShards`: `[no_op, select_army, Move_screen, select_slot_0, select_slot_1]` = 588.
 
-**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit". No training run has used these actions yet.
+**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit". No training run has used these actions yet. The open work (in-game check, per-slot target choice, slot actions for other policies, an equal-budget comparison) is tracked in [#649](https://github.com/espenhk/gamer-ai/issues/649).
 
 **Other policies.** Only `sc2_genetic` and `sc2_cmaes` take `fn_subset`. The function table, `fn_subset: all` (116 functions), `DISCRETE_ACTIONS` and the rich preset are unchanged, so no other policy can emit a slot action. A replay's `select_point` still clones as `select_point`; no replay action maps to `select_slot_*`, so with `--bc` those rows start at zero.
 
@@ -804,7 +804,7 @@ functions a map needs. It changes the action head only; observations are unaffec
 |---|---|---|
 | unset or `all` (default) | all 116 | 1,770 |
 | `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` | 90 |
-| `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
+| `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs own-unit slots, use it with `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
 | a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
 
 ```yaml

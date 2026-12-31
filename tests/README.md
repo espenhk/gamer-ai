@@ -1029,7 +1029,7 @@ with the SC2 binary.
 
 - slot functions are outside `FUNCTION_IDS` / `all`; `minigame_split` resolves; `move_attack_split` is `move_attack` plus ten selected flags
 - availability: only occupied slots, none with no units, a cluster needs `select_rect`; the policy never picks an empty slot
-- translation (stand-in `pysc2`): a lone unit is clicked, a cluster is boxed, a one-pixel cluster is widened, an empty slot is `no_op`; selected share per slot
+- translation (stand-in `pysc2`): a lone unit is clicked, a cluster is boxed, a one-pixel cluster is widened, an empty slot is `no_op`; a self-play opponent selects from its own slots; selected share per slot
 - CMA-ES and genetic members save and reload with the subset; `all` weights have no slot rows; slot actions are rejected without slots in the observation; `SC2Env` steps a slot action; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): `feature_units` to slot to `select_point` / `select_rect` protobuf; a recorded click still maps to `select_point`
 

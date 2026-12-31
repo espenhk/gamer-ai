@@ -160,6 +160,23 @@ class TestTranslation(_FakePySC2Case):
         self.assertEqual((call.function, call.arguments), (NO_OP, []))
         self.assertEqual(self.client.last_fn_idx, 0)
 
+    def test_self_play_opponent_selects_from_its_own_slots(self):
+        client = sc2_client.SC2Client(
+            map_name="DefeatZerglingsAndBanelings",  # a mock env: no ladder leave-game
+            obs_spec_preset=SPLIT,
+            self_play=True,
+            opponent_policy=lambda obs: np.array([SLOT[0], 0.5, 0.5, 0], dtype=np.float32),
+        )
+        client._sc2_env = mock.Mock()
+        both = [timestep([unit(10, 10)]), timestep([unit(50, 40)])]
+        client._sc2_env.reset.return_value = both
+        client._sc2_env.step.return_value = both
+        client.reset()
+        client.step(np.array([SLOT[0], 0.5, 0.5, 0], dtype=np.float32))
+        own, opponent = client._sc2_env.step.call_args.args[0]
+        self.assertEqual(own.arguments, [[0], [10, 10]])
+        self.assertEqual(opponent.arguments, [[0], [50, 40]])
+
     def test_selected_share_per_slot(self):
         obs, _ = self.observe([unit(10, 10, selected=True), unit(40, 10)])
         self.assertEqual((obs["own_0_selected"], obs["own_1_selected"]), (1.0, 0.0))

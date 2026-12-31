@@ -358,6 +358,9 @@ With `training_params.common_episode_seeds: true` (genetic / CMA-ES loops; SC2 m
 the champion play the same episodes, new each generation, through the env's `set_episode_seed()`, and the champion
 is re-scored each generation; `adaptive_mutation` is then off. See [`games/sc2/README.md`](games/sc2/README.md).
 
+`training_params.champion_confirm_episodes` (genetic / CMA-ES loops, default 0 = off) makes a challenger win that many
+further episodes before it replaces the champion. See [`docs/policies/README.md`](docs/policies/README.md).
+
 ---
 
 ## Configuration and per-game reference

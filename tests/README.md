@@ -1288,7 +1288,9 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Gradient check: analytic vs numerical for function head, Gaussian spatial head and trunk, with steps with and without a coordinate
 - Toy task: one-step episodes rewarded by click distance to a target in the obs; the mean click learns it
 - Spatial sampling: sampled and clipped / mean when sampling is off / no spatial update without a coordinate or without sampling / non-positive std raises
-- Grid template: at `gs_reinforce_template.yaml`'s settings, a reward unrelated to the click does not drive the mean click to the screen edge
+- Grid template: at `gs_reinforce_template.yaml`'s settings, a reward unrelated to the click does not drive the mean click to the screen edge, at two seeds
+- Multi-step toy: 60-step episodes at the default `gamma` 0.995 learn the click with the value head (issue #658)
+- Value head: learns the discounted return past a time limit, gives a won or lost game and an episode ending with no own units no future, weights later steps by `gae_lambda`, clips to the largest possible return, warns when an older baseline is resumed, clears its episode buffers, round-trips, is absent from older files (which keep their baseline), and is the default
 - `spatial_std`: saved value wins on resume / weights without it load and take the config value / new policy takes it from params
 
 ### test_sc2_eval.py — `--eval` evaluation mode
@@ -1296,6 +1298,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - _print_action_breakdown: fn names present; 70/30% correct; substitution line shown when nonzero / hidden when zero; zero total_steps no divide-by-zero
 - _print_aggregate_summary: 66.7% win rate for 2/3 wins; 100% all wins; single episode no crash
 - _run_episode: policy called each step; step count matches env steps; on_episode_start(info=<dict>) — info kwarg present with available_fn_ids; update(prev_obs, action, reward, next_obs, done, info=info) — shapes, available_fn_ids, done=True on last step; outcome from terminal info; substitution counted when executed≠requested; no substitution when match; cumulative reward summed
+- Evaluation does not train (issue #658): `sc2_reinforce` and `sc2_neural_dqn` champions have bit-identical weights and learner state after an `--eval` and a benchmark episode; the same episode does change them when not frozen
 
 ### test_sc2_play.py — `play_sc2.py` script
 - Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce (clicks at the mean) / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; unknown → SC2Linear

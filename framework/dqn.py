@@ -111,6 +111,7 @@ class DQNPolicy(BasePolicy):
         self._seed = seed
         self._rng = np.random.default_rng(seed)
 
+        self.frozen = False  # True for evaluation: update() then learns nothing
         self._masked = available_actions_fn is not None
         if self._masked:
             self._replay: ReplayBuffer = MaskedReplayBuffer(replay_buffer_size, self._n_actions)
@@ -463,6 +464,9 @@ class DQNPolicy(BasePolicy):
                 new_mask = self._avail_fn(info)
                 self._cached_mask = np.asarray(new_mask, dtype=bool)
             mask = self._cached_mask
+        if self.frozen:
+            return
+        if self._masked:
             self._replay.push(obs, action_idx, reward, next_obs, done, mask)  # type: ignore[call-arg]
         else:
             self._replay.push(obs, action_idx, reward, next_obs, done)

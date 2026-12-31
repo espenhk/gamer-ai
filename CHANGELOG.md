@@ -17,12 +17,32 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — `sc2_reinforce` did not learn at the default `gamma` (issue #658)
+
+- New default `baseline: value` for `sc2_reinforce`: a linear value head on the trunk with
+  generalised advantage estimation (new key `gae_lambda`, default `0.95`). With the old
+  per-episode normalised returns the click did not learn at `gamma` `0.995` on a toy task. The
+  evidence is from toy tasks only; not yet checked in a running game.
+- New runs, including ones started from `--bc`, use it. An existing run keeps the `baseline`
+  saved in its `policy_weights.yaml` (a warning says so); edit that file to switch. Old weight files
+  load unchanged.
+- An episode that ends with no own units left, or in a won or lost game, counts as finished for
+  good; other ends are treated as time limits.
+
+### Fixed — SC2 evaluation no longer trains the policy (issue #658)
+
+- `--eval` and the minigame benchmark applied learning updates in memory (never saved) to
+  `sc2_reinforce` and `sc2_neural_dqn` champions while playing. Champions loaded for play or
+  evaluation are now frozen.
+
 ### Fixed — `sc2_reinforce` grid template learning rate too high (issue #658)
 
 - `gs_reinforce_template.yaml` now sets `learning_rate: 0.003` (was `0.1`). **If you have your own
-  `sc2_reinforce` config at `0.01` or higher, lower it:** since the #652 fix, noise alone can push
-  the mean click to the screen edge, where it recovers very slowly. An existing run keeps the
-  `learning_rate` saved in its `policy_weights.yaml`; edit it there before resuming.
+  `sc2_reinforce` config at `0.01` or higher, lower it to `0.003`:** since the #652 fix, noise alone
+  can push the mean click to the screen edge, where it recovers very slowly. An existing run keeps
+  the `learning_rate` saved in its `policy_weights.yaml`; edit it there before resuming. Lowering
+  the rate does not rescue a run whose clicks are already stuck at the edge (the update there is
+  already tiny); restart such a run with `--re-initialize`.
 
 ### Changed — CarRacing no longer draws the image nobody reads (issue #656)
 

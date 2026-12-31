@@ -7,6 +7,7 @@ Covers:
   - Analytic gradients of both heads match numerical ones (issue #652).
   - The Gaussian spatial head learns to click a target given in the observation.
   - Sampling versus mean (play / eval), and weights saved without spatial_std.
+  - Multi-step episodes learn at the default gamma with the value head (issue #658).
   - Entropy term produces different updates than entropy_coeff=0.
   - Serialisation round-trip (to_cfg / from_cfg, save / load, trainer state).
   - available_fn_ids caching via update() kwargs.
@@ -18,6 +19,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import yaml
@@ -660,6 +662,172 @@ class TestSpatialHeadLearns(unittest.TestCase):
         self.assertLess(_mean_click_error(), 0.08)
 
 
+def _train_multistep(seed: int, steps: int = 60, episodes: int = 1000, **params) -> tuple[float, float]:
+    """Per-click reward for closeness to a target in the obs; returns mean click error before and after."""
+    policy = SC2REINFORCEPolicy(_XY_SPEC, learning_rate=0.01, entropy_coeff=0.0, seed=seed, **params)
+    eval_targets = np.random.default_rng(999).uniform(0.2, 0.8, (200, 2)).astype(np.float32)
+
+    def _error() -> float:
+        policy.spatial_sampling = False
+        policy.on_episode_start(info=_MOVE_ONLY)
+        errors = [np.linalg.norm(policy(o)[1:3] - o) for o in eval_targets]
+        policy.on_episode_start(info=_MOVE_ONLY)  # drop the evaluation steps
+        policy.spatial_sampling = True
+        return float(np.mean(errors))
+
+    before = _error()
+    rng = np.random.default_rng(100 + seed)
+    for _ in range(episodes):
+        observations = rng.uniform(0.2, 0.8, (steps + 1, 2)).astype(np.float32)
+        policy.on_episode_start(info=_MOVE_ONLY)
+        for t in range(steps):
+            action = policy(observations[t])
+            reward = -float(np.linalg.norm(action[1:3] - observations[t]))
+            policy.update(observations[t], action, reward, observations[t + 1], t == steps - 1, info=_MOVE_ONLY)
+        policy.on_episode_end()
+    return before, _error()
+
+
+class TestMultiStepLearning(unittest.TestCase):
+    """60-step episodes at the default gamma, 0.995 (issue #658)."""
+
+    def test_click_learns_at_the_default_gamma(self):
+        before, after = _train_multistep(seed=0)
+        self.assertGreater(before, 0.25)
+        self.assertLess(after, 0.12)
+
+
+class TestValueBaseline(unittest.TestCase):
+    def _episode(self, policy, rewards, info=None) -> None:
+        obs = np.full(2, 0.5, dtype=np.float32)
+        policy.on_episode_start(info=_MOVE_ONLY)
+        for t, reward in enumerate(rewards):
+            action = policy(obs)
+            done = t == len(rewards) - 1
+            step_info = {**_MOVE_ONLY, **(info or {})} if done else _MOVE_ONLY
+            policy.update(obs, action, reward, obs, done, info=step_info)
+        policy.on_episode_end()
+
+    def test_value_head_learns_the_return(self):
+        # Reward 1 forever is worth 1 / (1 - gamma); a time limit does not cut that off.
+        policy = SC2REINFORCEPolicy(_XY_SPEC, hidden_sizes=[4], learning_rate=0.0, gamma=0.9, seed=0)
+        for _ in range(300):
+            self._episode(policy, [1.0] * 20)
+        h = policy._trunk_forward(np.full(2, 0.5, dtype=np.float32))[0]
+        self.assertAlmostEqual(float(np.append(h, 1.0) @ policy._value_w), 10.0, delta=0.5)
+
+    def _advantages(self, rewards, info=None, **params) -> list[float]:
+        """Advantages of one episode when every state is worth 10, as given to the gradient."""
+        policy = SC2REINFORCEPolicy(_XY_SPEC, hidden_sizes=[], learning_rate=0.0, gamma=0.5, seed=0, **params)
+        policy._value_w[-1] = 10.0
+        policy._value_reward_max = 100.0  # the clip is out of the way
+        with patch.object(policy, "_episode_gradients", wraps=policy._episode_gradients) as gradients:
+            self._episode(policy, rewards, info=info)
+        return [float(a) for a in gradients.call_args[0][0]]
+
+    def test_a_decided_game_has_no_future(self):
+        self.assertEqual(self._advantages([0.0], {"player_outcome": 0.0}), [-5.0])
+        self.assertEqual(self._advantages([0.0], {"player_outcome": 1.0}), [-10.0])
+
+    def test_death_has_no_future_and_a_time_limit_does(self):
+        def units(army, pixels):
+            return {"player_outcome": None, "army_count": army, "screen_self_count": pixels}
+
+        self.assertEqual(self._advantages([0.0], units(0.0, 0.0)), [-10.0])
+        self.assertEqual(self._advantages([0.0], units(9.0, 80.0)), [-5.0])
+        # Marines off screen are alive; an economy map has no army but its base.
+        self.assertEqual(self._advantages([0.0], units(9.0, 0.0)), [-5.0])
+        self.assertEqual(self._advantages([0.0], units(0.0, 400.0)), [-5.0])
+
+    def test_gae_lambda_weights_later_steps(self):
+        # Every state 10, gamma 0.5: deltas are r - 5 = -4, -3, -2.
+        for lam, expected in (
+            (0.0, [-4.0, -3.0, -2.0]),
+            (0.5, [-4.875, -3.5, -2.0]),
+            (1.0, [-6.0, -4.0, -2.0]),
+        ):
+            with self.subTest(gae_lambda=lam):
+                raw = np.array(expected)
+                normalised = (raw - raw.mean()) / (raw.std() + 1e-8)
+                np.testing.assert_allclose(self._advantages([1.0, 2.0, 3.0], gae_lambda=lam), normalised)
+
+    def test_values_cannot_exceed_the_largest_possible_return(self):
+        policy = SC2REINFORCEPolicy(_XY_SPEC, hidden_sizes=[], learning_rate=0.0, gamma=0.5, seed=0)
+        policy._value_w[-1] = 1e9
+        with patch.object(policy, "_fit_value", wraps=policy._fit_value) as fit:
+            self._episode(policy, [1.0, -3.0])
+        # Bound 3 / (1 - 0.5) = 6 on the prediction, so no target passes 3 + 0.5 * 6.
+        self.assertLessEqual(float(np.abs(fit.call_args[0][1]).max()), 6.0)
+        self.assertEqual(policy._value_reward_max, 3.0)
+
+    def test_resuming_an_older_baseline_warns(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "policy_weights.yaml")
+            _make_policy().save(path)  # running_mean
+
+            def resume(params):
+                return SC2REINFORCEPolicy._construct_or_resume(
+                    obs_spec=SC2_MINIGAME_OBS_SPEC,
+                    head_names=[],
+                    discrete_actions=None,
+                    weights_file=path,
+                    policy_params=params,
+                    re_initialize=False,
+                )
+
+            for params in ({}, {"baseline": "value"}):
+                with self.assertLogs("games.sc2.sc2_policies", "WARNING") as logs:
+                    resume(params)
+                self.assertIn("running_mean", logs.output[0])
+            with self.assertNoLogs("games.sc2.sc2_policies", "WARNING"):
+                resume({"baseline": "running_mean"})
+
+    def test_episode_buffers_are_cleared(self):
+        policy = _make_policy(baseline="value")
+        obs = _rand_obs()
+        for _ in range(3):
+            policy(obs)
+            policy.update(obs, np.zeros(4), 1.0, obs, True)
+            policy.on_episode_end()
+        self.assertEqual((policy._ep_grads, policy._ep_rewards, policy._last_next_obs), ([], [], None))
+
+    def test_value_head_round_trips(self):
+        saved = _make_policy(baseline="value", seed=6)
+        saved._gae_lambda = 0.8
+        obs = _rand_obs()
+        saved(obs)
+        saved.update(obs, np.zeros(4), 1.0, obs, True)
+        saved.on_episode_end()
+        self.assertTrue(saved._value_w.any())
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "policy_weights.yaml")
+            state = os.path.join(d, "trainer_state.npz")
+            saved.save(path)
+            saved.save_trainer_state(state)
+            with open(path) as f:
+                loaded = SC2REINFORCEPolicy.from_cfg(yaml.safe_load(f), SC2_MINIGAME_OBS_SPEC)
+            loaded.load_trainer_state(state)
+        self.assertEqual((loaded._baseline_type, loaded._gae_lambda), ("value", 0.8))
+        np.testing.assert_array_equal(saved._value_w, loaded._value_w)
+        np.testing.assert_array_equal(saved._value_a, loaded._value_a)
+        np.testing.assert_array_equal(saved._value_b, loaded._value_b)
+        self.assertEqual(loaded._value_reward_max, 1.0)
+
+    def test_files_from_before_the_value_head_keep_their_baseline(self):
+        cfg = _make_policy().to_cfg()
+        del cfg["value_weights"], cfg["gae_lambda"]
+        loaded = SC2REINFORCEPolicy.from_cfg(cfg, SC2_MINIGAME_OBS_SPEC)
+        self.assertEqual(loaded._baseline_type, "running_mean")
+        self.assertFalse(loaded._value_w.any())
+
+    def test_new_policy_uses_the_value_head(self):
+        self.assertEqual(SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC)._baseline_type, "value")
+
+    def test_gae_lambda_outside_unit_interval_is_rejected(self):
+        with self.assertRaises(ValueError):
+            SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, gae_lambda=1.5)
+
+
 class TestSpatialSampling(unittest.TestCase):
     def test_clicks_are_sampled_and_clipped(self):
         policy = _make_policy()
@@ -759,6 +927,12 @@ class TestGridTemplateLearningRate(unittest.TestCase):
     """The shipped grid template must not push clicks to the screen edge on noise alone (#658)."""
 
     def test_clicks_stay_off_the_edge(self):
+        # Each seed catches some unsafe rates the other misses.
+        for seed in (0, 4):
+            with self.subTest(seed=seed):
+                self.assertLess(self._share_at_edge(seed), 0.05)
+
+    def _share_at_edge(self, seed: int) -> float:
         from grid_search import _build_policy_params, _expand_grid, _load_grid_config
 
         template = Path(__file__).parents[1] / "games/sc2/config/gs_reinforce_template.yaml"
@@ -766,10 +940,10 @@ class TestGridTemplateLearningRate(unittest.TestCase):
         combos, _ = _expand_grid(training_spec, reward_spec)
         params = _build_policy_params(combos[0]["training_params"])
         keys = SC2REINFORCEPolicy.VALID_POLICY_PARAMS
-        policy = SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, seed=0, **{k: v for k, v in params.items() if k in keys})
+        policy = SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, seed=seed, **{k: v for k, v in params.items() if k in keys})
 
         # 60 episodes of 120 steps, random observations, sparse rewards unrelated to the click.
-        rng = np.random.default_rng(1000)
+        rng = np.random.default_rng(1000 + seed)
         scales = SC2_MINIGAME_OBS_SPEC.scales
         info = {"available_fn_ids": {0, 1, 2, 3}}  # no_op, select_army, Move_screen, Attack_screen
         for _ in range(60):
@@ -785,8 +959,7 @@ class TestGridTemplateLearningRate(unittest.TestCase):
         policy.on_episode_start(info=info)
         observations = np.random.default_rng(7).random((500, SC2_MINIGAME_OBS_SPEC.dim)).astype(np.float32) * scales
         clicks = np.array([policy(o)[1:3] for o in observations])
-        at_edge = float(np.mean((np.minimum(clicks, 1.0 - clicks) < 0.02).any(axis=1)))
-        self.assertLess(at_edge, 0.05)
+        return float(np.mean((np.minimum(clicks, 1.0 - clicks) < 0.02).any(axis=1)))
 
 
 if __name__ == "__main__":

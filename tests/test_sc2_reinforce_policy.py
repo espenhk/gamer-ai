@@ -4,6 +4,9 @@ Covers:
   - Two-head forward pass shapes (fn head / spatial head).
   - Masked fn sampling never selects an unavailable function.
   - Gradients flow to both heads and the trunk after on_episode_end().
+  - Analytic gradients of both heads match numerical ones (issue #652).
+  - The Gaussian spatial head learns to click a target given in the observation.
+  - Sampling versus mean (play / eval), and weights saved without spatial_std.
   - Entropy term produces different updates than entropy_coeff=0.
   - Serialisation round-trip (to_cfg / from_cfg, save / load, trainer state).
   - available_fn_ids caching via update() kwargs.
@@ -16,7 +19,10 @@ import tempfile
 import unittest
 
 import numpy as np
+import yaml
 
+from framework.obs_spec import ObsDim, ObsSpec
+from framework.reinforce import TwoHeadREINFORCEPolicy
 from games.sc2.obs_spec import SC2_LADDER_OBS_SPEC, SC2_MINIGAME_OBS_SPEC
 from games.sc2.sc2_policies import (
     N_FUNCTION_IDS,
@@ -546,6 +552,206 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
         from games.sc2.actions import fn_ids_for_race
 
         self.assertEqual(p._race_fn_ids, fn_ids_for_race("terran"))
+
+
+# ---------------------------------------------------------------------------
+# Gaussian spatial head (issue #652)
+# ---------------------------------------------------------------------------
+
+_XY_SPEC = ObsSpec([ObsDim("target_x", 1.0, ""), ObsDim("target_y", 1.0, "")])
+_MOVE_ONLY = {"available_fn_ids": {2}}  # Move_screen
+
+
+class TestGradientCheck(unittest.TestCase):
+    """Numerical against analytic gradient on a tiny float64 instance."""
+
+    ENTROPY = 0.3
+    STD = 0.2
+
+    def setUp(self):
+        self.policy = TwoHeadREINFORCEPolicy(
+            _XY_SPEC,
+            n_fn_ids=3,
+            n_spatial=2,
+            action_fn=lambda fn, xy: np.array([fn, *xy]),
+            hidden_sizes=[4, 3],
+            entropy_coeff=self.ENTROPY,
+            spatial_std=self.STD,
+            spatial_fn_ids={1, 2},
+            seed=3,
+        )
+        p = self.policy
+        p._trunk_w = [w.astype(np.float64) for w in p._trunk_w]
+        p._trunk_b = [b.astype(np.float64) + 0.1 for b in p._trunk_b]
+        p._fn_w, p._fn_b = p._fn_w.astype(np.float64), p._fn_b.astype(np.float64)
+        p._sp_w, p._sp_b = p._sp_w.astype(np.float64), p._sp_b.astype(np.float64)
+
+        rng = np.random.default_rng(5)
+        self.obs = rng.uniform(0.2, 1.0, (12, 2)).astype(np.float32)
+        for o in self.obs:
+            p(o)
+        self.advantages = rng.standard_normal(len(self.obs))
+        used = [e.sp_used for e in p._ep_grads]
+        self.assertEqual(used, [e.fn_idx != 0 for e in p._ep_grads])
+        self.assertTrue(any(used) and not all(used), "need steps with and without a coordinate")
+
+    def _objective(self) -> float:
+        p = self.policy
+        total = 0.0
+        for o, e, adv in zip(self.obs, p._ep_grads, self.advantages):
+            h = p._trunk_forward(o / p._scales)[0]
+            probs = p._softmax(p._fn_w @ h + p._fn_b)
+            logp = np.log(probs[e.fn_idx])
+            if e.fn_idx != 0:
+                mu = 1.0 / (1.0 + np.exp(-(p._sp_w @ h + p._sp_b)))
+                logp += -0.5 * np.sum(((e.sp_sample - mu) / self.STD) ** 2)
+            total += adv * logp - self.ENTROPY * np.sum(probs * np.log(probs))
+        return float(total)
+
+    def _numerical(self, param: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+        grad = np.zeros_like(param)
+        for idx in np.ndindex(param.shape):
+            old = param[idx]
+            param[idx] = old + eps
+            up = self._objective()
+            param[idx] = old - eps
+            down = self._objective()
+            param[idx] = old
+            grad[idx] = (up - down) / (2 * eps)
+        return grad
+
+    def test_both_heads_and_trunk(self):
+        p = self.policy
+        dW_trunk, dB_trunk, dW_fn, dB_fn, dW_sp, dB_sp = p._episode_gradients(self.advantages)
+        pairs = [(p._fn_w, dW_fn), (p._fn_b, dB_fn), (p._sp_w, dW_sp), (p._sp_b, dB_sp)]
+        pairs += list(zip(p._trunk_w, dW_trunk)) + list(zip(p._trunk_b, dB_trunk))
+        for param, analytic in pairs:
+            np.testing.assert_allclose(analytic, self._numerical(param), rtol=1e-4, atol=1e-5)
+        self.assertGreater(float(np.abs(dW_sp).max()), 1e-2)
+
+
+class TestSpatialHeadLearns(unittest.TestCase):
+    """One-step task: reward is minus the distance from the click to a target in the obs."""
+
+    def test_click_moves_to_the_target(self):
+        policy = SC2REINFORCEPolicy(_XY_SPEC, hidden_sizes=[32], learning_rate=0.01, entropy_coeff=0.0, seed=0)
+        eval_targets = np.random.default_rng(999).uniform(0.2, 0.8, (200, 2)).astype(np.float32)
+
+        def _mean_click_error() -> float:
+            policy.spatial_sampling = False
+            policy.on_episode_start(info=_MOVE_ONLY)
+            errors = [np.linalg.norm(policy(o)[1:3] - o) for o in eval_targets]
+            policy.on_episode_start(info=_MOVE_ONLY)  # drop the evaluation steps
+            policy.spatial_sampling = True
+            return float(np.mean(errors))
+
+        before = _mean_click_error()
+        rng = np.random.default_rng(100)
+        for _ in range(6000):
+            target = rng.uniform(0.2, 0.8, 2).astype(np.float32)
+            policy.on_episode_start(info=_MOVE_ONLY)
+            action = policy(target)
+            reward = -float(np.linalg.norm(action[1:3] - target))
+            policy.update(target, action, reward, target, True, info=_MOVE_ONLY)
+            policy.on_episode_end()
+
+        self.assertGreater(before, 0.2)
+        self.assertLess(_mean_click_error(), 0.08)
+
+
+class TestSpatialSampling(unittest.TestCase):
+    def test_clicks_are_sampled_and_clipped(self):
+        policy = _make_policy()
+        policy._sp_b[:] = 10.0  # mean at the screen edge
+        obs = _rand_obs()
+        clicks = np.array([policy(obs)[1:3] for _ in range(100)])
+        self.assertGreater(float(clicks.std()), 0.01)
+        self.assertLessEqual(float(clicks.max()), 1.0)
+        # The unclipped sample is what the gradient uses.
+        self.assertGreater(max(float(e.sp_sample.max()) for e in policy._ep_grads), 1.0)
+
+    def test_mean_without_sampling(self):
+        policy = _make_policy(seed=4)
+        policy.spatial_sampling = False
+        obs = _rand_obs()
+        h = policy._trunk_forward(obs / policy._scales)[0]
+        mean = 1.0 / (1.0 + np.exp(-(policy._sp_w @ h + policy._sp_b)))
+        for _ in range(5):
+            np.testing.assert_allclose(policy(obs)[1:3], mean, rtol=1e-6)
+
+    def test_step_without_coordinate_leaves_spatial_head_alone(self):
+        policy = _make_policy(learning_rate=1.0)
+        policy._available_fn_ids = {1}  # select_army
+        sp_w, sp_b, fn_w = policy._sp_w.copy(), policy._sp_b.copy(), policy._fn_w.copy()
+        policy._available_fn_ids = {0, 1}
+        obs = _rand_obs()
+        policy(obs)
+        policy.update(obs, np.zeros(4), 5.0, obs, True)
+        policy.on_episode_end()
+        self.assertFalse(np.array_equal(fn_w, policy._fn_w))
+        np.testing.assert_array_equal(sp_w, policy._sp_w)
+        np.testing.assert_array_equal(sp_b, policy._sp_b)
+
+    def test_mean_steps_leave_spatial_head_alone(self):
+        policy = _make_policy(learning_rate=1.0)
+        policy.spatial_sampling = False
+        policy._available_fn_ids = {2}
+        sp_w = policy._sp_w.copy()
+        obs = _rand_obs()
+        policy(obs)
+        policy.update(obs, np.zeros(4), 5.0, obs, True)
+        policy.on_episode_end()
+        np.testing.assert_array_equal(sp_w, policy._sp_w)
+
+    def test_non_positive_std_is_rejected(self):
+        with self.assertRaises(ValueError):
+            SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, spatial_std=0.0)
+
+
+class TestSpatialStdSerialization(unittest.TestCase):
+    def _resume(self, cfg: dict, policy_params: dict) -> SC2REINFORCEPolicy:
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "policy_weights.yaml")
+            with open(path, "w") as f:
+                yaml.safe_dump(cfg, f)
+            return SC2REINFORCEPolicy._construct_or_resume(
+                obs_spec=SC2_MINIGAME_OBS_SPEC,
+                head_names=[],
+                discrete_actions=None,
+                weights_file=path,
+                policy_params=policy_params,
+                re_initialize=False,
+            )
+
+    def test_round_trip(self):
+        saved = _make_policy(seed=6)
+        saved._spatial_std = 0.25
+        loaded = self._resume(saved.to_cfg(), {"spatial_std": 0.5})
+        self.assertEqual(loaded._spatial_std, 0.25)
+        np.testing.assert_array_equal(saved._sp_w, loaded._sp_w)
+        self.assertEqual(loaded._spatial_fn_ids, saved._spatial_fn_ids)
+
+    def test_weights_without_spatial_std_load(self):
+        saved = _make_policy(seed=6)
+        cfg = saved.to_cfg()
+        del cfg["spatial_std"]
+        for params, expected in (({}, 0.1), ({"spatial_std": 0.03}, 0.03)):
+            loaded = self._resume(dict(cfg), params)
+            self.assertEqual(loaded._spatial_std, expected)
+            np.testing.assert_array_equal(saved._sp_w, loaded._sp_w)
+            np.testing.assert_array_equal(saved._fn_w, loaded._fn_w)
+
+    def test_new_policy_takes_std_from_params(self):
+        with tempfile.TemporaryDirectory() as d:
+            policy = SC2REINFORCEPolicy._construct_or_resume(
+                obs_spec=SC2_MINIGAME_OBS_SPEC,
+                head_names=[],
+                discrete_actions=None,
+                weights_file=os.path.join(d, "policy_weights.yaml"),
+                policy_params={"spatial_std": 0.07},
+                re_initialize=False,
+            )
+        self.assertEqual(policy._spatial_std, 0.07)
 
 
 if __name__ == "__main__":

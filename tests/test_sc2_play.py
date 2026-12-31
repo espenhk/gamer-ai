@@ -116,6 +116,8 @@ class TestLoadChampionPolicy(unittest.TestCase):
         try:
             policy = _load_champion_policy(tmp, "MoveToBeacon")
             self.assertIsInstance(policy, SC2REINFORCEPolicy)
+            # Play and eval click at the mean.
+            self.assertFalse(policy.spatial_sampling)
         finally:
             os.unlink(tmp)
 

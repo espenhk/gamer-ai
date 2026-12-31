@@ -1265,6 +1265,10 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Gradient: weights change after update / direction improves expected action
 - Available-actions masking: illegal fn_idx masked out / mask updates from info kwarg
 - Serialisation: cfg keys / policy_type / from_cfg roundtrip / save+reload / wrong obs dim raises
+- Gradient check: analytic vs numerical for function head, Gaussian spatial head and trunk, with steps with and without a coordinate
+- Toy task: one-step episodes rewarded by click distance to a target in the obs; the mean click learns it
+- Spatial sampling: sampled and clipped / mean when sampling is off / no spatial update without a coordinate or without sampling / non-positive std raises
+- `spatial_std`: saved value wins on resume / weights without it load and take the config value / new policy takes it from params
 
 ### test_sc2_eval.py — `--eval` evaluation mode
 - CLI validation (real main.py parser): num_episodes 0/negative rejected; 1 accepted; eval_speed 0 rejected; positive accepted; --play/--eval mutually exclusive; cheater_easy/elite rejected; valid names accepted
@@ -1273,7 +1277,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - _run_episode: policy called each step; step count matches env steps; on_episode_start(info=<dict>) — info kwarg present with available_fn_ids; update(prev_obs, action, reward, next_obs, done, info=info) — shapes, available_fn_ids, done=True on last step; outcome from terminal info; substitution counted when executed≠requested; no substitution when match; cumulative reward summed
 
 ### test_sc2_play.py — `play_sc2.py` script
-- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; unknown → SC2Linear
+- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce (clicks at the mean) / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; unknown → SC2Linear
 - Outcome handling: win / loss / draw / none
 - Episode loop: calls policy each step / client until done / on_episode_start(info=<dict>)+end / works without lifecycle hooks
 - Play-mode flag: stored / default false; `make_sc2_env` lazy on reset

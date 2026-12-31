@@ -77,6 +77,8 @@
   - [test\_torcs\_reward.py — TORCS reward calc](#test_torcs_rewardpy--torcs-reward-calc)
   - [test\_torcs\_analytics.py — TORCS plots/report](#test_torcs_analyticspy--torcs-plotsreport)
 - [CarRacing](#carracing)
+  - [test\_car\_racing\_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)](#test_car_racing_evaluatepy--carracing-standard-score-and-held-out-evaluation-issue-655)
+  - [test\_episode\_metrics\_records.py — evolutionary records with `episode_metrics` (issue #655)](#test_episode_metrics_recordspy--evolutionary-records-with-episode_metrics-issue-655)
   - [test\_car\_racing\_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)](#test_car_racing_analyticspy--carracing-specific-analytics-plots-and-report-issues-482-461)
 - [SC2](#sc2)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
@@ -271,9 +273,10 @@ fails otherwise):
 
 `tests/test_sb3_policies.py` is registered in `DEP_INSTALLED_BY` as
 `tests.yml:test-sb3`: that job installs CPU-only torch + `stable-baselines3` +
-`sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file. It is
-gated by its own `sb3` path filter in `detect-changes` (`framework/**`, the two
-test files, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
+`sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file (with the
+`car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`). It is
+gated by its own `sb3` path filter in `detect-changes` (`framework/**`, its test
+files, `games/car_racing/**`, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
 `poetry.lock`, the workflow); `framework/**` rather than a narrow list because
 the SB3 path imports `obs_spec`, `analytics`, `run_config`, etc. and the job
 takes about two minutes. `test-framework` still collects the file and skips it; that is fine
@@ -925,6 +928,16 @@ files are written without crashing).
 - lookahead `lat` features are across-track with the same sign convention
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
+### test_car_racing_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)
+- held-out seeds are a fixed list that a longer run extends; a training `seed` in the reserved range is rejected for seeded-eval games only, and by `train_rl` before an env is built; a non-standard episode length is noted
+- `episode_metrics` reach `game_extras` and the log line; a greedy record without them still loads; `summarise` mean / std / median / share at 900 / lap rate / lap time
+- real env (needs `gymnasium[box2d]`, else skipped): `native_return` equals the reward sum of a raw `CarRacing-v3` replay of the same seed and actions; shaped = native + step penalty x steps; the off-track crash charges the steps not run to `standard_score` and marks it an estimate; a second episode on one env starts from zero; evaluation's `standard_score` equals a plain `CarRacing-v3` rollout of the same actions that leaves the track, its `reward` equals the training env's, and the training estimate differs; tile 0 is visited at reset, one missing tile does not finish the lap, all tiles do (lap time, finish bonus)
+- `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; the SAC rewards and actions match a hand-written loop using `model.predict(obs / scales, deterministic=True)`; `--eval-model` rejected for champion policies and for a missing file. CI: the `car-racing` job in `integration-tests.yml` runs it with Box2D (the SB3 case skips there), `test-sb3` in `tests.yml` runs it with Box2D and SB3, and `test-framework` skips the real-env classes
+- not tested: a lap actually driven to the finish, evaluation quality of a trained model, GPU determinism
+
+### test_episode_metrics_records.py — evolutionary records with `episode_metrics` (issue #655)
+- in both the genetic and the CMA-ES loop, a generation record's `episode_metrics`, termination reason and reward come from the best individual, not the last one evaluated (scripted fake env, no game)
+
 ### test_car_racing_render_skip.py — stepping CarRacing without drawing the image (issue #656)
 - Real CarRacing-v3, so it needs `gymnasium[box2d]` (skipped at collection without it); run by the `car-racing` job in `integration-tests.yml`
 - an env with the skip and one without it, stepped side by side, are exactly equal at every step (vector observation bytes, reward, terminated, truncated, info, hull and wheel state, tile count) over full episodes: completed laps (2 seeds), off-track crash (2), playfield exit (1), timeout with skids and grass (2)
@@ -934,8 +947,8 @@ files are written without crashing).
 
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
 - CI: run by `test-framework` (without Box2D, where the real-env `TestEnvOffTrackCounters` class is skipped) and again by the `car-racing` job in `integration-tests.yml` (its own un-marked pytest step, in that job's `detect-changes` filter), which has Box2D and actually runs those tests
-- `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing-v2's published "solved" benchmark (900 reward / 100 episodes)
-- `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims
+- `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing's published "solved" line (standard score 900 / 100 episodes); the standard-score section judges it from `standard_score` only and says "not recorded" for data without it
+- `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; of the shaped reward, with no "solved" line (that is judged in the standard-score section); section omitted when there are no greedy sims
 - issue #461: report includes `greedy_action_dist.png` / `greedy_best_run.png` / `termination_reasons.png` (reused from `games/torcs/analytics.py`, which only touch generic `ExperimentData`/`RunTrace` fields) plus the two new CarRacing plots `action_histograms.png` (gas/brake/steer value histograms of the best run) and `speed_trace.png` (best-run speed over time); these and `greedy_best_run.png` are gated on the best sim having a populated `trace`/`speed_trace` and omitted from the report (no crash, no file, no broken link) when that data is absent
 
 - issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's crash termination "Crash (off track / left playfield)"; a real-env test checks that steps farther than `crash_threshold_m` from the centreline are counted, including a full-gas no-steer drive that leaves the road (fails on a dead signal) and that counters reset between episodes (skipped without box2d)

@@ -39,6 +39,29 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Saved weights, including `--bc` output, still load. Spatial weights trained before this fix
   learned nothing useful; retrain with `--re-initialize`. Not yet checked in a running game.
 
+### Added — CarRacing standard score and held-out evaluation (issue #655)
+
+- CarRacing episodes now record `native_return`, `standard_score`, `tiles_visited`,
+  `tiles_total`, `lap_completed` (in `GreedySimResult.game_extras`) and the lap time
+  (`finish_time_s`), and show them on the training log line and in `results.md`.
+  In training, a score from an episode the off-track cut-off ended is an estimate
+  (`standard_score_estimated`); `--eval` plays without the cut-off, so its scores are exact.
+  Games can report such scalars through `info["episode_metrics"]`.
+- `python main.py <experiment> --game car_racing --eval` (also `gym_classic`,
+  `gym_mujoco`) plays a saved policy on fixed held-out seeds with deterministic
+  actions and writes a JSON summary. New flags `--eval-model {final,best}` (SB3;
+  default `final`) and `--eval-output`. `<experiment>` may be a directory.
+- Seeds `1_000_000_000`-`1_000_009_999` are reserved: training with
+  `policy_params.seed` in that range now fails on these three games.
+
+### Fixed — CarRacing shaped reward was compared with the standard 900 line (issue #655)
+
+- `results.md` no longer marks the shaped training reward as "solved"; the line now
+  applies to the standard score only. Runs recorded before this change have no
+  standard score, and the report says so.
+- For games reporting `episode_metrics` (CarRacing), a `genetic` run's per-generation
+  record (telemetry and trace) now describes the best individual, not the last one.
+
 ### Added — SC2 actions that order the selected units onto a target (issue #649)
 
 - New opt-in `fn_subset: minigame_targets` for `sc2_genetic` / `sc2_cmaes`: `minigame_split`

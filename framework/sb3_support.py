@@ -92,6 +92,17 @@ class DiscretizeActionWrapper(gym.Wrapper):
         return self.env.step(self._actions[idx])
 
 
+def wrap_env_for_sb3(env: gym.Env, policy: Any, obs_spec: Any) -> gym.Env:
+    """Apply the observation / action wrappers an SB3 *policy* is trained under."""
+    if obs_spec is not None:
+        env = NormalizeObsWrapper(env, obs_spec.scales)
+    if getattr(policy, "REQUIRES_DISCRETE", False):
+        if policy._discrete_actions is None:
+            raise ValueError(f"policy_type={policy.POLICY_TYPE!r} needs a discrete action table but none was provided.")
+        env = DiscretizeActionWrapper(env, policy._discrete_actions)
+    return env
+
+
 def _save_checkpoint(model, *, weights_file: str, off_policy: bool) -> None:
     """Persist the latest training state (model + replay buffer) for crash recovery.
 
@@ -182,7 +193,12 @@ def _make_sim_recorder(
 
     from framework.analytics import GreedySimResult, compute_canonical_score
     from framework.sb3_policies import _model_zip_path
-    from framework.training import _finish_time_from_info, _game_extras_from_info, _task_outcome
+    from framework.training import (
+        _episode_metrics_suffix,
+        _finish_time_from_info,
+        _game_extras_from_info,
+        _task_outcome,
+    )
 
     best_path = _model_zip_path(weights_file)
     chunk = budget or RunBudget()
@@ -262,7 +278,14 @@ def _make_sim_recorder(
                 if improved:
                     self._best_result = greedy_sims[-1]
                 self._traces.finish(env_idx, greedy_sims[-1], info, self._best_result)
-                logger.info("ep %d  r=%+.1f  steps=%d%s", sim_idx, reward, total_steps, "  *best*" if improved else "")
+                logger.info(
+                    "ep %d  r=%+.1f  steps=%d%s%s",
+                    sim_idx,
+                    reward,
+                    total_steps,
+                    _episode_metrics_suffix(info),
+                    "  *best*" if improved else "",
+                )
                 if patience > 0 and self.sims_since_improve >= patience:
                     self.early_stopped = True
                     self.early_stop_sim = sim_idx
@@ -309,14 +332,7 @@ def run_sb3_loop(
     if warmup_action is not None and warmup_steps > 0:
         logger.info("[sb3] warmup (action forcing) is not applied under the SB3 loop; ignoring.")
 
-    wrapped = env
-    if obs_spec is not None:
-        wrapped = NormalizeObsWrapper(wrapped, obs_spec.scales)
-    if getattr(policy, "REQUIRES_DISCRETE", False):
-        if policy._discrete_actions is None:
-            raise ValueError(f"policy_type={policy.POLICY_TYPE!r} needs a discrete action table but none was provided.")
-        wrapped = DiscretizeActionWrapper(wrapped, policy._discrete_actions)
-    wrapped = Monitor(wrapped)
+    wrapped = Monitor(wrap_env_for_sb3(env, policy, obs_spec))
 
     budget = budget or RunBudget()
     target_timesteps = policy.total_timesteps(n_sims)

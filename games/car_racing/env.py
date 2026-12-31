@@ -35,7 +35,7 @@ from framework.base_env import BaseGameEnv
 from framework.cnn_policy import check_pixel_obs_compatible
 from games.car_racing.obs_spec import LOOKAHEAD_STEPS, build_car_racing_obs_spec_from_steps
 from games.car_racing.render_skip import skip_state_pixel_render
-from games.car_racing.reward import CarRacingRewardCalculator, CarRacingRewardConfig
+from games.car_racing.reward import NATIVE_STEP_REWARD, CarRacingRewardCalculator, CarRacingRewardConfig
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +128,11 @@ class CarRacingEnv(BaseGameEnv):
         )
 
         self._step_count: int = 0
+        self._native_return: float = 0.0
+        # Off-track cut-off: whether it ends episodes (see play_out_episodes) and
+        # the step at which it fired (or would have), per episode.
+        self._off_track_ends_episode = True
+        self._cutoff_step: int | None = None
         self._prev_info: dict = {}
         self._last_action: np.ndarray = np.zeros(3, dtype=np.float32)
         # Cached centreline, resolved on reset() from env.unwrapped.track:
@@ -157,6 +162,8 @@ class CarRacingEnv(BaseGameEnv):
         # and check renders_observation_image. See render_skip.py.
         _raw_obs, info = self._env.reset(seed=seed, options=options)
         self._step_count = 0
+        self._native_return = 0.0
+        self._cutoff_step = None
         self._off_track_steps = 0
         self._off_track_run = 0
         self._prev_info = info
@@ -168,6 +175,16 @@ class CarRacingEnv(BaseGameEnv):
         self._track_xy = track[:, 2:4]
 
         return self._build_obs(), info
+
+    def play_out_episodes(self) -> None:
+        """Do not end episodes at the off-track cut-off (used by ``--eval``).
+
+        Episodes then run as in plain ``CarRacing-v3``, so ``standard_score`` is
+        exact.  The step reward stays the training reward of the same actions:
+        the step where training would have cut off carries the cut-off's charge,
+        and later steps give 0 because the training episode is over.
+        """
+        self._off_track_ends_episode = False
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
         # CarRacing-v2 uses [steer, gas, brake] in [-1,1] × [0,1] × [0,1].
@@ -187,6 +204,7 @@ class CarRacingEnv(BaseGameEnv):
         self._last_action = car_action
 
         info["native_reward"] = float(native_reward)
+        self._native_return += float(native_reward)
         car = self._env.unwrapped.car
         vx, vy = car.hull.linearVelocity
         info["speed_ms"] = float(np.hypot(vx, vy))
@@ -206,6 +224,7 @@ class CarRacingEnv(BaseGameEnv):
         else:
             self._off_track_run = 0
 
+        already_cut = self._cutoff_step is not None
         if terminated:
             # CarRacing-v3 sets terminated=True both on finishing the lap and on
             # driving out of the playfield; info["lap_finished"] (set by the env
@@ -213,13 +232,17 @@ class CarRacingEnv(BaseGameEnv):
             info["termination_reason"] = "finish" if info.get("lap_finished", True) else "crash"
         elif truncated:
             info["termination_reason"] = "timeout"
-        elif self._reward_config.crash_threshold_m > 0 and self._off_track_run >= max(
-            1, int(self._reward_config.off_track_patience_steps)
+        elif (
+            not already_cut
+            and self._reward_config.crash_threshold_m > 0
+            and self._off_track_run >= max(1, int(self._reward_config.off_track_patience_steps))
         ):
             # Far from the road for `off_track_patience_steps` steps in a row.
-            terminated = True
-            info["termination_reason"] = "crash"
-            # Time cost of the steps that will not run; applied by the reward calculator.
+            self._cutoff_step = self._step_count
+            if self._off_track_ends_episode:
+                terminated = True
+                info["termination_reason"] = "crash"
+            # Time cost of the steps training does not run; applied by the reward calculator.
             info["off_track_remaining_steps"] = max(0, self._max_episode_steps - self._step_count)
 
         reward = self._reward_calc.compute(
@@ -229,11 +252,41 @@ class CarRacingEnv(BaseGameEnv):
             elapsed_s=self._step_count / 50.0,  # approx 50 steps/s
             info=info,
         )
+        if already_cut:
+            reward = 0.0  # only reachable when playing out: training's episode has ended
 
         info["centreline_dist_m"] = self._last_centre_dist
         info["episode_off_track_step_fraction"] = self._off_track_steps / self._step_count
         info["episode_ever_off_track"] = self._off_track_steps > 0
+        if terminated or truncated:
+            self._add_episode_summary(info)
         return obs, reward, terminated, truncated, info
+
+    def _add_episode_summary(self, info: dict) -> None:
+        """Put the unshaped outcome of the finished episode into *info*.
+
+        ``episode_native_return`` is the sum of Gymnasium's own step rewards.
+        ``standard_score`` equals it, and is Gymnasium's score, unless the
+        off-track cut-off ended the episode.  Then it is an *estimate*
+        (``standard_score_estimated``) that charges 0.1 for each step not run:
+        too high if the car would have left the playfield (-100), too low if it
+        would have returned to the track and visited more tiles.
+        """
+        finished = info["termination_reason"] == "finish"
+        cut_off = self._cutoff_step is not None
+        estimated = cut_off and self._off_track_ends_episode
+        remaining = int(info.get("off_track_remaining_steps", 0)) if estimated else 0
+        info["episode_native_return"] = self._native_return
+        info["episode_metrics"] = {
+            "standard_score": self._native_return + remaining * NATIVE_STEP_REWARD,
+            "tiles_visited": int(self._env.unwrapped.tile_visited_count),
+            "tiles_total": len(self._env.unwrapped.track),
+            "lap_completed": finished,
+            "off_track_cutoff": cut_off,
+            "standard_score_estimated": estimated,
+        }
+        if finished:
+            info["finish_time_s"] = self._step_count / 50.0  # CarRacing runs at 50 steps/s
 
     def close(self) -> None:
         self._env.close()

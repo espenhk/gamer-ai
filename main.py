@@ -34,6 +34,7 @@ from framework.env_loader import load_dotenv
 
 load_dotenv()
 
+from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy
 from framework.game_adapter import GAME_ADAPTERS
 from framework.run_config import RunConfig
 from framework.training import train_rl
@@ -116,11 +117,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--eval",
         action="store_true",
         help=(
-            "Evaluation mode (SC2 and Atari).  "
-            "Loads the champion policy from the experiment and runs it for "
+            "Evaluation mode (SC2, Atari, car_racing, gym_classic, gym_mujoco).  "
+            "Loads the saved policy from the experiment and runs it for "
             "--num-episodes episodes, reporting aggregate statistics.  "
             "For Atari, opens a human-visible game window automatically.  "
-            "No weight updates occur."
+            "car_racing and the Gymnasium games play a fixed list of held-out seeds "
+            "and write the results to a JSON file.  No weight updates occur."
         ),
     )
     mode_group.add_argument(
@@ -181,8 +183,26 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--num-episodes",
         type=_positive_int("--num-episodes"),
-        default=1,
-        help="Number of evaluation episodes to run (default: 1, used with --eval)",
+        default=None,
+        help=(
+            "Number of evaluation episodes (used with --eval).  Default: 100 held-out "
+            "seeds for car_racing / gym_classic / gym_mujoco, 1 for SC2 and Atari."
+        ),
+    )
+    parser.add_argument(
+        "--eval-model",
+        default=None,
+        choices=["final", "best"],
+        help=(
+            "Which SB3 model --eval loads: 'final' (default, the last resume checkpoint) or "
+            "'best' (saved at the best single training episode).  car_racing / gym_* only."
+        ),
+    )
+    parser.add_argument(
+        "--eval-output",
+        default=None,
+        metavar="PATH",
+        help="JSON file for --eval results (car_racing / gym_*; default <experiment>/results/eval_<model>.json).",
     )
     parser.add_argument(
         "--bot-difficulty",
@@ -298,14 +318,18 @@ def main() -> None:
     if args.play and args.game != "sc2":
         raise SystemExit("--play is only supported with --game sc2")
 
-    if args.eval and args.game not in ("sc2", "atari"):
-        raise SystemExit("--eval is only supported with --game sc2 or --game atari")
+    if args.eval and args.game not in ("sc2", "atari", *SEEDED_EVAL_GAMES):
+        raise SystemExit(f"--eval is only supported with --game sc2, atari, {', '.join(SEEDED_EVAL_GAMES)}")
 
     if args.play:
         _run_play_sc2(args)
         return
 
     if args.eval:
+        if args.game in SEEDED_EVAL_GAMES:
+            eval_saved_policy(GAME_ADAPTERS[args.game](), args)
+            return
+        args.num_episodes = args.num_episodes or 1
         if args.game == "sc2":
             _run_eval_sc2(args)
         else:

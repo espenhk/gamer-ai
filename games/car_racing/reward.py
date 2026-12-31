@@ -11,6 +11,20 @@ import yaml
 #: (``CarRacing.step``), and a step that visits no new tile earns exactly that.
 NATIVE_STEP_REWARD = -0.1
 
+#: Episode length (steps at 50 per second) of the published CarRacing score.
+STANDARD_EPISODE_STEPS = 1000
+
+
+def episode_length_note(training_params: dict) -> str | None:
+    """A warning when ``in_game_episode_s`` makes scores incomparable with published ones."""
+    seconds = training_params.get("in_game_episode_s")
+    if seconds is None or int(float(seconds) * 50) == STANDARD_EPISODE_STEPS:
+        return None
+    return (
+        f"Episodes are {int(float(seconds) * 50)} steps, not the standard {STANDARD_EPISODE_STEPS} "
+        "(in_game_episode_s: 20): these scores are not comparable with published ones or the 900 line."
+    )
+
 
 @dataclasses.dataclass
 class CarRacingRewardConfig:

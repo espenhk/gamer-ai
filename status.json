@@ -1,0 +1,74 @@
+{
+ "run_name": "sc2-cmaes-mtb",
+ "game": "sc2",
+ "experiment": "long_cmaes_mtb",
+ "branch": "runs/sc2-cmaes-mtb",
+ "state": "paused",
+ "note": "",
+ "policy_type": "sc2_cmaes",
+ "unit": "iterations",
+ "iterations_done": 583,
+ "target": 625,
+ "best_reward": 34.77592965537794,
+ "last_checkpoint": "2026-12-31 10:26:23 UTC",
+ "code_version": "0.10.12+g8feb7f2",
+ "updated_at": 1798712798.6565845,
+ "updated": "2026-12-31 10:26:38 UTC",
+ "history": [
+  {
+   "ended": "2026-12-30 19:31:02 UTC",
+   "iterations_done": 141,
+   "best_reward": 25.314699094602062,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 21:22:53 UTC",
+   "iterations_done": 193,
+   "best_reward": 25.314699094602062,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 23:15:36 UTC",
+   "iterations_done": 248,
+   "best_reward": 32.552097813529436,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 01:07:14 UTC",
+   "iterations_done": 302,
+   "best_reward": 34.38796468046651,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 02:58:46 UTC",
+   "iterations_done": 359,
+   "best_reward": 34.38796468046651,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 04:51:07 UTC",
+   "iterations_done": 414,
+   "best_reward": 34.38796468046651,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 06:42:00 UTC",
+   "iterations_done": 470,
+   "best_reward": 34.609082331108596,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 08:34:08 UTC",
+   "iterations_done": 527,
+   "best_reward": 34.609082331108596,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 10:26:38 UTC",
+   "iterations_done": 583,
+   "best_reward": 34.77592965537794,
+   "relaunches": 0
+  }
+ ],
+ "excluded": []
+}

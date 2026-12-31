@@ -1,0 +1,20 @@
+map_name: MoveToBeacon
+policy_type: sc2_cmaes
+obs_spec_preset: minigame
+n_sims: 625
+population_size: 32
+initial_sigma: 1.0
+eval_episodes: 2
+common_episode_seeds: true
+n_workers: 3
+policy_params:
+  fn_subset: minigame_move
+agent_race: terran
+step_mul: 8
+in_game_episode_s: 600.0
+screen_size: 64
+minimap_size: 64
+enable_belief: false
+self_play: false
+initial_extreme_random_fraction: 0.0
+log_stats_every_n_sims: 50

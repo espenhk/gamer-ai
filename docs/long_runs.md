@@ -61,7 +61,8 @@ Do a short chunk of your own run first and check its `STATUS.md`.
 
 To keep a run going unattended, schedule the same command (a scheduled cloud-session task, or
 cron), e.g. hourly with `--max-minutes 50`. A run that has reached its target writes
-`RUN_COMPLETE` and later calls do nothing. To extend it, raise the target in the grid config
+`RUN_COMPLETE` and later calls do nothing, except that if the branch does not say `complete`
+(the final push failed) they push the final snapshot. To extend it, raise the target in the grid config
 (with the `<experiment>` form, edit the experiment's `training_params.yaml` before the next chunk
 ends) and pass `--ignore-marker`.
 
@@ -170,6 +171,10 @@ can push: the other stops with exit code 3.
 
 What a loss costs: whatever happened since the last snapshot (`--snapshot-interval-min`,
 default 10), plus for SB3 the steps since the last `checkpoint_freq` checkpoint.
+
+A push that fails for good (exit code 4) is noted beside the experiment, so the next call on the
+same machine is not refused because of the `running` status that push left behind, as long as
+nobody else has pushed to the branch since.
 
 On the same machine, a lock file beside the experiment directory refuses a second harness
 (exit 3, `--takeover` included). If the harness died and left its trainer running, the next call

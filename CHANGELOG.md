@@ -29,7 +29,6 @@ formatting, internal refactors with no behaviour change — can be skipped.
   the bare `cmaes` / `neural_dqn` / `reinforce` / `lstm` rows are gone from SC2); TMNF and Rocket League gained one.
 - `gs_mcts.yaml` (TMNF) and `gs_mcts_template.yaml` (Rocket League) use `policy_type: ucb_q`; `mcts` no longer exists.
 
-
 ### Grid configs: list-valued settings (#673)
 
 - In a grid config, a plain list for `screen_layers` / `minimap_layers` is now one set of layers;

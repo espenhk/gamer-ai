@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — TMNF `--bc` never finished collecting demonstrations (issue #608)
+
+- Laps that end with an automatic respawn are now counted. Before, no lap was, so `--bc` ran
+  until killed while the demonstration lists kept growing.
+- Collection is now bounded by two new `training_params.yaml` keys, `bc_max_demo_steps`
+  (default 100000) and `bc_max_demo_time_s` (default 1800). Reaching either before
+  `bc_n_demo_laps` laps are done ends `--bc` with an error and writes no weights.
+
 ### Added — headless long-horizon SAC config for TMNF (issue #489)
 
 - `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under

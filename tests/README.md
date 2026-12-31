@@ -1380,8 +1380,8 @@ demonstration source (`.Replay.Gbx` replay-file ingest not currently supported).
 
 **Tested.** Protocol surface, lstsq fit recovers a synthetic target
 policy, full pipeline through `framework.bc.run` with a stubbed env, and
-the removal of the legacy `do_pretrain: true` / `rl/pretrain.py`
-landing pad.  The real TMNF env (TMInterface + Trackmania) is not
+the lap counting and step/time limits of demonstration collection, and the
+removal of the legacy `do_pretrain: true` / `rl/pretrain.py` landing pad.  The real TMNF env (TMInterface + Trackmania) is not
 exercised — `_make_tmnf_env` is patched out and a fake env emits the
 episodes.
 
@@ -1400,6 +1400,12 @@ episodes.
   raise `ValueError`
 - `collect_demos` produces the requested number of laps (`n_laps × ep_steps`
   rows, float32)
+- `collect_demos` counts laps reported without `terminated`/`truncated`
+  (auto-respawn), within one episode and across time-limit resets
+- `collect_demos` raises `ValueError` at the step limit or the wall-clock limit
+  when the laps are not done, and accepts a last lap that lands on the step limit
+- `build_dataset` applies `bc_max_demo_steps` / `bc_max_demo_time_s`, closes the
+  env and writes no dataset when one is hit, and rejects non-positive values
 - `build_dataset` writes a framework-loadable NPZ: `meta["source"] ==
   "simple_policy"`, single contiguous episode, dimensions match the
   obs_spec

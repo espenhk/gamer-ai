@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import pathlib
+import time
 from typing import Any
 
 import numpy as np
@@ -28,6 +29,13 @@ logger = logging.getLogger(__name__)
 #: vanilla ``--bc`` reproduces the old ``do_pretrain: true`` behaviour.
 DEFAULT_N_DEMO_LAPS = 3
 
+#: Default cap on recorded demonstration steps (``bc_max_demo_steps``).  At
+#: most one step per 10 ms game tick, so at least 1000 race seconds.
+DEFAULT_MAX_DEMO_STEPS = 100_000
+
+#: Default wall-clock limit on demonstration driving (``bc_max_demo_time_s``).
+DEFAULT_MAX_DEMO_TIME_S = 1800.0
+
 
 class TMNFBCAdapter:
     """TMNF implementation of the framework :class:`BCAdapter` Protocol.
@@ -36,7 +44,10 @@ class TMNFBCAdapter:
 
     * ``replay_dir=None`` — drive ``SimplePolicy`` live in a TMNF env and
       record ``DEFAULT_N_DEMO_LAPS`` (or ``training_params['bc_n_demo_laps']``)
-      laps of (obs, action) demos.  This requires the TMNF env to be
+      laps of (obs, action) demos.  Collection is capped at
+      ``training_params['bc_max_demo_steps']`` steps and
+      ``training_params['bc_max_demo_time_s']`` wall-clock seconds; reaching
+      either before the laps are done raises.  This requires the TMNF env to be
       constructable, which in turn requires TMInterface + Trackmania to
       be reachable — i.e. running the BC mode binds to the live game
       just like a normal training run does.
@@ -94,9 +105,18 @@ class TMNFBCAdapter:
         if n_laps <= 0:
             raise ValueError(f"bc_n_demo_laps must be > 0, got {n_laps}")
 
+        raw = training_params.get("bc_max_demo_steps")
+        max_steps = DEFAULT_MAX_DEMO_STEPS if raw is None else int(raw)
+        if max_steps <= 0:
+            raise ValueError(f"bc_max_demo_steps must be > 0, got {max_steps}")
+        raw = training_params.get("bc_max_demo_time_s")
+        max_time_s = DEFAULT_MAX_DEMO_TIME_S if raw is None else float(raw)
+        if max_time_s <= 0:
+            raise ValueError(f"bc_max_demo_time_s must be > 0, got {max_time_s:g}")
+
         env = _make_tmnf_env(training_params)
         try:
-            obs_arr, act_arr, episode_lengths = collect_demos(env, n_laps)
+            obs_arr, act_arr, episode_lengths = collect_demos(env, n_laps, max_steps=max_steps, max_time_s=max_time_s)
         finally:
             close = getattr(env, "close", None)
             if callable(close):
@@ -146,16 +166,30 @@ class TMNFBCAdapter:
 # ---------------------------------------------------------------------------
 
 
-def collect_demos(env, n_laps: int) -> tuple[np.ndarray, np.ndarray, list[int]]:
+def collect_demos(
+    env,
+    n_laps: int,
+    *,
+    max_steps: int = DEFAULT_MAX_DEMO_STEPS,
+    max_time_s: float = DEFAULT_MAX_DEMO_TIME_S,
+) -> tuple[np.ndarray, np.ndarray, list[int]]:
     """Drive *n_laps* with :class:`SimplePolicy`.
+
+    A lap is one step with ``info["finished"]``, whether or not the episode
+    ends on it: with auto-respawn the env restarts the car and carries on.
+
+    Raises ``ValueError`` if *max_steps* steps or *max_time_s* wall-clock
+    seconds (counted from the first reset, checked between steps) pass before
+    *n_laps* laps are done.
 
     Returns
     -------
     (obs, actions, episode_lengths)
         ``obs`` and ``actions`` are the concatenated trajectory arrays.
-        ``episode_lengths`` is one entry per env episode between resets —
-        which may be more than *n_laps* if the agent crashed or got
-        truncated before finishing.  ``sum(episode_lengths) == len(obs)``.
+        ``episode_lengths`` is one entry per env episode between resets.
+        Auto-respawned laps share an episode, and a crash or truncation adds
+        one, so it need not equal *n_laps*.
+        ``sum(episode_lengths) == len(obs)``.
     """
     from games.tmnf.simple_policy import SimplePolicy
 
@@ -166,14 +200,28 @@ def collect_demos(env, n_laps: int) -> tuple[np.ndarray, np.ndarray, list[int]]:
     episode_lengths: list[int] = []
     laps_done = 0
     steps_in_episode = 0
+    deadline = time.monotonic() + max_time_s
     while laps_done < n_laps:
+        limit = None
+        if len(obs_list) >= max_steps:
+            limit = f"bc_max_demo_steps={max_steps}"
+        elif time.monotonic() >= deadline:
+            limit = f"bc_max_demo_time_s={max_time_s:g}"
+        if limit is not None:
+            raise ValueError(
+                f"TMNF BC demonstration stopped at {limit} after {len(obs_list)} steps with "
+                f"{laps_done} of {n_laps} laps finished.  Check that SimplePolicy can finish the "
+                f"track and that in_game_episode_s is longer than a lap; raise the limit if it "
+                f"only needs longer."
+            )
         action = expert(obs)
         obs_list.append(obs.copy())
         act_list.append(action.copy())
         steps_in_episode += 1
         obs, _, terminated, truncated, info = env.step(action)
-        if (terminated or truncated) and info.get("finished", False):
+        if info.get("finished", False):
             laps_done += 1
+            logger.info("TMNF BC: demonstration lap %d of %d finished", laps_done, n_laps)
         if terminated or truncated:
             episode_lengths.append(steps_in_episode)
             steps_in_episode = 0

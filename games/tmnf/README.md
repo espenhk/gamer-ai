@@ -184,8 +184,18 @@ issue #395).  `.Replay.Gbx` replay-file ingest is not currently
 supported — running without `--replay-dir` (SimplePolicy source) is
 the only BC mode available for TMNF today.
 
-Tune via `bc_n_demo_laps: <N>` in `training_params.yaml`; only
-`bc_target: hill_climbing` is supported.
+Settings in `training_params.yaml` (only `bc_target: hill_climbing` is
+supported):
+
+| Key | Default | Description |
+|---|---|---|
+| `bc_n_demo_laps` | `3` | Laps to record. Every finish counts, including those followed by an automatic respawn. |
+| `bc_max_demo_steps` | `100000` | Cap on recorded steps. |
+| `bc_max_demo_time_s` | `1800` | Wall-clock limit in seconds, counted from the first reset. |
+
+If either limit is reached before the laps are done, `--bc` exits with an
+error and writes no weights. A lap only finishes if it fits inside
+`in_game_episode_s`, which spans all the laps of one episode.
 
 ### Grid search
 

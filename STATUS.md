@@ -9,7 +9,7 @@
 | Best reward | 984.8 |
 | Last checkpoint | 2026-12-31 14:31:55 UTC |
 | Code version | 0.10.12+g5e8d9cd |
-| Updated | 2026-12-31 14:57:11 UTC |
+| Updated | 2026-12-31 15:03:53 UTC |
 
 ## Recent chunks
 

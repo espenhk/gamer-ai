@@ -2,6 +2,16 @@
  "format": 1,
  "files": [
   {
+   "path": "run_progress.json",
+   "gzip": false,
+   "size": 184
+  },
+  {
+   "path": "policy_weights_sb3_model.zip",
+   "gzip": false,
+   "size": 3209347
+  },
+  {
    "path": "training_params.yaml",
    "gzip": false,
    "size": 229
@@ -12,11 +22,6 @@
    "size": 117
   },
   {
-   "path": "run_progress.json",
-   "gzip": false,
-   "size": 184
-  },
-  {
    "path": "policy_weights_sb3_checkpoint.zip",
    "gzip": false,
    "size": 3209338
@@ -25,11 +30,6 @@
    "path": "policy_weights.yaml",
    "gzip": false,
    "size": 338
-  },
-  {
-   "path": "policy_weights_sb3_model.zip",
-   "gzip": false,
-   "size": 3209367
   },
   {
    "path": "chunks/chunk_00014.json.gz",
@@ -143,5 +143,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798731244.5717895
+ "created_at": 1798733044.6487806
 }

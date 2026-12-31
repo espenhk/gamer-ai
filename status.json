@@ -9,11 +9,11 @@
  "unit": "timesteps",
  "iterations_done": 1524153,
  "target": 5000000,
- "best_reward": 984.8,
- "last_checkpoint": "2026-12-31 14:31:55 UTC",
+ "best_reward": 985.2,
+ "last_checkpoint": "2026-12-31 15:56:17 UTC",
  "code_version": "0.10.12+g5e8d9cd",
- "updated_at": 1798731244.0904942,
- "updated": "2026-12-31 15:34:04 UTC",
+ "updated_at": 1798733044.180089,
+ "updated": "2026-12-31 16:04:04 UTC",
  "history": [
   {
    "ended": "2026-12-30 12:28:58 UTC",

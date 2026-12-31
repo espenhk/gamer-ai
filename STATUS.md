@@ -6,10 +6,10 @@
 | Game / experiment | car_racing / gs_sac |
 | Policy | sac |
 | Progress | 1524153 of 5000000 timesteps |
-| Best reward | 984.8 |
-| Last checkpoint | 2026-12-31 14:31:55 UTC |
+| Best reward | 985.2 |
+| Last checkpoint | 2026-12-31 15:56:17 UTC |
 | Code version | 0.10.12+g5e8d9cd |
-| Updated | 2026-12-31 15:34:04 UTC |
+| Updated | 2026-12-31 16:04:04 UTC |
 
 ## Recent chunks
 

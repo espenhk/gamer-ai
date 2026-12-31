@@ -534,9 +534,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - pyirsdk and a running iRacing client are mocked via a fake `irsdk.IRSDK`, so it runs on the cross-platform suite
 
 ### test_sc2_map_access_gate.py — Cross-process SC2 map-access serialiser (issue #254)
-- single-process: first call returns 0 wait / second call within gap waits remainder / second call after gap waits 0 / `gap_s=0` short-circuits with no I/O / negative `gap_s` treated as disabled / corrupt or empty timestamp file treated as "no prior access" / future timestamp clamped to now (clock-skew robustness)
+- single-process: first call returns 0 wait / second call within gap waits remainder / second call after gap waits 0 / `gap_s=0` short-circuits with no I/O / negative `gap_s` treated as disabled / corrupt or empty timestamp file treated as "no prior access" / future timestamp clamped to now (e.g. left over from before a reboot) / the default clock is monotonic, so a wall-clock step cannot shorten the gap / a caller delayed after the gate returns observes a shorter gap than the one between grants (issue #610)
 - env-var configuration: `GAMER_AI_SC2_MAP_LOCK_PATH` overrides lock path / `GAMER_AI_SC2_MAP_GAP_S` overrides gap / invalid value falls back to default with warning / negative value falls back to default / `0` disables the gate
-- multi-process: three concurrent fork()-spawned workers are serialised so each consecutive grant is ≥ `gap_s` apart (POSIX-only)
+- multi-process: three concurrent fork()-spawned workers are serialised so each consecutive grant, timed by the gate's own clock reading, is ≥ `gap_s` apart and no worker returns before its slot (POSIX-only)
 - real-clock integration: a single end-to-end call against the real `time.sleep` / `time.time` confirms the test-seam wiring matches actual behaviour
 
 ### test_grid_search.py — Cartesian-product expansion + naming

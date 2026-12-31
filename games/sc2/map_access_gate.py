@@ -23,13 +23,17 @@ Behaviour:
 
 * Maintains a single timestamp file (path from
   ``GAMER_AI_SC2_MAP_LOCK_PATH``, default ``<tempdir>/gamer-ai-sc2-map-access.lock``)
-  storing the wall-clock time of the most recent grant.
+  storing the ``time.monotonic()`` reading of the most recent grant. That
+  clock is shared by all processes on a host and is not stepped by NTP or
+  ``date``, so a wall-clock jump cannot shorten the gap.
 * Each caller takes an exclusive ``fcntl.flock`` on the file, computes
   ``wait = (last + gap_s) - now``, sleeps that long if positive, writes
   the new ``now`` timestamp, and releases the lock.
 * Because the sleep happens *while holding the lock*, callers are
   serialised: the next caller cannot read a stale timestamp and skip the
   wait.
+* The gap is between grants. A caller that is preempted after the gate
+  returns can start booting closer to the next caller than ``gap_s``.
 * The gap defaults to 5.0 s and can be overridden per-process via
   ``GAMER_AI_SC2_MAP_GAP_S`` or per-call via the ``gap_s`` argument. A
   value of ``0`` disables the gate entirely (no I/O, no sleep).
@@ -89,7 +93,7 @@ def acquire_map_access_slot(
     lock_path: str | None = None,
     *,
     _sleep: Callable[[float], None] = time.sleep,
-    _now: Callable[[], float] = time.time,
+    _now: Callable[[], float] = time.monotonic,
 ) -> float:
     """Block until ``gap_s`` seconds have elapsed since the last grant.
 
@@ -129,14 +133,14 @@ def acquire_map_access_slot(
                 last = 0.0
 
             now = _now()
-            # Clamp against backwards wall-clock jumps (NTP correction,
-            # manual `date` adjustment): if the stored timestamp is in
-            # the future, treat it as "now" so we never sleep longer
-            # than `resolved_gap`.
+            # The monotonic clock restarts at boot, so a lock file left
+            # over from an earlier boot can hold a timestamp in the
+            # future. Treat it as "now" so we never sleep longer than
+            # `resolved_gap`.
             if last > now:
                 logger.warning(
                     "SC2 map-access gate: stored timestamp %.3f is in the "
-                    "future (now=%.3f); clamping to now to recover from clock skew",
+                    "future (now=%.3f, e.g. left over from before a reboot); clamping to now",
                     last,
                     now,
                 )

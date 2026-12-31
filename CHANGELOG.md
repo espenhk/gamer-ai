@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — SC2 map-access gate test and clock (issue #610)
+
+- The multi-process gate test timed each worker after the gate had returned, so a preempted
+  worker made the next gap look short. It now checks the gate's own grant timestamps, and that
+  no worker returns before its slot.
+- `acquire_map_access_slot` now spaces grants with `time.monotonic()` instead of `time.time()`,
+  so a forward wall-clock step can no longer shorten the gap between SC2 boots.
+
 ### Added — headless long-horizon SAC config for TMNF (issue #489)
 
 - `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under

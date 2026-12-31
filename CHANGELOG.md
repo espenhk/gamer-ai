@@ -36,6 +36,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` recovers from a failed final push (#614).** A completed run whose final snapshot
+  could not be pushed now pushes it (and sends the completion alert) on the next call, instead of
+  returning 0 and leaving the branch short of `complete`. After any such failure, the next call on
+  the same machine is no longer refused (exit 3) as "another runner is active".
 - **TMNF hand-written steering had the heading term the wrong way round (#601).** `SimplePolicy`
   (the `--bc` demonstrator) and the unused `PDHeadingController` added `yaw_error_rad` to the steer
   value; a positive yaw error means the car points right of the track, so they now subtract it.

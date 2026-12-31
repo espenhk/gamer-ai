@@ -847,7 +847,7 @@ class TestContinuousGameGridTemplates:
 
     TEMPLATES = [
         ("games/car_racing/config/gs_genetic.yaml", "car_racing", 6),
-        ("games/car_racing/config/gs_cmaes.yaml", "car_racing", 4),
+        ("games/car_racing/config/gs_cmaes.yaml", "car_racing", 1),
         ("games/car_racing/config/gs_hill_climbing.yaml", "car_racing", 6),
         ("games/beamng/config/gs_genetic.yaml", "beamng", 6),
         ("games/beamng/config/gs_cmaes.yaml", "beamng", 6),

@@ -20,9 +20,11 @@ from framework.lstm import LSTMCore as _FrameworkLSTMCore
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
 from framework.policies import (
     _MAX_QTABLE_ENTRIES,
+    LINEAR_OUTPUT_KEYS,
     POLICY_REGISTRY,
     _discretize_obs,  # noqa: F401 — re-exported for test helpers
     check_continuous_action_compatible,
+    check_linear_output,
     register_policy,
     trainer_state_path,
 )
@@ -441,7 +443,16 @@ class CMAESPolicy(_FrameworkCMAES):
 
     POLICY_TYPE = "cmaes"
     LOOP_TYPE = "cmaes"
-    VALID_POLICY_PARAMS = frozenset({"population_size", "initial_sigma", "eval_episodes"})
+    VALID_POLICY_PARAMS = frozenset(
+        {
+            "population_size",
+            "initial_sigma",
+            "eval_episodes",
+            "initial_accel_bias",
+            "initial_brake_bias",
+            *LINEAR_OUTPUT_KEYS,
+        }
+    )
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -455,13 +466,20 @@ class CMAESPolicy(_FrameworkCMAES):
         initial_sigma: float = 0.3,
         eval_episodes: int = 1,
         seed=None,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
+        initial_accel_bias: float = 0.0,
+        initial_brake_bias: float = 0.0,
     ) -> None:
         _heads = list(head_names)
+        flags = {"bias_term": bool(bias_term), "proportional_pedals": bool(proportional_pedals)}
+        if (initial_accel_bias or initial_brake_bias) and not (bias_term and len(_heads) == 3):
+            raise ValueError("initial_accel_bias / initial_brake_bias need bias_term: true and steer/accel/brake heads")
 
         def _factory(flat: np.ndarray, spec) -> _FrameworkWLP:
-            return _FrameworkWLP.from_cfg({}, spec, _heads).with_flat(flat)
+            return _FrameworkWLP.from_cfg({}, spec, _heads, **flags).with_flat(flat)
 
-        template = _FrameworkWLP.from_cfg({}, obs_spec, _heads)
+        template = _FrameworkWLP.from_cfg({}, obs_spec, _heads, **flags)
         n_params = len(template.to_flat())
         super().__init__(
             obs_spec,
@@ -472,6 +490,18 @@ class CMAESPolicy(_FrameworkCMAES):
             eval_episodes=eval_episodes,
             seed=seed,
         )
+        # Picklable stand-in that parallel evaluation rebuilds candidates from.
+        self._template = template
+        self._initial_bias = {1: float(initial_accel_bias), 2: float(initial_brake_bias)}
+
+    def initialize_random(self) -> None:
+        """Zero search mean, except the pedal biases when configured."""
+        super().initialize_random()
+        head_len = self._n // len(self._template._head_names)
+        for head, value in self._initial_bias.items():
+            if value:  # the bias is the last weight of its head
+                self._dist._mean[(head + 1) * head_len - 1] = value
+                logger.info("[CMAESPolicy] initial mean: head %d bias = %+.2f", head, value)
 
     def to_cfg(self) -> dict:
         cfg = super().to_cfg()
@@ -490,11 +520,17 @@ class CMAESPolicy(_FrameworkCMAES):
             population_size=pp.get("population_size", 20),
             initial_sigma=pp.get("initial_sigma", 0.3),
             eval_episodes=pp.get("eval_episodes", 1),
+            bias_term=pp.get("bias_term", False),
+            proportional_pedals=pp.get("proportional_pedals", False),
+            initial_accel_bias=pp.get("initial_accel_bias", 0.0),
+            initial_brake_bias=pp.get("initial_brake_bias", 0.0),
         )
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
-            champion = _FrameworkWLP.from_cfg(cfg, obs_spec, _heads)
+            flags = {k: bool(pp.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
+            check_linear_output(cfg, **flags, source=weights_file)
+            champion = _FrameworkWLP.from_cfg(cfg, obs_spec, _heads, **flags)
             policy.initialize_from_champion(champion)
             ts = trainer_state_path(weights_file)
             if os.path.exists(ts):

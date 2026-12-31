@@ -26,6 +26,10 @@ training_params:
   mutation_share: 1.0
   elite_k: 3
 
+  policy_params:
+    bias_term: true
+    proportional_pedals: true
+
 reward_params:
   native_reward_scale: 1.0
   step_penalty: -0.1

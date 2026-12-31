@@ -82,6 +82,7 @@ DEP_INSTALLED_BY = {
     # file) once the file lands.  Register new Box2D / mujoco tests the same way.
     "tests/test_car_racing_lateral_offset.py": "integration-tests.yml:car-racing",
     "tests/test_car_racing_render_skip.py": "integration-tests.yml:car-racing",
+    "tests/test_car_racing_policies.py": "integration-tests.yml:car-racing",
     "tests/integration/test_gym_mujoco.py": "integration-tests.yml:gym-mujoco",
     # pytest.importorskip("stable_baselines3") / ("sb3_contrib"); the test-sb3
     # job installs CPU torch + SB3.  test-framework still collects (and skips) it.

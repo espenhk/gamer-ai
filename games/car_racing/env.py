@@ -33,6 +33,7 @@ from gymnasium import spaces
 
 from framework.base_env import BaseGameEnv
 from framework.cnn_policy import check_pixel_obs_compatible
+from framework.evaluate import HELD_OUT_SEED_BASE, HELD_OUT_SEED_COUNT
 from games.car_racing.obs_spec import LOOKAHEAD_STEPS, build_car_racing_obs_spec_from_steps
 from games.car_racing.render_skip import skip_state_pixel_render
 from games.car_racing.reward import NATIVE_STEP_REWARD, CarRacingRewardCalculator, CarRacingRewardConfig
@@ -127,6 +128,9 @@ class CarRacingEnv(BaseGameEnv):
             dtype=np.float32,
         )
 
+        # Track seed for the next reset (common_episode_seeds); used once.
+        self._episode_seed: int | None = None
+
         self._step_count: int = 0
         self._native_return: float = 0.0
         # Off-track cut-off: whether it ends episodes (see play_out_episodes) and
@@ -149,12 +153,26 @@ class CarRacingEnv(BaseGameEnv):
         """
         return not self._skips_state_render or self._env.unwrapped.render_mode is not None
 
+    def set_episode_seed(self, seed: int, episode: int = 0) -> None:
+        """Make the next ``reset()`` build the track of ``(seed, episode)``.
+
+        Used by ``common_episode_seeds``, so that every candidate of a
+        generation drives the same tracks.
+        """
+        derived = int(np.random.SeedSequence([seed, episode]).generate_state(1)[0])
+        if HELD_OUT_SEED_BASE <= derived < HELD_OUT_SEED_BASE + HELD_OUT_SEED_COUNT:
+            derived += HELD_OUT_SEED_COUNT  # training never drives a held-out track
+        self._episode_seed = derived
+
     def reset(
         self,
         *,
         seed: int | None = None,
         options: dict[str, Any] | None = None,
     ) -> tuple[np.ndarray, dict]:
+        if seed is None:
+            seed = self._episode_seed
+        self._episode_seed = None
         super().reset(seed=seed)
 
         # ``_raw_obs`` is the pixel image, unused and by default NOT drawn (all zeros).

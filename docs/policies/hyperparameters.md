@@ -14,6 +14,13 @@ existing weight files when new observation features are added.
 
 **Hyperparams** (in `policy_params`): none.
 
+Two optional output switches, both off by default and shared with `genetic` and
+`cmaes`: `bias_term: true` adds one constant weight (`bias`) to each head, and
+`proportional_pedals: true` clips accel and brake to [0, 1] instead of
+thresholding them. A weights file records the ones that are on and refuses to
+load with other settings. CarRacing's configs turn both on. They are not
+applied by TMNF's probe / cold-start phase, which rejects them.
+
 **Reasonable choices / tune first**: the useful knobs live in
 `training_params.yaml`, not `policy_params`. Start with `mutation_scale` around
 `0.02–0.1`, `mutation_share` around `0.3–1.0`, and `n_sims` around `50–200`.
@@ -96,6 +103,8 @@ inference.
 | `mutation_scale` | `0.1` | Std-dev of Gaussian mutation noise |
 | `mutation_share` | `1.0` | Fraction of weights perturbed per child |
 | `eval_episodes` | `1` | Episodes per individual per generation (averaged for fitness) |
+| `bias_term` | `False` | Add a constant `bias` weight to each head |
+| `proportional_pedals` | `False` | Accel / brake clipped to [0, 1] instead of on/off |
 
 **Reasonable choices / tune first**: tune `population_size` and
 `mutation_scale` first. `population_size: 10–40` is typical; raise it when the
@@ -125,6 +134,10 @@ Implements `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over the concatenated
 | `population_size` | `20` | λ — offspring sampled per generation |
 | `initial_sigma` | `0.3` | Starting step size (adapts via CSA each generation) |
 | `eval_episodes` | `1` | Episodes per individual per generation (averaged for fitness) |
+| `bias_term` | `False` | Add a constant `bias` weight to each head |
+| `proportional_pedals` | `False` | Accel / brake clipped to [0, 1] instead of on/off |
+| `initial_accel_bias` | `0.0` | Accel bias of the initial search mean (needs `bias_term`) |
+| `initial_brake_bias` | `0.0` | Brake bias of the initial search mean (needs `bias_term`) |
 
 `n_sims` controls generations; total episodes = `n_sims × population_size × eval_episodes`. No `mutation_scale` tuning is needed — σ adapts automatically.
 

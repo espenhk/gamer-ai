@@ -36,7 +36,7 @@ HELD_OUT_SEED_COUNT = 10_000
 DEFAULT_EVAL_EPISODES = 100
 
 #: Numpy policies that act deterministically once loaded from their weights file.
-_DETERMINISTIC_CHAMPION_POLICIES = ("hill_climbing", "genetic", "neural_net")
+_DETERMINISTIC_CHAMPION_POLICIES = ("hill_climbing", "genetic", "neural_net", "cmaes")
 
 
 def held_out_seeds(n: int) -> list[int]:

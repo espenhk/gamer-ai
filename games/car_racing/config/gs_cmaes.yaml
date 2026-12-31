@@ -1,26 +1,27 @@
-# Grid search: CMAESPolicy on CarRacing-v3 ((mu/mu_w, lambda)-CMA-ES)
-#
-# Primary axes:
-#   population_size — lambda in CMA-ES. Drives the total episode budget
-#                     (= n_sims * population_size).
-#   initial_sigma   — starting step size. CSA adapts sigma automatically
-#                     each generation, but the initial value controls how
-#                     far the first samples spread.
-#
-# Combos: 2 x 2 = 4
+# CMA-ES on CarRacing-v3 (one long run). See games/car_racing/README.md for the settings.
+# Combos: 1 = 1
 
-base_name: "gs_car_racing_cmaes_v1"
+base_name: "gs_car_racing_cmaes_v2"
 game: car_racing
 
 training_params:
   speed: 1.0
-  n_sims: 30
+  n_sims: 1000
   in_game_episode_s: 20.0
   policy_type: cmaes
+  n_workers: 2
+  common_episode_seeds: true
+  champion_confirm_episodes: 20
 
-  # --- Search axes ---
-  population_size: [12, 24]
-  initial_sigma: [0.1, 0.3]
+  population_size: [32]
+
+  policy_params:
+    eval_episodes: 8
+    initial_sigma: 0.1
+    bias_term: true
+    proportional_pedals: true
+    initial_accel_bias: 0.5
+    initial_brake_bias: -0.5
 
 reward_params:
   native_reward_scale: 1.0

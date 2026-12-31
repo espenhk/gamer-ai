@@ -17,6 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — CarRacing: `cmaes` and other listed policies were not registered (issue #661)
+
+- `cmaes`, `neural_dqn`, `reinforce` and `lstm` now work with `--game car_racing`; the README's `mcts` row is now
+  `ucb_q`. `tests/test_readme_policies.py` checks the CarRacing and `gym_classic` README policy tables.
+
+### Added — proportional pedals, bias term and shared track seeds for CarRacing (issue #661)
+
+- `policy_params.bias_term` and `proportional_pedals` for `hill_climbing`, `genetic` and `cmaes` (off by default,
+  other games unchanged). CarRacing's master config and grid configs turn them on for **new** experiments.
+- `cmaes` also takes `initial_accel_bias` / `initial_brake_bias`.
+- CarRacing supports `common_episode_seeds` and `n_workers > 1`, and `--eval` accepts `cmaes`.
+- `games/car_racing/config/gs_cmaes.yaml` is now a single long-run config (was a 4-combo sweep).
+
 ### Fixed — `sc2_reinforce` grid template learning rate too high (issue #658)
 
 - `gs_reinforce_template.yaml` now sets `learning_rate: 0.003` (was `0.1`). **If you have your own

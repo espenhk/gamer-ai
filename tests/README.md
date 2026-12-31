@@ -78,6 +78,7 @@
   - [test\_torcs\_analytics.py — TORCS plots/report](#test_torcs_analyticspy--torcs-plotsreport)
 - [CarRacing](#carracing)
   - [test\_car\_racing\_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)](#test_car_racing_evaluatepy--carracing-standard-score-and-held-out-evaluation-issue-655)
+  - [test\_car\_racing\_policies.py — CarRacing policies train on the real env (issue #661)](#test_car_racing_policiespy--carracing-policies-train-on-the-real-env-issue-661)
   - [test\_episode\_metrics\_records.py — evolutionary records with `episode_metrics` (issue #655)](#test_episode_metrics_recordspy--evolutionary-records-with-episode_metrics-issue-655)
   - [test\_car\_racing\_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)](#test_car_racing_analyticspy--carracing-specific-analytics-plots-and-report-issues-482-461)
 - [SC2](#sc2)
@@ -276,7 +277,7 @@ fails otherwise):
 `sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file (with the
 `car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`). It is
 gated by its own `sb3` path filter in `detect-changes` (`framework/**`, its test
-files, `games/car_racing/**`, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
+files, `games/car_racing/**`, `games/gym_classic/**`, `games/tmnf/policies.py`, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
 `poetry.lock`, the workflow); `framework/**` rather than a narrow list because
 the SB3 path imports `obs_spec`, `analytics`, `run_config`, etc. and the job
 takes about two minutes. `test-framework` still collects the file and skips it; that is fine
@@ -291,6 +292,16 @@ covering nothing, counts `-m <name>` (also `-mname`) only for files carrying
 expression as unsupported. Out of scope for a static guard, not handled:
 a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
 `--ignore-glob='./...'`.
+
+### test_readme_policies.py — README policy tables are real (issue #661)
+- every `policy_type` in the CarRacing and `gym_classic` "Supported policies" tables can be constructed for that game (SB3 rows skip without SB3; `test-sb3` runs them)
+- the checked-in `gs_cmaes.yaml` builds a 57-weight, population-32 policy
+- not covered: the other games' tables (several list policies their adapter does not register), training
+
+### test_linear_output.py — `bias_term` / `proportional_pedals` of the linear policies (issue #661)
+- defaults keep on/off pedals and the old file keys; proportional clipping and bias; round trip, pickle and mutation keep the options
+- `hill_climbing` / `genetic` / `cmaes` save, resume and reject a weights file written with other options
+- CMA-ES parameter count and initial pedal biases
 
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1
@@ -934,6 +945,13 @@ files are written without crashing).
 - real env (needs `gymnasium[box2d]`, else skipped): `native_return` equals the reward sum of a raw `CarRacing-v3` replay of the same seed and actions; shaped = native + step penalty x steps; the off-track crash charges the steps not run to `standard_score` and marks it an estimate; a second episode on one env starts from zero; evaluation's `standard_score` equals a plain `CarRacing-v3` rollout of the same actions that leaves the track, its `reward` equals the training env's, and the training estimate differs; tile 0 is visited at reset, one missing tile does not finish the lap, all tiles do (lap time, finish bonus)
 - `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; the SAC rewards and actions match a hand-written loop using `model.predict(obs / scales, deterministic=True)`; `--eval-model` rejected for champion policies and for a missing file. CI: the `car-racing` job in `integration-tests.yml` runs it with Box2D (the SB3 case skips there), `test-sb3` in `tests.yml` runs it with Box2D and SB3, and `test-framework` skips the real-env classes
 - not tested: a lap actually driven to the finish, evaluation quality of a trained model, GPU determinism
+
+### test_car_racing_policies.py — CarRacing policies train on the real env (issue #661)
+- needs Box2D (`car-racing` job); the `ppo` / `sac` cases also need SB3 (`test-sb3` job)
+- two short generations / episodes for every non-SB3 README policy, one short SB3 run for `ppo` and `sac`
+- `cmaes` on 2 spawned workers with shared seeds and champion confirmation, then held-out evaluation of its champion
+- `set_episode_seed`: same seed gives the same track, used for one reset only
+- not tested: that any policy learns to drive
 
 ### test_episode_metrics_records.py — evolutionary records with `episode_metrics` (issue #655)
 - in both the genetic and the CMA-ES loop, a generation record's `episode_metrics`, termination reason and reward come from the best individual, not the last one evaluated (scripted fake env, no game)

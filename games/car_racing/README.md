@@ -211,7 +211,7 @@ python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --
 - **Which saved file** (SB3 policies, `--eval-model`):
   - `final` (default): `policy_weights_sb3_checkpoint.zip`, the state at the last checkpoint (every `checkpoint_freq` steps and at a clean end of training).
   - `best`: `policy_weights_sb3_model.zip`, saved when a **single training episode** beat the best shaped reward so far, so it is partly a lucky track. After a plain resume (no `scripts/long_run.py` budget) "so far" starts again from that invocation.
-  - `hill_climbing`, `genetic` and `neural_net` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. Policies that act randomly at inference (the Q-table ones) are not supported.
+  - `hill_climbing`, `genetic`, `neural_net` and `cmaes` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. Policies that act randomly at inference (the Q-table ones) are not supported.
 - **Output:** `results/eval_<final|best|champion>.json` (or `--eval-output PATH`): per-episode rows, and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
 
 `--eval` works the same way for `gym_classic` and `gym_mujoco` (their reward statistics; no lap or 900-line fields).
@@ -257,20 +257,55 @@ python grid_search.py games/car_racing/config/gs_sac.yaml --game car_racing
 
 ## Supported policies
 
-All policies in the framework work with CarRacing. Set `policy_type` in `games/car_racing/config/training_params.yaml`.
+Set `policy_type` in `games/car_racing/config/training_params.yaml`. `tests/test_readme_policies.py` checks that every
+row can be constructed, and `tests/test_car_racing_policies.py` that each trains on the real env.
 
 | `policy_type` | Algorithm | Notes |
 |---|---|---|
-| `hill_climbing` | Mutate-and-keep linear policy (WeightedLinearPolicy) | Good starting point; includes probe + cold-start phases |
-| `neural_net` | MLP mutate-and-keep | Non-linear behaviour; configure `hidden_sizes` |
+| `hill_climbing` | Mutate-and-keep linear policy (WeightedLinearPolicy) | Good starting point; no probe / cold-start phase on this game. Takes the [linear output options](#linear-output-options) |
+| `neural_net` | MLP mutate-and-keep | Non-linear behaviour; configure `hidden_sizes`. Gas and brake are on/off |
 | `epsilon_greedy` | Tabular Q-learning, ε-greedy | Classical RL baseline |
-| `mcts` | UCT-style Q-learning (UCB1 exploration) | More systematic exploration than ε-greedy |
-| `genetic` | Population of WeightedLinearPolicy, evolutionary crossover+mutation | Good for escaping local optima |
-| `cmaes` | (μ/μ_w, λ)-CMA-ES over flat weight vector | Best general-purpose choice for linear policies |
-| `neural_dqn` | Deep Q-network, experience replay, target network | Gradient-based neural training |
-| `reinforce` | Monte Carlo policy gradient | Stochastic policy, simpler than DQN |
-| `lstm` | LSTM + isotropic Gaussian ES | Useful when temporal memory matters |
-| `ppo` | On-policy actor-critic, clipped surrogate + GAE (pure numpy) | On-policy gradient baseline; tune `clip_range`, `n_epochs`, `gae_lambda` |
-| `sac` | Stable-Baselines3 Soft Actor-Critic | Off-policy, native continuous `Box` control; see `games/car_racing/config/gs_sac.yaml` for a reproducible starting config, not yet empirically validated against the solved benchmark (issue #482) |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | More systematic exploration than ε-greedy |
+| `genetic` | Population of WeightedLinearPolicy, evolutionary crossover+mutation | Master-config default. Takes the linear output options |
+| `cmaes` | (μ/μ_w, λ)-CMA-ES over the linear policy's weights | See [CMA-ES run](#cma-es-run). Takes the linear output options |
+| `neural_dqn` | Deep Q-network, experience replay, target network | Picks from the 9-cell discrete grid |
+| `reinforce` | Monte Carlo policy gradient | Picks from the 9-cell discrete grid |
+| `lstm` | LSTM + isotropic Gaussian ES | Useful when temporal memory matters. Gas and brake are on/off |
+| `ppo` | Stable-Baselines3 PPO | Needs `--with deep_rl` |
+| `sac` | Stable-Baselines3 Soft Actor-Critic | Needs `--with deep_rl`. Off-policy, native continuous `Box` control; see `games/car_racing/config/gs_sac.yaml` |
 
-Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`. See the root `README.md` or `games/tmnf/README.md` for full param reference.
+Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`; see
+[`docs/policies/hyperparameters.md`](../../docs/policies/hyperparameters.md).
+
+### Linear output options
+
+For `hill_climbing`, `genetic` and `cmaes`, in `policy_params`:
+
+| Key | Code default | CarRacing configs | Effect |
+|---|---|---|---|
+| `bias_term` | `false` | `true` | One constant weight per head, stored as `bias` |
+| `proportional_pedals` | `false` | `true` | Gas and brake are the score clipped to [0, 1] instead of on/off at 0 |
+
+With both on a policy has 3 x (18 + 1) = **57 weights** (54 without). The weights file records the options that are
+on, and loading it with different ones raises an error. Experiment folders created before these keys existed have
+neither in their `training_params.yaml`, so they load and drive as before.
+
+### CMA-ES run
+
+```bash
+python grid_search.py games/car_racing/config/gs_cmaes.yaml --game car_racing --no-interrupt
+python main.py experiments/car_racing/cmaes/car_racing/gs_car_racing_cmaes_v2__pop32 --game car_racing --eval
+```
+
+| Setting | Value | Why |
+|---|---|---|
+| `population_size` | 32 | About twice the default for 57 weights, for a less noisy ranking |
+| `eval_episodes` | 8 | Tracks differ a lot; 4 episodes rank poorly |
+| `common_episode_seeds` | on | Every candidate of a generation drives the same tracks (never a held-out one) |
+| `champion_confirm_episodes` | 20 | A lucky candidate must win again on fresh tracks before it takes the title |
+| `initial_sigma` | 0.1 | Some normalised observations reach several units, so larger steps saturate the outputs |
+| `initial_accel_bias`, `initial_brake_bias` | 0.5, -0.5 | A zero mean barely moves; this one drives forward from the start |
+| `n_sims`, `n_workers` | 1000, 2 | About 10 hours on 2 busy cores (estimate) |
+
+`policy_weights_mean.yaml` (the search mean) is written every generation next to the champion.
+`common_episode_seeds` also works with `genetic` and `lstm` on this game.

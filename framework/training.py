@@ -42,6 +42,7 @@ from framework.live_monitor import make_live_monitor
 from framework.obs_fingerprint import check_or_record_obs_fingerprint
 from framework.obs_spec import ObsSpec
 from framework.policies import (
+    LINEAR_OUTPUT_KEYS,
     POLICY_REGISTRY,
     BasePolicy,
     GeneticPolicy,
@@ -2465,7 +2466,7 @@ def _resolve_episode_seed_base(
     if loop_type not in _PARALLEL_EVAL_LOOPS or not hasattr(env, "set_episode_seed"):
         raise ValueError(
             "common_episode_seeds needs a genetic / cmaes policy and an env with set_episode_seed() "
-            f"(SC2 minigames); got policy_type={policy_type!r} on game={game_name!r}."
+            f"(SC2 minigames, CarRacing); got policy_type={policy_type!r} on game={game_name!r}."
         )
     check = getattr(env, "check_episode_seed_support", None)
     if check is not None:
@@ -2572,6 +2573,9 @@ def train_rl(
         _preflight_cls = _resolve_policy_class(policy_type)
         _assert_policy_compatible(_preflight_cls, policy_type, game_name)
         _preflight_cls._validate_params(policy_params)
+
+    if cold_start and any(policy_params.get(k) for k in LINEAR_OUTPUT_KEYS):
+        raise ValueError(f"policy_params {list(LINEAR_OUTPUT_KEYS)} are not applied by the probe/cold-start phase")
 
     check_training_seed(game_name, policy_params)
     check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize)

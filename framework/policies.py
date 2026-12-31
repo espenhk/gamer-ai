@@ -259,6 +259,21 @@ def check_continuous_action_compatible(game_name: str, policy_type: str) -> tupl
 # WeightedLinearPolicy
 # ---------------------------------------------------------------------------
 
+#: ``policy_params`` keys that change what a linear policy's weights mean.  Both
+#: default to off; a weights file written with one on records it (issue #661).
+LINEAR_OUTPUT_KEYS = ("bias_term", "proportional_pedals")
+
+
+def check_linear_output(cfg: dict, bias_term: bool, proportional_pedals: bool, source: str) -> None:
+    """Raise if saved linear weights were written for other output options than asked."""
+    asked = {"bias_term": bias_term, "proportional_pedals": proportional_pedals}
+    saved = {k: bool(cfg.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
+    if saved != asked:
+        raise ValueError(
+            f"{source}: weights were saved with {saved} but policy_params asks for {asked}. "
+            "Set policy_params to match the file, or pass --re-initialize."
+        )
+
 
 @register_policy
 class WeightedLinearPolicy(BasePolicy):
@@ -268,6 +283,10 @@ class WeightedLinearPolicy(BasePolicy):
     Output convention:
         head_names[0]  → clipped to [-1, 1]   (continuous, e.g. steering)
         head_names[1:] → thresholded at 0      (binary on/off, e.g. accel, brake)
+
+    With ``proportional_pedals`` heads 1.. are clipped to [0, 1] instead, and
+    with ``bias_term`` every head gets one more weight (``bias``) added to its
+    score.  Both are off by default.
 
     Weights are stored as {head}_weights in YAML; existing TMNF files
     (steer_weights / accel_weights / brake_weights) are byte-compatible.
@@ -279,7 +298,12 @@ class WeightedLinearPolicy(BasePolicy):
 
     POLICY_TYPE = "hill_climbing"
     LOOP_TYPE = "hill_climbing"
+    # Empty = not validated, so the two output options are read but not listed.
     VALID_POLICY_PARAMS: ClassVar[frozenset[str]] = frozenset()
+
+    # Class defaults so instances built with ``object.__new__`` have them.
+    _bias_term: bool = False
+    _proportional_pedals: bool = False
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -290,7 +314,12 @@ class WeightedLinearPolicy(BasePolicy):
         obs_spec: ObsSpec,
         head_names: list[str],
         weights_file: str | None = None,
+        *,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
     ) -> None:
+        self._bias_term = bool(bias_term)
+        self._proportional_pedals = bool(proportional_pedals)
         self._obs_spec = obs_spec
         self._head_names = list(head_names)
         self._weights_file = weights_file
@@ -307,9 +336,14 @@ class WeightedLinearPolicy(BasePolicy):
         cfg: dict,
         obs_spec: ObsSpec,
         head_names: list[str],
+        *,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
     ) -> WeightedLinearPolicy:
         """Create a policy from a weights dict (not backed by a file)."""
         obj = object.__new__(cls)
+        obj._bias_term = bool(bias_term)
+        obj._proportional_pedals = bool(proportional_pedals)
         obj._weights_file = None
         obj._obs_spec = obs_spec
         obj._head_names = list(head_names)
@@ -321,8 +355,21 @@ class WeightedLinearPolicy(BasePolicy):
     # ------------------------------------------------------------------
 
     def to_cfg(self) -> dict:
-        names = self._obs_spec.names
-        return {f"{h}_weights": {n: float(self._weights[h][i]) for i, n in enumerate(names)} for h in self._head_names}
+        names = self._weight_names()
+        cfg: dict = {
+            f"{h}_weights": {n: float(self._weights[h][i]) for i, n in enumerate(names)} for h in self._head_names
+        }
+        cfg.update(self._output_flags())
+        return cfg
+
+    def _weight_names(self) -> list[str]:
+        """Names of one head's weights: the observation features, then ``bias``."""
+        return [*self._obs_spec.names, *(["bias"] if self._bias_term else [])]
+
+    def _output_flags(self) -> dict:
+        """The output options that are on (none: the file format is unchanged)."""
+        flags = {"bias_term": self._bias_term, "proportional_pedals": self._proportional_pedals}
+        return {k: True for k, v in flags.items() if v}
 
     def save(self, path: str) -> None:
         with atomic_path(path) as tmp, open(tmp, "w") as f:
@@ -338,8 +385,10 @@ class WeightedLinearPolicy(BasePolicy):
 
     def with_flat(self, flat: np.ndarray) -> WeightedLinearPolicy:
         """Return a new policy with weights replaced by a flat vector."""
-        n = self._obs_spec.dim
+        n = self._obs_spec.dim + int(self._bias_term)
         obj = object.__new__(type(self))
+        obj._bias_term = self._bias_term
+        obj._proportional_pedals = self._proportional_pedals
         obj._obs_spec = self._obs_spec
         obj._head_names = self._head_names
         obj._weights_file = self._weights_file
@@ -357,6 +406,8 @@ class WeightedLinearPolicy(BasePolicy):
         """
         rng = np.random.default_rng()
         obj = object.__new__(type(self))
+        obj._bias_term = self._bias_term
+        obj._proportional_pedals = self._proportional_pedals
         obj._obs_spec = self._obs_spec
         obj._head_names = self._head_names
         obj._weights_file = self._weights_file
@@ -378,9 +429,15 @@ class WeightedLinearPolicy(BasePolicy):
         norm_obs = obs / self._obs_spec.scales
         outputs = []
         for i, head in enumerate(self._head_names):
-            score = float(np.dot(self._weights[head], norm_obs))
+            w = self._weights[head]
+            if self._bias_term:
+                score = float(np.dot(w[:-1], norm_obs)) + float(w[-1])
+            else:
+                score = float(np.dot(w, norm_obs))
             if i == 0:
                 outputs.append(float(np.clip(score, -1.0, 1.0)))  # continuous head
+            elif self._proportional_pedals:
+                outputs.append(float(np.clip(score, 0.0, 1.0)))
             else:
                 outputs.append(1.0 if score > 0.0 else 0.0)  # binary head
         return np.array(outputs, dtype=np.float32)
@@ -390,7 +447,7 @@ class WeightedLinearPolicy(BasePolicy):
     # ------------------------------------------------------------------
 
     def _apply_cfg(self, cfg: dict) -> None:
-        names = self._obs_spec.names
+        names = self._weight_names()
         self._weights = {}
         for head in self._head_names:
             key = f"{head}_weights"
@@ -413,8 +470,10 @@ class WeightedLinearPolicy(BasePolicy):
                     type(cfg).__name__,
                 )
                 cfg = {}
+            if cfg:
+                check_linear_output(cfg, self._bias_term, self._proportional_pedals, self._weights_file)
             first_key = f"{self._head_names[0]}_weights"
-            loaded_dim = len(cfg.get(first_key, {}))
+            loaded_dim = len([n for n in cfg.get(first_key, {}) if n != "bias"])
             if loaded_dim != len(names):
                 logger.warning(
                     "[WeightedLinearPolicy] loaded weights dim=%d doesn't match obs_dim=%d; "
@@ -427,9 +486,10 @@ class WeightedLinearPolicy(BasePolicy):
         return self._init_random()
 
     def _init_random(self) -> dict:
-        names = self._obs_spec.names
+        names = self._weight_names()
         rng = np.random.default_rng()
-        cfg = {f"{h}_weights": {n: float(rng.standard_normal()) for n in names} for h in self._head_names}
+        cfg: dict = {f"{h}_weights": {n: float(rng.standard_normal()) for n in names} for h in self._head_names}
+        cfg.update(self._output_flags())
         if self._weights_file is not None:
             with atomic_path(self._weights_file) as tmp, open(tmp, "w") as f:
                 yaml.dump(cfg, f, default_flow_style=False, sort_keys=False)
@@ -443,7 +503,13 @@ class WeightedLinearPolicy(BasePolicy):
         if re_initialize and os.path.exists(weights_file):
             os.remove(weights_file)
             logger.info("[WeightedLinearPolicy] removed existing weights file for re-initialization: %s", weights_file)
-        return cls(obs_spec, head_names, weights_file)
+        return cls(
+            obs_spec,
+            head_names,
+            weights_file,
+            bias_term=policy_params.get("bias_term", False),
+            proportional_pedals=policy_params.get("proportional_pedals", False),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -893,8 +959,12 @@ class GeneticPolicy(BasePolicy):
     POLICY_TYPE = "genetic"
     LOOP_TYPE = "genetic"
     VALID_POLICY_PARAMS: ClassVar[frozenset] = frozenset(
-        {"population_size", "elite_k", "mutation_scale", "mutation_share", "eval_episodes"}
+        {"population_size", "elite_k", "mutation_scale", "mutation_share", "eval_episodes", *LINEAR_OUTPUT_KEYS}
     )
+
+    # Class defaults: the TMNF subclass does not pass the output options.
+    _bias_term: bool = False
+    _proportional_pedals: bool = False
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -909,9 +979,13 @@ class GeneticPolicy(BasePolicy):
         mutation_scale: float = 0.1,
         mutation_share: float = 1.0,
         eval_episodes: int = 1,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
     ) -> None:
         self._obs_spec = obs_spec
         self._head_names = list(head_names)
+        self._bias_term = bool(bias_term)
+        self._proportional_pedals = bool(proportional_pedals)
         self._pop_size = population_size
         self._elite_k = min(elite_k, population_size)
         self._mutation_scale = mutation_scale
@@ -925,7 +999,13 @@ class GeneticPolicy(BasePolicy):
 
     def _make_member(self, cfg: dict) -> WeightedLinearPolicy:
         """Factory for population members.  Subclasses can override."""
-        return WeightedLinearPolicy.from_cfg(cfg, self._obs_spec, self._head_names)
+        return WeightedLinearPolicy.from_cfg(
+            cfg,
+            self._obs_spec,
+            self._head_names,
+            bias_term=self._bias_term,
+            proportional_pedals=self._proportional_pedals,
+        )
 
     @property
     def population(self) -> list[WeightedLinearPolicy]:
@@ -946,7 +1026,7 @@ class GeneticPolicy(BasePolicy):
     def initialize_random(self) -> None:
         """Build a fresh random population."""
         rng = np.random.default_rng()
-        names = self._obs_spec.names
+        names = [*self._obs_spec.names, *(["bias"] if self._bias_term else [])]
         pop = []
         for _ in range(self._pop_size):
             cfg = {f"{h}_weights": {n: float(rng.standard_normal()) for n in names} for h in self._head_names}
@@ -1044,9 +1124,17 @@ class GeneticPolicy(BasePolicy):
             mutation_scale=policy_params.get("mutation_scale", policy_params.get("_mutation_scale_fallback", 0.1)),
             mutation_share=policy_params.get("mutation_share", policy_params.get("_mutation_share_fallback", 1.0)),
             eval_episodes=policy_params.get("eval_episodes", 1),
+            bias_term=policy_params.get("bias_term", False),
+            proportional_pedals=policy_params.get("proportional_pedals", False),
         )
         if os.path.exists(weights_file) and not re_initialize:
-            champion = WeightedLinearPolicy(obs_spec, head_names, weights_file)
+            champion = WeightedLinearPolicy(
+                obs_spec,
+                head_names,
+                weights_file,
+                bias_term=policy._bias_term,
+                proportional_pedals=policy._proportional_pedals,
+            )
             policy.initialize_from_champion(champion)
             logger.info("[GeneticPolicy] seeded population from champion at %s", weights_file)
         else:

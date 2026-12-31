@@ -106,6 +106,8 @@ _ABBREV = {
     "max_episode_steps": "mes",
     "discrete_levels": "dlv",
     "render_mode": "rmode",
+    # car_racing training params
+    "skip_state_render": "ssr",
     # neural_net policy params
     "hidden_sizes": "hs",
     "hidden_size": "hsize",

@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed — CarRacing no longer draws the image nobody reads (issue #656)
+
+- `CarRacing-v3` draws a 96x96 image on every step, which this project's vector observation
+  discards. It is now skipped by default, with identical physics, rewards, termination and
+  observations. A step is about 26-30x cheaper in CPU time and an evolutionary episode
+  33-46x; a SAC training step only 1.2-1.6x, since the learner dominates it (measured on a
+  loaded 4-core machine).
+- New training param `skip_state_render` (default `true`). Set it to `false` to draw as before.
+  `CarRacingEnv.renders_observation_image` tells a pixel consumer whether the image is real.
+- The skip applies only to Gymnasium source it was checked against (1.0.0, 1.1.1, 1.2.3,
+  1.3.0, 1.4.0); any other renders as before and logs a warning.
+
 ### Fixed — `sc2_reinforce` could not learn where to click (issue #652)
 
 - The spatial head's update did not depend on the click: it pushed both outputs up or down with

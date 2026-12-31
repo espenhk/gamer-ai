@@ -223,6 +223,8 @@ class TestEnvStandardScore(unittest.TestCase):
             )
             row = evaluate_policy(spec, _Constant(), [0])[0]
             env = spec.make_env_fn()  # the training env: cuts off off-track
+            # The same env evaluation uses, which by default does not draw the image.
+            self.assertFalse(env.renders_observation_image)
             try:
                 env.reset(seed=0)
                 training_reward, done = 0.0, False

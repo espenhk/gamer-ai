@@ -4,7 +4,7 @@ The PySC2 API exposes a rich observation: structured ``player`` totals, two
 spatial feature-layer stacks (minimap and screen), per-unit feature lists, and
 score breakdowns.  The framework policies (linear, MLP, evolutionary) consume
 flat fixed-size vectors, so the SC2 integration projects PySC2's observation
-into one of three preset specs (issue #126):
+into one of four preset specs (issue #126, #637):
 
 ``SC2_MINIGAME_OBS_SPEC``  (15 dims)
     Compact spec covering player totals plus a few spatial summary statistics.
@@ -35,8 +35,13 @@ into one of three preset specs (issue #126):
       2-D structure).
     * ``player_id`` — fixed per game; only meaningful in multi-agent settings.
 
+``SC2_MOVE_ATTACK_OBS_SPEC``  (74 dims)
+    Opt-in preset for the move-and-attack minigames (issue #637): ten own-unit
+    slots, the five nearest targets and a few scalars.  No economy inputs.
+    Never a map default.  See :mod:`games.sc2.unit_slots`.
+
 Map → preset selection is done by ``get_spec(map_name, preset=None)``.  Pass
-an explicit ``preset`` (``"minigame"`` / ``"ladder"`` / ``"rich"``) to override
+an explicit ``preset`` (``"minigame"`` / ``"ladder"`` / ``"rich"`` / ``"move_attack"``) to override
 the default mapping.
 """
 
@@ -45,7 +50,8 @@ from __future__ import annotations
 import numpy as np
 
 from framework.obs_spec import ObsDim, ObsSpec
-from games.sc2.actions import FUNCTION_IDS
+from games.sc2.actions import FN_SUBSET_PRESETS, FUNCTION_IDS
+from games.sc2.unit_slots import N_OWN_SLOTS, N_TARGETS, OWN_FIELDS, TARGET_FIELDS
 
 # ---------------------------------------------------------------------------
 # Per-block dim definitions
@@ -272,6 +278,40 @@ _MINIMAP_BEACON_DIMS: list[ObsDim] = [
 ]
 
 
+# --- Own-unit slots and nearest targets (move_attack only, issue #637) -------
+# (scale, description) per field; values are built in games/sc2/unit_slots.py.
+_OWN_FIELD_META = {
+    "count": (1.0, "units in the slot (0 = empty slot, 1 = a single unit)"),
+    "x": (1.0, "x, -1 (left edge) to 1 (right edge)"),
+    "y": (1.0, "y, -1 (top edge) to 1 (bottom edge)"),
+    "hp": (1.0, "mean HP / max HP"),
+}
+_TARGET_FIELD_META = {
+    "present": (1.0, "1 if the target exists"),
+    "x": (1.0, "x, -1 (left edge) to 1 (right edge)"),
+    "y": (1.0, "y, -1 (top edge) to 1 (bottom edge)"),
+    "hp": (1.0, "HP / max HP (0 for units without HP)"),
+    "baneling": (1.0, "1 if the target is a Baneling"),
+}
+
+_OWN_SLOT_DIMS: list[ObsDim] = [
+    ObsDim(f"own_{i}_{f}", _OWN_FIELD_META[f][0], f"Own-unit slot {i}: {_OWN_FIELD_META[f][1]}")
+    for i in range(N_OWN_SLOTS)
+    for f in OWN_FIELDS
+]
+
+_TARGET_SLOT_DIMS: list[ObsDim] = [
+    ObsDim(f"target_{i}_{f}", _TARGET_FIELD_META[f][0], f"Target {i} (0 = nearest): {_TARGET_FIELD_META[f][1]}")
+    for i in range(N_TARGETS)
+    for f in TARGET_FIELDS
+]
+
+
+def _pick(dims: list[ObsDim], *names: str) -> list[ObsDim]:
+    by_name = {d.name: d for d in dims}
+    return [by_name[n] for n in names]
+
+
 # ---------------------------------------------------------------------------
 # Preset assembly
 # ---------------------------------------------------------------------------
@@ -319,6 +359,22 @@ _RICH_DIMS: list[ObsDim] = (
 #: ~103-dim research preset.
 SC2_RICH_OBS_SPEC: ObsSpec = ObsSpec(_RICH_DIMS)
 
+# Move-and-attack preset.  Only the availability bits of the ``minigame_move``
+# action subset are kept; ``available_fn_0`` (no_op) is always 1 and so also
+# serves as the constant input the linear policies otherwise lack.
+_MOVE_ATTACK_DIMS: list[ObsDim] = (
+    _OWN_SLOT_DIMS
+    + _TARGET_SLOT_DIMS
+    + _pick(_SELECTED_DIMS, "selected_count")
+    + _WEAPON_COOLDOWN_DIMS
+    + _SCREEN_VISIBILITY_DIMS
+    + _pick(_AVAILABLE_ACTIONS_DIMS, *(f"available_fn_{i}" for i in FN_SUBSET_PRESETS["minigame_move"]))
+    + _MINIMAP_BEACON_DIMS
+)
+
+#: 74-dim opt-in preset for the move-and-attack minigames.
+SC2_MOVE_ATTACK_OBS_SPEC: ObsSpec = ObsSpec(_MOVE_ATTACK_DIMS)
+
 
 # ---------------------------------------------------------------------------
 # Derived constants — mirror the style used by games.tmnf / games.torcs.
@@ -355,6 +411,7 @@ _PRESETS: dict[str, ObsSpec] = {
     "minigame": SC2_MINIGAME_OBS_SPEC,
     "ladder": SC2_LADDER_OBS_SPEC,
     "rich": SC2_RICH_OBS_SPEC,
+    "move_attack": SC2_MOVE_ATTACK_OBS_SPEC,
 }
 
 
@@ -367,7 +424,7 @@ def get_spec(map_name: str, preset: str | None = None) -> ObsSpec:
         PySC2 map name.  When *preset* is omitted the default mapping is:
         minigame names → ``minigame``; anything else → ``ladder``.
     preset :
-        Optional explicit preset key (``"minigame"`` / ``"ladder"`` / ``"rich"``).
+        Optional explicit preset key (``"minigame"`` / ``"ladder"`` / ``"rich"`` / ``"move_attack"``).
         When set, overrides the map-name default.  Lets users opt into the
         ``rich`` superset without renaming their map.
 

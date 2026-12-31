@@ -197,6 +197,14 @@ def _parse_replay_info(info: Any) -> tuple[int, dict[int, str]]:
     return winner_id, player_races
 
 
+def _has_neutral_targets(info: Any) -> bool:
+    """True when a replay_info proto names a map whose objective is neutral."""
+    from games.sc2.client import _NEUTRAL_TARGET_MAPS
+
+    path = str(getattr(info, "local_map_path", "")).replace("\\", "/")
+    return pathlib.PurePosixPath(path).stem in _NEUTRAL_TARGET_MAPS
+
+
 def _resolve_player_id(player_id: int | str, winner_id: int) -> int:
     """Convert *player_id* (``"winner"`` or a positive integer) to a concrete integer."""
     if player_id == _WINNER_SENTINEL:
@@ -326,7 +334,7 @@ def replay_observations(
             use_feature_units=True,
         )
 
-        state = _ObsExtractState()
+        state = _ObsExtractState(neutral_targets=_has_neutral_targets(info))
         skipped_unknown = 0
 
         while True:
@@ -460,7 +468,7 @@ def _read_one_replay(
             use_feature_units=True,
         )
 
-        state = _ObsExtractState()
+        state = _ObsExtractState(neutral_targets=_has_neutral_targets(info))
         skipped_unknown = 0
         pairs: list[tuple[np.ndarray, np.ndarray]] = []
 

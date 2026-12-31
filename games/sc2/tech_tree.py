@@ -159,7 +159,7 @@ _ZERG_BUILDING_PREREQS: dict[str, frozenset[str]] = {
     "SpineCrawler": frozenset({"SpawningPool"}),
     "SporeCrawler": frozenset({"EvolutionChamber"}),
     "HydraliskDen": frozenset({"Lair", "Hive"}),
-    "LurkerDenMP": frozenset({"HydraliskDen"}),
+    "LurkerDen": frozenset({"HydraliskDen"}),
     "Spire": frozenset({"Lair", "Hive"}),
     "NydusNetwork": frozenset({"Lair", "Hive"}),
     "InfestationPit": frozenset({"Lair", "Hive"}),
@@ -347,7 +347,7 @@ STRUCTURE_NAMES: frozenset[str] = frozenset(
         "RoachWarren",
         "BanelingNest",
         "HydraliskDen",
-        "LurkerDenMP",
+        "LurkerDen",
         "Spire",
         "GreaterSpire",
         "NydusNetwork",
@@ -569,7 +569,7 @@ PRECONDITIONS: dict[int, Preconditions] = {
     91: _build("SpineCrawler"),
     92: _build("SporeCrawler"),
     93: _build("NydusNetwork"),
-    94: _build("LurkerDenMP"),
+    94: _build("LurkerDen"),
     # Zerg training / morphs
     95: _train("Drone"),
     96: _train("Overlord"),
@@ -585,7 +585,7 @@ PRECONDITIONS: dict[int, Preconditions] = {
     106: _train("BroodLord", extra_buildings=_and("GreaterSpire")),  # Train_BroodLord_quick
     107: _train("Viper", extra_buildings=_and("Hive")),
     108: _train("Ultralisk", extra_buildings=_and("UltraliskCavern")),
-    109: _train("Lurker", extra_buildings=_and("LurkerDenMP")),  # Train_Lurker_quick
+    109: _train("Lurker", extra_buildings=_and("LurkerDen")),  # Train_Lurker_quick
     110: _train("Queen", extra_buildings=_and("SpawningPool")),
     111: _train("Lair", extra_buildings=_and("SpawningPool")),  # Morph_Lair
     112: _train("Hive", extra_buildings=_and("InfestationPit")),  # Morph_Hive
@@ -729,13 +729,10 @@ def fn_idx_satisfied(
     attempt to auto-emit a ``select_point`` on the Barracks before replaying
     the train action on the next tick.
 
-    **Note on off-screen buildings.** The caller typically passes
-    ``owned_buildings | {types visible on screen}``; owned buildings that
-    have scrolled off-screen remain in the mask even though the resolver
-    can only auto-select units/buildings with a cached screen position.  If
-    the producer is off-screen the action will silently no-op that tick.
-    This is an intentional trade-off: keeping the mask stable (no
-    camera-driven flicker) at the cost of an occasional wasted step.
+    This function does not check that the resolver can make the selection.
+    ``SC2Client`` does that before calling it when it has PySC2's
+    ``available_actions``: a producer with no cached screen position hides
+    the actions that need it.
 
     Parameters
     ----------
@@ -751,9 +748,6 @@ def fn_idx_satisfied(
         means nothing is selectable.  ``ANY_UNIT`` actions are satisfied
         whenever this set is non-empty; ``OF_TYPE`` actions are satisfied
         when any accessible type is in :attr:`Preconditions.selection_target`.
-        Auto-selection by the resolver only succeeds for types that are
-        currently in ``_screen_xy_by_unit_type``; types present only via
-        ``owned_buildings`` may no-op if off-screen.
     minerals :
         Current mineral count.  Defaults to ``inf`` so callers that
         don't track resources still allow all actions (backwards

@@ -223,7 +223,8 @@ def _run_episode(
         The info dict returned by ``env.reset()`` for this episode.
         Forwarded to ``policy.on_episode_start(info=reset_info)`` so
         that policies can prime state (e.g. available-actions masks)
-        before the first ``policy(obs)`` call.
+        before the first ``policy(obs)`` call.  With a warm-up, the info
+        of the last warm-up step is forwarded instead.
 
     Returns
     -------
@@ -244,7 +245,11 @@ def _run_episode(
     lateral_offset_sum = 0.0
     lateral_offset_steps = 0
 
-    policy.on_episode_start(info=reset_info or {})
+    # Warm-up steps never reach the policy, so with a warm-up the episode starts
+    # for it on the info of the last warm-up step (#593).
+    has_warmup = warmup_action is not None and warmup_steps > 0
+    if not has_warmup:
+        policy.on_episode_start(info=reset_info or {})
 
     def _batch_obs(obs_arr: np.ndarray) -> bool:
         return isinstance(obs_arr, np.ndarray) and obs_arr.ndim == 2
@@ -270,6 +275,8 @@ def _run_episode(
         next_obs, reward, terminated, truncated, info = env.step(action)
         total_reward += reward
         steps += 1
+        if in_warmup and (steps == warmup_steps or terminated or truncated):
+            policy.on_episode_start(info=info)
         lo = info.get("lateral_offset")
         if lo is not None:
             lateral_offset_sum += abs(float(lo))

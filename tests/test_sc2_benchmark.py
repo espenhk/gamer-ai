@@ -125,13 +125,14 @@ class _Env:
 class _Policy:
     def __init__(self):
         self.calls = 0
+        self.start_info = None
 
     def __call__(self, obs):
         self.calls += 1
         return np.zeros(4)
 
     def on_episode_start(self, **kwargs):
-        pass
+        self.start_info = kwargs["info"]
 
     def update(self, *args, **kwargs):
         pass
@@ -142,6 +143,8 @@ def test_play_episode_warms_up_then_returns_final_score():
     assert benchmark.play_episode(env, policy) == 3.0
     np.testing.assert_array_equal(env.actions[0], WARMUP_ACTION)
     assert policy.calls == 2
+    # #593: the policy starts on the info of the warm-up step, not of reset().
+    assert policy.start_info == {"score": 1.0}
 
 
 def test_cmaes_policy_provides_a_parallel_eval_template():

@@ -36,6 +36,7 @@
   - [test\_tmnf\_obs\_spec.py — configurable lookahead observation (issue #493)](#test_tmnf_obs_specpy--configurable-lookahead-observation-issue-493)
   - [test\_new\_best\_logging.py — `_log_new_best_details` + `_print_episode_summary`](#test_new_best_loggingpy--_log_new_best_details--_print_episode_summary)
   - [test\_run\_episode\_speed\_steer\_trace.py — RunTrace telemetry: steer in throttle\_state, speed\_trace (issue #461)](#test_run_episode_speed_steer_tracepy--runtrace-telemetry-steer-in-throttle_state-speed_trace-issue-461)
+  - [test\_training\_warmup\_episode\_start.py — `on_episode_start` and warm-up (issue #593)](#test_training_warmup_episode_startpy--on_episode_start-and-warm-up-issue-593)
   - [test\_utils.py — math/state-extraction utils](#test_utilspy--mathstate-extraction-utils)
   - [test\_track.py — centreline geometry helpers](#test_trackpy--centreline-geometry-helpers)
   - [test\_tmnf\_steering\_sign.py — TMNF steering sign convention (issue #601)](#test_tmnf_steering_signpy--tmnf-steering-sign-convention-issue-601)
@@ -944,6 +945,9 @@ files are written without crashing).
 - `throttle_state` entries are now `(accel, brake, steer)` 3-tuples (previously `(accel, brake)`) — steer is read from `action_stats[0]`, same source already used for the turning-rate counter
 - `speed_trace` is sampled from `info["speed_ms"]` at the same cadence as `pos_x`/`pos_z` (every `_TRACE_SAMPLE_EVERY` steps); stays empty for games that never report `speed_ms` (mirrors the `track_progress` gating pattern)
 
+### test_training_warmup_episode_start.py — `on_episode_start` and warm-up (issue #593)
+- `_run_episode` calls `on_episode_start` exactly once, before the first policy action: with the reset info when there is no warm-up, with the last warm-up step's info when there is one, including an episode that ends inside the warm-up
+
 ## SC2
 
 `games/sc2/` — the StarCraft 2 integration via PySC2. Largest per-game
@@ -1068,7 +1072,7 @@ with the SC2 binary.
 - `TestBuildingPrereqsMet`: no-prereq buildings always buildable; Terran chain (Barracks needs SupplyDepot; FusionCore needs Starport); Zerg OR-set semantics (Spire requires Lair OR Hive)
 - `TestFnIdxSatisfiedTerran`: Build_FusionCore_screen blocked when only CC + SCV visible; unlocked once Starport exists (regression for the issue body); Build_SupplyDepot only needs a worker selected; Train_Marine needs Barracks selected (SCV selection rejected); Train_Marauder needs BarracksTechLab; Train_Battlecruiser chain (Starport + StarportTechLab + FusionCore); Effect_Stim needs Stim upgrade and Marine/Marauder selected (SCV rejected)
 - `TestFnIdxSatisfiedProtoss`: Carrier needs FleetBeacon; Stalker accepts Gateway OR WarpGate selection
-- `TestFnIdxSatisfiedZerg`: Morph_Hive needs Lair selected + InfestationPit exists; Train_Lurker needs Hydralisk selected + LurkerDenMP; Train_Baneling needs Zergling selected + BanelingNest (Roach rejected); Morph_Overseer needs Overlord selected + Lair OR Hive (Zergling rejected); Morph_Lair needs Hatchery selected + SpawningPool; Train_BroodLord needs Corruptor selected + GreaterSpire
+- `TestFnIdxSatisfiedZerg`: Morph_Hive needs Lair selected + InfestationPit exists; Train_Lurker needs Hydralisk selected + LurkerDen; Train_Baneling needs Zergling selected + BanelingNest (Roach rejected); Morph_Overseer needs Overlord selected + Lair OR Hive (Zergling rejected); Morph_Lair needs Hatchery selected + SpawningPool; Train_BroodLord needs Corruptor selected + GreaterSpire
 - `TestMorphsFullyIntegrated`: morph fn_ids route through UNIT_PRODUCERS via `_train()`; Morph_Archon accepts HighTemplar OR DarkTemplar (Zealot rejected); Morph_SiegeMode needs SiegeTank + FactoryTechLab; Morph_Unsiege needs SiegeTankSieged
 - `TestUniversalActions`: no_op / select_army / select_point always satisfied; Move_screen requires any unit selected
 - `TestResourceCostFilter` (issue #357): insufficient minerals blocks build/train actions (0 minerals blocks SupplyDepot); boundary condition — exactly at cost is allowed, one below is not; vespene cost gates actions independently; battlecruiser double-cost (400 minerals + 300 vespene) requires both; universal no-cost actions (no_op, select_army, Move_screen) pass with zero resources; morph-only mode-change actions (SiegeMode, Unsiege) have no resource cost and pass with zero minerals; backwards-compatible call without minerals/vespene args defaults to infinity (all existing callers unaffected); every fn_idx in RESOURCE_COSTS is a known PRECONDITIONS key; Zerg morph cost (Morph_Lair: 150 minerals + 100 vespene)
@@ -1103,7 +1107,8 @@ with the SC2 binary.
 ### test_sc2_client.py — PySC2 client wrapper
 - neutral-target info keys: `target_count` / `target_cx` / `target_cy` on the neutral-target minigames only (issue #583)
 - minigame flat obs shape; score-delta threading; player_relative centroid; terminal outcome recorded
-- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*`, except an any-unit action when the resolver has nothing to select; a chosen action PySC2 does not offer is replaced with `no_op`
+- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*` that the resolver can make (an any-unit action with something to select, a `Train_*` with its producer on screen); a chosen action PySC2 does not offer is replaced with `no_op`
+- renamed functions (#593): the four names PySC2 spells differently are mapped; `Morph_BroodLord_quick` maps back to fn_idx 115 only, and 106 and 115 are offered together; a `LurkerDen` in `feature_units` offers fn_idx 109
 - shared obs extraction (#350): the per-block extractors (`_player_features`, `_score_features`, …) and `_timestep_to_obs_info`'s flat-obs half are now thin wrappers over the module-level `extract_flat_obs` / free extractor functions in `games/sc2/client.py` (single code path shared with the offline replay reader). These tests exercise the instance-method API unchanged, so they also cover the module-level functions by delegation; flat-obs values and info-dict contents are asserted identical to before the refactor.
 - ladder flat obs shape; visibility tracking; fogged ≠ visible; ladder terminal outcome; non-terminal = None
 - info dict includes unit-aware `self_attack_range_px` derived from visible friendly `feature_units` (uses max friendly range from curated PySC2 unit-range table)
@@ -1785,7 +1790,7 @@ Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are n
 - `test_status_reports_configured_budget_and_random_floor`: partial / complete budget labels and the at-or-below-random flag
 - `test_score_continues_past_a_failing_directory`: the rest are still scored and the command exits non-zero
 - `test_collect_results_reads_each_file_once`: overlapping roots don't double count
-- `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned
+- `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned, and the policy starts on the warm-up step's info (#593)
 - `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs
 
 ## Integration tests (`tests/integration/`)

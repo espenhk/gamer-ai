@@ -1119,6 +1119,7 @@ class TestSC2ClientPartialIdMap(unittest.TestCase):
         self.client._available_actions = {0, 7}
         self.client._selected_count = 0.0
         self.client._selected_unit_types = frozenset()
+        self.client._screen_xy_by_unit_type = {"Barracks": (10, 10)}
         self.assertEqual(self.client._compute_available_fn_ids(None), {0, 1, 2, 7})
 
     def test_any_unit_action_is_masked_when_nothing_can_be_selected(self):
@@ -1126,16 +1127,79 @@ class TestSC2ClientPartialIdMap(unittest.TestCase):
         self.client._available_actions = {0}
         self.client._selected_count = 0.0
         self.client._selected_unit_types = frozenset()
-        # Move_screen (2) goes; Train_Marine (7) keeps the off-screen-producer trade-off.
-        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 7})
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0})
         self.client._screen_xy_by_unit_type = {"Marine": (10, 10)}
-        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 2, 7})
+        self.assertEqual(self.client._compute_available_fn_ids(None), {0, 2})
+
+    def test_train_action_is_masked_until_its_producer_is_on_screen(self):
+        """#593: with no cached Barracks the deferred Train_Marine would be a no_op."""
+        self.client._available_actions = {0}
+        self.client._selected_count = 0.0
+        self.client._selected_unit_types = frozenset()
+        self.client._owned_buildings = frozenset({"Barracks"})
+        self.assertNotIn(7, self.client._compute_available_fn_ids(None))
+        self.client._screen_xy_by_unit_type = {"Barracks": (10, 10)}
+        self.assertIn(7, self.client._compute_available_fn_ids(None))
 
     def test_unavailable_chosen_action_is_replaced_with_no_op(self):
         self.client._available_actions = {0, 7}
         call = self.client._action_to_call(np.array([2, 0.5, 0.5, 0], dtype=np.float32))
         self.assertEqual(call.function, 0)
         self.assertEqual(self.client._last_fn_idx, 0)
+
+
+class TestSC2ClientRenamedFunctions(unittest.TestCase):
+    """#593: four FUNCTION_IDS names that PySC2 spells differently."""
+
+    _ids = {
+        "Train_VikingFighter_quick": 498,
+        "Morph_Ravager_quick": 313,
+        "Morph_BroodLord_quick": 297,
+        "Morph_Lurker_quick": 306,
+    }
+
+    def setUp(self):
+        from unittest.mock import patch
+
+        import games.sc2.client as client_mod
+
+        functions = type("_Functions", (_KeyErrorFunctions,), {"_ids": self._ids})()
+        module = type("_Actions", (), {"FUNCTIONS": functions, "FunctionCall": _FakeFunctionCall})
+        lib = type("_Lib", (), {"actions": module})
+        fake = {"pysc2": type("_P", (), {"lib": lib}), "pysc2.lib": lib, "pysc2.lib.actions": module}
+        for patcher in (
+            patch.dict("sys.modules", fake),
+            patch.object(client_mod, "_pysc2_id_to_fn_idx", None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client_mod = client_mod
+
+    def test_renamed_functions_are_mapped_and_the_duplicate_has_one_owner(self):
+        id_map = self.client_mod._get_pysc2_id_to_fn_idx()
+        self.assertEqual(id_map, {498: 38, 313: 100, 297: 115, 306: 109})
+
+    def test_lurker_morph_is_offered_with_pysc2s_name_for_the_den(self):
+        client = SC2Client(map_name="Simple64", agent_race="zerg")
+        # PySC2's unit ids and names.
+        client._unit_type_id_to_name = {91: "HydraliskDen", 107: "Hydralisk", 504: "LurkerDen"}
+        ob = {"feature_units": np.array([[91, 1], [504, 1]], dtype=np.int32)}
+        client._owned_buildings = client._compute_owned_buildings(ob)
+        client._selected_count = 1.0
+        client._selected_unit_types = frozenset({"Hydralisk"})
+        client._screen_xy_by_unit_type = {"Hydralisk": (10, 10)}
+        client._available_actions = {306}
+        client._minerals, client._vespene = 500.0, 500.0
+        self.assertIn(109, client._compute_available_fn_ids(ob))
+
+    def test_both_brood_lord_indices_follow_the_same_pysc2_function(self):
+        client = SC2Client(map_name="Simple64", agent_race="zerg")
+        client._selected_count = 1.0
+        client._selected_unit_types = frozenset({"Corruptor"})
+        client._available_actions = {297}
+        self.assertEqual(client._compute_available_fn_ids(None), {106, 115})
+        client._available_actions = set()
+        self.assertEqual(client._compute_available_fn_ids(None), set())
 
 
 class TestSC2ClientAvailableFnIds(unittest.TestCase):

@@ -182,6 +182,14 @@ class TestRanking(_FakePySC2Case):
         obs, _ = self.observe([marine(10, 10, orders=1), marine(40, 10)])
         self.assertEqual((obs["own_0_busy"], obs["own_1_busy"]), (1.0, 0.0))
 
+    def test_a_cluster_reports_the_share_that_is_busy(self):
+        # Ten lone marines far apart plus two next to the first: slot 0 holds three.
+        lone = [marine(2 + 6 * i, 2 + 6 * i) for i in range(1, 10)]
+        cluster = [marine(2, 2, orders=1), marine(4, 2), marine(2, 5)]
+        obs, _ = self.observe(cluster + lone)
+        self.assertEqual(obs["own_0_count"], 3.0)
+        self.assertAlmostEqual(float(obs["own_0_busy"]), 1 / 3, places=6)
+
     def test_replay_extraction_ranks_the_same_way(self):
         units = self.UNITS(right=True)
         live, _ = self.observe(units)
@@ -244,6 +252,21 @@ class TestTranslation(_FakePySC2Case):
         call = self.call("move_target_1")
         self.assertEqual((call.function, call.arguments), (NO_OP, []))
         self.assertEqual(self.client.last_fn_idx, 0)
+
+    def test_unavailable_order_is_no_op(self):
+        # PySC2 raises ValueError for an unavailable function, so none may be sent.
+        self.observe([marine(10, 10, selected=True), shard(20, 20)], available=(NO_OP, SELECT_ARMY))
+        for name in ("move_target_0", "attack_target_0"):
+            call = self.call(name)
+            self.assertEqual((call.function, call.arguments), (NO_OP, []))
+            self.assertEqual(self.client.last_fn_idx, 0)
+            self.assertIsNone(self.client.last_target_xy)
+
+    def test_targets_are_forgotten_when_no_unit_is_on_screen(self):
+        self.observe([marine(10, 10, selected=True), shard(20, 20)])
+        _, info = self.observe([])
+        self.assertEqual(info["available_target_fn_ids"], set())
+        self.assertEqual(self.call("move_target_0").function, NO_OP)
 
     def test_targets_are_forgotten_with_the_episode(self):
         client = self.make_client()

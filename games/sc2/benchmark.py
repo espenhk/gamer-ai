@@ -88,10 +88,10 @@ def play_episode(env, policy) -> float:
     """Play one episode as the training loop does and return the raw PySC2 score."""
     from games.sc2.actions import WARMUP_ACTION
 
-    obs, info = env.reset()
-    policy.on_episode_start(info=info)
+    obs, _ = env.reset()
     # Same one-step warm-up as training (SC2Adapter.build_warmup).
     obs, _, terminated, truncated, info = env.step(WARMUP_ACTION)
+    policy.on_episode_start(info=info)
     while not (terminated or truncated):
         action = policy(obs)
         next_obs, reward, terminated, truncated, info = env.step(action)

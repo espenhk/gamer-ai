@@ -27,8 +27,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   is no longer resolved against SC2's own replay folder, and an action PySC2 cannot reverse
   is skipped instead of dropping the whole replay. Skipped actions are warned about per replay
   and counted in `bc_summary.json` as `n_actions_unreversible`.
-- Tested with the real PySC2 and `s2clientprotocol` and a fake SC2 process. Not yet run
-  against the SC2 binary.
+- Verified on SC2 4.10 (Base75689) from one `Simple64` replay, cloning player 1: 832
+  state-action pairs and saved weights, 28 `move_camera` steps skipped (not in the action
+  set), no unreversible actions.
 
 ### Fixed — SC2 map-access gate test and clock (issue #610)
 

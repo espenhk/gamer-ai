@@ -21,10 +21,13 @@ import numpy as np
 
 from framework.obs_spec import ObsSpec
 from games.sc2.actions import (
+    ATTACK_TARGET_FUNCTION_IDS,
     DUPLICATE_FN_IDS,
     FIRST_SLOT_FN_IDX,
     FUNCTION_IDS,
+    MOVE_TARGET_FUNCTION_IDS,
     SLOT_FUNCTION_IDS,
+    TARGET_FUNCTION_IDS,
     action_to_function_call,
     fn_ids_for_race,
     pysc2_function,
@@ -59,6 +62,8 @@ logger = logging.getLogger(__name__)
 # Used in _timestep_to_obs_info() to convert PySC2 available_actions IDs
 # into our fn_idx values (0-5); built once at import time.
 _FN_NAME_TO_IDX: dict[str, int] = {v: k for k, v in FUNCTION_IDS.items()}
+_MOVE_FN_IDX = _FN_NAME_TO_IDX["Move_screen"]
+_ATTACK_FN_IDX = _FN_NAME_TO_IDX["Attack_screen"]
 
 # ---------------------------------------------------------------------------
 # Spatial feature layer normalisation scales
@@ -416,6 +421,10 @@ class SC2Client:
         self._use_rich_obs: bool = "screen_self_NE_count" in _obs_name_set
         # move_attack preset: own-unit slots and nearest targets (issue #637).
         self._use_unit_slots: bool = "own_0_count" in _obs_name_set
+        # move_attack_targets preset: targets ranked from the selection (issue #649).
+        self._use_target_orders: bool = "own_0_busy" in _obs_name_set
+        # Normalised screen point of the last target order, None for other actions.
+        self._last_target_xy: tuple[float, float] | None = None
         self._unit_slots = UnitSlots()
         self._opponent_unit_slots = UnitSlots()
         self._cumulative_score: float = 0.0
@@ -532,6 +541,7 @@ class SC2Client:
         self._last_state_log_wall_s = None
         self._unit_slots.reset()
         self._opponent_unit_slots.reset()
+        self._last_target_xy = None
         if self._self_play and len(timesteps) > 1:
             self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1], self._opponent_unit_slots)
         return self._timestep_to_obs_info(timesteps[0])
@@ -655,7 +665,9 @@ class SC2Client:
                 else np.zeros(len(self._obs_names), dtype=np.float32)
             )
             opp_action = self._opponent_policy(opp_obs)
+            own_target_xy = self._last_target_xy
             opp_fn_call = self._action_to_call(np.asarray(opp_action, dtype=np.float32), self._opponent_unit_slots)
+            self._last_target_xy = own_target_xy
             timesteps = self._sc2_env.step([fn_call, opp_fn_call])
             # Update cached opponent observation for the next step.
             if len(timesteps) > 1:
@@ -738,6 +750,11 @@ class SC2Client:
         except Exception as exc:
             logger.warning("SC2Client.save_replay failed: %s", exc)
             return None
+
+    @property
+    def last_target_xy(self) -> tuple[float, float] | None:
+        """Normalised screen point of the last target order, else None."""
+        return self._last_target_xy
 
     @property
     def last_fn_idx(self) -> int:
@@ -1076,6 +1093,51 @@ class SC2Client:
             x0, y0, x1, y1 = max(x0 - 1, 0), max(y0 - 1, 0), min(x1 + 1, top), min(y1 + 1, top)
         return pysc2_actions.FunctionCall(fn_id, [[0], [x0, y0], [x1, y1]])
 
+    def _target_order_function(self, fn_idx: int) -> int:
+        """The fn_idx a target order is sent as: Move_screen or Attack_screen."""
+        return _MOVE_FN_IDX if fn_idx in MOVE_TARGET_FUNCTION_IDS else _ATTACK_FN_IDX
+
+    def _can_order_target(self, fn_idx: int) -> bool:
+        """True unless PySC2 reports the underlying order as unavailable."""
+        pysc2_id = self._pysc2_fn_id(FUNCTION_IDS[self._target_order_function(fn_idx)])
+        return self._available_actions is None or pysc2_id is None or pysc2_id in self._available_actions
+
+    def _target_rank(self, fn_idx: int) -> int:
+        """The target slot a ``move_target_j`` / ``attack_target_j`` action names."""
+        first = min(MOVE_TARGET_FUNCTION_IDS if fn_idx in MOVE_TARGET_FUNCTION_IDS else ATTACK_TARGET_FUNCTION_IDS)
+        return fn_idx - first
+
+    def _available_target_fn_ids(self, unit_slots: UnitSlots) -> set[int]:
+        """Target orders whose target exists and can be given to the selection."""
+        return {
+            fn_idx
+            for fn_idx in TARGET_FUNCTION_IDS
+            if self._target_rank(fn_idx) < len(unit_slots.targets) and self._can_order_target(fn_idx)
+        }
+
+    def _target_order_call(self, fn_idx: int, queue: float, unit_slots: UnitSlots) -> Any:
+        """Translate ``move_target_j`` / ``attack_target_j`` into a PySC2 ``FunctionCall``.
+
+        Target j is the one the last observation put in ``target_j``.  An absent
+        target, an unavailable order or another obs preset gives a ``no_op``.
+        """
+        from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
+
+        rank = self._target_rank(fn_idx)
+        if not self._use_target_orders or rank >= len(unit_slots.targets) or not self._can_order_target(fn_idx):
+            logger.debug("Action %s has no target or cannot be ordered; issuing no_op.", TARGET_FUNCTION_IDS[fn_idx])
+            self._last_fn_idx = 0
+            return pysc2_actions.FunctionCall(int(pysc2_actions.FUNCTIONS.no_op.id), [])
+        top = self._screen_size - 1
+        x, y = (int(np.clip(round(v), 0, top)) for v in unit_slots.targets[rank])
+        sent = self._target_order_function(fn_idx)
+        # Reward shaping and analytics see the order that was actually sent.
+        self._last_fn_idx = sent
+        self._last_target_xy = (x / max(top, 1), y / max(top, 1))
+        logger.debug("Action: %s  screen=(%d, %d)", TARGET_FUNCTION_IDS[fn_idx], x, y)
+        fn_id = int(getattr(pysc2_actions.FUNCTIONS, FUNCTION_IDS[sent]).id)
+        return pysc2_actions.FunctionCall(fn_id, [[int(np.clip(round(float(queue)), 0, 1))], [x, y]])
+
     def _action_to_call(self, action: np.ndarray, unit_slots: UnitSlots | None = None) -> Any:
         """Translate a 4-vector action to a PySC2 ``FunctionCall``.
 
@@ -1093,6 +1155,10 @@ class SC2Client:
         """
         from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
 
+        self._last_target_xy = None
+        if int(action[0]) in TARGET_FUNCTION_IDS:
+            slots = self._unit_slots if unit_slots is None else unit_slots
+            return self._target_order_call(int(action[0]), action[3], slots)
         if int(action[0]) in SLOT_FUNCTION_IDS:
             return self._slot_selection_call(int(action[0]), self._unit_slots if unit_slots is None else unit_slots)
         action = self._snap_refinery_to_geyser(action)
@@ -1238,6 +1304,7 @@ class SC2Client:
                     screen_size=self._screen_size,
                     unit_type_lookup=self._unit_type_id_to_name,
                     neutral_targets=self._map_name in _NEUTRAL_TARGET_MAPS,
+                    by_selection=self._use_target_orders,
                 )
             )
 
@@ -1326,6 +1393,10 @@ class SC2Client:
             # Kept apart from available_fn_ids: only a policy whose fn_subset
             # names the slot selections may see them.
             info["available_slot_fn_ids"] = self._available_slot_fn_ids(
+                self._unit_slots if unit_slots is None else unit_slots
+            )
+        if self._use_target_orders:
+            info["available_target_fn_ids"] = self._available_target_fn_ids(
                 self._unit_slots if unit_slots is None else unit_slots
             )
         self_attack_range_px = self._self_attack_range_px(ob)
@@ -2698,6 +2769,7 @@ def extract_flat_obs(
                 screen_size=64 if feat_screen is None else feat_screen.shape[-1],
                 unit_type_lookup=state.unit_type_lookup,
                 neutral_targets=state.neutral_targets,
+                by_selection="own_0_busy" in obs_names,
             )
         )
         if state.neutral_targets:

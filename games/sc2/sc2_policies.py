@@ -49,10 +49,12 @@ from games.sc2.actions import (
     ACTION_CATEGORIES,
     CATEGORY_NAMES,
     DISCRETE_ACTIONS,
+    EXTRA_FUNCTION_IDS,
     FUNCTION_IDS,
     N_CATEGORIES,
     SLOT_FUNCTION_IDS,
     SPATIAL_FN_IDS,
+    TARGET_FUNCTION_IDS,
     build_available_actions_mask,
     fn_ids_for_race,
     resolve_fn_subset,
@@ -103,10 +105,10 @@ def _sigmoid(x: float) -> float:
 def _fn_row_mask(fn_ids: tuple[int, ...], race_fn_ids: frozenset[int], available: set[int] | None) -> np.ndarray:
     """One bool per fn-head row: allowed for the race and currently available.
 
-    Slot selections belong to every race.
+    Slot selections and target orders belong to every race.
     """
     return np.array(
-        [(i in race_fn_ids or i in SLOT_FUNCTION_IDS) and (available is None or i in available) for i in fn_ids],
+        [(i in race_fn_ids or i in EXTRA_FUNCTION_IDS) and (available is None or i in available) for i in fn_ids],
         dtype=bool,
     )
 
@@ -115,7 +117,10 @@ def _available_from_info(info: dict | None) -> set[int] | None:
     """The fn_idx values usable this step, or None when the info does not say."""
     info = info or {}
     available = info.get("available_fn_ids")
-    return None if available is None else set(available) | set(info.get("available_slot_fn_ids") or ())
+    if available is None:
+        return None
+    extra = set(info.get("available_slot_fn_ids") or ()) | set(info.get("available_target_fn_ids") or ())
+    return set(available) | extra
 
 
 def _check_slot_spec(fn_ids: tuple[int, ...], obs_spec: ObsSpec) -> None:
@@ -124,6 +129,11 @@ def _check_slot_spec(fn_ids: tuple[int, ...], obs_spec: ObsSpec) -> None:
         raise ValueError(
             "fn_subset contains select_slot_* actions, which need own-unit slots in the observation. "
             "Set obs_spec_preset: move_attack_split."
+        )
+    if set(fn_ids) & TARGET_FUNCTION_IDS.keys() and "own_0_busy" not in obs_spec.names:
+        raise ValueError(
+            "fn_subset contains move_target_* / attack_target_* actions, which need targets ranked from the "
+            "selection. Set obs_spec_preset: move_attack_targets."
         )
 
 
@@ -154,7 +164,7 @@ def _fmt_ids(fn_ids: tuple[int, ...]) -> str:
 
 def _check_race_subset(fn_ids: tuple[int, ...], race: str) -> None:
     """Reject a subset that leaves the race nothing but ``no_op`` to do."""
-    if not (set(fn_ids) & (fn_ids_for_race(race) | SLOT_FUNCTION_IDS.keys())) - {0}:
+    if not (set(fn_ids) & (fn_ids_for_race(race) | EXTRA_FUNCTION_IDS.keys())) - {0}:
         raise ValueError(
             f"fn_subset ({_fmt_ids(fn_ids)}) has no function besides no_op for agent_race {race!r}; "
             "the policy could only ever emit no_op."
@@ -241,8 +251,11 @@ class SC2MultiHeadLinearPolicy:
 
     @property
     def uses_slot_actions(self) -> bool:
-        """True when the fn head has ``select_slot_*`` rows."""
-        return bool(set(self._fn_ids) & SLOT_FUNCTION_IDS.keys())
+        """True when the fn head has opt-in rows (``select_slot_*``, ``*_target_*``).
+
+        Their availability changes during a game, so ``--play`` refreshes the mask.
+        """
+        return bool(set(self._fn_ids) & EXTRA_FUNCTION_IDS.keys())
 
     # ------------------------------------------------------------------
     # Callable interface

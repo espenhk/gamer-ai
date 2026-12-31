@@ -462,3 +462,9 @@ clicks more precisely but explores less, and makes each update larger (the gradi
 `1 / spatial_std`). `--play` and `--eval` click at the mean. `entropy_coeff` applies to the
 function head only. Like the other hyperparameters, the value saved in `policy_weights.yaml` wins
 on resume; edit that file to change it for an existing run.
+
+**Learning rate and discount.** The gradient is unbiased, but at the default `gamma` `0.995` each
+click is credited with the whole remaining episode, so noise dominates: on a 60-step toy task the
+spatial head learned at `gamma` `0` and `0.9` and did not at `0.995`. Try a lower `gamma` when the
+reward follows a click quickly, and avoid high learning rates at high `gamma`. The spatial head also
+takes larger steps than before, so a high learning rate can wander away from clicks cloned by `--bc`.

@@ -554,10 +554,6 @@ class TestSC2REINFORCERaceMask(unittest.TestCase):
         self.assertEqual(p._race_fn_ids, fn_ids_for_race("terran"))
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 # ---------------------------------------------------------------------------
 # Gaussian spatial head (issue #652)
 # ---------------------------------------------------------------------------
@@ -756,3 +752,7 @@ class TestSpatialStdSerialization(unittest.TestCase):
                 re_initialize=False,
             )
         self.assertEqual(policy._spatial_std, 0.07)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

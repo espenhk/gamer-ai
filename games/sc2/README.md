@@ -86,7 +86,7 @@ Key config parameters:
 | `screen_size` | `64` | Screen resolution in pixels |
 | `minimap_size` | `64` | Minimap resolution in pixels |
 | `in_game_episode_s` | `120.0` | Wall-clock seconds before truncation (use `600.0` for ladder maps) |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default). Unset = map-name default. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default), `"move_attack_targets"` (94 dims, never a default). Unset = map-name default. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channels for `sc2_cnn`. Concatenated with screen channels; requires `screen_size == minimap_size`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt mutation scale during the greedy phase. |
@@ -121,7 +121,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Five named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Six named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) and `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)).
 
 ### How a step's observation is built
 
@@ -142,6 +142,7 @@ Set `obs_spec_preset` in `games/sc2/config/training_params.yaml` (or the per-exp
 obs_spec_preset: rich         # 103 dims — research-tier superset
 # obs_spec_preset: move_attack  # 74 dims — unit slots and nearest targets
 # obs_spec_preset: move_attack_split  # 84 dims — the same plus which slots are selected
+# obs_spec_preset: move_attack_targets  # 94 dims — targets ranked from the selection, plus busy flags
 ```
 
 Leave it unset for the historic map-based default. Setting `rich` explicitly upgrades any map (including minigames) to the full superset.
@@ -420,11 +421,61 @@ policy_params:
 
 **Cost.** Every function row is one weight per input: `minigame_split` is (14 + 2) × 84 = 1,344 weights, against 444 for `move_attack` with `minigame_move`. CMA-ES keeps a 1,344² covariance matrix (about 14 MB) and adapts it slowly. A list with only the slots a map can fill is cheaper, e.g. two marines on `CollectMineralShards`: `[no_op, select_army, Move_screen, select_slot_0, select_slot_1]` = 588.
 
-**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit". No training run has used these actions yet. The open work (in-game check, per-slot target choice, slot actions for other policies, an equal-budget comparison) is tracked in [#649](https://github.com/espenhk/gamer-ai/issues/649).
+**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit"; [target orders](#target-orders-issue-649) add that. No training run has used these actions yet. The open work (in-game check, slot actions for other policies, an equal-budget comparison) is tracked in [#649](https://github.com/espenhk/gamer-ai/issues/649).
 
-**Other policies.** Only `sc2_genetic` and `sc2_cmaes` take `fn_subset`. The function table, `fn_subset: all` (116 functions), `DISCRETE_ACTIONS` and the rich preset are unchanged, so no other policy can emit a slot action. A replay's `select_point` still clones as `select_point`; no replay action maps to `select_slot_*`, so with `--bc` those rows start at zero.
+**Other policies.** Only `sc2_genetic` and `sc2_cmaes` take `fn_subset`. The function table, `fn_subset: all` (116 functions), `DISCRETE_ACTIONS` and the rich preset are unchanged, so no other policy can emit a slot action or target order. A replay's `select_point` still clones as `select_point`; no replay action maps to `select_slot_*`, so with `--bc` those rows start at zero.
 
 ---
+
+### Target orders (issue #649)
+
+The linear policies have one `x` / `y` head for all functions, so after [selecting a slot](#slot-selection-issue-641) they cannot say "go to the shard nearest this marine". Ten more opt-in functions can:
+
+| Function | Sends | To |
+|---|---|---|
+| `move_target_0` … `move_target_4` | `Move_screen` | the j-th nearest target to the selected units |
+| `attack_target_0` … `attack_target_4` | `Attack_screen` | the same target |
+
+```yaml
+# training_params.yaml
+obs_spec_preset: move_attack_targets
+policy_params:
+  fn_subset: minigame_targets     # minigame_split plus the ten functions above
+  # or a short list for two marines on CollectMineralShards:
+  # fn_subset: [no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]
+```
+
+So `select_slot_0`, `move_target_0`, `select_slot_1`, `move_target_0` sends two marines to the shard nearest each.
+
+**`move_attack_targets` (94 dims)** has the inputs of `move_attack_split`, in the same order and under the same names, with two differences:
+
+- `target_{j}_*` (and so `move_target_{j}`) ranks targets by distance to the **selected** own units, to the nearest of them if several are selected, and to any own unit if none is. With the whole army selected this is the `move_attack` ranking.
+- It adds `own_{i}_busy` (inputs 84–93): the share of slot `i`'s units that have an order. A linear policy has no memory, so without it nothing says that the selected marine has already been sent and the next one is due.
+
+**Translation** (`SC2Client`): the click is the pixel of target `j` in the last observation; the action's `x` / `y` are ignored. Reward shaping and analytics see what was sent (`action_fn_idx` 2 or 3 and the real click); the action counts keep the function's own name.
+
+**Mask.** A function is offered only while target `j` exists and PySC2 lists `Move_screen` / `Attack_screen` (`info["available_target_fn_ids"]`). One that arrives anyway, or under another preset, is a `no_op`. The functions are rejected at start-up without this preset, because the other presets rank targets differently.
+
+**Weights** (CMA-ES or genetic, per function row one weight per input, plus the two `x` / `y` rows):
+
+| Choice | Function rows | on 84 inputs | on 94 inputs |
+|---|---:|---:|---:|
+| `minigame_split` (slots only) | 14 | 1,344 | 1,504 |
+| `minigame_targets` | 24 | 2,184 | 2,444 |
+| two marines, list above | 6 | 672 | 752 |
+
+(84 is `move_attack_split`, shown for comparison; target orders need the 94-input preset.)
+
+**Designs not taken.**
+
+- *One compound "slot i: go to its nearest target" function.* 10 rows (20 with an attack form), so no cheaper. It takes two game steps per order, can never pick the second-nearest target, so two units with the same nearest target cannot be told apart, and it writes the greedy split into the action. What would be left to learn is which slot to order and when.
+- *The `x` / `y` head as an offset from the selected slot.* No extra rows, but the offset to a target is a product of "which slot is selected" and positions, which a linear head cannot form. With selection-ranked targets in the observation, the existing absolute head can copy `target_0_x` / `_y` only approximately (a sigmoid is not a straight line), and shards are a few pixels wide.
+
+**What is scripted and what is learned.** `move_target_0` does the pathing: the nearest shard to a selected marine needs no learning. The policy still has to learn which slot to select, when to order and when to leave it, which target rank (two marines can have the same nearest shard, and nothing in the observation says where the other one is heading), move or attack, and, with `Move_screen` still in the subset, where to run from Banelings. Hand-set weights in `tests/test_sc2_target_orders.py` show that a linear policy can express the two-marine split; no run has shown that training finds it.
+
+**Not checked in a running game**: that the click on a target collects a shard or attacks the unit, and that `order_length` behaves as described.
+
+**Other policies.** Only `sc2_genetic` and `sc2_cmaes`. With `--bc`, no replay action maps to a target order, so those rows start at zero.
 
 ## Rewards
 
@@ -810,6 +861,7 @@ functions a map needs. It changes the action head only; observations are unaffec
 | unset or `all` (default) | all 116 | 1,770 |
 | `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` | 90 |
 | `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs own-unit slots, use it with `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
+| `minigame_targets` | `minigame_split` plus `move_target_0..4` and `attack_target_0..4`; needs `move_attack_targets` ([target orders](#target-orders-issue-649)) | not usable (needs slots) |
 | a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
 
 ```yaml
@@ -1295,7 +1347,7 @@ game-agnostic `--bc` section under **Running** above and in
 | `step_mul` | `1` | Game ticks per env step. `1` = finest granularity; the policy can act every engine tick (22.4 ticks/s). Higher values coarsen control and raise the effective APM ceiling (e.g. `step_mul=8` ≈ 168 game-time APM max). With `step_mul=1`, `max_apm` is the sole throttle on action rate. |
 | `screen_size`, `minimap_size` | `64` | Square feature-layer resolutions. |
 | `in_game_episode_s` | `120.0` | Seconds before truncation; use `600.0` for ladder maps. |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims). Unset = minigame names → minigame, others → ladder. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims), `"move_attack_targets"` (94 dims). Unset = minigame names → minigame, others → ladder. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channel names to concatenate with screen channels for `sc2_cnn`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt `mutation_scale` during the greedy phase. |
@@ -1328,7 +1380,7 @@ and thresholds `x`/`y` to binary — use `sc2_genetic` instead.
 |---|---|---|
 | `sc2_genetic` | Evolutionary (population of `SC2MultiHeadLinearPolicy`) | Default; recommended. Separate fn_idx (6×obs_dim) and sigmoid spatial (2×obs_dim) heads. |
 | `sc2_hierarchical` | Evolutionary (population of `SC2HierarchicalLinearPolicy`) | Hierarchical action space (issue #388): first selects meta-category (move/attack/build/train/upgrade), then fn_idx within it, then spatial + queue. |
-| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + sigmoid spatial) | `games/sc2/sc2_policies.py`; gradient-trained per episode |
+| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | `games/sc2/sc2_policies.py`; gradient-trained per episode |
 | `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | `games/sc2/sc2_policies.py` |
 | `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | `games/sc2/sc2_policies.py` |
 | `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES; spatial pixel obs | `games/sc2/cnn_policy.py`; requires non-empty `screen_layers` |
@@ -1421,7 +1473,7 @@ Continuous `Box([fn_idx, x, y, queue], shape=(4,))`.  `DISCRETE_ACTIONS` (used b
 
 ### Observation space (issue #126)
 
-Five preset specs, opt-in via the `obs_spec_preset` training param:
+Six preset specs, opt-in via the `obs_spec_preset` training param:
 
 | Preset | Dim | Default for | Notes |
 |---|---|---|---|
@@ -1430,6 +1482,7 @@ Five preset specs, opt-in via the `obs_spec_preset` training param:
 | `rich`  | 103 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (6), last-action one-hot (6), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
 | `move_attack` | 74 | Opt-in only | 10 own-unit slots, 5 nearest targets and a few scalars for the move-and-attack minigames; see [the preset](#preset-move_attack-74-dims). |
 | `move_attack_split` | 84 | Opt-in only | `move_attack` plus one "selected" input per own-unit slot; see [slot selection](#slot-selection-issue-641). |
+| `move_attack_targets` | 94 | Opt-in only | `move_attack_split` with targets ranked from the selection, plus one "busy" input per own-unit slot; see [target orders](#target-orders-issue-649). |
 
 Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under `ladder` or `rich`, and the new feature weights default to zero.
 

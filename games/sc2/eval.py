@@ -51,6 +51,7 @@ from games.sc2.actions import (
     CATEGORY_NAMES,
     FUNCTION_IDS,
     SLOT_FUNCTION_IDS,
+    TARGET_FUNCTION_IDS,
 )
 from games.sc2.env import SC2Env
 from games.sc2.reward import SC2RewardConfig
@@ -321,6 +322,8 @@ def _print_action_breakdown(
     groups = list(_GROUPED_FN_NAMES)
     if any(action_counts.get(name, 0) for name in SLOT_FUNCTION_IDS.values()):
         groups.append(("slot", list(SLOT_FUNCTION_IDS.values())))
+    if any(action_counts.get(name, 0) for name in TARGET_FUNCTION_IDS.values()):
+        groups.append(("target", list(TARGET_FUNCTION_IDS.values())))
     for category, fn_names in groups:
         print(f"  [{category}]")
         for fn_name in fn_names:

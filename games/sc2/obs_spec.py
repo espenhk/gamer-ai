@@ -4,7 +4,7 @@ The PySC2 API exposes a rich observation: structured ``player`` totals, two
 spatial feature-layer stacks (minimap and screen), per-unit feature lists, and
 score breakdowns.  The framework policies (linear, MLP, evolutionary) consume
 flat fixed-size vectors, so the SC2 integration projects PySC2's observation
-into one of five preset specs (issue #126, #637, #641):
+into one of six preset specs (issue #126, #637, #641, #649):
 
 ``SC2_MINIGAME_OBS_SPEC``  (15 dims)
     Compact spec covering player totals plus a few spatial summary statistics.
@@ -390,6 +390,23 @@ _OWN_SELECTED_DIMS: list[ObsDim] = [
 #: 84-dim opt-in preset for runs with the ``select_slot_*`` actions (issue #641).
 SC2_MOVE_ATTACK_SPLIT_OBS_SPEC: ObsSpec = ObsSpec(_MOVE_ATTACK_DIMS + _OWN_SELECTED_DIMS)
 
+# For the move_target_* / attack_target_* actions (issue #649): the same names,
+# but the target slots are ranked by distance to the selected units, and each
+# own slot says whether its units already have an order.
+_OWN_BUSY_DIMS: list[ObsDim] = [
+    ObsDim(f"own_{i}_busy", 1.0, f"Own-unit slot {i}: share of its units that have an order")
+    for i in range(N_OWN_SLOTS)
+]
+_SELECTION_TARGET_DIMS: dict[str, ObsDim] = {
+    d.name: ObsDim(d.name, d.scale, d.description.replace("(0 = nearest)", "(0 = nearest to the selected units)"))
+    for d in _TARGET_SLOT_DIMS
+}
+
+#: 94-dim opt-in preset for runs with the target orders (issue #649).
+SC2_MOVE_ATTACK_TARGETS_OBS_SPEC: ObsSpec = ObsSpec(
+    [_SELECTION_TARGET_DIMS.get(d.name, d) for d in _MOVE_ATTACK_DIMS] + _OWN_SELECTED_DIMS + _OWN_BUSY_DIMS
+)
+
 
 # ---------------------------------------------------------------------------
 # Derived constants — mirror the style used by games.tmnf / games.torcs.
@@ -428,6 +445,7 @@ _PRESETS: dict[str, ObsSpec] = {
     "rich": SC2_RICH_OBS_SPEC,
     "move_attack": SC2_MOVE_ATTACK_OBS_SPEC,
     "move_attack_split": SC2_MOVE_ATTACK_SPLIT_OBS_SPEC,
+    "move_attack_targets": SC2_MOVE_ATTACK_TARGETS_OBS_SPEC,
 }
 
 
@@ -441,7 +459,7 @@ def get_spec(map_name: str, preset: str | None = None) -> ObsSpec:
         minigame names → ``minigame``; anything else → ``ladder``.
     preset :
         Optional explicit preset key (``"minigame"`` / ``"ladder"`` / ``"rich"`` / ``"move_attack"`` /
-        ``"move_attack_split"``).  When set, overrides the map-name default.  Lets users opt into the
+        ``"move_attack_split"`` / ``"move_attack_targets"``).  When set, overrides the map-name default.  Lets users opt into the
         ``rich`` superset without renaming their map.
 
     Raises

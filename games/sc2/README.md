@@ -301,7 +301,8 @@ All other scales are 1.
 
 - Up to 10 units: one slot per unit, at its exact position.
 - More than 10: the two closest groups are merged until 10 are left (centroid linkage); each slot is a cluster centroid. About 0.25 ms per step for 25 units and 8 ms for 200.
-- **Slot order** is kept from step to step by unit tag: a slot keeps its unit, and a cluster takes the slot it shares most units with. When a cluster splits, the slot follows one anchor member. A cluster's membership can still change. A fixed spatial order was rejected because units would change slot every time one passed another.
+- **Slot order** is kept from step to step by unit tag: a slot keeps its unit, and a cluster takes the slot it shares most units with. When a cluster splits, the larger part keeps the slot, and one anchor member decides ties. A fixed spatial order was rejected because units would change slot every time one passed another.
+- **Clusters still churn.** Above 10 units, marching units change slot in about a fifth to a third of unit-steps in simulation: pixel rounding changes which units get merged, and tags cannot remove that.
 - **Tags** come from PySC2's `raw_units` (`feature_units` has `tag = 0`), which this preset alone requests (`use_raw_units`); the action interface is unchanged. It costs PySC2 about 0.4 ms per step at 30 units and 1.4 ms at 120. Without tags, groups are matched by position, and a tight group that moves several pixels per step mixes its slots up.
 - The tracker stores one position and the member tags per slot and is cleared at episode reset.
 
@@ -951,6 +952,11 @@ is just a regular training run.  The orchestration lives in
 for the full contract) and the SC2-specific implementation in
 `games/sc2/bc_adapter.py` — `games/sc2/replay_bc.py` still owns the
 replay parser and per-target fitters.
+
+Replays are read by the installed SC2 binary, so they must come from a build it
+can play. The replay's map is looked up under `$SC2PATH/Maps` and sent with the
+replay when found. Actions PySC2 cannot reverse are skipped, with a warning per
+replay and a total in `bc_summary.json` (`n_actions_unreversible`).
 
 ### Getting replay data
 

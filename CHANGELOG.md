@@ -29,6 +29,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `--play` loaded the champion and built observations with the map's default preset. It now uses
   the experiment's `obs_spec_preset`, as `--eval` does.
 
+### Fixed — SC2 replay behaviour cloning crashed with the real PySC2 (issue #592)
+
+- `--bc --replay-dir` failed before reading a step: `Size2DI` was looked up in `sc2api_pb2`
+  instead of `common_pb2`, `feature_dimensions` was passed twice to `features_from_game_info`,
+  the interface did not ask for the raw and score data, and `transform_obs` got the
+  observation instead of the whole response.
+- The replay's map data is now sent along when PySC2 finds the map, a relative `--replay-dir`
+  is no longer resolved against SC2's own replay folder, and an action PySC2 cannot reverse
+  is skipped instead of dropping the whole replay. Skipped actions are warned about per replay
+  and counted in `bc_summary.json` as `n_actions_unreversible`.
+- Verified on SC2 4.10 (Base75689) from one `Simple64` replay, cloning player 1: 832
+  state-action pairs and saved weights, 28 `move_camera` steps skipped (not in the action
+  set), no unreversible actions.
+
 ### Fixed — SC2 map-access gate test and clock (issue #610)
 
 - The multi-process gate test timed each worker after the gate had returned, so a preempted

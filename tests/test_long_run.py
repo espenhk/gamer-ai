@@ -172,6 +172,65 @@ def test_unreadable_local_weights_are_restored_from_the_snapshot(harness):
     assert (exp / "policy_weights.yaml").read_text() == "done: 3\n"
 
 
+# Rejects every push whose commit subject matches the pattern in `reject`.
+_REJECT_HOOK = """#!/bin/sh
+read old new ref
+[ -f reject ] && git log -1 --format=%s "$new" | grep -q -- "$(cat reject)" && exit 1
+exit 0
+"""
+
+
+def _reject_pushes(remote: Path, pattern: str) -> None:
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text(_REJECT_HOOK)
+    hook.chmod(0o755)
+    (remote / "reject").write_text(pattern)
+
+
+def test_completed_run_is_pushed_again_after_its_final_push_failed(harness, tmp_path, monkeypatch):
+    run, status, exp = harness
+    remote = tmp_path / "remote.git"
+    alerts = []
+    monkeypatch.setattr(lr.rs, "send_alert", lambda message, **kw: alerts.append(message))
+    _reject_pushes(remote, ": complete at")
+
+    def again():
+        return run("--max-iterations", "5", "--retry-delay", "0")
+
+    assert again() == 4
+    assert (exp / lr.rs.MARKER_NAME).exists() and status()["state"] == "running" and not alerts
+    assert again() == 4  # still rejected, and still not mistaken for another runner
+    (remote / "reject").unlink()
+    assert again() == 0
+    assert (status()["state"], status()["iterations_done"]) == ("complete", 5)
+    assert len(alerts) == 1 and "COMPLETE" in alerts[0]
+
+    tip = lr.GitSnapshotStore(lr.REPO_ROOT, str(remote), "runs/gym_classic-e").remote_tip()
+    assert again() == 0  # nothing more to push
+    assert lr.GitSnapshotStore(lr.REPO_ROOT, str(remote), "runs/gym_classic-e").remote_tip() == tip
+    assert len(alerts) == 1
+
+    subprocess.run(["git", "-C", str(remote), "update-ref", "-d", "refs/heads/runs/gym_classic-e"], check=True)
+    assert again() == 0  # a deleted branch stays deleted
+    assert lr.GitSnapshotStore(lr.REPO_ROOT, str(remote), "runs/gym_classic-e").remote_tip() is None
+
+
+def test_failed_final_push_does_not_lock_out_the_same_machine(harness, tmp_path):
+    run, status, exp = harness
+    remote = tmp_path / "remote.git"
+    _reject_pushes(remote, ": paused at")
+    assert run("--retry-delay", "0") == 4
+    assert status()["state"] == "running"
+
+    (remote / "reject").unlink()
+    state = lr.read_state(exp)
+    lr.write_state(exp, "0" * 40, push_failed=True)  # as if someone else had pushed since
+    assert run() == 3
+    lr.write_state(exp, state["snapshot_sha"], state["pending_sha"], push_failed=state["push_failed"])
+    assert run() == 0
+    assert (status()["state"], status()["iterations_done"]) == ("complete", 5)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process groups")
 def test_lock_refuses_a_live_harness_and_stops_an_orphaned_trainer(tmp_path):
     lock = lr.RunLock(tmp_path / "exp")

@@ -169,7 +169,7 @@ def _fmt_action(action: Any) -> str:
         arr = np.asarray(action, dtype=np.float32).flatten()
         if len(arr) == 4 and np.isfinite(arr[:4]).all():
             try:
-                from games.sc2.actions import FUNCTION_IDS
+                from games.sc2.actions import ALL_FUNCTION_NAMES as FUNCTION_IDS
             except Exception:
                 FUNCTION_IDS = {}
             fn_idx = int(round(float(arr[0])))

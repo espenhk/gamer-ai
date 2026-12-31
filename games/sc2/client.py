@@ -20,7 +20,14 @@ from typing import Any
 import numpy as np
 
 from framework.obs_spec import ObsSpec
-from games.sc2.actions import FUNCTION_IDS, action_to_function_call, fn_ids_for_race, pysc2_function
+from games.sc2.actions import (
+    FIRST_SLOT_FN_IDX,
+    FUNCTION_IDS,
+    SLOT_FUNCTION_IDS,
+    action_to_function_call,
+    fn_ids_for_race,
+    pysc2_function,
+)
 from games.sc2.obs_spec import get_spec
 from games.sc2.tech_tree import (
     GEYSER_NAMES,
@@ -647,7 +654,7 @@ class SC2Client:
                 else np.zeros(len(self._obs_names), dtype=np.float32)
             )
             opp_action = self._opponent_policy(opp_obs)
-            opp_fn_call = self._action_to_call(np.asarray(opp_action, dtype=np.float32))
+            opp_fn_call = self._action_to_call(np.asarray(opp_action, dtype=np.float32), self._opponent_unit_slots)
             timesteps = self._sc2_env.step([fn_call, opp_fn_call])
             # Update cached opponent observation for the next step.
             if len(timesteps) > 1:
@@ -1013,7 +1020,52 @@ class SC2Client:
         snapped[2] = min(1.0, (float(best[1]) + 0.5) / scale)
         return snapped
 
-    def _action_to_call(self, action: np.ndarray) -> Any:
+    def _slot_select_name(self, count: int) -> str:
+        return "select_point" if count == 1 else "select_rect"
+
+    def _can_select_slot(self, count: int) -> bool:
+        """True unless PySC2 reports the slot's selection function as unavailable."""
+        fn_id = self._pysc2_fn_id(self._slot_select_name(count))
+        return self._available_actions is None or fn_id is None or fn_id in self._available_actions
+
+    def _available_slot_fn_ids(self, unit_slots: UnitSlots) -> set[int]:
+        """``select_slot_*`` fn_idx values whose slot holds a unit this step."""
+        out: set[int] = set()
+        for fn_idx in SLOT_FUNCTION_IDS:
+            selection = unit_slots.selection(fn_idx - FIRST_SLOT_FN_IDX)
+            if selection is not None and self._can_select_slot(selection[0]):
+                out.add(fn_idx)
+        return out
+
+    def _slot_selection_call(self, fn_idx: int, unit_slots: UnitSlots) -> Any:
+        """Translate ``select_slot_i`` into a PySC2 ``FunctionCall``.
+
+        A single unit is clicked (``select_point``).  A cluster is boxed
+        (``select_rect``) with the bounding box of its members, which also
+        selects any other own unit inside that box; ``own_{i}_selected`` shows
+        the policy what ended up selected.  An empty slot is a ``no_op``.
+        """
+        from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
+
+        selection = unit_slots.selection(fn_idx - FIRST_SLOT_FN_IDX)
+        if selection is None or not self._can_select_slot(selection[0]):
+            logger.debug("Action %s has nothing to select; issuing no_op.", SLOT_FUNCTION_IDS[fn_idx])
+            self._last_fn_idx = 0
+            return pysc2_actions.FunctionCall(int(pysc2_actions.FUNCTIONS.no_op.id), [])
+        count, box = selection
+        top = self._screen_size - 1
+        x0, y0, x1, y1 = (int(np.clip(round(v), 0, top)) for v in box)
+        self._last_fn_idx = fn_idx
+        fn_id = int(getattr(pysc2_actions.FUNCTIONS, self._slot_select_name(count)).id)
+        logger.debug("Action: %s  units=%d  box=(%d, %d)-(%d, %d)", SLOT_FUNCTION_IDS[fn_idx], count, x0, y0, x1, y1)
+        if count == 1:
+            return pysc2_actions.FunctionCall(fn_id, [[0], [x0, y0]])
+        if (x0, y0) == (x1, y1):
+            # All members on one pixel: widen, or the box is a single click.
+            x0, y0, x1, y1 = max(x0 - 1, 0), max(y0 - 1, 0), min(x1 + 1, top), min(y1 + 1, top)
+        return pysc2_actions.FunctionCall(fn_id, [[0], [x0, y0], [x1, y1]])
+
+    def _action_to_call(self, action: np.ndarray, unit_slots: UnitSlots | None = None) -> Any:
         """Translate a 4-vector action to a PySC2 ``FunctionCall``.
 
         Selection preconditions are handled upstream by ``_resolve_action``;
@@ -1030,6 +1082,8 @@ class SC2Client:
         """
         from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
 
+        if int(action[0]) in SLOT_FUNCTION_IDS:
+            return self._slot_selection_call(int(action[0]), self._unit_slots if unit_slots is None else unit_slots)
         action = self._snap_refinery_to_geyser(action)
         fn_call = action_to_function_call(action, self._screen_size, self._minimap_size)
 
@@ -1257,6 +1311,12 @@ class SC2Client:
             # Keys follow _RICH_UNIT_TYPES naming: "Marine", "SCV", etc.
             "unit_counts": {name: feats.get(f"unit_count_{name}", 0.0) for name in self._get_rich_unit_types()},
         }
+        if self._use_unit_slots:
+            # Kept apart from available_fn_ids: only a policy whose fn_subset
+            # names the slot selections may see them.
+            info["available_slot_fn_ids"] = self._available_slot_fn_ids(
+                self._unit_slots if unit_slots is None else unit_slots
+            )
         self_attack_range_px = self._self_attack_range_px(ob)
         if self_attack_range_px is not None:
             info["self_attack_range_px"] = self_attack_range_px

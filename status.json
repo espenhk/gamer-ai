@@ -3,7 +3,7 @@
  "game": "sc2",
  "experiment": "long_cmaes_mtb",
  "branch": "runs/sc2-cmaes-mtb",
- "state": "paused",
+ "state": "running",
  "note": "",
  "policy_type": "sc2_cmaes",
  "unit": "iterations",
@@ -12,8 +12,8 @@
  "best_reward": 34.77592965537794,
  "last_checkpoint": "2026-12-31 10:26:23 UTC",
  "code_version": "0.10.12+g8feb7f2",
- "updated_at": 1798712798.6565845,
- "updated": "2026-12-31 10:26:38 UTC",
+ "updated_at": 1798712825.6544297,
+ "updated": "2026-12-31 10:27:05 UTC",
  "history": [
   {
    "ended": "2026-12-30 19:31:02 UTC",

@@ -468,3 +468,5 @@ click is credited with the whole remaining episode, so noise dominates: on a 60-
 spatial head learned at `gamma` `0` and `0.9` and did not at `0.995`. Try a lower `gamma` when the
 reward follows a click quickly, and avoid high learning rates at high `gamma`. The spatial head also
 takes larger steps than before, so a high learning rate can wander away from clicks cloned by `--bc`.
+Keep `learning_rate` at `0.003` or below: in a synthetic check with a reward unrelated to the click,
+`0.01` and above drove the mean click to the screen edge on some seeds, where it recovers very slowly.

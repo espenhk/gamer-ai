@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 import yaml
@@ -752,6 +753,40 @@ class TestSpatialStdSerialization(unittest.TestCase):
                 re_initialize=False,
             )
         self.assertEqual(policy._spatial_std, 0.07)
+
+
+class TestGridTemplateLearningRate(unittest.TestCase):
+    """The shipped grid template must not push clicks to the screen edge on noise alone (#658)."""
+
+    def test_clicks_stay_off_the_edge(self):
+        from grid_search import _build_policy_params, _expand_grid, _load_grid_config
+
+        template = Path(__file__).parents[1] / "games/sc2/config/gs_reinforce_template.yaml"
+        training_spec, reward_spec = _load_grid_config(str(template))[3:5]
+        combos, _ = _expand_grid(training_spec, reward_spec)
+        params = _build_policy_params(combos[0]["training_params"])
+        keys = SC2REINFORCEPolicy.VALID_POLICY_PARAMS
+        policy = SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, seed=0, **{k: v for k, v in params.items() if k in keys})
+
+        # 60 episodes of 120 steps, random observations, sparse rewards unrelated to the click.
+        rng = np.random.default_rng(1000)
+        scales = SC2_MINIGAME_OBS_SPEC.scales
+        info = {"available_fn_ids": {0, 1, 2, 3}}  # no_op, select_army, Move_screen, Attack_screen
+        for _ in range(60):
+            observations = rng.random((120, SC2_MINIGAME_OBS_SPEC.dim)).astype(np.float32) * scales
+            rewards = (rng.random(120) < 0.02).astype(float)
+            policy.on_episode_start(info=info)
+            for obs, reward in zip(observations, rewards):
+                action = policy(obs)
+                policy.update(obs, action, float(reward), obs, False, info=info)
+            policy.on_episode_end()
+
+        policy.spatial_sampling = False
+        policy.on_episode_start(info=info)
+        observations = np.random.default_rng(7).random((500, SC2_MINIGAME_OBS_SPEC.dim)).astype(np.float32) * scales
+        clicks = np.array([policy(o)[1:3] for o in observations])
+        at_edge = float(np.mean((np.minimum(clicks, 1.0 - clicks) < 0.02).any(axis=1)))
+        self.assertLess(at_edge, 0.05)
 
 
 if __name__ == "__main__":

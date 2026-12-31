@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — `sc2_reinforce` grid template learning rate too high (issue #658)
+
+- `gs_reinforce_template.yaml` now sets `learning_rate: 0.003` (was `0.1`). **If you have your own
+  `sc2_reinforce` config at `0.01` or higher, lower it:** since the #652 fix, noise alone can push
+  the mean click to the screen edge, where it recovers very slowly. An existing run keeps the
+  `learning_rate` saved in its `policy_weights.yaml`; edit it there before resuming.
+
 ### Fixed — `sc2_reinforce` could not learn where to click (issue #652)
 
 - The spatial head's update did not depend on the click: it pushed both outputs up or down with

@@ -72,6 +72,7 @@ jobs:
               - 'tests/integration/test_car_racing.py'
               - 'tests/test_car_racing_lateral_offset.py'
               - 'tests/test_car_racing_analytics.py'
+              - 'tests/test_car_racing_render_skip.py'
               - 'tests/integration/test_convergence_smoke.py'
               - 'framework/**'
               - 'main.py'
@@ -185,6 +186,11 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/test_car_racing_analytics.py -v
+
+      - name: Run CarRacing render-skip identity tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_car_racing_render_skip.py -v
 
   # -----------------------------------------------------------------
   # Gymnasium classic control — pure Python, no external binary.  The

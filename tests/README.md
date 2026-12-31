@@ -925,6 +925,13 @@ files are written without crashing).
 - lookahead `lat` features are across-track with the same sign convention
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
+### test_car_racing_render_skip.py — stepping CarRacing without drawing the image (issue #656)
+- Real CarRacing-v3, so it needs `gymnasium[box2d]` (skipped at collection without it); run by the `car-racing` job in `integration-tests.yml`
+- an env with the skip and one without it, stepped side by side, are exactly equal at every step (vector observation bytes, reward, terminated, truncated, info, hull and wheel state, tile count) over full episodes: completed laps (2 seeds), off-track crash (2), playfield exit (1), timeout with skids and grass (2)
+- the library guard: the installed Gymnasium's source matches a checked fingerprint (fails on a release that changed it); a changed `step` or `reset`, a re-indented line or a missing method does not match, while trailing whitespace does not matter; an unknown fingerprint renders normally and logs a warning
+- pixels: `rgb_array` drawing is unchanged, a `render_mode` on the env or registering `car_racing` as a pixel-observation game draws the observation, `renders_observation_image` says which, `skip_state_render=False` draws it, and `make_env` / the adapter pass the setting through (default on)
+- not covered: `render_mode="human"` in a real window; `domain_randomize=True` (the wrapper never enables it)
+
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
 - CI: run by `test-framework` (without Box2D, where the real-env `TestEnvOffTrackCounters` class is skipped) and again by the `car-racing` job in `integration-tests.yml` (its own un-marked pytest step, in that job's `detect-changes` filter), which has Box2D and actually runs those tests
 - `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing-v2's published "solved" benchmark (900 reward / 100 episodes)

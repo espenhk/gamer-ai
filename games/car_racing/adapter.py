@@ -71,6 +71,7 @@ class CarRacingAdapter:
                 experiment_dir=experiment_dir,
                 max_episode_time_s=training_params["in_game_episode_s"],
                 lookahead_steps=lookahead_steps,
+                skip_state_render=training_params.get("skip_state_render", True),
             )
 
         return GameSpec(

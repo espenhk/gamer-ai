@@ -53,3 +53,4 @@ training_params:
   policy_params:
     gamma: 0.99
     baseline: running_mean    # "none" disables baseline; rarely better for minigames
+    # spatial_std: 0.1        # std of the click position, fraction of the screen

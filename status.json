@@ -3,8 +3,8 @@
  "game": "car_racing",
  "experiment": "gs_sac",
  "branch": "runs/car-racing-sac-5m",
- "state": "running",
- "note": "",
+ "state": "paused",
+ "note": "The chunk was interrupted.",
  "policy_type": "sac",
  "unit": "timesteps",
  "iterations_done": 1524153,
@@ -12,8 +12,8 @@
  "best_reward": 985.2,
  "last_checkpoint": "2026-12-31 15:56:17 UTC",
  "code_version": "0.10.12+g5e8d9cd",
- "updated_at": 1798733044.180089,
- "updated": "2026-12-31 16:04:04 UTC",
+ "updated_at": 1798734848.1757302,
+ "updated": "2026-12-31 16:34:08 UTC",
  "history": [
   {
    "ended": "2026-12-30 12:28:58 UTC",
@@ -97,6 +97,12 @@
    "ended": "2026-12-31 13:56:40 UTC",
    "iterations_done": 1474153,
    "best_reward": 984.8,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 16:34:08 UTC",
+   "iterations_done": 1524153,
+   "best_reward": 985.2,
    "relaunches": 0
   }
  ],

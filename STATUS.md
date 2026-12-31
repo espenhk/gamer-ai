@@ -2,19 +2,22 @@
 
 | | |
 |---|---|
-| State | running |
+| State | paused |
 | Game / experiment | car_racing / gs_sac |
 | Policy | sac |
 | Progress | 1524153 of 5000000 timesteps |
 | Best reward | 985.2 |
 | Last checkpoint | 2026-12-31 15:56:17 UTC |
 | Code version | 0.10.12+g5e8d9cd |
-| Updated | 2026-12-31 16:04:04 UTC |
+| Updated | 2026-12-31 16:34:08 UTC |
+
+The chunk was interrupted.
 
 ## Recent chunks
 
 | Ended | Done | Best reward | Relaunches |
 |---|---|---|---|
+| 2026-12-31 16:34:08 UTC | 1524153 | 985.2 | 0 |
 | 2026-12-31 13:56:40 UTC | 1474153 | 984.8 | 0 |
 | 2026-12-31 12:05:57 UTC | 1336750 | 981.8 | 0 |
 | 2026-12-31 10:15:12 UTC | 1245400 | 981.8 | 0 |

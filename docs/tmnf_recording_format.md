@@ -126,10 +126,11 @@ None of the following could be checked against a running game.
   the next tick. Recordings assume it does.
 - Manual key presses or a manual restart during training are not captured (a
   restart discards what was recorded of that race).
-- `finish_time_ms` is when centreline progress passed the finish threshold (0.98),
-  which is not the game's official time. An auto-respawn can restart the race
-  before the car crosses the line, so replaying such a script may stop just short;
-  the last inputs stay held after the script ends.
+- `finish_time_ms` is the game's finish time. Only for a finish the game did not
+  report, and in recordings made before issue #599, is it when centreline progress
+  passed the 0.98 threshold, which is not the game's official time. An auto-respawn
+  can then restart the race before the car crosses the line, so replaying such a
+  script may stop just short; the last inputs stay held after the script ends.
 - While recording, the braking phase before an episode sends all three inputs
   (no throttle, brake, straight) instead of the brake alone, so that nothing left
   over from the previous race is applied unrecorded.

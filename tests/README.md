@@ -855,6 +855,7 @@ game itself are mocked.
 - `RLClient` + `TMNFEnv` driven by a fake game: the game's last-checkpoint report ends the lap on the next tick with the checkpoint's time, in the reward, `finish_time_s` and the recording, with action windows of 1 and 3 ticks
 - the time is read before `prevent_simulation_finish()`; an unusable checkpoint time falls back to the crossing tick's race clock, with a warning
 - the finish stays on the states until a lagging reader gets it; earlier checkpoints and a report during a restart are no finish
+- both signals for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after a threshold finish is not read
 - without a report, the 0.98 progress threshold still finishes the lap, timed on that tick
 - Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
 

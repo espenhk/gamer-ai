@@ -95,6 +95,7 @@ class SC2BCAdapter:
         return {
             "n_replays_kept": int(meta.get("n_episodes", 0)),
             "n_replays_skipped_race": int(meta.get("n_replays_skipped_race", 0)),
+            "n_actions_unreversible": int(meta.get("n_actions_unreversible", 0)),
             "fn_idx_histogram": fn_histogram,
             # Preserve the resolved type ("winner" / 1 / 2) so consumers that
             # distinguish "1" from 1 see the same value as the legacy summary.

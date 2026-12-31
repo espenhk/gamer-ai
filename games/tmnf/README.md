@@ -289,12 +289,17 @@ rewards.
 
 **Stuck episodes.** The crash limit (25 m off the line) is rarely reached: 16 of 17 episodes
 in an earlier trial ran the full 60 s. With the two keys above, an episode ends
-(`no_progress`, a terminal state for SAC) once `track_progress` has not risen from one step
-to the next for 600 game ticks (6 s) in a row, and at the earliest 1000 ticks into the
+(`no_progress`, a terminal state for SAC) once the episode's best `track_progress` has not
+been raised for 600 game ticks (6 s) in a row, and at the earliest 1000 ticks into the
 episode. Both count from the episode's first state, so the start countdown is included: in
 recorded A03 episodes the car first moved 400 to 480 ticks in, so do not set the patience
-much lower. Any forward movement resets the count, so a car rocking against a wall escapes
-the rule.
+much lower. A new best has to be more than 0.77 m further along the centerline than the old
+one, on every track, so a car rocking against a wall does not reset the count, and backing away from a wall
+only helps if the car is past its old best within the 6 s.
+
+Until issue #613 any forward step reset the count. A run started before that and resumed on
+newer code ends stuck episodes earlier from then on; transitions already in the replay buffer
+keep their old terminal flags.
 
 **Reward per step** at 4.4 ticks per step, from `RewardCalculator` with this config (car level
 with the line, wheels on the ground):
@@ -456,8 +461,10 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 | `airborne_penalty` | −0.83 | Applied every step when ≤1 wheel is in contact with the ground AND vertical offset ≤ 0 (airborne below the centreline level). Scaled by n_ticks. Pre-divided by ~1.2 for the same reason as `centerline_weight`. |
 | `lidar_wall_weight` | −5.0 | Wall proximity penalty: `lidar_wall_weight × (1 − min_ray)²`. A ray value near 0 means a wall is very close. Set to 0.0 when LIDAR is disabled (`n_lidar_rays: 0`). |
 | `crash_threshold_m` | 25.0 | Episode terminates when `|lateral_offset_m|` exceeds this value. |
-| `no_progress_patience_ticks` | 0 | Opt-in grace-period termination (issue #492): end the episode when `track_progress` hasn't advanced for this many consecutive game ticks, independent of `crash_threshold_m`. `0` disables the check (pre-#492 behaviour). Both tmrl (`FAILURE_COUNTDOWN=10` steps at 20 Hz) and Linesight tolerate brief off-line excursions rather than terminating instantly on a lateral-offset threshold — see [`docs/research/tmrl-linesight-reward-obs.md`](../../docs/research/tmrl-linesight-reward-obs.md). A patience of a few seconds' worth of ticks is a reasonable starting point. |
+| `no_progress_patience_ticks` | 0 | Opt-in grace-period termination (issue #492): end the episode when its best `track_progress` hasn't been raised (by more than 0.77 m along the centerline) for this many consecutive game ticks, independent of `crash_threshold_m`. Before issue #613 any forward step reset the count. `0` disables the check (pre-#492 behaviour). Both tmrl (`FAILURE_COUNTDOWN=10` steps at 20 Hz) and Linesight tolerate brief off-line excursions rather than terminating instantly on a lateral-offset threshold — see [`docs/research/tmrl-linesight-reward-obs.md`](../../docs/research/tmrl-linesight-reward-obs.md). A patience of a few seconds' worth of ticks is a reasonable starting point. |
 | `no_progress_min_ticks` | 0 | Minimum game ticks that must elapse in the episode before `no_progress_patience_ticks` can end it (mirrors tmrl's `MIN_STEPS=70`). Only relevant when `no_progress_patience_ticks > 0`. |
+| `track_name` | `a03` | Track the run is on. Picks the par time from `tracks/registry.yaml` when `par_time_s` is `null`, and is stored as `track` in episode recordings. Do not set it by hand: each run writes the track here from `--track` or `training_params.yaml`'s `track` (e.g. `a03_centerline`). |
+| `centerline_path` | `tracks/a03_centerline.npy` | Centerline file the env loads. Do not set it by hand: each run overwrites it with `games/tmnf/tracks/<track>.npy` (an `aNN_centerline` track loads the shipped `aNN.npy`). Choose the track with `training_params.yaml`'s `track` or `--track`. |
 
 ### Curiosity (intrinsic exploration)
 
@@ -1039,7 +1046,7 @@ are documented in the StarCraft 2 section below.
 | `airborne_penalty` | `-1.0` | Applied when ≤1 wheel contact AND `vertical_offset <= 0` |
 | `lidar_wall_weight` | `-5.0` | Wall proximity: `weight * (1 - min_ray)^2` |
 | `crash_threshold_m` | `25.0` | Terminates episode when `|lateral_offset| > threshold` |
-| `no_progress_patience_ticks` | `0` | Opt-in grace-period termination (issue #492): ends episode after this many consecutive game ticks with no `track_progress` advance (`0` = disabled) |
+| `no_progress_patience_ticks` | `0` | Opt-in grace-period termination (issue #492): ends episode after this many consecutive game ticks with no new best `track_progress` (`0` = disabled) |
 | `no_progress_min_ticks` | `0` | Minimum game ticks before `no_progress_patience_ticks` can fire |
 
 ## RL Environment (`games/tmnf/env.py`)
@@ -1073,7 +1080,7 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 
 **Signs** (measured on the game, issue #601). A positive steer action turns the car right, a negative one left (as the game's left key does). `lateral_offset_m` and `lookahead_{step}_lat` are positive to the right. `yaw_error_rad` is positive when the car points right of the track, so correcting it needs negative (left) steer. `lookahead_{step}_yaw` is positive where the track turns left, the opposite side to the lateral features. `turning_rate` follows the steer action (positive = right).
 
-Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run.
+Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run. Experiments started after issue #602 record their scales and warn on load if these differ; older weights only get a notice.
 
 ### Action Space
 
@@ -1091,7 +1098,7 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 
 - **Finished:** `track_progress >= 1.0`
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
-- **Crashed (no progress):** `track_progress` unchanged for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
+- **Crashed (no progress):** the episode's best `track_progress` not raised by more than 0.77 m for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
 - **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (or `step()` during an auto-respawn) then raises after 120 wall-clock seconds without a new episode (600 for the first one of a session), which ends the run
 

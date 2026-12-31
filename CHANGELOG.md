@@ -24,6 +24,31 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - CMA-ES runs (`cmaes`, `sc2_cmaes`) now also write the distribution mean to `policy_weights_mean.yaml` after every
   generation, in the champion's format.
 
+### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
+
+- With `no_progress_patience_ticks` above 0, the count is now reset only when the car gets more
+  than 0.77 m further along the centerline than the episode's best, on every track, not by any
+  forward step, so a car rocking against a wall no longer runs to the time limit. It also
+  resets when an auto-respawn starts a new lap. More episodes end on `no_progress`. A recovery
+  that backs away from a wall must pass the episode's best within the patience window or the
+  episode ends. A run in progress picks the rule up at its next chunk or crash restart once its
+  checkout is updated. The default (`0`, off) is unaffected.
+
+### Added — warning when weights were trained with other observation scales (issue #602)
+
+- A run now writes `policy_weights_obs_scales.json` (feature names and scales) next to the weights
+  when it starts without saved weights, and BC pre-training writes it too. Loading weights or an SB3
+  model under different names or scales logs a warning that lists the changes. This covers
+  training and resume in every game, SC2 `--play` / `--eval` / benchmark, and Atari `--eval`.
+- Changed: `--re-initialize` now moves the weights and trainer state it ignores into
+  `<experiment>/discarded/` (one generation) before training, instead of leaving them in place. A
+  run that stops before its first save therefore leaves no weights to resume. An SB3 crash
+  checkpoint and its files stay, as before. `main.py` still deletes `policy_weights.yaml` and
+  `trainer_state.npz` itself.
+- Experiments saved before this change have no record: they load as before with a one-line notice.
+  This includes TMNF weights trained before the scale change of issue #595, which still need
+  retraining.
+
 ### Added — headless long-horizon SAC config for TMNF (issue #489)
 
 - `games/tmnf/config/gs_sac_long_horizon_headless.yaml`: 3M-step SAC on A03 for TMNF under
@@ -36,6 +61,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
+  config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
+  unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and
+  `centerline_path` in the TMNF README `## Rewards` table.
 - **`long_run.py` recovers from a failed final push (#614).** A completed run whose final snapshot
   could not be pushed now pushes it (and sends the completion alert) on the next call, instead of
   returning 0 and leaving the branch short of `complete`. After any such failure, the next call on

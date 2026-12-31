@@ -1073,7 +1073,7 @@ Defined in `games/tmnf/obs_spec.py` — single source of truth for feature names
 
 **Signs** (measured on the game, issue #601). A positive steer action turns the car right, a negative one left (as the game's left key does). `lateral_offset_m` and `lookahead_{step}_lat` are positive to the right. `yaw_error_rad` is positive when the car points right of the track, so correcting it needs negative (left) steer. `lookahead_{step}_yaw` is positive where the track turns left, the opposite side to the lateral features. `turning_rate` follows the steer action (positive = right).
 
-Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run.
+Scales changed in issue #595: `turning_rate` from 65536 to 1 and the lateral lookahead offsets from a flat 5 m to the values above. Weight files trained before that still load but compute different actions, so retrain them. Q-table keys and SB3 replay buffers also depend on the scales: do not resume such runs: start under a new experiment name (`--re-initialize` keeps SB3 checkpoints). `code_version` in `experiment_data.json` tells which code produced a run. Experiments started after issue #602 record their scales and warn on load if these differ; older weights only get a notice.
 
 ### Action Space
 

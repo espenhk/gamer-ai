@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from framework.obs_fingerprint import check_obs_fingerprint
 from games.sc2.client import SC2Client
 
 if TYPE_CHECKING:
@@ -182,6 +183,8 @@ def _load_champion_policy(
         _cfg_path = Path(__file__).parent / "config" / "belief_config.yaml"
         belief_cfg = load_belief_config(_cfg_path)
         obs_spec = extend_obs_spec(obs_spec, belief_cfg)
+
+    check_obs_fingerprint(weights_file, obs_spec)
 
     with open(weights_file) as f:
         cfg = yaml.safe_load(f) or {}

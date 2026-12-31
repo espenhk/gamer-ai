@@ -33,6 +33,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Do not compare times or rewards directly with earlier runs, and do not update an off-policy
   run (such as SAC) that is in progress: its replay buffer keeps the old rewards.
 
+### Changed — TMNF no-progress cut counts only a new best progress (issue #613)
+
+- With `no_progress_patience_ticks` above 0, the count is now reset only when the car gets more
+  than 0.77 m further along the centerline than the episode's best, on every track, not by any
+  forward step, so a car rocking against a wall no longer runs to the time limit. It also
+  resets when an auto-respawn starts a new lap. More episodes end on `no_progress`. A recovery
+  that backs away from a wall must pass the episode's best within the patience window or the
+  episode ends. A run in progress picks the rule up at its next chunk or crash restart once its
+  checkout is updated. The default (`0`, off) is unaffected.
+
 ### Added — warning when weights were trained with other observation scales (issue #602)
 
 - A run now writes `policy_weights_obs_scales.json` (feature names and scales) next to the weights

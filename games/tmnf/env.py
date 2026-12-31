@@ -37,8 +37,9 @@ Episode lifecycle
   step()  → set action, wait for next game tick, compute reward
   Terminated when: track_progress ≥ 1.0  (finished)
                or: |lateral_offset| > crash_threshold_m  (crashed)
-               or: track_progress hasn't advanced for no_progress_patience_ticks
-                   consecutive game ticks (opt-in, issue #492; 0 = disabled)
+               or: the episode's best track_progress hasn't been raised for
+                   no_progress_patience_ticks consecutive game ticks
+                   (opt-in, issues #492 and #613; 0 = disabled)
   Truncated  when: elapsed race time > max_episode_time_s
                or: the race clock stops advancing for _STALL_TIMEOUT_S
                    wall-clock seconds (hang guard, "watchdog")
@@ -92,6 +93,10 @@ _DEFAULT_CENTERLINE = os.path.join(os.path.dirname(__file__), "tracks", "a03.npy
 # Wall-clock seconds without the race clock advancing before the episode is
 # truncated.  Only a hang guard; the episode limit itself is race time.
 _STALL_TIMEOUT_S = 60.0
+
+# How far along the centerline (metres) the car must pass the episode's best to
+# count as progress for no_progress_patience_ticks.
+_NO_PROGRESS_MARGIN_M = 0.77
 
 
 class TMNFEnv(BaseGameEnv):
@@ -242,8 +247,9 @@ class TMNFEnv(BaseGameEnv):
         # Per-episode lateral offset accumulator (for mean |lateral_offset|).
         self._ep_lateral_sum: float = 0.0
         self._ep_lateral_count: int = 0
-        # Grace-period crash termination (issue #492): game ticks since track_progress
-        # last advanced. Only touched when no_progress_patience_ticks > 0.
+        # Grace-period crash termination (issues #492, #613): the episode's best
+        # track_progress and the game ticks since it was last raised.
+        self._best_progress: float | None = None
         self._ticks_since_progress: int = 0
 
     # ------------------------------------------------------------------
@@ -276,6 +282,7 @@ class TMNFEnv(BaseGameEnv):
         self._ep_lateral_count = 0
         self._ep_max_window_ticks = 0
         self._ep_max_overrun_ticks = 0
+        self._best_progress = init_step.state_data.track_progress
         self._ticks_since_progress = 0
         self._ep_reward = 0.0
 
@@ -323,15 +330,17 @@ class TMNFEnv(BaseGameEnv):
             self._ep_max_overrun_ticks = overrun
 
         # --- grace-period crash termination (issue #492) ---
-        # Opt-in: only touches prev_state.track_progress when enabled, so the
-        # feature stays a no-op (including for callers stubbing prev_state)
-        # when no_progress_patience_ticks == 0 (default).
+        # Opt-in: a no-op when no_progress_patience_ticks == 0 (default).
+        # Only a new best counts, so rocking back and forth does not (issue #613).
         no_progress = False
         if self._reward_config.no_progress_patience_ticks > 0:
-            progress_delta = None
-            if data.track_progress is not None and self._prev_state.track_progress is not None:
-                progress_delta = data.track_progress - self._prev_state.track_progress
-            if progress_delta is not None and progress_delta > 0.0:
+            progress = data.track_progress
+            if self._best_progress is None:
+                self._best_progress = progress
+            # track_progress is a fraction of the centerline's length.
+            margin = _NO_PROGRESS_MARGIN_M / self._client.centerline.length_m
+            if progress is not None and progress > self._best_progress + margin:
+                self._best_progress = progress
                 self._ticks_since_progress = 0
             else:
                 self._ticks_since_progress += n
@@ -391,6 +400,9 @@ class TMNFEnv(BaseGameEnv):
             self._start_race_clock(init_step.race_time_ms)
             self._last_step = init_step
             self._prev_state = init_step.state_data
+            # The new lap starts from the spawn again.
+            self._best_progress = init_step.state_data.track_progress
+            self._ticks_since_progress = 0
             obs = self._build_obs(init_step)
             self._prev_obs = obs
             mean_lat_lap = self._ep_lateral_sum / self._ep_lateral_count if self._ep_lateral_count > 0 else None

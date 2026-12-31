@@ -1649,6 +1649,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_archive_chunk_moves_data_and_thins_the_middle` — bounded per-chunk history.
 - `test_resumes_after_the_experiment_directory_is_lost` — restore, continue, complete, then no-op.
 - `test_completed_run_is_pushed_again_after_its_final_push_failed`, `test_failed_final_push_does_not_lock_out_the_same_machine` — a bare remote whose hook rejects the final push (#614).
+- `test_claim_that_lands_without_a_reply_does_not_lock_out_the_same_machine`, `test_completion_alert_is_sent_once_when_the_final_push_reply_was_lost` (each with the remote unreachable afterwards, and with only the pushes failing), `test_repushed_final_snapshot_has_the_last_chunk_in_its_history`, `test_failed_takeover_does_not_let_the_next_call_past_a_live_runner` — lost push replies, the re-pushed history row and the guard on a failed `--takeover` (#617).
 - `test_refuses_to_run_beside_a_live_runner`, `test_failed_training_...`, `test_unreachable_remote_...`, `test_chunk_runner_stops_an_overrunning_child`.
 
 - `test_runner_gets_repository_relative_paths_and_resumes`, `test_grid_config_outside_the_repository_is_refused_with_a_runner` — `--runner` with a fake runner (#574).
@@ -1859,14 +1860,17 @@ reward above `0.0` — a conservative threshold well below CarRacing's
 published "solved" benchmark (900 reward / 100 episodes), chosen with a wide
 empirical margin: learning runs scored in the tens-to-hundreds once ε decays
 enough to exploit, while a "never learns" control (ε pinned at 1.0) topped
-out around -18 across repeated trials. `epsilon_greedy` was chosen over a
+out around -18 across repeated trials. The run is seeded (issue #619): the
+global `np.random` for the policy's actions, and one `env.reset(seed=...)`
+before the loop for the track sequence, so a given install gets the same
+result every time. `epsilon_greedy` was chosen over a
 from-scratch continuous-weight search (`hill_climbing` / `genetic` /
 `cmaes`) because CarRacing's `brake` observation feature is self-referential
 — independent random-initialised `accel`/`brake` linear heads tend to lock
 into an "always braking" attractor that small-budget evolutionary search
 cannot reliably escape, whereas Q-learning selects directly from
-`DISCRETE_ACTIONS` (one row is plain "accelerate straight") and reliably
-learns to prefer it. Since CarRacing's observation gained track-relative
+`DISCRETE_ACTIONS` (one row is plain "accelerate straight") and can
+learn to prefer it. Since CarRacing's observation gained track-relative
 perception features (lateral offset, heading error, progress, lookahead —
 see `games/car_racing/obs_spec.py`), the test uses a lookahead-free,
 coarser-binned `ObsSpec` (`build_car_racing_obs_spec_from_steps([])`,

@@ -24,6 +24,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - CMA-ES runs (`cmaes`, `sc2_cmaes`) now also write the distribution mean to `policy_weights_mean.yaml` after every
   generation, in the champion's format.
 
+### Fixed — CarRacing convergence smoke test is now seeded (issue #619)
+
+- `tests/integration/test_convergence_smoke.py` seeds the policy's actions and the track
+  sequence. Before, every run drew new ones, and one CI run failed by chance (best reward -7.5
+  against a threshold of 0.0). The threshold and episode count are unchanged.
+
 ### Fixed — TMNF `--bc` never finished collecting demonstrations (issue #608)
 
 - Laps that end with an automatic respawn are now counted. Before, no lap was, so `--bc` ran
@@ -69,6 +75,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` push edge cases (#617).** A push that reached the branch without a reply no longer
+  locks the same machine out (exit 3). A completion alert is no longer lost when the final push
+  landed but reported an error. A final snapshot pushed again keeps the last chunk in the history
+  table (its relaunch count reads `unknown`).
 - **`TMNFEnv()` without arguments no longer points at missing files (#605).** The default reward
   config and centerline now resolve inside `games/tmnf/`, from any working directory. Removed the
   unused `games/tmnf/entry.py` (TMNF runs through `main.py`), and documented `track_name` and

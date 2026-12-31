@@ -233,6 +233,9 @@ jobs:
               - 'framework/**'
               - 'tests/test_sb3_policies.py'
               - 'tests/test_game_analytics_wiring.py'
+              - 'tests/test_car_racing_evaluate.py'
+              - 'games/car_racing/**'
+              - 'main.py'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
               - 'pyproject.toml'
@@ -562,7 +565,8 @@ jobs:
       - name: Install dependencies from poetry.lock
         uses: ./.github/actions/setup-poetry
         with:
-          install-args: "--only main,tmnf-test"
+          # car_racing (Box2D) for the SB3 case of test_car_racing_evaluate.py
+          install-args: "--only main,tmnf-test,car_racing"
 
       # CPU-only torch first (the lock resolves the CUDA wheels, multi-GB).
       # torch 2.11.0 is what poetry.lock resolves on Python 3.11 (SB3 pins match too); pip leaves SB3's torch requirement
@@ -575,4 +579,4 @@ jobs:
       - name: Run SB3 policy tests
         env:
           PYTHONPATH: .
-        run: python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py -v -rs
+        run: python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py tests/test_car_racing_evaluate.py -v -rs

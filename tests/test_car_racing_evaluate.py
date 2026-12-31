@@ -1,6 +1,8 @@
 """CarRacing standard score and held-out evaluation (issue #655).
 
-The real-env tests need ``gymnasium[box2d]`` and are skipped without it.
+The real-env tests need ``gymnasium[box2d]`` and are skipped without it; the
+SB3 one also needs ``stable-baselines3``.  CI runs the file with Box2D in the
+``car-racing`` job and, for the SB3 case, in ``test-sb3``.
 """
 
 from __future__ import annotations
@@ -26,9 +28,14 @@ from framework.training import _episode_metrics_suffix, _game_extras_from_info
 
 def _car_env_class():
     try:
-        from games.car_racing.env import CarRacingEnv
-    except ImportError as exc:  # box2d / pygame missing
-        raise unittest.SkipTest(f"CarRacing env unavailable: {exc}") from exc
+        # Check the modules themselves: without them gymnasium raises
+        # DependencyNotInstalled, which is not an ImportError.
+        import Box2D  # noqa: F401
+        import pygame  # noqa: F401
+    except ImportError as exc:
+        raise unittest.SkipTest(f"gymnasium[box2d] not installed: {exc}") from exc
+    from games.car_racing.env import CarRacingEnv
+
     return CarRacingEnv
 
 

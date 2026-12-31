@@ -930,7 +930,7 @@ files are written without crashing).
 - held-out seeds are a fixed list that a longer run extends; a training `seed` in the reserved range is rejected for seeded-eval games only
 - `episode_metrics` reach `game_extras` and the log line; a greedy record without them still loads; `summarise` mean / std / median / share at 900 / lap rate / lap time
 - real env (needs `gymnasium[box2d]`, else skipped): `native_return` equals the reward sum of a raw `CarRacing-v3` replay of the same seed and actions; shaped = native + step penalty x steps; the off-track crash charges the steps not run to `standard_score`; tile 0 is visited at reset, one missing tile does not finish the lap, all tiles do (lap time, finish bonus)
-- `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; `--eval-model` rejected for champion policies and for a missing file. Run by the `car-racing` job in `integration-tests.yml`
+- `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; `--eval-model` rejected for champion policies and for a missing file. CI: the `car-racing` job in `integration-tests.yml` runs it with Box2D (the SB3 case skips there), `test-sb3` in `tests.yml` runs it with Box2D and SB3, and `test-framework` skips the real-env classes
 - not tested: a lap actually driven to the finish, evaluation quality of a trained model, GPU determinism
 
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)

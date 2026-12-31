@@ -716,15 +716,71 @@ class TestValueBaseline(unittest.TestCase):
         h = policy._trunk_forward(np.full(2, 0.5, dtype=np.float32))[0]
         self.assertAlmostEqual(float(np.append(h, 1.0) @ policy._value_w), 10.0, delta=0.5)
 
+    def _advantages(self, rewards, info=None, **params) -> list[float]:
+        """Advantages of one episode when every state is worth 10, as given to the gradient."""
+        policy = SC2REINFORCEPolicy(_XY_SPEC, hidden_sizes=[], learning_rate=0.0, gamma=0.5, seed=0, **params)
+        policy._value_w[-1] = 10.0
+        policy._value_reward_max = 100.0  # the clip is out of the way
+        with patch.object(policy, "_episode_gradients", wraps=policy._episode_gradients) as gradients:
+            self._episode(policy, rewards, info=info)
+        return [float(a) for a in gradients.call_args[0][0]]
+
     def test_a_decided_game_has_no_future(self):
-        advantages = []
-        for outcome in (0.0, 1.0):
-            policy = SC2REINFORCEPolicy(_XY_SPEC, hidden_sizes=[], learning_rate=0.0, gamma=0.5, seed=0)
-            policy._value_w[-1] = 10.0  # every state is worth 10
-            with patch.object(policy, "_episode_gradients", wraps=policy._episode_gradients) as gradients:
-                self._episode(policy, [0.0], info={"player_outcome": outcome})
-            advantages.append(float(gradients.call_args[0][0][0]))
-        self.assertEqual(advantages, [-5.0, -10.0])
+        self.assertEqual(self._advantages([0.0], {"player_outcome": 0.0}), [-5.0])
+        self.assertEqual(self._advantages([0.0], {"player_outcome": 1.0}), [-10.0])
+
+    def test_death_has_no_future_and_a_time_limit_does(self):
+        def units(army, pixels):
+            return {"player_outcome": None, "army_count": army, "screen_self_count": pixels}
+
+        self.assertEqual(self._advantages([0.0], units(0.0, 0.0)), [-10.0])
+        self.assertEqual(self._advantages([0.0], units(9.0, 80.0)), [-5.0])
+        # Marines off screen are alive; an economy map has no army but its base.
+        self.assertEqual(self._advantages([0.0], units(9.0, 0.0)), [-5.0])
+        self.assertEqual(self._advantages([0.0], units(0.0, 400.0)), [-5.0])
+
+    def test_gae_lambda_weights_later_steps(self):
+        # Every state 10, gamma 0.5: deltas are r - 5 = -4, -3, -2.
+        for lam, expected in (
+            (0.0, [-4.0, -3.0, -2.0]),
+            (0.5, [-4.875, -3.5, -2.0]),
+            (1.0, [-6.0, -4.0, -2.0]),
+        ):
+            with self.subTest(gae_lambda=lam):
+                raw = np.array(expected)
+                normalised = (raw - raw.mean()) / (raw.std() + 1e-8)
+                np.testing.assert_allclose(self._advantages([1.0, 2.0, 3.0], gae_lambda=lam), normalised)
+
+    def test_values_cannot_exceed_the_largest_possible_return(self):
+        policy = SC2REINFORCEPolicy(_XY_SPEC, hidden_sizes=[], learning_rate=0.0, gamma=0.5, seed=0)
+        policy._value_w[-1] = 1e9
+        with patch.object(policy, "_fit_value", wraps=policy._fit_value) as fit:
+            self._episode(policy, [1.0, -3.0])
+        # Bound 3 / (1 - 0.5) = 6 on the prediction, so no target passes 3 + 0.5 * 6.
+        self.assertLessEqual(float(np.abs(fit.call_args[0][1]).max()), 6.0)
+        self.assertEqual(policy._value_reward_max, 3.0)
+
+    def test_resuming_an_older_baseline_warns(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "policy_weights.yaml")
+            _make_policy().save(path)  # running_mean
+
+            def resume(params):
+                return SC2REINFORCEPolicy._construct_or_resume(
+                    obs_spec=SC2_MINIGAME_OBS_SPEC,
+                    head_names=[],
+                    discrete_actions=None,
+                    weights_file=path,
+                    policy_params=params,
+                    re_initialize=False,
+                )
+
+            for params in ({}, {"baseline": "value"}):
+                with self.assertLogs("games.sc2.sc2_policies", "WARNING") as logs:
+                    resume(params)
+                self.assertIn("running_mean", logs.output[0])
+            with self.assertNoLogs("games.sc2.sc2_policies", "WARNING"):
+                resume({"baseline": "running_mean"})
 
     def test_episode_buffers_are_cleared(self):
         policy = _make_policy(baseline="value")
@@ -755,6 +811,7 @@ class TestValueBaseline(unittest.TestCase):
         np.testing.assert_array_equal(saved._value_w, loaded._value_w)
         np.testing.assert_array_equal(saved._value_a, loaded._value_a)
         np.testing.assert_array_equal(saved._value_b, loaded._value_b)
+        self.assertEqual(loaded._value_reward_max, 1.0)
 
     def test_files_from_before_the_value_head_keep_their_baseline(self):
         cfg = _make_policy().to_cfg()

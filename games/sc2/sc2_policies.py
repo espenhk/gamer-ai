@@ -1564,6 +1564,17 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             mask[0] = True
         return mask
 
+    def _ends_for_good(self, info: dict) -> bool:
+        """A decided ladder game, or an episode that ends with no own units left.
+
+        Minigames report no outcome, and ``terminated`` is also set at a map's
+        own time limit, so unit death is read from the last observation: no
+        army unit and no own pixel on screen.  The army count alone would also
+        match economy maps, which have no army and end on time.
+        """
+        wiped_out = info.get("army_count") == 0 and info.get("screen_self_count") == 0
+        return wiped_out or super()._ends_for_good(info)
+
     def to_cfg(self) -> dict:
         cfg = super().to_cfg()
         cfg["policy_type"] = "sc2_reinforce"
@@ -1612,6 +1623,13 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
                 cfg.setdefault("spatial_std", pp.get("spatial_std", 0.1))
                 cfg.setdefault("gae_lambda", pp.get("gae_lambda", 0.95))
                 policy = cls.from_cfg(cfg, obs_spec)
+                if policy._baseline_type != "value" and pp.get("baseline", "value") == "value":
+                    logger.warning(
+                        "[SC2REINFORCEPolicy] resuming with baseline %r, saved in %s, not 'value'. "
+                        "To switch, set 'baseline: value' in that file.",
+                        policy._baseline_type,
+                        weights_file,
+                    )
                 ts = trainer_state_path(weights_file)
                 if os.path.exists(ts):
                     try:

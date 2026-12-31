@@ -482,7 +482,9 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         self._value_w = np.zeros(n_value, dtype=np.float64)
         self._value_a = np.zeros((n_value, n_value), dtype=np.float64)
         self._value_b = np.zeros(n_value, dtype=np.float64)
-        # Last step's next_obs and whether the game was decided there.
+        # Largest absolute reward seen; bounds what a state can be worth.
+        self._value_reward_max = 0.0
+        # Last step's next_obs and whether nothing can follow it.
         self._last_next_obs: np.ndarray | None = None
         self._game_over = False
 
@@ -567,6 +569,10 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         self._last_next_obs = None
         self._game_over = False
 
+    def _ends_for_good(self, info: dict) -> bool:
+        """Whether nothing can follow this episode's last step, unlike at a time limit."""
+        return bool(info.get("player_outcome"))  # a won or lost game
+
     def on_episode_start(self, **kwargs) -> None:
         self._clear_episode()
         info = kwargs.get("info") or {}
@@ -634,8 +640,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             self._ep_rewards.append(float(reward))
             if self._baseline_type == "value":
                 self._last_next_obs = np.array(next_obs, dtype=np.float32)
-                # A won or lost game has no future; any other end is a time limit.
-                self._game_over = done and bool(info.get("player_outcome"))
+                self._game_over = done and self._ends_for_good(info)
         if self._avail_fn_ids_fn is not None:
             available = self._avail_fn_ids_fn(info)
         else:
@@ -688,14 +693,19 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         features = np.ones((T, len(self._value_w)), dtype=np.float64)
         for t in range(T):
             features[t, :-1] = self._ep_grads[t].h_last
-        values = features @ self._value_w
+        rewards = np.asarray(self._ep_rewards[:T], dtype=np.float64)
+        # No discounted return exceeds this, so a prediction beyond it is wrong.
+        # Without the clip the refit can feed on its own bootstrap and diverge.
+        self._value_reward_max = max(self._value_reward_max, float(np.abs(rewards).max()))
+        bound = self._value_reward_max / (1.0 - self._gamma) if self._gamma < 1.0 else np.inf
+        values = np.clip(features @ self._value_w, -bound, bound)
 
         bootstrap = 0.0
         if not self._game_over and self._last_next_obs is not None:
             h_next = self._trunk_forward(self._last_next_obs / self._scales)[0]
-            bootstrap = float(np.append(h_next, 1.0) @ self._value_w)
+            bootstrap = float(np.clip(np.append(h_next, 1.0) @ self._value_w, -bound, bound))
         next_values = np.append(values[1:], bootstrap)
-        deltas = np.asarray(self._ep_rewards[:T]) + self._gamma * next_values - values
+        deltas = rewards + self._gamma * next_values - values
 
         advantages = np.zeros(T, dtype=np.float64)
         running = 0.0
@@ -801,6 +811,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             "sp_weights": self._sp_w.tolist(),
             "sp_biases": self._sp_b.tolist(),
             "value_weights": self._value_w.tolist(),
+            "value_reward_max": float(self._value_reward_max),
         }
 
     @classmethod
@@ -845,6 +856,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
         """Take the value head from *cfg*; files saved without one keep zeros."""
         if "value_weights" in cfg:
             self._value_w = np.array(cfg["value_weights"], dtype=np.float64)
+        self._value_reward_max = float(cfg.get("value_reward_max", 0.0))
 
     def save_trainer_state(self, path: str) -> None:
         with atomic_path(path) as tmp:
@@ -854,6 +866,7 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
                 obs_dim=np.int64(self._obs_dim),
                 value_a=self._value_a,
                 value_b=self._value_b,
+                value_reward_max=np.float64(self._value_reward_max),
             )
 
     def load_trainer_state(self, path: str) -> None:
@@ -869,4 +882,6 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             if "value_a" in data and data["value_a"].shape == self._value_a.shape:
                 self._value_a = data["value_a"]
                 self._value_b = data["value_b"]
+            if "value_reward_max" in data:
+                self._value_reward_max = float(data["value_reward_max"])
         logger.info("[TwoHeadREINFORCEPolicy] trainer state loaded from %s", path)

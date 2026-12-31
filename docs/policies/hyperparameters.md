@@ -473,9 +473,10 @@ value head expected, weighting later steps by `(gamma * gae_lambda)^k`, and lear
 value head is a ridge regression on the trunk's output, so it has no learning rate of its own. The
 evidence is from toy tasks only; nothing has been checked in a game.
 
-The value of the last step's next observation is added on, because minigames end on a time limit.
-Only a won or lost ladder game counts as having nothing to follow; an episode that ends because all
-units died is treated like a time limit.
+At a time limit the value of the last step's next observation is added on. An episode that ends
+for good gets nothing added: a won or lost ladder game, or one that ends with no own units left (no
+army unit and no own pixel on screen). Value predictions are clipped to the largest absolute reward
+seen divided by `(1 - gamma)`, which no discounted return can exceed, so the head cannot run away.
 
 A run resumes with the `baseline` saved in its `policy_weights.yaml`, so runs started before
 `"value"` existed keep `"running_mean"`. To switch one, edit that file.

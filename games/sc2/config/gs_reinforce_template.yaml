@@ -15,10 +15,10 @@
 # obs_spec_preset / belief interaction
 # -------------------------------------
 # Input dims and their effect on REINFORCE:
-#   ladder + no belief:  43 dims  — economy + army state, no spatial memory
-#   rich   + no belief:  95 dims  — adds shields, energy, creep, upgrades
-#   ladder + belief:    235 dims  — adds 192-dim spatial belief grid + scout reward
-#   rich   + belief:    287 dims  — full combination
+#   ladder + no belief:    46 dims  — economy + army state, no spatial memory
+#   rich   + no belief:   323 dims  — adds shields, energy, creep, upgrades
+#   ladder + belief:    3,118 dims  — adds 3,072-dim spatial belief grid + scout reward
+#   rich   + belief:    3,395 dims  — full combination
 #
 # Scout reward (when belief=true) is embedded in each step's discounted return.
 # On MoveToBeacon it fires once then fades — likely noise; on Simple64 it

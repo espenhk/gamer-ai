@@ -1290,7 +1290,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Spatial sampling: sampled and clipped / mean when sampling is off / no spatial update without a coordinate or without sampling / non-positive std raises
 - Grid template: at `gs_reinforce_template.yaml`'s settings, a reward unrelated to the click does not drive the mean click to the screen edge, at two seeds
 - Multi-step toy: 60-step episodes at the default `gamma` 0.995 learn the click with the value head (issue #658)
-- Value head: learns the discounted return past a time limit, gives a won or lost game no future, clears its episode buffers, round-trips, is absent from older files (which keep their baseline), and is the default
+- Value head: learns the discounted return past a time limit, gives a won or lost game and an episode ending with no own units no future, weights later steps by `gae_lambda`, clips to the largest possible return, warns when an older baseline is resumed, clears its episode buffers, round-trips, is absent from older files (which keep their baseline), and is the default
 - `spatial_std`: saved value wins on resume / weights without it load and take the config value / new policy takes it from params
 
 ### test_sc2_eval.py — `--eval` evaluation mode

@@ -24,7 +24,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   per-episode normalised returns the click did not learn at `gamma` `0.995` on a toy task. The
   evidence is from toy tasks only; not yet checked in a running game.
 - New runs, including ones started from `--bc`, use it. An existing run keeps the `baseline`
-  saved in its `policy_weights.yaml`; edit that file to switch. Old weight files load unchanged.
+  saved in its `policy_weights.yaml` (a warning says so); edit that file to switch. Old weight files
+  load unchanged.
+- An episode that ends with no own units left, or in a won or lost game, counts as finished for
+  good; other ends are treated as time limits.
 
 ### Fixed — SC2 evaluation no longer trains the policy (issue #658)
 

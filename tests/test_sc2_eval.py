@@ -370,9 +370,9 @@ class TestEvaluationDoesNotTrain(unittest.TestCase):
         from games.sc2.sc2_policies import SC2NeuralDQNPolicy, SC2REINFORCEPolicy
 
         if policy_type == "sc2_reinforce":
-            saved = SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, learning_rate=0.1, seed=0)
+            saved = SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, hidden_sizes=[8], learning_rate=0.1, seed=0)
         else:
-            saved = SC2NeuralDQNPolicy(SC2_MINIGAME_OBS_SPEC, min_replay_size=4, batch_size=4, seed=0)
+            saved = SC2NeuralDQNPolicy(SC2_MINIGAME_OBS_SPEC, hidden_sizes=[8], min_replay_size=4, batch_size=4, seed=0)
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "policy_weights.yaml")
             saved.save(path)

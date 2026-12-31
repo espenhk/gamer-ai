@@ -33,6 +33,7 @@ from gymnasium import spaces
 
 from framework.base_env import BaseGameEnv
 from games.car_racing.obs_spec import LOOKAHEAD_STEPS, build_car_racing_obs_spec_from_steps
+from games.car_racing.render_skip import skip_state_pixel_render
 from games.car_racing.reward import CarRacingRewardCalculator, CarRacingRewardConfig
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,10 @@ class CarRacingEnv(BaseGameEnv):
         Checkpoint-index offsets ahead of the car's nearest centreline point
         to include in the observation. If None, uses the legacy 3-point
         default (see games/car_racing/obs_spec.py::LOOKAHEAD_STEPS).
+    skip_state_render :
+        Do not draw the 96x96 image that ``CarRacing.step`` produces and this
+        wrapper discards (see games/car_racing/render_skip.py). Results are
+        identical either way. Set False to read pixels from the wrapped env.
     """
 
     metadata = {"render_modes": ["human", "rgb_array"]}
@@ -79,6 +84,7 @@ class CarRacingEnv(BaseGameEnv):
         max_episode_steps: int = 1000,
         continuous: bool = True,
         lookahead_steps: list[int] | None = None,
+        skip_state_render: bool = True,
     ) -> None:
         super().__init__()
 
@@ -99,6 +105,8 @@ class CarRacingEnv(BaseGameEnv):
             continuous=continuous,
             max_episode_steps=max_episode_steps,
         )
+        if skip_state_render:
+            skip_state_pixel_render(self._env.unwrapped)
 
         self.observation_space = spaces.Box(
             low=-np.inf,
@@ -295,6 +303,7 @@ def make_env(
     experiment_dir: str | Path,
     max_episode_time_s: float = 20.0,
     lookahead_steps: list[int] | None = None,
+    skip_state_render: bool = True,
 ) -> CarRacingEnv:
     """Factory that wires up a CarRacingEnv from an experiment directory."""
     experiment_dir = Path(experiment_dir)
@@ -308,4 +317,5 @@ def make_env(
         reward_config=reward_config,
         max_episode_steps=max_steps,
         lookahead_steps=lookahead_steps,
+        skip_state_render=skip_state_render,
     )

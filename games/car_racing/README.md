@@ -49,6 +49,39 @@ No external process is required. Gymnasium manages the environment lifecycle int
 | `games/car_racing/config/training_params.yaml` | Episode settings, policy type, hyperparams |
 | `games/car_racing/config/reward_config.yaml` | Reward weights |
 
+### Skipping the unused image (`skip_state_render`)
+
+`CarRacing-v3` draws its 96×96 pixel observation on every step, even with
+`render_mode=None`. This integration uses a vector observation and discards
+the image, and drawing it is almost the whole cost of a step.
+
+| Training param | Default | Description |
+|---|---|---|
+| `skip_state_render` | `true` | Do not draw the image. `false` draws it on every step, as Gymnasium does. |
+
+The default is on because the results are identical: the image is only returned
+by `CarRacing.step`, never read by the physics, reward or termination, and
+`tests/test_car_racing_render_skip.py` steps both variants side by side over
+full episodes (completed laps, off-track crash, playfield exit, timeout) with
+exact equality.
+
+- `render_mode="human"` / `"rgb_array"` drawing is not affected, and an env with
+  any `render_mode` set draws the observation too.
+- Code that reads pixels from the wrapped env must construct `CarRacingEnv` (or
+  call `make_env`) with `skip_state_render=False`; otherwise the image is all zeros.
+- The skip is applied only when the source of `CarRacing.step` and its drawing
+  methods matches one it was checked against: Gymnasium 1.0.0, 1.1.1, 1.2.3,
+  1.3.0 and 1.4.0. Any other source renders as usual (slow, same results) and
+  logs a warning. See `games/car_racing/render_skip.py`.
+
+Measured on a heavily loaded 4-core machine with Gymnasium 1.4.0, one thread:
+
+| What | With the image | Without |
+|---|---|---|
+| Env step, CPU time | 5.7–6.6 ms | 0.22 ms |
+| 1000-step evaluation of a linear policy (the evolutionary policies), CPU time | 6.1–8.4 s | 0.18 s |
+| SAC training step (batch 256, one update per step), wall clock | 18.6–23.3 steps/s | 25–36 steps/s |
+
 ---
 
 ## Observation space

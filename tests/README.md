@@ -716,6 +716,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - the SB3 loop copies `info["termination_reason"]` from the terminal step into `GreedySimResult.termination_reason` (`ppo` on a dummy env that classifies its terminal step records `"timeout"`) and leaves it `None` when the env sets none (added with `gym_mujoco`)
 - the SB3 loop copies track telemetry (progress, finish time, canonical score) into `GreedySimResult` and records a trace with speeds (issue #560)
 - `--re-initialize` is ignored (with a resume instead) when a crash-safe checkpoint already exists — a checkpoint's whole purpose is being resumed after an interruption, so honoring the flag there would silently discard in-progress training on the routine relaunch that follows a crash/restart; `test_re_initialize_is_ignored_when_a_checkpoint_exists` re-runs `re_initialize=True` against an experiment dir that already has a checkpoint and asserts it still resumes (continues the cumulative timestep count, non-empty replay buffer) rather than restarting
+- graceful stop (issue #662, POSIX): an env that signals its own process mid-episode under a run budget (SIGTERM, SIGINT, SIGINT ignored as in a background job) leaves a checkpoint and replay buffer at exactly that step, records the last logged step, restores the signal handlers, and the next run resumes at the same step; without a budget (`sac`, `ppo`) the state is saved and `KeyboardInterrupt` is then raised
+- warm start (issue #657): for all six algorithms a new experiment acts exactly like the source at step 0, with an empty replay buffer and fresh optimisers (SAC keeps the entropy coefficient, QR-DQN skips the 1.0 epsilon), and the source folder stays byte-identical; the warm-up is filled by the policy, not random actions, without updates; a resume ignores `warm_start_from` (source deleted); `best`/`final`/file selection and the opt-in buffer copy; mismatched scales, observation space, algorithm or `hidden_sizes` and bad config values are refused
 
 ### test_alphazero_mcts.py — AlphaZero-style model-based MCTS
 - `alphazero_mcts` registered with `LOOP_TYPE == "alphazero"`; gated off non-cloneable games, allowed on a cloneable game name
@@ -1706,6 +1708,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_q_learning_keeps_champion_and_latest_learner_apart` — best weights and resume state are separate files.
 - `test_crash_after_a_new_best_...` / `test_es_search_centre_survives_a_chunk_boundary` — the champion score and the ES centre survive.
 - `test_empty_replay_buffer_defers_updates_without_compounding` — SB3 off-policy resume (fake algorithm).
+- `test_note_step_records_the_logged_step_without_moving_the_saved_one` — `last_step` in the progress file (issue #662).
 
 ### test_snapshot.py — git snapshot branch (issue #558, local bare repos)
 
@@ -1737,7 +1740,9 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_overrunning_runner_is_asked_to_stop_with_sigterm`, `test_orphaned_runner_is_stopped_through_its_leader_only` (POSIX).
 - `test_tmnf_root_is_claimed_once_and_freed_by_a_dead_or_zombie_owner`, `test_budget_variables_reach_the_windows_python_but_the_webhook_does_not` — shell functions of `scripts/tmnf_headless/common.sh` (no Wine).
 
-Not tested here: SB3 resume through the harness (needs `deep_rl`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
+- `test_trainer_takes_sigint_although_the_harness_ignores_it` (POSIX) and `test_warns_when_the_saved_state_is_behind_the_last_logged_step` (issue #662).
+
+Not tested here: SB3 resume through the harness (needs `deep_rl`; stop and resume of `train_rl` itself are in `test_sb3_policies.py`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
 

@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -118,6 +121,42 @@ def _save_checkpoint(model, *, weights_file: str, off_policy: bool) -> None:
         _atomic_save(model.save_replay_buffer, _replay_buffer_path(weights_file))
 
 
+class _StopRequest:
+    """While entered, SIGINT/SIGTERM set a flag instead of unwinding the run.
+
+    The training callback polls the flag, so ``learn`` returns between two env
+    steps (never inside a gradient update) and the state can be saved.  A second
+    signal raises ``KeyboardInterrupt`` and gives up on saving.
+
+    A signal that was ignored on entry (a background job's SIGINT) stays ignored
+    unless *override_ignored*: under a run budget the harness sends it on
+    purpose.  Only the main thread can set handlers; elsewhere this does nothing.
+    """
+
+    def __init__(self, *, override_ignored: bool = False) -> None:
+        self.requested: str | None = None
+        self._override = override_ignored
+        self._old: dict[int, Any] = {}
+
+    def _handle(self, signum, _frame) -> None:
+        if self.requested is not None:
+            raise KeyboardInterrupt
+        # No logging here: the signal may have arrived inside a log write.
+        self.requested = signal.Signals(signum).name
+
+    def __enter__(self) -> _StopRequest:
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                if signal.getsignal(sig) != signal.SIG_IGN or self._override:
+                    self._old[sig] = signal.signal(sig, self._handle)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        for sig, handler in self._old.items():
+            signal.signal(sig, signal.SIG_DFL if handler is None else handler)
+        self._old.clear()
+
+
 # Cap on the per-episode trajectories an SB3 run keeps in memory.
 _MAX_SB3_TRACES = 400
 _SB3_TRACE_SAMPLE_EVERY = 2  # record position every N steps, as framework.training does
@@ -186,6 +225,7 @@ def _make_sim_recorder(
     off_policy: bool,
     budget: RunBudget | None = None,
     target_timesteps: int = 0,
+    stop: _StopRequest | None = None,
 ):
     """Build an SB3 callback that records per-episode telemetry, saves the best
     model, and periodically checkpoints the full training state for resume."""
@@ -278,6 +318,7 @@ def _make_sim_recorder(
                 if improved:
                     self._best_result = greedy_sims[-1]
                 self._traces.finish(env_idx, greedy_sims[-1], info, self._best_result)
+                chunk.note_step(self.num_timesteps)
                 logger.info(
                     "ep %d  r=%+.1f  steps=%d%s%s",
                     sim_idx,
@@ -291,6 +332,11 @@ def _make_sim_recorder(
                     self.early_stop_sim = sim_idx
                     logger.info("[sb3] early stop at ep %d (no improvement for %d eps)", sim_idx, patience)
                     return False
+            if stop is not None and stop.requested:
+                logger.warning(
+                    "[sb3] %s received: stopping at %d timesteps to save", stop.requested, self.num_timesteps
+                )
+                return False
             return not chunk.exhausted(self.num_timesteps)
 
     def _record(recorder) -> None:
@@ -336,76 +382,95 @@ def run_sb3_loop(
 
     budget = budget or RunBudget()
     target_timesteps = policy.total_timesteps(n_sims)
-    model = policy.build_model(wrapped)
-    resumed = bool(getattr(policy, "_resume", False))
-    already_done = int(model.num_timesteps) if resumed else 0
-    remaining_timesteps = max(0, target_timesteps - already_done)
-    if resumed:
-        logger.info(
-            "[sb3] %s — resuming at %d/%d timesteps (%d remaining, algo=%s)",
-            policy.POLICY_TYPE,
-            already_done,
-            target_timesteps,
-            remaining_timesteps,
-            policy.SB3_ALGO,
+    off_policy = getattr(policy, "OFF_POLICY", False)
+    with _StopRequest(override_ignored=budget.active) as stop:
+        model = policy.build_model(wrapped)
+        resumed = bool(getattr(policy, "_resume", False))
+        already_done = int(model.num_timesteps) if resumed else 0
+        remaining_timesteps = max(0, target_timesteps - already_done)
+        if resumed:
+            logger.info(
+                "[sb3] %s — resuming at %d/%d timesteps (%d remaining, algo=%s)",
+                policy.POLICY_TYPE,
+                already_done,
+                target_timesteps,
+                remaining_timesteps,
+                policy.SB3_ALGO,
+            )
+        else:
+            logger.info(
+                "[sb3] %s — training for %d timesteps (algo=%s)", policy.POLICY_TYPE, target_timesteps, policy.SB3_ALGO
+            )
+
+        greedy_sims: list = []
+        first_episode = budget.episodes
+        checkpoint_freq = int(policy._params.get("checkpoint_freq", 10_000))
+        recorder = _make_sim_recorder(
+            greedy_sims,
+            weights_file=weights_file,
+            patience=patience,
+            checkpoint_freq=checkpoint_freq,
+            off_policy=off_policy,
+            budget=budget,
+            target_timesteps=target_timesteps,
+            stop=stop,
         )
-    else:
-        logger.info(
-            "[sb3] %s — training for %d timesteps (algo=%s)", policy.POLICY_TYPE, target_timesteps, policy.SB3_ALGO
-        )
 
-    greedy_sims: list = []
-    first_episode = budget.episodes
-    checkpoint_freq = int(policy._params.get("checkpoint_freq", 10_000))
-    recorder = _make_sim_recorder(
-        greedy_sims,
-        weights_file=weights_file,
-        patience=patience,
-        checkpoint_freq=checkpoint_freq,
-        off_policy=getattr(policy, "OFF_POLICY", False),
-        budget=budget,
-        target_timesteps=target_timesteps,
-    )
+        if remaining_timesteps > 0 and not budget.exhausted(already_done) and not stop.requested:
+            model.learn(
+                total_timesteps=remaining_timesteps,
+                callback=recorder,
+                progress_bar=False,
+                reset_num_timesteps=not resumed,
+            )
+        elif remaining_timesteps <= 0:
+            logger.info("[sb3] already at or past target total_timesteps=%d; skipping training.", target_timesteps)
+        policy.set_model(model)
 
-    if remaining_timesteps > 0 and not budget.exhausted(already_done):
-        model.learn(
-            total_timesteps=remaining_timesteps,
-            callback=recorder,
-            progress_bar=False,
-            reset_num_timesteps=not resumed,
-        )
-    elif remaining_timesteps <= 0:
-        logger.info("[sb3] already at or past target total_timesteps=%d; skipping training.", target_timesteps)
-    policy.set_model(model)
+        # Checkpoint the final training state so a subsequent resume picks up
+        # exactly where this run left off, even if it ended cleanly or was stopped.
+        # A stop before the first step leaves the files as they are: there is
+        # nothing to add, and a fresh run must not be left with a step-0 checkpoint.
+        untouched = stop.requested is not None and int(model.num_timesteps) == already_done
+        if not untouched:
+            started = time.monotonic()
+            _save_checkpoint(model, weights_file=weights_file, off_policy=off_policy)
+            logger.info(
+                "[sb3] saved %s at %d timesteps (%.1f s)",
+                "model, optimiser state and replay buffer" if off_policy else "model and optimiser state",
+                int(model.num_timesteps),
+                time.monotonic() - started,
+            )
+        if budget.active:
+            budget.done, budget.target = int(model.num_timesteps), target_timesteps
+            budget.episodes = first_episode + len(greedy_sims)
+            budget.best_reward = max(budget.best_reward, recorder.best_reward)
+            budget.flush()
 
-    # Checkpoint the final training state so a subsequent resume picks up
-    # exactly where this run left off, even if it ended cleanly.
-    _save_checkpoint(model, weights_file=weights_file, off_policy=getattr(policy, "OFF_POLICY", False))
-    if budget.active:
-        budget.done, budget.target = int(model.num_timesteps), target_timesteps
-        budget.episodes = first_episode + len(greedy_sims)
-        budget.best_reward = max(budget.best_reward, recorder.best_reward)
-        budget.flush()
+        # Persist YAML metadata; the callback already saved the best-scoring model
+        # zip whenever an episode improved on it this invocation.
+        import yaml
 
-    # Persist YAML metadata; the callback already saved the best-scoring model
-    # zip whenever an episode improved on it this invocation.
-    import yaml
+        with atomic_path(weights_file) as tmp, open(tmp, "w") as f:
+            yaml.dump(policy.to_cfg(), f, default_flow_style=False, sort_keys=False)
+        best_path = _model_zip_path(weights_file)
+        if recorder.best_sim is None:
+            # No episode completed this invocation (e.g. training was skipped
+            # because the resumed run already hit its target, or the remaining
+            # budget ended mid-episode). Only fall back to writing the current
+            # model as the "best" snapshot if none exists yet — otherwise this
+            # would clobber a genuine champion with the (not necessarily better)
+            # checkpoint state the run resumed from.
+            if not os.path.exists(best_path) and not untouched:
+                _atomic_save(model.save, best_path)
+            best_reward = float("-inf") if not greedy_sims else max(s.reward for s in greedy_sims)
+        else:
+            best_reward = recorder.best_reward
 
-    with atomic_path(weights_file) as tmp, open(tmp, "w") as f:
-        yaml.dump(policy.to_cfg(), f, default_flow_style=False, sort_keys=False)
-    best_path = _model_zip_path(weights_file)
-    if recorder.best_sim is None:
-        # No episode completed this invocation (e.g. training was skipped
-        # because the resumed run already hit its target, or the remaining
-        # budget ended mid-episode). Only fall back to writing the current
-        # model as the "best" snapshot if none exists yet — otherwise this
-        # would clobber a genuine champion with the (not necessarily better)
-        # checkpoint state the run resumed from.
-        if not os.path.exists(best_path):
-            _atomic_save(model.save, best_path)
-        best_reward = float("-inf") if not greedy_sims else max(s.reward for s in greedy_sims)
-    else:
-        best_reward = recorder.best_reward
+    if stop.requested and not budget.active:
+        # Saved; now let Ctrl+C end the process (e.g. the rest of a grid search).
+        # Under a run budget, return so the chunk's results are written too.
+        raise KeyboardInterrupt
 
     return GreedyLoopResult(
         policy=policy,

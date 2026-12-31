@@ -58,6 +58,39 @@ def check_training_seed(game_name: str, policy_params: dict | None) -> None:
         )
 
 
+def saved_model_path(weights_file: str, model: str) -> str:
+    """The SB3 file of *model*: ``"final"`` (resume checkpoint) or ``"best"``."""
+    from framework.sb3_policies import _checkpoint_zip_path, _model_zip_path
+
+    path = (_checkpoint_zip_path if model == "final" else _model_zip_path)(weights_file)
+    if not os.path.exists(path):
+        other = "best" if model == "final" else "final"
+        raise FileNotFoundError(f"No {model} model at {path} (try the {other!r} model).")
+    return path
+
+
+def resolve_model_source(source: str, model: str | None = None) -> tuple[str, str]:
+    """``(model_zip, weights_file)`` for an experiment directory or a model zip.
+
+    *model* (``"final"``, the default, or ``"best"``) picks the file inside a
+    directory.  *weights_file* locates the experiment's side files (scale record,
+    replay buffer).
+    """
+    if model not in (None, "final", "best"):
+        raise ValueError(f"model must be 'final' or 'best', got {model!r}")
+    if os.path.isdir(source):
+        weights_file = os.path.join(source, "policy_weights.yaml")
+        return saved_model_path(weights_file, model or "final"), weights_file
+    if not os.path.isfile(source):
+        raise FileNotFoundError(f"No experiment directory or model file at {source}")
+    if model is not None:
+        raise ValueError(f"{source} is a model file; 'final'/'best' only chooses inside an experiment directory.")
+    base = os.path.splitext(source)[0]
+    for suffix in ("_sb3_checkpoint", "_sb3_model"):
+        base = base.removesuffix(suffix)
+    return source, base + ".yaml"
+
+
 def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, model: str | None) -> tuple[Any, dict]:
     """Load a trained policy for inference.
 
@@ -69,7 +102,7 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
     """
     from framework.obs_fingerprint import check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY
-    from framework.sb3_policies import _checkpoint_zip_path, _model_zip_path, _SB3Policy
+    from framework.sb3_policies import _SB3Policy
     from framework.training import _make_policy
 
     weights_file = game_spec.weights_file
@@ -80,10 +113,7 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
     policy: Any
     if issubclass(cls, _SB3Policy):
         model = model or "final"
-        path = (_checkpoint_zip_path if model == "final" else _model_zip_path)(weights_file)
-        if not os.path.exists(path):
-            other = "best" if model == "final" else "final"
-            raise FileNotFoundError(f"No {model} model at {path} (try --eval-model {other}).")
+        path = saved_model_path(weights_file, model)
         check_obs_fingerprint(weights_file, game_spec.obs_spec)
         policy = cls(
             obs_spec=game_spec.obs_spec,

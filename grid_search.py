@@ -239,6 +239,9 @@ _ABBREV = {
     "frame_width": "fw",
     "terminal_bonus": "tmb",
     "death_penalty": "dp",
+    "warm_start_from": "wsf",
+    "warm_start_model": "wsm",
+    "warm_start_replay_buffer": "wsrb",
 }
 
 # Top-level training_params keys that should be forwarded into policy_params.

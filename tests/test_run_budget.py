@@ -218,3 +218,14 @@ def test_empty_replay_buffer_defers_updates_without_compounding():
         policy._model = Model()
         policy._defer_updates(Algo)
         assert policy._model.learning_starts == expected
+
+
+def test_note_step_records_the_logged_step_without_moving_the_saved_one(tmp_path):
+    path = str(tmp_path / "progress.json")
+    budget = RunBudget(path)
+    budget.done, budget.target = 100, 1000
+    budget.note_step(180)
+    record = run_budget.read_progress(path)
+    assert (record["iterations_done"], record["last_step"], record["complete"]) == (100, 180, False)
+    assert RunBudget(path).last_step is None  # a new invocation has logged nothing yet
+    RunBudget().note_step(5)  # inert without a progress file

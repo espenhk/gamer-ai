@@ -80,6 +80,8 @@ HISTORY_LIMIT = 50
 STOP_WAIT_ENV = "GAMER_AI_STOP_WAIT_S"
 #: Seconds on top of that for the runner to shut down before it is killed.
 RUNNER_CLEANUP_S = 60.0
+#: Logged steps the final saved state may be behind before it is reported.
+UNSAVED_STEPS_WARN = 1000
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 _UNITS = {"sb3": "timesteps", "genetic": "generations", "cmaes": "generations", "q_learning": "episodes"}
 
@@ -448,6 +450,20 @@ class RunLock:
         self.path.unlink(missing_ok=True)
 
 
+def _restore_sigint() -> None:
+    """In the child: take SIGINT again if this harness was started ignoring it.
+
+    A background job's SIGINT is ignored and children inherit that, so the
+    trainer would not notice it is being asked to save.
+    """
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
+def unsaved_steps(progress: dict) -> int:
+    """Steps logged after the state that was saved (0 where the loop records none)."""
+    return max(int(progress.get("last_step") or 0) - int(progress.get("iterations_done") or 0), 0)
+
+
 class ChunkRunner:
     """``run`` callable for ``supervise``: trains while snapshotting periodically."""
 
@@ -490,7 +506,13 @@ class ChunkRunner:
             self.late_failure = self.last_code
             return subprocess.CompletedProcess(cmd, 0)
         self.attempts += 1
-        proc = subprocess.Popen(cmd, cwd=cwd, env=self.env, start_new_session=True)
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=self.env,
+            start_new_session=True,
+            preexec_fn=_restore_sigint if os.name == "posix" else None,
+        )
         try:
             if self.on_start is not None:
                 self.on_start(proc.pid)
@@ -829,6 +851,14 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
             note = "Training overran the budget plus grace period and was stopped."
         elif runner.late_failure is not None:
             note = f"Training exited with code {runner.late_failure} after the budget was spent."
+    lost = unsaved_steps(progress)
+    if lost > UNSAVED_STEPS_WARN:
+        warning = (
+            f"The saved state is at step {progress.get('iterations_done', 0)}, {lost} steps behind the last "
+            f"logged step {progress.get('last_step')}; training after the save will be repeated."
+        )
+        logger.warning(warning)
+        note = f"{note} {warning}".strip()
     archive_chunk(exp_dir, int(args.max_history_mb * 1_000_000))
     history.append(history_row(progress, relaunches=max(runner.attempts - 1, 0)))
 

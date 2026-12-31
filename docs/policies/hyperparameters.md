@@ -272,6 +272,8 @@ SB3-compatible action spaces (for example, TMNF's `Box` action space).
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
 | `n_steps` | `SB3 default` | Rollout length per update |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `n_epochs` | `SB3 default` | Optimisation passes per rollout |
@@ -303,6 +305,8 @@ Stable-Baselines3 A2C. Lighter-weight than PPO, but usually a weaker default.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
 | `n_steps` | `SB3 default` | Rollout length before each synchronous update |
 | `gae_lambda` | `SB3 default` | GAE smoothing |
 | `ent_coef` | `SB3 default` | Entropy-bonus coefficient |
@@ -330,6 +334,9 @@ Stable-Baselines3 Soft Actor-Critic for native continuous `Box` action spaces.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
+| `warm_start_replay_buffer` | `false` | Also copy its replay buffer (rewards in it come from the old reward config) |
 | `buffer_size` | `SB3 default` | Replay-buffer capacity |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `tau` | `SB3 default` | Target-network Polyak averaging factor |
@@ -360,6 +367,9 @@ Stable-Baselines3 Twin Delayed DDPG for native continuous `Box` action spaces.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
+| `warm_start_replay_buffer` | `false` | Also copy its replay buffer (rewards in it come from the old reward config) |
 | `buffer_size` | `SB3 default` | Replay-buffer capacity |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `tau` | `SB3 default` | Target-network Polyak averaging factor |
@@ -391,6 +401,9 @@ function over that discrete set.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
+| `warm_start_replay_buffer` | `false` | Also copy its replay buffer (rewards in it come from the old reward config) |
 | `buffer_size` | `SB3 default` | Replay-buffer capacity |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `learning_starts` | `SB3 default` | Warmup steps before updates start |
@@ -425,6 +438,8 @@ gradient-trained counterpart to the ES-trained `lstm`.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
 | `n_steps` | `SB3 default` | Rollout length per update |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `n_epochs` | `SB3 default` | Optimisation passes per rollout |

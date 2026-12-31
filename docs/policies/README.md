@@ -52,7 +52,7 @@ an absolute target, not a per-invocation budget: re-running
 saved SB3 checkpoint resumes training toward that same target instead of
 restarting from zero. Every `checkpoint_freq` env steps (default `10_000`,
 tunable via `policy_params.checkpoint_freq`, `0` disables periodic saves —
-a final checkpoint is still written when `learn()` returns), the SB3 loop
+a final checkpoint is still written when `learn()` returns or the run is stopped), the SB3 loop
 (`framework/sb3_support.py`) writes `*_sb3_checkpoint.zip` — the latest
 training state (model weights + optimizer + cumulative timestep counter) —
 distinct from the best-reward `*_sb3_model.zip` snapshot used for inference.
@@ -84,6 +84,53 @@ make it `copy.deepcopy`-able) and drop it from
 `framework.alphazero._NON_CLONEABLE_GAMES`.
 
 `SimplePolicy` = non-trainable hand-coded PD baseline (see `steering.py`).
+
+**Stopping a run.** While an SB3 policy trains, SIGINT (Ctrl+C) and SIGTERM stop it
+after the current env step and save model, optimiser state and (off-policy) replay
+buffer; the log says at which step. Without a run budget the process then ends
+with `KeyboardInterrupt`, as before; under `scripts/long_run.py` the chunk's
+results are written first. A second signal gives up on saving. For CarRacing
+(18 features) a 1,000,000-transition buffer is 168 MB on disk and was written in
+about 0.2 s (extrapolated from 200,000); saving replaces the old file atomically,
+so it needs that much free space twice. A kill that cannot be caught (SIGKILL, a
+lost machine) still loses everything since the last checkpoint.
+
+### Warm start
+
+`policy_params.warm_start_from` starts a **new** experiment from another run's
+networks, for example to continue training under a different reward config. It is a
+path (relative to the repository root, where `main.py` and `grid_search.py` run) to
+an experiment directory, or to one of its model zips. In a directory,
+`warm_start_model` picks `final` (default, `*_sb3_checkpoint.zip`, the state at the
+last save) or `best` (`*_sb3_model.zip`), as `--eval-model` does.
+
+```yaml
+policy_type: sac
+policy_params:
+  total_timesteps: 500000
+  warm_start_from: experiments/car_racing/sac/car_racing/sac_validation
+```
+
+| What | In the new experiment |
+|---|---|
+| Actor, critics and target networks (PPO/A2C: including the action noise) | copied |
+| Optimiser state | reset: its statistics describe gradients of the old reward |
+| SAC entropy coefficient | copied (learned or fixed, as the source had it) unless `ent_coef` is set; reset to 1.0 it would push a trained policy back towards random |
+| Replay buffer | empty; `warm_start_replay_buffer: true` copies it, old rewards included (and with it the source's `buffer_size`) |
+| Off-policy warm-up (`learning_starts`) | filled by the loaded policy, not random actions; no updates until it is over |
+| QR-DQN exploration | starts at `exploration_final_eps` instead of 1.0 |
+| Step counter, schedules, best reward | start from 0, toward this run's `total_timesteps` |
+| Other hyperparameters | this experiment's `policy_params` |
+
+The source is only read. It must have the same observation and action spaces, the
+same algorithm family (PPO and A2C share one) and network shapes, and, where it has
+a `*_obs_scales.json` record, the same feature names and scales; otherwise the run
+stops with a message. A source without that record (saved by an older version) is
+accepted with a warning. Once the new experiment has a saved model of its own, a
+rerun resumes that and ignores `warm_start_from`. A `warm_start_replay_buffer`
+needs the source's `*_sb3_replay_buffer.pkl`, which long-run snapshots leave out by
+default. Under `scripts/long_run.py` the source directory must be present on the
+machine when the new run first starts.
 
 ### Choosing a policy
 

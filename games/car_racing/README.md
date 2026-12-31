@@ -218,6 +218,10 @@ python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --
 
 ---
 
+To continue training a saved model under a new experiment name, for example with a
+different `step_penalty`, set `policy_params.warm_start_from` (SB3 policies; see
+[warm start](../../docs/policies/README.md#warm-start)).
+
 ## Analytics
 
 `results/results.md` reports the best shaped episode return (headline), gas / brake / steering histograms and the speed trace of the best run, the shaped reward curve with best-so-far and its 100-episode moving average, a [standard score](#standard-score) section (mean, median, share at 900 or more, laps, lap time and a plot over the recorded training episodes; runs recorded before these fields say so instead), and an off-track table (share of episodes that went off track and mean off-track step fraction, from `crash_threshold_m`) plus the termination breakdown (crash / lap finished / timeout; crash covers both the off-track termination and a playfield exit). The game declares `CAR_RACING_ANALYTICS` (`games/car_racing/analytics.py`): throttle plots on, path and racing finish-time panels off (the env reports no world position; lap time is a column of the greedy table). Grid-search summaries and `cross_grid_report.py` rank by the shaped reward.

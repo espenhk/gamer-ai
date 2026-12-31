@@ -56,9 +56,10 @@ Online learners (Q-learning, DQN) implement the Bellman update here.
 
 ### `on_episode_start(**kwargs)` / `on_episode_end()` — optional
 
-Lifecycle hooks, both no-ops by default. `on_episode_start` is called
-before the first step of each episode and is forwarded the `info` dict
-from `env.reset()` as `info=` when available — override to reset
+Lifecycle hooks, both no-ops by default. `on_episode_start` is called once
+per episode, before the first action the policy chooses, and is forwarded
+the `info` dict from `env.reset()` (after a warm-up, the one from the last
+warm-up step) as `info=` when available — override to reset
 episode-scoped hidden state (e.g. an LSTM's `h`/`c`) or prime an
 available-actions mask. `on_episode_end` is called once after the episode.
 

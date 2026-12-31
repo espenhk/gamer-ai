@@ -30,7 +30,7 @@ have identical positional coverage.
 Function-ID encoding
 --------------------
 Names in ``FUNCTION_IDS`` must be valid ``pysc2.lib.actions.FUNCTIONS``
-attribute names.  Unknown names resolve to ``no_op`` gracefully via
+attribute names, or be listed in ``PYSC2_NAMES``.  Unknown names resolve to ``no_op`` gracefully via
 ``getattr(..., no_op)`` — a wrong name is a silent no-op, never a crash.
 
 Action-call encoding by fn_name pattern (see ``action_to_function_call``)
@@ -69,8 +69,9 @@ from framework.run_config import ProbeAction
 # Indices are stable; the env client resolves them to PySC2 function ids at
 # call time so we don't need pysc2 imported at framework level.
 #
-# Names must match pysc2.lib.actions.FUNCTIONS attributes exactly.
-# An incorrect name degrades silently to no_op (never a crash).
+# Names must match pysc2.lib.actions.FUNCTIONS attributes exactly, unless
+# PYSC2_NAMES maps them to one.  An incorrect name degrades silently to no_op
+# (never a crash).
 
 FUNCTION_IDS = {
     # --- core ---
@@ -204,6 +205,19 @@ FUNCTION_IDS = {
     114: "Morph_GreaterSpire_quick",
     115: "Morph_BroodLord_quick",
 }
+
+# FUNCTION_IDS names that PySC2 spells differently (#593).  The FUNCTION_IDS
+# names are kept because they label saved analytics.
+PYSC2_NAMES: dict[str, str] = {
+    "Train_Viking_quick": "Train_VikingFighter_quick",
+    "Train_Ravager_quick": "Morph_Ravager_quick",
+    "Train_BroodLord_quick": "Morph_BroodLord_quick",
+    "Train_Lurker_quick": "Morph_Lurker_quick",
+}
+
+# fn_idx → the fn_idx that owns the same PySC2 function.  A PySC2 id maps back
+# to the owner only.
+DUPLICATE_FN_IDS: dict[int, int] = {106: 115}
 
 # ---------------------------------------------------------------------------
 # Spatial fn_id set — actions that take a screen or minimap point argument.
@@ -642,13 +656,15 @@ FN_IDX_TO_CATEGORY: dict[int, str] = {fn_idx: cat for cat, fn_idxs in ACTION_CAT
 
 
 def pysc2_function(functions, name: str):
-    """Return ``functions.<name>``, or None when PySC2 has no such function.
+    """Return PySC2's function for *name*, or None when PySC2 has no such function.
+
+    *name* is translated through :data:`PYSC2_NAMES` first.
 
     ``pysc2.lib.actions.FUNCTIONS`` raises KeyError, not AttributeError, for an
     unknown name, so ``getattr(functions, name, None)`` is not enough (#581).
     """
     try:
-        return getattr(functions, name)
+        return getattr(functions, PYSC2_NAMES.get(name, name))
     except (AttributeError, KeyError):
         return None
 
@@ -728,12 +744,12 @@ def action_to_function_call(action: np.ndarray, screen_size: int, minimap_size: 
     functions = actions.FUNCTIONS
     if hasattr(functions, "__getitem__"):
         try:
-            fn = functions[name]
+            fn = functions[PYSC2_NAMES.get(name, name)]
         except KeyError:
             fn = functions.no_op
             name = "no_op"
     else:
-        fn = getattr(functions, name, None)
+        fn = pysc2_function(functions, name)
         if fn is None:
             fn = functions.no_op
             name = "no_op"

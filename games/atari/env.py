@@ -9,7 +9,7 @@ The framework's policy contract delivers actions as a 1-D float array; we
 map ``action[0]`` to an integer index in the underlying Discrete action
 space:
 
-* Tabular policies (``epsilon_greedy``, ``mcts``) emit ``[i]`` rows from
+* Tabular policies (``epsilon_greedy``, ``ucb_q``) emit ``[i]`` rows from
   ``DISCRETE_ACTIONS`` — i.e. ``i ∈ [0, N_ACTIONS_FULL)`` as a float.  We
   ``int(round(...))`` and clamp.
 * Continuous policies (``hill_climbing``, ``neural_net``, ``genetic``,

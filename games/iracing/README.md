@@ -218,7 +218,7 @@ Results are saved to `experiments/iracing/<policy>/<track>/<name>/results/`.
 
 ## Supported policies
 
-All framework policies work with iRacing.  Set `policy_type` in
+Every policy below can be constructed for iRacing.  Set `policy_type` in
 `games/iracing/config/training_params.yaml`.
 
 | `policy_type` | Algorithm | Notes |
@@ -226,7 +226,7 @@ All framework policies work with iRacing.  Set `policy_type` in
 | `hill_climbing` | Mutate-and-keep linear policy | Includes probe + cold-start phases |
 | `neural_net` | MLP mutate-and-keep | Configure `hidden_sizes` |
 | `epsilon_greedy` | Tabular Q-learning | Classical RL baseline |
-| `mcts` | UCT-style Q-learning | Systematic exploration |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | Systematic exploration |
 | `genetic` | Population evolutionary | Good for escaping local optima |
 | `cmaes` | CMA-ES over flat weight vector | Best general-purpose for linear |
 | `neural_dqn` | Deep Q-network | Gradient-based neural training |

@@ -17,11 +17,12 @@ Trackmania Nations Forever integration for the tmnf-ai reinforcement learning fr
 - [What the Car Can Do (Actions)](#what-the-car-can-do-actions)
 - [Rewards](#rewards)
 - [Episode Warmup](#episode-warmup)
+- [Supported policies](#supported-policies)
 - [Policies](#policies)
   - [1. `hill_climbing` — WeightedLinearPolicy](#1-hill_climbing--weightedlinearpolicy)
   - [2. `neural_net` — NeuralNetPolicy](#2-neural_net--neuralnetpolicy)
   - [3. `epsilon_greedy` — EpsilonGreedyPolicy](#3-epsilon_greedy--epsilongreedypolicy)
-  - [4. `mcts` — MCTSPolicy](#4-mcts--mctspolicy)
+  - [4. `ucb_q` — UCBQPolicy](#4-ucb_q--ucbqpolicy)
   - [5. `genetic` — GeneticPolicy](#5-genetic--geneticpolicy)
   - [6. `cmaes` — CMAESPolicy](#6-cmaes--cmaespolicy)
   - [7. `neural_dqn` — NeuralDQNPolicy](#7-neural_dqn--neuraldqnpolicy)
@@ -507,6 +508,26 @@ The first few steps of every episode force the car to accelerate straight, regar
 
 ---
 
+## Supported policies
+
+Set `policy_type` in `games/tmnf/config/training_params.yaml`. `tests/test_readme_policies.py` checks that every row can be constructed.
+Each framework policy is described under [Policies](#policies).
+
+| `policy_type` | Algorithm |
+|---|---|
+| `hill_climbing` | Mutate-and-keep linear policy (probe and cold-start phases) |
+| `neural_net` | MLP mutate-and-keep |
+| `epsilon_greedy` | Tabular Q-learning, ε-greedy |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) |
+| `genetic` | Population of linear policies, evolutionary |
+| `cmaes` | CMA-ES over the linear policy's weights |
+| `neural_dqn` | Deep Q-network, experience replay |
+| `reinforce` | Monte Carlo policy gradient |
+| `lstm` | LSTM + isotropic Gaussian ES |
+| `ppo`, `a2c`, `sac`, `td3`, `qr_dqn`, `recurrent_ppo` | Stable-Baselines3; need `--with deep_rl` |
+
+---
+
 ## Policies
 
 ### 1. `hill_climbing` — WeightedLinearPolicy
@@ -645,13 +666,13 @@ More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `3`
 
 ---
 
-### 4. `mcts` — MCTSPolicy
+### 4. `ucb_q` — UCBQPolicy
 
 **Tabular Q-learning with curiosity-driven exploration.**
 
 #### How it works
 
-MCTS here refers to an **online UCT-style Q-learner** — it's less like the tree-search MCTS used in game-playing AI (AlphaGo) and more like tabular Q-learning with a smarter exploration bonus.
+`ucb_q` (formerly `mcts`) is an **online UCB1 Q-learner**, not tree search: it is tabular Q-learning with a smarter exploration bonus.
 
 Instead of ε-greedy (explore randomly), this policy uses **Upper Confidence Bound for Trees (UCB1)**:
 
@@ -925,7 +946,7 @@ Total episodes = `n_sims × population_size`.
 | `hill_climbing` | Linear (3 heads) | Mutate-and-keep | Continuous | None | Very low |
 | `neural_net` | MLP | Mutate-and-keep | Continuous | None | Low |
 | `epsilon_greedy` | Q-table | TD learning | Discrete (9) | None | Low |
-| `mcts` | Q-table | TD + UCB1 | Discrete (9) | None | Low |
+| `ucb_q` | Q-table | TD + UCB1 | Discrete (9) | None | Low |
 | `genetic` | Linear population | Evolutionary crossover | Continuous | None | Medium |
 | `cmaes` | Linear (flat vec) | CMA-ES | Continuous | None | Medium |
 | `neural_dqn` | MLP | DQN + replay + target net | Discrete (9) | None | High |
@@ -944,7 +965,7 @@ Total episodes = `n_sims × population_size`.
 
 **Believe memory matters?** `lstm` is the only option here. Expect it to need more compute than the others.
 
-**For exploration/research:** `epsilon_greedy` and `mcts` are great for understanding what the car is learning, since Q-table entries can be inspected directly.
+**For exploration/research:** `epsilon_greedy` and `ucb_q` are great for understanding what the car is learning, since Q-table entries can be inspected directly.
 
 ---
 

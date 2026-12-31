@@ -25,7 +25,7 @@ training_params:
   in_game_episode_s: 120.0
   probe_s: 8.0
   n_lidar_rays: 8
-  policy_type: mcts
+  policy_type: ucb_q
 
   # Fixed policy params
   n_bins: 3

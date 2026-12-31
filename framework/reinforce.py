@@ -11,14 +11,21 @@ TwoHeadREINFORCEPolicy — shared trunk + fn_idx softmax head + Gaussian spatial
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable, Collection
 from typing import NamedTuple
 
 import numpy as np
+import yaml
 
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
-from framework.policies import BasePolicy
+from framework.policies import (
+    BasePolicy,
+    check_continuous_action_compatible,
+    register_policy,
+    trainer_state_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -885,3 +892,64 @@ class TwoHeadREINFORCEPolicy(BasePolicy):
             if "value_reward_max" in data:
                 self._value_reward_max = float(data["value_reward_max"])
         logger.info("[TwoHeadREINFORCEPolicy] trainer state loaded from %s", path)
+
+
+# ---------------------------------------------------------------------------
+# Registered policy type (the generic algorithm bound to a game's GameSpec)
+# ---------------------------------------------------------------------------
+
+
+@register_policy
+class DiscreteREINFORCEPolicy(REINFORCEPolicy):
+    """``reinforce``: REINFORCEPolicy over the game's obs_spec and discrete_actions."""
+
+    POLICY_TYPE = "reinforce"
+    LOOP_TYPE = "q_learning"
+    VALID_POLICY_PARAMS = frozenset(
+        {
+            "hidden_sizes",
+            "learning_rate",
+            "gamma",
+            "entropy_coeff",
+            "baseline",
+        }
+    )
+
+    @classmethod
+    def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
+        return check_continuous_action_compatible(game_name, cls.POLICY_TYPE)
+
+    @classmethod
+    def _construct_or_resume(
+        cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
+    ):
+        pp = policy_params
+        action_decoder = lambda i: discrete_actions[i]  # noqa: E731
+
+        if os.path.exists(weights_file) and not re_initialize:
+            with open(weights_file) as _f:
+                cfg = yaml.safe_load(_f) or {}
+            if isinstance(cfg, dict) and cfg.get("policy_type") == "reinforce":
+                policy = cls.from_cfg(cfg, obs_spec, action_decoder)
+                ts = trainer_state_path(weights_file)
+                if os.path.exists(ts):
+                    try:
+                        policy.load_trainer_state(ts)
+                        logger.info("[REINFORCEPolicy] loaded trainer state from %s", ts)
+                    except (ValueError, KeyError) as exc:
+                        logger.warning(
+                            "[REINFORCEPolicy] could not load trainer state — %s; continuing with default state.",
+                            exc,
+                        )
+                return policy
+
+        return cls(
+            obs_spec=obs_spec,
+            action_decoder=action_decoder,
+            output_dim=len(discrete_actions),
+            hidden_sizes=pp.get("hidden_sizes", [64, 64]),
+            learning_rate=pp.get("learning_rate", 0.001),
+            gamma=pp.get("gamma", 0.99),
+            entropy_coeff=pp.get("entropy_coeff", 0.01),
+            baseline=pp.get("baseline", "running_mean"),
+        )

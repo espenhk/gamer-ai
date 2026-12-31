@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from framework.policies import register_continuous_action_incompatible
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
+
+# ``lstm`` has three hard-coded outputs (steer / accel / brake); Rocket League
+# takes eight.  The policies with one head per ``head_names`` entry are fine.
+register_continuous_action_incompatible("rocket_league", {"lstm": "genetic"}, only={"lstm"})
 
 
 class RocketLeagueAdapter:

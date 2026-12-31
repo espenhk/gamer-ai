@@ -29,6 +29,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Fixed
 
+- **`long_run.py` push edge cases (#617).** A push that reached the branch without a reply no longer
+  locks the same machine out (exit 3). A completion alert is no longer lost when the final push
+  landed but reported an error. A final snapshot pushed again keeps the last chunk in the history
+  table (its relaunch count reads `unknown`).
 - **`long_run.py` recovers from a failed final push (#614).** A completed run whose final snapshot
   could not be pushed now pushes it (and sends the completion alert) on the next call, instead of
   returning 0 and leaving the branch short of `complete`. After any such failure, the next call on

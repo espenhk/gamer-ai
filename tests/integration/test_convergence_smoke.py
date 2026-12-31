@@ -41,6 +41,13 @@ permanently pinned at 1.0, i.e. pure random action selection) tops out
 around -18. The threshold below (``0.0``) sits with a wide margin on both
 sides of that split.
 
+The run is seeded (issue #619): without it every run drew new tracks and new
+actions, and an unlucky one could miss the threshold with nothing broken. The
+policy draws from the global ``np.random``, so the test seeds that. The env is
+seeded by one ``reset(seed=...)`` before the loop: the loop's own unseeded
+resets then continue the same RNG, so the episodes still get different tracks
+but the sequence of tracks is the same every run.
+
 Marked ``integration`` (like the rest of ``tests/integration/``) so it is
 excluded from the fast unit-test suite and only runs where
 ``gymnasium[box2d]`` is installed — the ``car-racing`` job in
@@ -53,6 +60,7 @@ import tempfile
 import time
 import unittest
 
+import numpy as np
 import pytest
 
 try:
@@ -77,6 +85,7 @@ _skip_no_box2d = pytest.mark.skipif(
 _BEST_REWARD_THRESHOLD = 0.0
 _N_EPISODES = 45
 _MAX_EPISODE_STEPS = 200
+_SEED = 0
 
 
 @_skip_no_box2d
@@ -98,7 +107,11 @@ class TestCarRacingConvergenceSmoke(unittest.TestCase):
 
         env = CarRacingEnv(max_episode_steps=_MAX_EPISODE_STEPS, lookahead_steps=[])
         t0 = time.time()
+        # Restored afterwards so the seed does not leak into other tests.
+        rng_state = np.random.get_state()
         try:
+            np.random.seed(_SEED)
+            env.reset(seed=_SEED)
             with tempfile.TemporaryDirectory() as tmpdir:
                 weights_file = f"{tmpdir}/policy_weights.yaml"
                 policy = EpsilonGreedyPolicy(
@@ -118,6 +131,7 @@ class TestCarRacingConvergenceSmoke(unittest.TestCase):
                     weights_file=weights_file,
                 )
         finally:
+            np.random.set_state(rng_state)
             env.close()
 
         elapsed = time.time() - t0

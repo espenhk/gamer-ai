@@ -1838,7 +1838,10 @@ reward above `0.0` — a conservative threshold well below CarRacing's
 published "solved" benchmark (900 reward / 100 episodes), chosen with a wide
 empirical margin: learning runs scored in the tens-to-hundreds once ε decays
 enough to exploit, while a "never learns" control (ε pinned at 1.0) topped
-out around -18 across repeated trials. `epsilon_greedy` was chosen over a
+out around -18 across repeated trials. The run is seeded (issue #619): the
+global `np.random` for the policy's actions, and one `env.reset(seed=...)`
+before the loop for the track sequence, so a given install gets the same
+result every time. `epsilon_greedy` was chosen over a
 from-scratch continuous-weight search (`hill_climbing` / `genetic` /
 `cmaes`) because CarRacing's `brake` observation feature is self-referential
 — independent random-initialised `accel`/`brake` linear heads tend to lock

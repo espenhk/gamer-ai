@@ -97,6 +97,39 @@ class _FakeTMNFEnv:
         pass
 
 
+class _RespawningTMNFEnv(_FakeTMNFEnv):
+    """Mimics ``TMNFEnv`` with auto-respawn: a finished lap reports
+    ``finished=True`` with neither ``terminated`` nor ``truncated`` set.
+    ``limit_steps`` truncates an episode, as the race-time limit does.  Gives up
+    after ``fail_after`` steps so an unbounded caller fails instead of hanging."""
+
+    def __init__(
+        self,
+        obs_dim: int,
+        lap_steps: int | None = 4,
+        limit_steps: int | None = None,
+        fail_after: int = 1000,
+    ) -> None:
+        super().__init__(obs_dim)
+        self._lap_steps = lap_steps
+        self._limit_steps = limit_steps
+        self._fail_after = fail_after
+        self.closed = False
+
+    def step(self, _action):
+        self._step_in_ep += 1
+        self.step_count += 1
+        assert self.step_count <= self._fail_after, "collect_demos did not stop"
+        finished = self._lap_steps is not None and self._step_in_ep % self._lap_steps == 0
+        truncated = self._limit_steps is not None and self._step_in_ep >= self._limit_steps
+        if finished:
+            self._lap += 1
+        return self._obs(), 0.0, False, truncated, {"finished": finished}
+
+    def close(self):
+        self.closed = True
+
+
 # ---------------------------------------------------------------------------
 # Protocol surface
 # ---------------------------------------------------------------------------
@@ -210,6 +243,69 @@ def test_collect_demos_finishes_requested_laps():
     # fake env terminates with finished=True every ep_steps.
     assert ep_lengths == [5, 5]
     assert sum(ep_lengths) == obs.shape[0]
+
+
+def test_collect_demos_counts_laps_under_auto_respawn():
+    env = _RespawningTMNFEnv(obs_dim=6, lap_steps=5)
+    obs, acts, ep_lengths = collect_demos(env, n_laps=3)
+    assert obs.shape == (15, 6)
+    assert acts.shape == (15, 3)
+    assert ep_lengths == [15]  # one env episode: the respawns do not reset
+    assert env.reset_count == 1
+
+
+def test_collect_demos_counts_laps_across_time_limit_resets():
+    env = _RespawningTMNFEnv(obs_dim=6, lap_steps=5, limit_steps=7)
+    obs, _, ep_lengths = collect_demos(env, n_laps=2)
+    assert ep_lengths == [7, 5]
+    assert obs.shape[0] == 12
+
+
+def test_collect_demos_stops_at_step_limit_when_no_lap_finishes():
+    env = _RespawningTMNFEnv(obs_dim=6, lap_steps=None, limit_steps=4)
+    with pytest.raises(ValueError, match="bc_max_demo_steps=10 .*0 of 3 laps"):
+        collect_demos(env, n_laps=3, max_steps=10)
+    assert env.step_count == 10
+
+
+def test_collect_demos_accepts_last_lap_on_the_step_limit():
+    env = _RespawningTMNFEnv(obs_dim=6, lap_steps=5)
+    obs, _, _ = collect_demos(env, n_laps=2, max_steps=10)
+    assert obs.shape[0] == 10
+
+
+def test_collect_demos_stops_at_time_limit_when_no_lap_finishes():
+    env = _RespawningTMNFEnv(obs_dim=6, lap_steps=None)
+    clock = iter(float(t) for t in range(1000))
+    with patch("games.tmnf.bc_adapter.time.monotonic", lambda: next(clock)):
+        with pytest.raises(ValueError, match="bc_max_demo_time_s=5 .*0 of 1 laps"):
+            collect_demos(env, n_laps=1, max_time_s=5.0)
+    assert env.step_count < 10
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"bc_max_demo_steps": 6}, {"bc_max_demo_time_s": 1e-9}],
+)
+def test_build_dataset_applies_limits_and_closes_env(tmp_path, params):
+    obs_spec = _tmnf_like_obs_spec()
+    env = _RespawningTMNFEnv(obs_dim=obs_spec.dim, lap_steps=None)
+    with patch("games.tmnf.bc_adapter._make_tmnf_env", return_value=env):
+        with pytest.raises(ValueError, match=next(iter(params))):
+            TMNFBCAdapter().build_dataset(None, tmp_path / "demos.npz", obs_spec=obs_spec, training_params=params)
+    assert env.closed
+    assert not (tmp_path / "demos.npz").exists()
+
+
+@pytest.mark.parametrize("key", ["bc_max_demo_steps", "bc_max_demo_time_s"])
+def test_build_dataset_rejects_non_positive_limit(tmp_path, key):
+    with pytest.raises(ValueError, match=f"{key} must be > 0"):
+        TMNFBCAdapter().build_dataset(
+            None,
+            tmp_path / "demos.npz",
+            obs_spec=_tmnf_like_obs_spec(),
+            training_params={key: 0},
+        )
 
 
 def test_build_dataset_writes_framework_compatible_npz(tmp_path):

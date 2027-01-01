@@ -56,6 +56,7 @@ from games.sc2.actions import (
     N_CATEGORIES,
     SLOT_FUNCTION_IDS,
     SPATIAL_FN_IDS,
+    SPREAD_LINE_FN_IDX,
     TARGET_FUNCTION_IDS,
     build_available_actions_mask,
     fn_ids_for_race,
@@ -107,7 +108,7 @@ def _sigmoid(x: float) -> float:
 def _fn_row_mask(fn_ids: tuple[int, ...], race_fn_ids: frozenset[int], available: set[int] | None) -> np.ndarray:
     """One bool per fn-head row: allowed for the race and currently available.
 
-    Slot selections and target orders belong to every race.
+    The opt-in actions belong to every race.
     """
     return np.array(
         [(i in race_fn_ids or i in EXTRA_FUNCTION_IDS) and (available is None or i in available) for i in fn_ids],
@@ -141,12 +142,14 @@ def _available_from_info(info: dict | None) -> set[int] | None:
     available = info.get("available_fn_ids")
     if available is None:
         return None
-    extra = set(info.get("available_slot_fn_ids") or ()) | set(info.get("available_target_fn_ids") or ())
+    extra = set()
+    for key in ("available_slot_fn_ids", "available_target_fn_ids", "available_spread_fn_ids"):
+        extra |= set(info.get(key) or ())
     return set(available) | extra
 
 
 def _check_slot_spec(fn_ids: tuple[int, ...], obs_spec: ObsSpec) -> None:
-    """Slot selections are meaningless without the own-unit slots in the observation."""
+    """Reject opt-in actions whose observation inputs the preset lacks."""
     if set(fn_ids) & SLOT_FUNCTION_IDS.keys() and "own_0_count" not in obs_spec.names:
         raise ValueError(
             "fn_subset contains select_slot_* actions, which need own-unit slots in the observation. "
@@ -157,6 +160,8 @@ def _check_slot_spec(fn_ids: tuple[int, ...], obs_spec: ObsSpec) -> None:
             "fn_subset contains move_target_* / attack_target_* actions, which need targets ranked from the "
             "selection. Set obs_spec_preset: move_attack_targets."
         )
+    if SPREAD_LINE_FN_IDX in fn_ids and "spread_unplaced" not in obs_spec.names:
+        raise ValueError("fn_subset contains spread_line. Set obs_spec_preset: move_attack_spread.")
 
 
 def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
@@ -216,7 +221,7 @@ def _prior_weights(value: Any, fn_ids: tuple[int, ...], obs_spec: ObsSpec, race:
     if _CONSTANT_INPUT not in obs_spec.names:
         raise ValueError(
             f"initial_fn_bias needs the constant input {_CONSTANT_INPUT}, which this observation preset lacks. "
-            "Set obs_spec_preset to move_attack, move_attack_split, move_attack_targets or rich."
+            "Set obs_spec_preset to move_attack, move_attack_split, move_attack_targets, move_attack_spread or rich."
         )
     by_name = {name: fn_idx for fn_idx, name in ALL_FUNCTION_NAMES.items()}
     race_fn_ids = fn_ids_for_race(race) | EXTRA_FUNCTION_IDS.keys()
@@ -305,7 +310,7 @@ class SC2MultiHeadLinearPolicy:
 
     @property
     def uses_slot_actions(self) -> bool:
-        """True when the fn head has opt-in rows (``select_slot_*``, ``*_target_*``).
+        """True when the fn head has opt-in rows (``select_slot_*``, ``*_target_*``, ``spread_line``).
 
         Their availability changes during a game, so ``--play`` refreshes the mask.
         """

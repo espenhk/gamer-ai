@@ -88,6 +88,7 @@
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
   - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
   - [test\_sc2\_neutral\_attack\_mask.py — attack mask and the start of a search (issue #667)](#test_sc2_neutral_attack_maskpy--attack-mask-and-the-start-of-a-search-issue-667)
+  - [test\_sc2\_spread\_line.py — `spread_line` action (issue #691)](#test_sc2_spread_linepy--spread_line-action-issue-691)
   - [test\_sc2\_actions.py — discrete action grid + race gating](#test_sc2_actionspy--discrete-action-grid--race-gating)
   - [test\_sc2\_tech\_tree.py — hardcoded tech-tree preconditions (issue #346)](#test_sc2_tech_treepy--hardcoded-tech-tree-preconditions-issue-346)
   - [test\_sc2\_reward.py — SC2 reward calc](#test_sc2_rewardpy--sc2-reward-calc)
@@ -1013,9 +1014,9 @@ plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
 **Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
-84-dim move_attack_split, 94-dim move_attack_targets, 323-dim rich) and the get-spec dispatch; the `select_slot_*` and
+84-dim move_attack_split, 94-dim move_attack_targets, 96-dim move_attack_spread, 323-dim rich) and the get-spec dispatch; the `select_slot_*` and
 `*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
-split with them); the shard-map attack mask, the no-`no_op` tie break and `initial_fn_bias`; the minimap enemy centroid
+split with them); the `spread_line` sequence, mask and resets against a fake game (not its score in the game); the shard-map attack mask, the no-`no_op` tie break and `initial_fn_bias`; the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
 when it is off the current camera view (beacon-idling fix); the `_action_to_call`
 no-spam fix (blocked Move_screen issues select_army once, then no_op on
@@ -1122,6 +1123,15 @@ with the SC2 binary.
 - an exact tie never goes to `no_op`; CMA-ES's saved initial mean orders both marines to a shard; a champion that preferred attack moves instead
 - `initial_fn_bias` (values of `gs_cmaes_shard_targets.yaml`): off by default and bit-identical; sampled CMA-ES candidates and the genetic population play `move_target_0` on over 90% of seeded stand-in states; a resume keeps the saved weights; bad names, values and presets are rejected
 - the adapter rejects a subset with no order besides attacks and a bias on a masked action, and warns about listed masked actions and shards without `move_target_*`
+
+### test_sc2_spread_line.py — `spread_line` action (issue #691)
+
+- `spread_line` is outside `all` and the older action sets; `minigame_spread` resolves; `move_attack_spread` is `move_attack_targets` plus two inputs; other presets reject the action
+- sequence (fake game): select then move, unit by unit in their order along the line, at the computed points; observation, mask, `action_fn_idx` and click; waits while units have orders, reselects the army, then masked; `hold: false`; configured distances; another order between select and move selects again; a dead unit is skipped; a linear policy with two biases plays "spread when available, else attack"
+- stall rule: orders that move nothing stop being waited for, a unit firing in place is waited for, idle steps do not count, the count is cleared by a new wave and a new episode
+- resets: a new wave plans again, a rise of 3 or fewer enemies does not; cleared between episodes; queue no longer than the units on screen; units without a tag are not planned
+- no spread state or info under other presets; self-play players have their own state
+- `spread_line_params` validation; the adapter passes them on and rejects maps without enemies; `long_cmaes_dzb_spread.yaml` is one combination, builds a 480-weight CMA-ES policy and resumes
 
 ### test_sc2_actions.py — discrete action grid + race gating
 - `TestSC2Actions`: shape (`_N_SPATIAL × N² + _N_NON_SPATIAL` rows, 4 cols) / dtype float32 / x+y in unit square

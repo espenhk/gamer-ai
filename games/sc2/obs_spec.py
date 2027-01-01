@@ -407,6 +407,15 @@ SC2_MOVE_ATTACK_TARGETS_OBS_SPEC: ObsSpec = ObsSpec(
     [_SELECTION_TARGET_DIMS.get(d.name, d) for d in _MOVE_ATTACK_DIMS] + _OWN_SELECTED_DIMS + _OWN_BUSY_DIMS
 )
 
+# For the spread_line action (issue #691).
+_SPREAD_DIMS: list[ObsDim] = [
+    ObsDim("spread_unplaced", 10.0, "Own units not yet sent to the spread line in this wave"),
+    ObsDim("spread_available", 1.0, "1 while spread_line is placing, waiting or reselecting"),
+]
+
+#: 96-dim opt-in preset for runs with ``spread_line`` (issue #691).
+SC2_MOVE_ATTACK_SPREAD_OBS_SPEC: ObsSpec = ObsSpec(SC2_MOVE_ATTACK_TARGETS_OBS_SPEC.dims + _SPREAD_DIMS)
+
 
 # ---------------------------------------------------------------------------
 # Derived constants — mirror the style used by games.tmnf / games.torcs.
@@ -446,6 +455,7 @@ _PRESETS: dict[str, ObsSpec] = {
     "move_attack": SC2_MOVE_ATTACK_OBS_SPEC,
     "move_attack_split": SC2_MOVE_ATTACK_SPLIT_OBS_SPEC,
     "move_attack_targets": SC2_MOVE_ATTACK_TARGETS_OBS_SPEC,
+    "move_attack_spread": SC2_MOVE_ATTACK_SPREAD_OBS_SPEC,
 }
 
 
@@ -459,7 +469,7 @@ def get_spec(map_name: str, preset: str | None = None) -> ObsSpec:
         minigame names → ``minigame``; anything else → ``ladder``.
     preset :
         Optional explicit preset key (``"minigame"`` / ``"ladder"`` / ``"rich"`` / ``"move_attack"`` /
-        ``"move_attack_split"`` / ``"move_attack_targets"``).  When set, overrides the map-name default.  Lets users opt into the
+        ``"move_attack_split"`` / ``"move_attack_targets"`` / ``"move_attack_spread"``).  When set, overrides the map-name default.  Lets users opt into the
         ``rich`` superset without renaming their map.
 
     Raises

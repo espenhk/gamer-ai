@@ -250,8 +250,16 @@ ATTACK_TARGET_FUNCTION_IDS: dict[int, str] = {
     len(FUNCTION_IDS) + N_OWN_SLOTS + N_TARGETS + j: f"attack_target_{j}" for j in range(N_TARGETS)
 }
 TARGET_FUNCTION_IDS: dict[int, str] = {**MOVE_TARGET_FUNCTION_IDS, **ATTACK_TARGET_FUNCTION_IDS}
+# ---------------------------------------------------------------------------
+# Spread line (issue #691)
+# ---------------------------------------------------------------------------
+# ``spread_line`` sends the own units to a line in front of the enemy, one PySC2
+# call per use (see :mod:`games.sc2.spread`).  Opt-in, and only with the
+# ``move_attack_spread`` preset.
+#: fn_idx of ``spread_line``.
+SPREAD_LINE_FN_IDX: int = len(FUNCTION_IDS) + N_OWN_SLOTS + 2 * N_TARGETS
 #: The opt-in actions that are not PySC2 functions.
-EXTRA_FUNCTION_IDS: dict[int, str] = {**SLOT_FUNCTION_IDS, **TARGET_FUNCTION_IDS}
+EXTRA_FUNCTION_IDS: dict[int, str] = {**SLOT_FUNCTION_IDS, **TARGET_FUNCTION_IDS, SPREAD_LINE_FN_IDX: "spread_line"}
 #: Every name a policy action can carry: PySC2 functions plus the opt-in actions.
 ALL_FUNCTION_NAMES: dict[int, str] = {**FUNCTION_IDS, **EXTRA_FUNCTION_IDS}
 
@@ -432,6 +440,9 @@ FN_SUBSET_PRESETS: dict[str, tuple[int, ...]] = {
     # The same plus move_target_0..4 and attack_target_0..4, to send the
     # selected units onto a target.  Needs move_attack_targets.
     "minigame_targets": (0, 1, 2, 3, *SLOT_FUNCTION_IDS, *TARGET_FUNCTION_IDS),
+    # Spread on each wave, else attack the nearest target, or retreat:
+    # Move_screen, attack_target_0, spread_line.  Needs move_attack_spread.
+    "minigame_spread": (2, min(ATTACK_TARGET_FUNCTION_IDS), SPREAD_LINE_FN_IDX),
 }
 
 
@@ -439,7 +450,7 @@ def resolve_fn_subset(value: Any = None) -> tuple[int, ...]:
     """Turn a ``fn_subset`` config value into a sorted tuple of fn_idx values.
 
     Accepts ``None`` or ``"all"`` (every function in :data:`FUNCTION_IDS`,
-    without the slot selections and target orders), a name from :data:`FN_SUBSET_PRESETS`, or a
+    without the opt-in actions), a name from :data:`FN_SUBSET_PRESETS`, or a
     list of fn_idx values and/or names from :data:`ALL_FUNCTION_NAMES`.
     """
     if value is None or value == "all":

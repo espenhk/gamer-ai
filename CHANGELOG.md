@@ -17,6 +17,22 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — SC2 `spread_line` action (issue #691)
+
+- One action that sends the own units to a line in front of the enemy, one order
+  per use (select, move, wait while units have orders, reselect the army). It
+  plans again for every new wave. Orders that move nothing (units blocking each
+  other) stop being waited for after 5 observations.
+- New action set `minigame_spread` (`Move_screen`, `attack_target_0`,
+  `spread_line`), new observation preset `move_attack_spread` (96 inputs) and new
+  key `training_params.spread_line_params` (`standoff_px`, `gap_px`, `hold`).
+- New grid config `games/sc2/config/long_cmaes_dzb_spread.yaml`.
+- Opt-in: existing action sets, presets and saved policies are unchanged.
+- In the game (SC2 4.10, `DefeatZerglingsAndBanelings`), "`spread_line` when
+  offered, else `attack_target_0`" scored 129.2 ± 49.3 over 20 episodes, the
+  same as the spread script; with `hold: false` 81.0 ± 19.7 over 10 episodes
+  (138.9 with `hold` on the same seeds).
+
 ### Fixed — SC2: one champion loader for `--eval`, `--play` and the benchmark (issue #684)
 
 - All three now build the champion from the experiment's `training_params.yaml`

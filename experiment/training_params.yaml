@@ -1,0 +1,15 @@
+speed: 1.0
+n_sims: 1000
+in_game_episode_s: 20.0
+policy_type: cmaes
+n_workers: 2
+common_episode_seeds: true
+champion_confirm_episodes: 20
+policy_params:
+  population_size: 32
+  eval_episodes: 8
+  initial_sigma: 0.1
+  bias_term: true
+  proportional_pedals: true
+  initial_accel_bias: 0.5
+  initial_brake_bias: -0.5

@@ -167,7 +167,8 @@ python main.py my_experiment
 `SimplePolicy` for `bc_n_demo_laps` laps (default `3`), and least-squares-fit
 a `WeightedLinearPolicy` on the demonstrations.  The resulting
 `policy_weights.yaml` is loaded automatically by the next normal training
-run.
+run. A policy already saved in the experiment is moved to `discarded/` first
+([details](../../README.md#behaviour-cloning-over-a-saved-policy)).
 
 ```bash
 # 1. One-off BC warm-start (no --replay-dir → SimplePolicy live demos)

@@ -39,6 +39,7 @@ load_dotenv()
 
 from framework.discard import (
     DiscardError,
+    check_movable,
     discard_saved_policy,
     discarded_sets,
     restore_discarded,
@@ -493,14 +494,17 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
             p,
             found.track,
         )
-        train_rl(
-            game=dataclasses.replace(game_spec, reward_config_file=reward_cfg_file, before_first_write=commit),
-            config=RunConfig.from_training_params(p),
-            probe=adapter.build_probe(p),
-            warmup=adapter.build_warmup(p),
-            no_interrupt=args.no_interrupt,
-            re_initialize=args.re_initialize,
-        )
+        try:
+            train_rl(
+                game=dataclasses.replace(game_spec, reward_config_file=reward_cfg_file, before_first_write=commit),
+                config=RunConfig.from_training_params(p),
+                probe=adapter.build_probe(p),
+                warmup=adapter.build_warmup(p),
+                no_interrupt=args.no_interrupt,
+                re_initialize=args.re_initialize,
+            )
+        except DiscardError as exc:
+            raise SystemExit(str(exc)) from exc
         commit()
 
 
@@ -586,7 +590,12 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
 
     found = _find(adapter, args)
     experiment_dir = found.path
+    weights_file = f"{experiment_dir}/policy_weights.yaml"
     # Refuse before a file is written.
+    try:
+        check_movable(weights_file)  # the saved policy is moved aside before BC saves
+    except DiscardError as exc:
+        raise SystemExit(str(exc)) from exc
     if found.params is not None and not args.re_initialize:
         target = getattr(args, "bc_target", None) or found.params.get("bc_target")
         _check_bc_target(adapter, args, experiment_dir, found.params, target)
@@ -620,9 +629,15 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
 
             def _before_save() -> None:
                 commit()
-                # BC writes over the saved policy: with --re-initialize it is moved aside first.
-                if args.re_initialize:
-                    discard_saved_policy(f"{experiment_dir}/policy_weights.yaml")
+                # BC writes where the saved policy is, so that one is moved aside first.
+                moved = discard_saved_policy(weights_file)
+                if moved:
+                    logger.warning(
+                        "--bc: the saved policy of %s was moved to %s (restore with --restore-discarded %s)",
+                        experiment_dir,
+                        moved,
+                        os.path.basename(moved),
+                    )
 
             bc_run(
                 bc_adapter,
@@ -636,6 +651,8 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
                 before_save=_before_save,
             )
             commit()
+    except DiscardError as exc:
+        raise SystemExit(str(exc)) from exc
     except ValueError as exc:
         # Adapter/orchestrator validation errors (missing --replay-dir,
         # unsupported target, empty replay directory, race filter dropped

@@ -1,4 +1,6 @@
-"""Move a saved policy aside, never delete it, before starting over (``--re-initialize``).
+"""Move a saved policy aside, never delete it, before starting over.
+
+``--re-initialize``, ``--bc`` and a grid search's BC warm start use it.
 
 Every file a loader could pick up again is moved into
 ``<experiment>/discarded/<UTC timestamp>/``, keeping its path relative to the
@@ -49,6 +51,7 @@ def saved_policy_paths(weights_file: str) -> list[str]:
         stem + "_sb3_model.zip",
         stem + "_sb3_checkpoint.zip",
         stem + "_sb3_replay_buffer.pkl",
+        stem + "_sb3_best.json",  # score of the best-reward model
         "trainer_state.npz",
         "es_theta.npy",
         "run_progress.json",
@@ -56,6 +59,33 @@ def saved_policy_paths(weights_file: str) -> list[str]:
     # resume/ holds the latest learner state of a q_learning run under a run budget.
     resume = [os.path.join("resume", name) for name in [*weights, "trainer_state.npz"]]
     return [os.path.join(root, name) for name in names + resume] + [_sidecar(weights_file)]
+
+
+def check_movable(weights_file: str) -> None:
+    """Raise :class:`DiscardError` if moving the saved policy would move a symbolic link.
+
+    That is a policy file that is a link, or files in a linked ``resume/``:
+    the link would go into the set (which is then refused on restore), or the
+    linked folder would be emptied.
+    """
+    root = os.path.dirname(weights_file) or "."
+    present = [p for p in saved_policy_paths(weights_file) if os.path.lexists(p)]
+    if all(p == _sidecar(weights_file) for p in present):
+        return
+    problems = [
+        f"{p} is a symbolic link to {os.path.realpath(p)}: replace the link with a copy of that file, "
+        "or delete the link (the file it points to stays)"
+        for p in present
+        if os.path.islink(p)
+    ]
+    resume = os.path.join(root, "resume")
+    if os.path.islink(resume) and any(os.path.dirname(p) == resume for p in present):
+        problems.append(
+            f"{resume} is a symbolic link to {os.path.realpath(resume)}: replace the link with a folder "
+            "holding copies of its files, or delete the link (the folder it points to stays)"
+        )
+    if problems:
+        raise DiscardError(f"Cannot move the saved policy aside, nothing was moved. {'; '.join(problems)}.")
 
 
 def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str | None:
@@ -66,12 +96,13 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
     no policy, and making a set for it would push a real one out).
 
     Raises :class:`DiscardError` if a file cannot be moved, after moving the
-    others back.
+    others back, or, before moving any, as :func:`check_movable` does.
     """
     root = os.path.dirname(weights_file) or "."
     present = [p for p in saved_policy_paths(weights_file) if os.path.lexists(p)]
     if all(p == _sidecar(weights_file) for p in present):
         return None
+    check_movable(weights_file)
 
     parent = os.path.join(root, DISCARD_DIR)
     set_dir = None
@@ -85,12 +116,12 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
         if not isinstance(exc, OSError):
             raise
         raise DiscardError(
-            f"Cannot re-initialize: moving the saved policy into {parent} failed ({exc}). "
+            f"Cannot move the saved policy aside: moving it into {parent} failed ({exc}). "
             f"{_outcome(stuck, set_dir or parent)} Fix the problem and run again."
         ) from exc
 
     for path, target in moved:
-        logger.info("Re-initializing: moved %s to %s", path, target)
+        logger.info("Moved %s to %s", path, target)
     _prune(parent, set_dir, keep)
     return set_dir
 
@@ -130,6 +161,7 @@ def restore_discarded(weights_file: str, name: str) -> str | None:
             f"Not restoring {chosen}: not a regular file inside the set: {', '.join(foreign)}. Nothing moved."
         )
 
+    check_movable(weights_file)
     present = [p for p in saved_policy_paths(weights_file) if os.path.lexists(p)]
     set_dir = None
     aside: list[tuple[str, str]] = []
@@ -219,6 +251,6 @@ def _prune(parent: str, new_set: str, keep: int) -> None:
     for path in older[: max(0, len(older) - max(0, keep - 1))]:
         try:
             shutil.rmtree(path)
-            logger.info("Removed the oldest discarded policy set %s (the newest %d are kept)", path, keep)
+            logger.warning("Removed the oldest discarded policy set %s (the newest %d are kept)", path, keep)
         except OSError as exc:
             logger.warning("Could not remove old discarded policy set %s: %s", path, exc)

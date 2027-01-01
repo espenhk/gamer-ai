@@ -197,7 +197,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Eight named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (323 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)). `per_unit` is different in kind: a matrix of 21 inputs per own unit, for [per-unit control](#per-unit-control-issue-766).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Eight named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (323 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)). `per_unit` (21 dims per unit) is different in kind: a matrix with one row per own unit, for [per-unit control](#per-unit-control-issue-766).
 
 ### How a step's observation is built
 
@@ -1242,6 +1242,8 @@ Weights per observation preset and action set (`fn_subset`), and the estimated p
 full covariance (9 × 8 × weights² bytes). "—": the action set needs inputs the preset lacks.
 Belief "on" is `enable_belief: true` with the shipped `belief_config.yaml`. The diagonal mode needs
 memory linear in the weights: under 0.4 GiB at 400,610 weights and λ = 30.
+`per_unit` is in neither table: it has 7 orders instead of functions, so 7 x 21 = 147 weights
+(full covariance 1.5 MiB), with `sc2_genetic` and `sc2_cmaes` only.
 
 | `obs_spec_preset` | Belief | Inputs | `all` | `minigame_move` | `minigame_split` | `minigame_targets` | `minigame_spread` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |

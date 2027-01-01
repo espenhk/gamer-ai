@@ -353,7 +353,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - no game binary; no run shows how the mode learns a game
 
 ### test_sc2_readme_cmaes_table.py — SC2 weight-count / CMA-ES memory table (issue #695)
-- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate
+- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate; `per_unit`, which has neither functions nor other policy types, is left out of both tables and its 147-weight figure is checked in the text
 - issue #692: the table of the other policies, the weight and memory figures in the text, the preset dims and the `minigame` / `ladder` / `rich` index tables equal the code; the diagonal CMA-ES figure against a measured peak
 - every shipped SC2 grid config needs under 4 GiB for its policies at its real population size (arithmetic; `test_grid_configs.py` builds them at a capped one); the genetic template uses the README's recommended action set and states its own size
 - not tested: run times, and the memory of the SC2 binaries

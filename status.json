@@ -3,17 +3,17 @@
  "game": "tmnf",
  "experiment": "gs_sac_long_horizon_headless",
  "branch": "runs/tmnf-sac-a03",
- "state": "running",
+ "state": "complete",
  "note": "",
  "policy_type": "sac",
  "unit": "timesteps",
- "iterations_done": 2981796,
+ "iterations_done": 3000000,
  "target": 3000000,
  "best_reward": 10965.385433,
- "last_checkpoint": "2027-01-01 17:37:18 UTC",
+ "last_checkpoint": "2027-01-01 17:53:00 UTC",
  "code_version": "0.10.12+gcc0630d",
- "updated_at": 1798825154.705876,
- "updated": "2027-01-01 17:39:14 UTC",
+ "updated_at": 1798826012.3562157,
+ "updated": "2027-01-01 17:53:32 UTC",
  "history": [
   {
    "ended": "2026-12-30 19:43:18 UTC",
@@ -162,6 +162,12 @@
   {
    "ended": "2027-01-01 17:08:00 UTC",
    "iterations_done": 2951796,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 17:53:32 UTC",
+   "iterations_done": 3000000,
    "best_reward": 10965.385433,
    "relaunches": 0
   }

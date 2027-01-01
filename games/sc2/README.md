@@ -749,7 +749,7 @@ Both use `n_sims: 100`. Sweep axes are written as top-level `training_params` li
 python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --no-interrupt
 python grid_search.py games/sc2/config/gs_minigame_benchmark_cmaes.yaml --game sc2 --no-interrupt
 
-# 2. Score each champion over 100 fresh episodes (no weight updates, not real-time, no rendering)
+# 2. Score each champion over 100 fresh, unseeded episodes (no weight updates, not real-time, no rendering)
 python -m games.sc2.benchmark score experiments/sc2/sc2_*/*/gs_sc2_minigame_bench*/*/  # long runs: experiments/sc2/sc2_*/*/long_*/
 
 # 3. Table: best run per map and policy against the published scores
@@ -757,6 +757,61 @@ python -m games.sc2.benchmark report experiments/sc2 --output benchmark_table.md
 ```
 
 `score` writes `results/benchmark_score.json` into each experiment directory; a directory it cannot score is logged and skipped, and the command then exits non-zero. A `long_*` run is one directory: `experiments/sc2/sc2_genetic/MoveToBeacon/long_genetic_mtb`. Use it rather than `--eval` for benchmarking: `--eval` runs in real time (two minutes per episode). `report` marks a row **preliminary** when the run recorded fewer than 2,000 training episodes or was scored over fewer than 100, **partial budget** when it recorded fewer than its `training_params.yaml` asks for, and **no usable result** when its mean is at or below random play. It picks the best run by that same score, so with many runs per map the winner is biased upward a little; re-score it once more before quoting it.
+
+### Seeded evaluation and paired comparison
+
+There are two kinds of score, and they are not interchangeable:
+
+| Command | Episodes | Written to | Use it for |
+|---|---|---|---|
+| `score <dir>...` (default) | `--episodes` (100) fresh, **unseeded** | `results/benchmark_score.json` | the `report` table against published means |
+| `score <dir> --seeds N --out <file>` | the **fixed seeds** `--seed-start` .. `--seed-start + N - 1` (default start 100000) | one JSON line per episode in `<file>` | long-run reports; comparing policies on the same episodes |
+
+```bash
+# 100 seeded episodes of the champion; replay the first 3 and fail on any difference
+python -m games.sc2.benchmark score <experiment_dir> --seeds 100 --out champion.jsonl --verify 3
+python -m games.sc2.benchmark score <experiment_dir> --seeds 100 --out mean.jsonl --eval-model mean
+
+# Paired comparison on the same seeds (B minus A)
+python -m framework.compare_eval champion.jsonl mean.jsonl --out comparison.json
+```
+
+- `--eval-model final` (default) plays the saved champion, `policy_weights.yaml`; `mean` plays the search mean,
+  `policy_weights_mean.yaml`, where the policy saves one. An `sc2_cmaes` experiment from before that file existed has
+  the mean only in `trainer_state.npz`; write the file first (`D` is the experiment directory):
+
+  ```bash
+  python - "$D" <<'PY'
+  import sys, numpy as np, yaml
+  from games.sc2.play import _load_champion_policy
+  d = sys.argv[1]
+  params = yaml.safe_load(open(d + "/training_params.yaml"))
+  champion = _load_champion_policy(d + "/policy_weights.yaml", params["map_name"], params)
+  champion.with_flat(np.load(d + "/trainer_state.npz")["mean"]).save(d + "/policy_weights_mean.yaml")
+  PY
+  ```
+- Each row holds `seed`, `score`, `steps` (env steps, the warm-up included), `action_hash`, `policy_sha256` (of the
+  weights file; of it and its `.npz` companions for `epsilon_greedy`, `ucb_q` and `sc2_cnn`), `model`, `policy_type`,
+  `code_version`, `map_name` and `settings` (what besides weights and seed can change the score: map, step_mul, episode
+  length, screen and minimap size, race, obs preset, action set, APM limit, belief, spread-line parameters).
+- The weights are copied before they are loaded, so a live run overwriting them does not matter.
+- `--out` is never overwritten. Rows go to `<file>.partial` as episodes finish; it is renamed to `<file>` once every
+  seed was played and `--verify` passed. A failed run leaves the `.partial` file; delete it or pick another name.
+- Seeds use [`SC2Env.set_episode_seed`](#common-episode-seeds-minigames): single-agent minigames only. Each new seed
+  creates a game (a few seconds per episode).
+- A policy that samples its actions (`sc2_lstm`, `sc2_reinforce`, a Q-table in an unseen state) has its random
+  generator seeded from the episode seed, and LSTM memory starts empty, so a seed replays.
+- `--verify K` replays in the same process. To check across processes, score twice and compare: `compare_eval` must
+  report every episode as `same`.
+- **Seeded episodes do not score like unseeded ones.** On the real game, MoveToBeacon, the final search centre of one
+  finished `sc2_cmaes` run, 240 episodes of each kind: seeded 13.84 (SE 0.48), unseeded 16.08 (SE 0.48), difference
+  -2.23 (SE 0.68); on 100 each with seeds 100000..100099, 13.76 against 15.92 (difference -2.16, SE 1.09). The cause
+  is unknown: all episodes ran 240 steps, start positions had similar means and spreads, and in 40 traced episodes
+  of each kind the function mix, marine speed, camera and distance between beacons matched. So compare a seeded score
+  only with another seeded score on the same seeds, and never put a seeded mean beside an unseeded or a published
+  one. This is one policy on one map; other maps were not checked.
+
+`compare_eval` is described in [`docs/analytics.md`](../../docs/analytics.md#paired-comparison-frameworkcompare_eval).
 
 **Cost.** Short runs did roughly 0.9–1.6 episodes per second with two workers on two shared CPU cores of a busy machine, so the two grids (192,000 episodes) are roughly 1.5–2.5 days at that throughput. More free cores should shorten it.
 
@@ -781,8 +836,8 @@ The `mtb` configs use [`fn_subset: minigame_move`](#function-subset-fn_subset) (
 For `long_cmaes_mtb`, check at about 200 generations before spending the rest: score both the champion and the
 distribution mean (they can differ widely, see Results), over 100 fresh episodes each. Continue if the mean is clearly
 above random play (0.68), say 5 or more. If it is still around 1 or below and `sigma` has not dropped from about 0.95,
-stop and change the search. `games.sc2.benchmark score` only plays the champion: to score the mean, copy
-`policy_weights_mean.yaml` over `policy_weights.yaml` in a copy of the experiment directory first.
+stop and change the search. Score the mean with `games.sc2.benchmark score
+<experiment_dir> --eval-model mean` (written to `results/benchmark_score_mean.json`, which `report` does not read).
 
 The `cmaes` configs need no extra flags: `trainer_state.npz` is about 12 MB with all functions and tens of kB with the subset, under the harness's default 45 MB per-file cap.
 

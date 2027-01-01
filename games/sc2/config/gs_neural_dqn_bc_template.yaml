@@ -6,7 +6,8 @@
 # BC pre-training runs ONCE into a shared <base_name>__bc_warmstart directory.
 # If that directory already contains policy_weights.yaml and bc_summary.json the
 # BC step is skipped automatically, so interrupted runs are cheap to restart.
-# Each grid-search combo then gets the BC weights copied in as its starting point.
+# Each grid-search combo then starts from the BC weights, unless its folder already has
+# training progress of its own: that one is resumed (--re-initialize starts it from BC).
 #
 # The bc: section mirrors the --bc CLI flags; replay_dir is required.  Set it to
 # the local path of your .SC2Replay files (e.g. from the AlphaStar dataset).

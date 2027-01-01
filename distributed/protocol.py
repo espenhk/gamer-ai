@@ -33,6 +33,9 @@ class ComboSpec:
     training_params: dict[str, Any]
     reward_params: dict[str, Any]
     game: str = DEFAULT_GAME
+    # Set when the grid uses a BC warm start: file name -> SHA-256 of each BC file.
+    # A worker must have the same files (--bc-warmstart-dir) or it refuses the combo.
+    bc_files: dict[str, str] | None = None
     # Filled in by the coordinator on dispatch; 0 / "" when not dispatched.
     attempt: int = 0
     run_id: str = ""
@@ -149,7 +152,10 @@ def experiment_from_dict(d: dict[str, Any]) -> Any:
 
 
 def combo_to_dict(spec: ComboSpec) -> dict[str, Any]:
-    return dataclasses.asdict(spec)
+    d = dataclasses.asdict(spec)
+    if spec.bc_files is None:
+        del d["bc_files"]  # workers of an earlier version know no such field
+    return d
 
 
 def combo_from_dict(d: dict[str, Any]) -> ComboSpec:

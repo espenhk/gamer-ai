@@ -36,6 +36,7 @@ from framework.analytics import (
     compute_canonical_score,
     save_experiment_data_json,
 )
+from framework.discard import check_movable, discard_saved_policy
 from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
@@ -2554,6 +2555,7 @@ def train_rl(
     game_name = game.game_name
     io_encoding = getattr(game, "io_encoding", None)  # optional: stand-in specs lack it
     before_first_write = getattr(game, "before_first_write", None)
+    warm_start = getattr(game, "warm_start", None)
 
     speed = config.speed
     n_sims = config.n_sims
@@ -2589,7 +2591,8 @@ def train_rl(
     t_start = datetime.datetime.now()
 
     cold_start = (
-        (not os.path.exists(weights_file) or re_initialize)
+        warm_start is None
+        and (not os.path.exists(weights_file) or re_initialize)
         and policy_type == "hill_climbing"
         and len(probe_actions) > 0
     )
@@ -2619,16 +2622,34 @@ def train_rl(
             resumes_checkpoint=not cold_start and _preflight_cls.LOOP_TYPE == "sb3",
         )
     )
-    if not starting_over:
+    if starting_over:
+        check_movable(weights_file)  # refuse now, not after the probe runs
+    elif warm_start is None:
         check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=io_encoding)
+    if warm_start is not None:  # checked where they are; the folder is not touched yet
+        check_or_record_obs_fingerprint(warm_start.weights_file, obs_spec, io_encoding=io_encoding)
     move_pending = starting_over
+    install_pending = warm_start is not None
 
     def start_over(policy: Any = None) -> None:
         """The one place every entry point moves the old policy into ``discarded/``."""
-        nonlocal move_pending, before_first_write
+        nonlocal move_pending, install_pending, before_first_write
         if before_first_write is not None:  # everything that can refuse the run has passed
             commit, before_first_write = before_first_write, None
             commit()
+        if install_pending and warm_start is not None:
+            install_pending = False
+            if move_pending:
+                move_pending = False
+                moved = discard_saved_policy(weights_file)
+                if moved:
+                    logger.warning(
+                        "BC warm start: the saved policy of %s was moved to %s (restore with --restore-discarded %s)",
+                        os.path.dirname(weights_file),
+                        moved,
+                        os.path.basename(moved),
+                    )
+            warm_start.install()
         if not move_pending:
             return
         move_pending = False
@@ -2692,6 +2713,8 @@ def train_rl(
         if RunBudget.from_env().active and _preflight_cls.LOOP_TYPE == "q_learning":
             if not re_initialize and os.path.exists(resume_weights_path(weights_file)):
                 load_from = resume_weights_path(weights_file)
+        if warm_start is not None:
+            load_from = warm_start.weights_file
         best_policy = _make_policy(
             policy_type=policy_type,
             obs_spec=obs_spec,
@@ -2703,7 +2726,7 @@ def train_rl(
                 "_mutation_scale_fallback": mutation_scale,
                 **({"_start_over": True} if starting_over else {}),
             },
-            re_initialize=re_initialize,
+            re_initialize=re_initialize and warm_start is None,  # the warm-start weights are loaded
             game_name=game_name,
         )
         if io_encoding is not None and hasattr(best_policy, "io_encoding"):

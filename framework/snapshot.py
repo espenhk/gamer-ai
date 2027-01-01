@@ -242,8 +242,10 @@ class GitSnapshotStore:
         found: list[dict] = []  # entry, stored path, stored size, blob (reused), priority
         excluded: list[dict] = []
         sources = (p for p in exp_dir.rglob("*") if p.is_file() and not p.is_symlink())
-        # The progress record is copied first: a new best landing mid-way then
-        # pairs newer weights with an older score, never the reverse.
+        # The progress record is copied first: a new best landing mid-way then pairs
+        # newer weights with an older score.  The reverse needs both to be read between
+        # an SB3 run's score write and the rename of its model that follows at once; a
+        # resume then only waits for a better episode than that score.
         for source in sorted(sources, key=lambda p: (p != exp_dir / "run_progress.json", p)):
             rel = source.relative_to(exp_dir).as_posix()
             if source.name == STATE_FILE or source.suffix in (".tmp", ".lock") or ".tmp" in source.suffixes[:-1]:

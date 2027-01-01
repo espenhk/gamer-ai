@@ -28,6 +28,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
   1,000,009,999 (the held-out seeds) is now refused, when training, when resuming an existing run and
   by `--eval`. The experiment's files are left untouched.
 
+### Fixed — SB3 best-model records: leftover files and a kill window (issue #717)
+
+- An SB3 run that starts without a model (no checkpoint, no `*_sb3_model.zip`; also a
+  `warm_start_from` run) no longer inherits a leftover `run_progress.json`, `*_sb3_best.json`,
+  replay buffer or TMNF best lap: they are moved, untouched, into
+  `discarded/<timestamp>-leftovers/`. Only the newest such set is kept, counted apart from the
+  policy sets. Before, a leftover score could stop a better model from being saved, and a run
+  killed before its first checkpoint resumed with the leftover buffer. A budgeted such run counts
+  its episodes from 0.
+- The score of a new best SB3 model is now written after the model is serialised and just before it
+  is renamed into place. Under a run budget a kill could let a worse episode replace the new best.
+
 ### Fixed (long_run.py old snapshots without a recorded track, #738)
 - A snapshot made before `long_run.py` recorded the folder and `--track`, holding no finished chunk, is now
   refused (exit 2, nothing written or pushed) unless `--track` is given, instead of training the config's
@@ -721,6 +733,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- TMNF `SimplePolicy` (the `--bc` demonstrator): heading gain 5 → 350, a 25 m/s speed cap (it lifts, and brakes above 30 m/s), and constructor arguments for the gains and the cap. Lap completion in the real game is not verified. `--bc` also needs the lap-counting fix (#608, PR #622), and an `in_game_episode_s` of at least 120 (more on A01) so that a lap fits. `games/tmnf/tools/estimate_curvature.py` reproduces the estimate behind the gain (#609).
 - **Behaviour change (TMNF, #603):** curiosity is off by default (`curiosity_type: "none"` in
   `games/tmnf/config/reward_config.yaml`, was `icm`), so new TMNF runs on the default config get no
   intrinsic reward and build no curiosity network. Experiment directories continued with `main.py`

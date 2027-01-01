@@ -29,6 +29,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
   it was renamed to `*.pre-restore-*` and replaced). `--track` may be left out, and `--game` too
   when `--run-name` or `--branch` names the run.
 
+### Added — seeded StarCraft II evaluation and paired comparison (issue #724)
+
+- `python -m games.sc2.benchmark score <dir> --seeds N --out <file>` plays the fixed episode seeds from
+  `--seed-start` (default 100000) and writes one JSON line per episode; `--verify K` replays the first K and fails
+  on any difference. Without `--seeds` it scores fresh unseeded episodes as before.
+- `score --eval-model mean` scores the search mean (`policy_weights_mean.yaml`).
+- `python -m framework.compare_eval <a> <b>` compares two per-episode files (these, or `--eval` results) on the
+  same seeds: means, standard deviations, paired difference, standard error and higher / same / lower counts.
+- `--eval` results now record `settings` (the track or map, and the episode step cap).
+- On the real game seeded StarCraft II episodes scored lower than unseeded ones (MoveToBeacon, one `sc2_cmaes`
+  search centre, 240 each: 13.84 against 16.08, difference -2.23, SE 0.68; cause unknown). Compare a seeded score
+  only with another seeded score on the same seeds.
+
 ### Added — long-run config for `sc2_neural_dqn` on MoveToBeacon (issue #712)
 
 - `games/sc2/config/long_dqn_mtb.yaml`: one `sc2_neural_dqn` run for `scripts/long_run.py` (`hidden_sizes: [32, 32]`,

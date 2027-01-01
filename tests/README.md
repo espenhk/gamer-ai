@@ -1248,9 +1248,12 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
   free disk fetches and unpacks nothing.
 - `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
-  passes a disk check that only fits with the partial game counted, without downloading again.
+  (game binary already executable, so only the missing stamp marks it unfinished) passes a disk
+  check that only fits with the partial game counted, and unpacks again without downloading.
 - `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
   never credited beyond the game's size.
+- `test_disk_check_refuses_a_non_numeric_du`, `test_disk_check_refuses_a_non_numeric_df` — a size
+  that is not all digits (letters, `-`, empty) stops the install before any download.
 - `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
 - `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
   installing `curl` and `unzip`, and the install is still tried if the update fails.
@@ -2024,7 +2027,10 @@ push to GitHub are not tested.
 - `test_part_of_a_nested_name_is_refused` — `x`, `foo` and `bar/foo/x` for a run recorded as `foo/x`.
 - `test_every_spelling_of_the_name_trains_in_the_recorded_folder` — `foo/x`, trailing and doubled slashes, and the directory written three ways.
 - `test_another_run_in_the_destination_is_not_overwritten` — a local folder never pushed to the branch, and a folder of `runs/x` called with `--branch runs/y`.
-- `test_old_snapshot_...` (two) — a snapshot without the recorded folder and track: from its chunk data, or from its settings before the first finished chunk.
+- `test_old_snapshot_gets_folder_and_track_from_its_chunk_data`, `..._without_a_finished_chunk_needs_the_track` —
+  a snapshot without the recorded folder and track is read from its chunk data; before the first finished chunk
+  it is refused without `--track` (nothing written or pushed) and restored with it.
+- `test_the_first_snapshot_of_a_run_records_its_folder_and_track` — the commit pushed before training has both.
 
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 

@@ -119,7 +119,8 @@ check_disk() {
         # An interrupted unpack left part of the game; unzip -o writes over it.
         if [ -d "$GAME" ]; then
             part=$(du -sk "$GAME" 2>/dev/null | cut -f1) || true
-            part=${part:-0}
+            [[ $part =~ ^[0-9]+$ ]] ||
+                die "cannot check the disk: du printed '$part' for $GAME, not a size in KB"
             # Replays or maps added later must not count as unpacked game.
             [ "$part" -le "$GAME_KB" ] || part=$GAME_KB
             have=$((have + part))
@@ -129,7 +130,9 @@ check_disk() {
     elif [ -e "$STAMPS/venv" ]; then
         return 0
     fi
-    free=$(df -Pk "$PREFIX" | awk 'NR==2 {print $4}')
+    free=$(df -Pk "$PREFIX" | awk 'NR==2 {print $4}') || free=""
+    [[ $free =~ ^[0-9]+$ ]] ||
+        die "cannot check the disk: df printed '$free' as the free space in $PREFIX, not a size in KB"
     [ "$free" -ge "$need" ] ||
         die "not enough disk in $PREFIX: $((free / 1024)) MB free, $((need / 1024)) MB needed"
 }

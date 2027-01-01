@@ -32,6 +32,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `best_lap_trace.png` in TMNF results: the fastest finished lap against the centre line, coloured by
   speed, with sideways distance, speed and controls along the lap.
 
+### Added — long-run config for `sc2_neural_dqn` on MoveToBeacon (issue #712)
+
+- `games/sc2/config/long_dqn_mtb.yaml`: one `sc2_neural_dqn` run for `scripts/long_run.py` (`hidden_sizes: [32, 32]`,
+  20,000 episodes, `epsilon_decay_steps: 300000`), with the map, observation and reward of `long_cmaes_mtb.yaml`.
+  Described under "Long single runs" in `games/sc2/README.md`.
+
 ### Fixed — memory and resume time of long runs with large networks (issue #714)
 
 - `GreedySimResult.weights` is kept only for a weight snapshot of at most 2,000 numbers

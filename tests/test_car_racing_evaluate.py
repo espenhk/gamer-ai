@@ -188,6 +188,33 @@ class TestEnvStandardScore(unittest.TestCase):
         finally:
             env.close()
 
+    def test_episode_after_an_off_track_cut_off_matches_a_fresh_env(self):
+        """``reset()`` forgets the cut-off: same rewards and same cut-off as on a new env."""
+        action = np.array([0.0, 0.3, 0.0], dtype=np.float32)
+
+        def _episode(env):
+            env.reset(seed=0)
+            steps, info = [], {}
+            for _ in range(1000):
+                _, reward, terminated, truncated, info = env.step(action)
+                steps.append((reward, terminated, truncated))
+                if terminated or truncated:
+                    break
+            return steps, info["termination_reason"], info["episode_metrics"]
+
+        used, fresh = (_car_env_class()(max_episode_steps=1000) for _ in range(2))
+        try:
+            first_steps, reason, metrics = _episode(used)
+            self.assertEqual(reason, "crash")
+            self.assertTrue(metrics["off_track_cutoff"])
+            self.assertLess(len(first_steps), 1000)
+            self.assertTrue(any(reward > 0 for reward, _, _ in first_steps))
+            second = _episode(used)
+            self.assertEqual(second, _episode(fresh))
+        finally:
+            used.close()
+            fresh.close()
+
     def test_eval_score_is_plain_gymnasiums_even_off_the_track(self):
         """Gas 0.3 without steering leaves the track (and later the playfield)."""
         import gymnasium as gym

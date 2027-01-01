@@ -171,7 +171,7 @@ def _standard_score_md(data: ExperimentData) -> str:
     laps = sum(1 for s in recent if s.extra("lap_completed"))
     estimated = sum(1 for s in recent if s.extra("standard_score_estimated"))
     lines += [
-        f"Gymnasium's own reward (an estimate, marked `~` below, for episodes cut off off-track), over the last {len(recent)} recorded training episode(s). "
+        f"Gymnasium's own reward (an estimate for episodes cut off off-track, marked `~` below and with a cross in the plot), over the last {len(recent)} recorded training episode(s). "
         "Training episodes use exploration noise and the training tracks, so this is not the benchmark: "
         "measure that with `python main.py <experiment> --game car_racing --eval`. "
         "Population policies (genetic) record one episode per generation, from the best individual.\n\n",
@@ -198,7 +198,10 @@ def _standard_score_md(data: ExperimentData) -> str:
 
 
 def plot_standard_scores(data: ExperimentData, results_dir: str) -> None:
-    """Standard score per recorded episode with its rolling mean and the 900 line."""
+    """Standard score per recorded episode with its rolling mean and the 900 line.
+
+    Estimated scores (episodes cut off off-track) are drawn as crosses.
+    """
     sims = _standard_sims(data)
     if not sims:
         return
@@ -209,7 +212,21 @@ def plot_standard_scores(data: ExperimentData, results_dir: str) -> None:
     means = [(cumulative[i + 1] - cumulative[max(0, i + 1 - w)]) / min(i + 1, w) for i in range(len(scores))]
 
     fig, ax = plt.subplots(figsize=(10, 5))
-    ax.scatter(xs, scores, color="#95a5a6", s=14, alpha=0.5, label="standard score")
+    for estimated, marker, color, label in (
+        (False, "o", "#95a5a6", "standard score"),
+        (True, "x", "#d35400", "estimated (cut off off-track)"),
+    ):
+        group = [s for s in sims if bool(s.extra("standard_score_estimated")) is estimated]
+        if group:
+            ax.scatter(
+                [s.sim for s in group],
+                [s.extra("standard_score") for s in group],
+                marker=marker,
+                color=color,
+                s=14,
+                alpha=0.5,
+                label=label,
+            )
     ax.plot(xs, means, color="#2980b9", linewidth=2.0, label=f"rolling mean (window={w})")
     ax.axhline(SOLVED_REWARD_THRESHOLD, color="#27ae60", linestyle="--", label=f"{SOLVED_REWARD_THRESHOLD:g}")
     ax.set_title(f"{data.experiment_name} — Standard Score")

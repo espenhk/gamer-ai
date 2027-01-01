@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import sys
+import types
 from pathlib import Path
 
 import gymnasium
@@ -281,6 +282,79 @@ def test_grid_bc_warm_start_resumes_a_folder_with_progress_of_its_own(monkeypatc
     [record] = [r for r in caplog.records if "BC warm start skipped" in r.getMessage()]
     assert record.levelno == logging.WARNING
     assert not (grid.directory / "discarded").exists()
+
+
+@pytest.mark.parametrize("spelling", ["as is", "linked"])
+def test_grid_bc_warm_start_from_the_runs_own_folder_is_ignored(spelling, monkeypatch, tmp_path, caplog):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()  # trained here, so warm-starting from here would mark and restart its own model (#728)
+    champion = (grid.directory / WEIGHTS).read_bytes()
+    grid.bc = grid.directory
+    if spelling == "linked":
+        grid.bc = tmp_path / "link"
+        grid.bc.symlink_to(grid.directory.resolve())
+    built = _spy_policy_source(monkeypatch)
+
+    grid.run(warm=True)
+
+    [(source, loaded, _)] = built
+    assert source == str(grid.directory / WEIGHTS) and loaded == champion
+    assert "is this run's own folder" in caplog.text
+
+
+def test_grid_bc_warm_start_from_the_runs_own_folder_refuses_re_initialize(monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()
+    before = grid.policy_files()
+    grid.bc = grid.directory
+
+    with pytest.raises(ValueError, match="no separate clone"):
+        grid.run(warm=True, re_initialize=True)
+
+    assert grid.policy_files() == before
+
+
+def _experiment_tree() -> dict:
+    return {str(p): p.read_bytes() for p in sorted(Path("experiments").rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("distribute", [False, True])
+def test_grid_refuses_re_initialize_from_a_runs_own_folder_before_writing_anything(distribute, monkeypatch, tmp_path):
+    # The BC directory is the folder of the last of three combinations.
+    monkeypatch.setattr(grid_search, "sleep", lambda _s: None)
+    params = _params("epsilon_greedy", {})
+    del params["mutation_scale"]  # a grid hands top-level settings to the policy
+    config = {"base_name": "g", "game": "gym_classic", "training_params": params}
+    config["reward_params"] = {"step_penalty": [0.0, -0.1, -0.2]}  # swept, so part of the folder names
+    Path("grid.yaml").write_text(yaml.dump(config))
+
+    def grid(*flags):
+        monkeypatch.setattr(sys, "argv", ["grid_search.py", "grid.yaml", "--no-interrupt", *flags])
+        grid_search.main()
+
+    grid()
+    own = sorted(Path("experiments/gym_classic/epsilon_greedy/CartPole-v1/g").iterdir())
+    own = [p for p in own if (p / WEIGHTS).exists()][-1]
+    (own / "bc_summary.json").write_text('{"bc_target": "epsilon_greedy"}')
+    before = _experiment_tree()
+    monkeypatch.setattr(grid_search, "_run_distributed", lambda *a, **k: pytest.fail("the grid was started"))
+
+    with pytest.raises(ValueError, match="no separate clone"):
+        grid("--bc-warmstart-dir", str(own), "--re-initialize", *(["--distribute"] if distribute else []))
+
+    assert _experiment_tree() == before
+
+
+@pytest.mark.parametrize("target, marked", [("sc2_neural_dqn", False), ("sc2_neural_dqn", True), ("sc2_cmaes", False)])
+def test_grid_bc_own_folder_warning_names_an_unmarked_gradient_clone(target, marked, tmp_path, caplog):
+    (tmp_path / "bc_summary.json").write_text(f'{{"bc_target": "{target}"}}')
+    (tmp_path / WEIGHTS).write_text("learning_rate: 0.001\n" + ("bc_clone: true\n" if marked else ""))
+    spec = types.SimpleNamespace(weights_file=str(tmp_path / WEIGHTS))
+
+    with grid_search._warm_started(spec, str(tmp_path), False) as run_spec:
+        assert run_spec is spec
+
+    assert ("no bc_clone mark" in caplog.text) == (target == "sc2_neural_dqn" and not marked)
 
 
 def test_grid_bc_warm_start_with_re_initialize_moves_the_champion_and_starts_from_bc(monkeypatch, tmp_path, caplog):

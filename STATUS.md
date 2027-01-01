@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | running |
 | Game / experiment | car_racing / gs_sac_laptime |
 | Policy | sac |
 | Progress | 1847485 of 2000000 timesteps |
 | Best reward | 877.2 |
 | Last checkpoint | 2027-01-01 07:34:18 UTC |
 | Code version | 0.10.12+g657285a |
-| Updated | 2027-01-01 07:34:31 UTC |
+| Updated | 2027-01-01 07:35:02 UTC |
 
 ## Recent chunks
 

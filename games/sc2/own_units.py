@@ -14,7 +14,6 @@ the one from the layers as drawn.  Runs saved before this keep that one: see
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 

@@ -237,8 +237,8 @@ class _Stop(Exception):
 
 
 def _trained_with(tmp_path, weights, *, re_initialize=False):
-    """The behaviours of the spec train_rl builds the env for."""
-    seen = []
+    """The behaviours of the env train_rl builds."""
+    seen = []  # of the other behaviour's factory; empty: make_env_fn, the current one
 
     def factory_for(obs_spec):
         seen.append(obs_spec.behaviours)
@@ -247,7 +247,7 @@ def _trained_with(tmp_path, weights, *, re_initialize=False):
     game = GameSpec(
         experiment_name="x",
         track="t",
-        make_env_fn=MagicMock(side_effect=AssertionError("the env of another behaviour")),
+        make_env_fn=MagicMock(side_effect=_Stop),
         obs_spec=get_spec("MoveToBeacon"),
         head_names=["fn_idx", "x", "y", "queue"],
         discrete_actions=np.zeros((1, 4), dtype=np.float32),
@@ -259,8 +259,7 @@ def _trained_with(tmp_path, weights, *, re_initialize=False):
     config = RunConfig(n_sims=1, in_game_episode_s=1.0, policy_type="sc2_genetic")
     with pytest.raises(_Stop):
         train_rl(game=game, config=config, no_interrupt=True, re_initialize=re_initialize)
-    [behaviours] = seen
-    return behaviours
+    return seen[0] if seen else game.obs_spec.behaviours
 
 
 def test_train_rl_keeps_a_saved_runs_observation_until_it_starts_over(tmp_path):

@@ -49,6 +49,7 @@ class GameSpec:
     former_obs_scales: dict[str, float] | None = None
     # Set by a game whose env computes observations by obs_spec.behaviours: the env factory
     # for a spec with other behaviours than obs_spec's (a saved policy keeps its own).
+    # make_env_fn is used when the behaviours are the same.
     env_factory_for: Callable[[Any], Callable[[], Any]] | None = None
     # Called once by train_rl, when everything that can refuse the run has passed and before
     # it writes the first policy (main.py writes a decorated reward_config.yaml here).

@@ -2649,7 +2649,7 @@ def train_rl(
     elif not starting_over:
         obs_spec = obs_spec_as_trained(weights_file, obs_spec, former_obs_scales)
     env_factory_for = getattr(game, "env_factory_for", None)
-    if env_factory_for is not None:
+    if env_factory_for is not None and obs_spec.behaviours != game.obs_spec.behaviours:
         make_env_fn = env_factory_for(obs_spec)
     if starting_over:
         check_movable(weights_file)  # refuse now, not after the probe runs

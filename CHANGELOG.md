@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed (SC2: own units under another unit are seen, #758)
+- A beacon, shard, ally or enemy drawn over an own unit no longer removes it from the observation
+  (`screen_self_*`, ladder / rich own-unit summaries, `sc2_cnn` layers, and the `screen_self_*` values rewards use).
+  With nothing covered the observation is unchanged. No feature names or counts change.
+- **Fresh and `--re-initialize` runs get this; saved policies do not.** It is recorded beside the weights as
+  `"behaviours": ["own_units_on_top_v1"]`; a run saved without it is resumed, evaluated and played as before, and
+  `warm_start_from` across the two is refused. See "Own units under another unit" in `games/sc2/README.md`.
+
 ### Fixed (SC2 client: selection, attack ranges, self-play state, #633, #634, #644, #654)
 - With no army, a move, attack, stop or hold order could first select a unit that cannot move (a
   building, larva, egg, cocoon or burrowed unit) and then run as `no_op`. The selection now takes a

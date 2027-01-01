@@ -188,9 +188,7 @@ def score_experiment(experiment_dir: str | Path, episodes: int, model: str = "fi
     action_note = start_evaluation(policy)
     if action_note:
         logger.info("actions: %s", action_note)
-    env = make_env(
-        experiment_dir=str(experiment_dir), **env_settings(params), **_observation_settings(champion_file)
-    )
+    env = make_env(experiment_dir=str(experiment_dir), **env_settings(params), **_observation_settings(champion_file))
     scores: list[float] = []  # bounded by `episodes`
     try:
         for i in range(episodes):

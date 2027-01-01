@@ -38,7 +38,7 @@ from games.sc2.actions import (
     pysc2_function,
 )
 from games.sc2.obs_spec import get_spec
-from games.sc2.own_units import OWN_UNITS_ON_TOP, HiddenOwn, find_hidden_own
+from games.sc2.own_units import HiddenOwn, find_hidden_own
 from games.sc2.spread import SpreadLine, SpreadLineParams
 from games.sc2.tech_tree import (
     GEYSER_NAMES,
@@ -1677,23 +1677,17 @@ class SC2Client:
     def _score_features(self, ob: Any) -> dict[str, float]:
         return _score_features(ob)
 
-    def _screen_hp_features(
-        self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None
-    ) -> dict[str, float]:
+    def _screen_hp_features(self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
         return _screen_hp_features(feat_screen, hidden)
 
-    def _topk_enemy_features(
-        self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None
-    ) -> dict[str, float]:
+    def _topk_enemy_features(self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
         return _topk_enemy_features(feat_screen, hidden)
 
     def _per_unit_type_features(self, ob: Any) -> dict[str, float]:
         out, self._unit_type_id_to_name = _per_unit_type_features(ob, self._unit_type_id_to_name)
         return out
 
-    def _quadrant_features(
-        self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None
-    ) -> dict[str, float]:
+    def _quadrant_features(self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
         return _quadrant_features(feat_screen, hidden)
 
     def _available_actions_features(self, ob: Any) -> dict[str, float]:

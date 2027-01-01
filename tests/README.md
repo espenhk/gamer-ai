@@ -97,6 +97,7 @@
   - [test\_sc2\_headless\_install.py — headless SC2 install script (issue #711)](#test_sc2_headless_installpy--headless-sc2-install-script-issue-711)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
+  - [test\_sc2\_own\_units.py — own units under another unit (issue #758)](#test_sc2_own_unitspy--own-units-under-another-unit-issue-758)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
   - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
   - [test\_sc2\_neutral\_attack\_mask.py — attack mask and the start of a search (issue #667)](#test_sc2_neutral_attack_maskpy--attack-mask-and-the-start-of-a-search-issue-667)
@@ -1206,7 +1207,7 @@ section because both the minigame and Simple64 ladder paths,
 plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
-**Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
+**Tested.** Own units under another unit are tested against a drawn fake screen; that SC2 draws the layers that way was checked by hand on 4.10, not in CI. All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
 84-dim move_attack_split, 94-dim move_attack_targets, 96-dim move_attack_spread, 323-dim rich) and the get-spec dispatch; the `select_slot_*` and
 `*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
 split with them); the `spread_line` sequence, mask and resets against a fake game (not its score in the game); the shard-map attack mask, the no-`no_op` tie break and `initial_fn_bias`; the minimap enemy centroid
@@ -1321,6 +1322,13 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - client: beacon and unit reach the observation, replay extraction gives the same vector, reset clears slots; neutral maps read from replay info
 - `--play` passes the experiment's `obs_spec_preset` to the policy loader and the client
 - PySC2's own `feature_units` transform (skipped without `pysc2`)
+
+### test_sc2_own_units.py — own units under another unit (issue #758)
+
+- a marine under the beacon, an ally, a neutral or an enemy is seen with the behaviour and not without; partial cover
+- ladder and rich own-unit features (HP, shields, energy, top-k, quadrants) and the `sc2_cnn` screen layers; enemy features keep their pixels
+- every preset is unchanged when no own unit is covered; `move_attack*` inputs are unchanged either way; replay extraction matches the client
+- a saved policy's record decides (none or no key: as before; unreadable or unknown: refused); `train_rl` keeps a saved run's observation until `--re-initialize`; the adapter builds the env to match
 
 ### test_sc2_slot_select.py — `select_slot_*` actions (issue #641)
 

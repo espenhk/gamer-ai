@@ -20,6 +20,7 @@
   - [test\_early\_stopping.py — early-stop logic in greedy + Q loops](#test_early_stoppingpy--early-stop-logic-in-greedy--q-loops)
   - [test\_env\_termination.py — `_classify_termination()`](#test_env_terminationpy--_classify_termination)
   - [test\_game\_adapter.py — TMNF/TORCS/SC2/BeamNG/iRacing adapter abstractions](#test_game_adapterpy--tmnftorcssc2beamngiracing-adapter-abstractions)
+  - [test\_grid\_configs.py — shipped grid configs build (issue #683)](#test_grid_configspy--shipped-grid-configs-build-issue-683)
   - [test\_grid\_search.py — Cartesian-product expansion + naming](#test_grid_searchpy--cartesian-product-expansion--naming)
   - [test\_iracing\_analytics.py — iRacing-specific analytics plots and report](#test_iracing_analyticspy--iracing-specific-analytics-plots-and-report)
   - [test\_iracing\_controller.py — iRacing action injection controller](#test_iracing_controllerpy--iracing-action-injection-controller)
@@ -322,6 +323,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - update: returns (best_r, best_idx) tuple / correct best values / gen increments / mean shifts / σ positive / C symmetric / C positive-definite / multiple generations move mean / wrong reward count raises / no-sample raises
 - Convergence: mean converges toward quadratic minimum after 30 generations
 - Save/load: preserves mean / σ / covariance / generation / dim mismatch raises / evolution continues correctly from loaded state
+- Memory limit: a search space whose matrices exceed installed RAM is refused before allocating, with the weight count and sizes; no check where RAM is unknown. The real RAM probe and container memory limits are not covered
 - State format: only `C`'s upper triangle stored (no `B`/`D`/`invsqrtC`) / identical next samples for a fixed seed, both with a current decomposition and saved straight after `update()` / old full-matrix files load and are dimension-checked / new file < 40% of the old size
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing
@@ -583,7 +585,14 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_obs_fingerprint.py — observation-scale record next to weights (issue #602)
 - silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to `discarded/` and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / `train_rl` checks before connecting to the game
 
+### test_grid_configs.py — shipped grid configs build (issue #683)
+- every combination of every shipped grid config (all games, `_template` excepted) goes through `grid_search._run_local` and `train_rl` until its policy is constructed; a first `hill_climbing` run is stopped at the probe phase and repeated as a resumed one
+- no engine is started: the env factory is replaced, and the gym_mujoco package check and ViZDoom's scenario read are stubbed. Populations are capped at 6. Training, env construction and reward-config loading are not covered
+- SB3 configs skip without SB3; `test-sb3` runs them
+
 ### test_grid_search.py — Cartesian-product expansion + naming
+- every experiment-name abbreviation belongs to one key only
+- a top-level `mutation_scale` is kept out of `policy_params` only for a hill-climbing policy without that parameter (the training loop reads it); a `mutation_scale` / `mutation_share` that nothing reads is still refused; a nested one is passed through
 - expansion: no variation / single training axis / single reward axis / cartesian product / fixed params preserved
 - flat dict: contains varied / no-flat-key when not varied
 - naming: no varied / single varied / negative-float `n` prefix / multiple varied / unknown key passthrough / split `<base>__<params>` into nested folder components
@@ -705,6 +714,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Each registered class maps to the correct concrete class
 - Each registered class has `LOOP_TYPE` in `{"hill_climbing", "q_learning", "cmaes", "genetic", "sb3", "alphazero"}`
 - `_validate_params` raises on unknown keys when `VALID_POLICY_PARAMS` is non-empty
+- every policy registered by a game package (modules found by scanning `games/` for `register_policy`) refuses every other game
 - `_validate_params` is a no-op when `VALID_POLICY_PARAMS` is empty
 - `_validate_params` accepts all valid keys without raising
 - `_make_policy("hill_climbing", ...)` returns a `WeightedLinearPolicy` via the registry path
@@ -1282,6 +1292,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Call: raises before first generation / returns valid 4-vec after one generation
 - Masking: restricts fn_idx to available set / fallback to no_op when set empty / updated via update() kwargs / no masking when None
 - Serialisation: champion YAML round-trip lossless / trainer-state npz round-trip / dim mismatch raises / initialize_from_champion sets mean / initialize_random zeros mean
+- construction fails with the weight count when the covariance matrices exceed installed RAM
 
 ### test_sc2_lstm_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy`
 - Structure: hidden state zero at init / W_out shape = (N_FUNCTION_IDS+N_LSTM_SPATIAL_CELLS, hidden_size) / flat_dim formula matches both minigame and ladder / to_flat length correct / with_flat round-trip / wrong size raises
@@ -1679,7 +1690,7 @@ need torch, which the CI jobs do not install).
 - unsupported env raises at spec-build; LunarLander without Box2D raises `ImportError` at spec-build
 - `make_env_fn` builds a working env; `max_episode_steps` reaches the env
 - episode length: the master config (`use_env_episode_length: true`) gives every env its native Gymnasium step limit instead of `in_game_episode_s`; `false` honours `in_game_episode_s` (×50 steps/s); `max_episode_steps` beats both
-- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts` (no `clone()`) and the pixel-only `cnn` / `cnn_discrete` (need dict observations), which are gated off
+- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered framework policy accepts `gym_classic` (other games' policies in the process-wide registry are left out, so the result does not depend on test order) except `alphazero_mcts` (no `clone()`) and the pixel-only `cnn` / `cnn_discrete` (need dict observations), which are gated off
 
 ### test_gym_classic_analytics.py — analytics plots and report
 - report contains the "Gym Classic Metrics" table, outcome counts (one episode per simulation), the solved-threshold line for CartPole, and all five plots on disk

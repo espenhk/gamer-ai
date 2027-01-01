@@ -46,6 +46,30 @@ T = TypeVar("T")
 # --------------------------------------------------------------------------- #
 
 
+def _physical_memory_bytes() -> int | None:
+    """Installed RAM, or None where the platform does not say (Windows)."""
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _check_covariance_fits(n: int) -> None:
+    """Refuse a search space whose matrices are larger than the machine's RAM.
+
+    C, B and C^-1/2 are three dense float64 n×n matrices; the eigendecomposition
+    needs more on top, so anything that passes the limit cannot run.
+    """
+    needed = 3 * 8 * n * n
+    total = _physical_memory_bytes()
+    if total is not None and needed > total:
+        raise ValueError(
+            f"CMA-ES over {n:,} weights needs {needed / 2**30:,.1f} GiB for its covariance matrices, "
+            f"more than this machine's {total / 2**30:,.1f} GiB of memory. "
+            "Use fewer weights: a smaller observation preset, belief off, or (SC2) a fn_subset."
+        )
+
+
 class CMAESDistribution:
     """(μ/μ_w, λ)-CMA-ES distribution over *n*-dimensional parameter vectors.
 
@@ -73,6 +97,7 @@ class CMAESDistribution:
         seed: int | None = None,
     ) -> None:
         self._n = int(n)
+        _check_covariance_fits(self._n)
         self._lam = int(population_size)
 
         mu = self._lam // 2

@@ -83,6 +83,34 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Doc fixes: SC2 master-config policy comment, Assetto Corsa action docstring,
   `framework/README.md` SC2 paragraph, class names in `docs/policies/README.md`.
 
+### Fixed — shipped grid configs that could not build their policy (issue #683)
+
+- `grid_search.py` (and distributed workers) no longer copy a top-level
+  `mutation_scale` into `policy_params` for a hill-climbing policy without that
+  parameter (`neural_net`, `sc2_neural_net`): the training loop reads it. TMNF
+  `gs_neural_net.yaml` and Rocket League `gs_neural_net_template.yaml` stopped
+  with "keys that have no effect"; the latter also loses its unread
+  `mutation_share`. TMNF `gs_epsilon_greedy.yaml` loses its unread
+  `mutation_scale`, `cold_restarts` and `cold_sims`. A key that nothing reads
+  is still refused.
+- SC2 `gs_cmaes_template.yaml` needed a 400,610-weight covariance matrix
+  (over 1 TiB). It now uses the SC2 README's recommendation for its map,
+  `move_attack_spread` with `fn_subset: minigame_spread` and the spread
+  starting prior (480 weights), and its `base_name` is `gs_sc2_cmaes_v3`.
+- `cmaes` and `sc2_cmaes` now refuse at construction, with the weight count and
+  the size needed, a search space whose covariance matrices exceed the
+  machine's memory (not checked on Windows).
+- `sc2_cmaes` now refuses games other than `sc2`, like the other SC2 policies.
+- New `tests/test_grid_configs.py` builds the policy for every combination of
+  every shipped grid config, without starting a game.
+
+### Fixed — two settings shared one experiment-name abbreviation (issue #672)
+
+- `centerline_path` is now abbreviated `cpath`; `concede_penalty` keeps `cp`.
+  **Run folder names change for a grid that sweeps `centerline_path`**, and a
+  rerun of such a grid does not find the old `cp...` folders. No shipped grid
+  sweeps it, and TMNF overwrites the value from the track.
+
 ### Fixed — saved champions were scored while still exploring (issue #666)
 
 - `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,

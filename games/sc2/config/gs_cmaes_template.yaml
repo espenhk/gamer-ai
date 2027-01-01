@@ -1,34 +1,24 @@
-# Grid search template: cmaes — MoveToBeacon
+# Grid search template: sc2_cmaes — DefeatZerglingsAndBanelings
 #
 # Usage:
 #   python grid_search.py games/sc2/config/gs_cmaes_template.yaml --game sc2
 #
-# CMA-ES adapts both step size (σ) and the full covariance matrix over 52
-# parameters (13-dim minigame obs × 4 action heads).  σ is self-adapting, so
-# initial_sigma is mainly a warm-start hint: too large → early divergence,
-# too small → slow initial exploration.
+# CMA-ES adapts both step size (σ) and the full covariance matrix over the
+# policy's weights.  Observation preset, action set and starting prior are the
+# ones the SC2 README recommends for this map: move_attack_spread with
+# fn_subset minigame_spread, 480 weights.  long_cmaes_dzb_spread.yaml is the
+# long single run with the same three.
+# σ is self-adapting, so initial_sigma is mainly a warm-start hint: too large →
+# early divergence, too small → slow initial exploration.
+#
+# The covariance matrix grows with the square of the weight count; all
+# functions on rich + belief observations (400,610 weights) would need over 1 TiB.
 #
 # Good first sweep: initial_sigma × population_size.
 # population_size (λ) controls how many offspring are evaluated per generation;
 # larger λ is more robust but costs more episodes.
-# Rule of thumb: λ ≈ 4 + floor(3 × ln(n)) ≈ 16 for n=52 params.
-#
-# obs_spec_preset / belief / population_size interaction
-# -------------------------------------------------------
-# SC2LinearPolicy has obs_dim × 4 parameters.  CMA-ES rule of thumb: λ ≈ 4+3·ln(n).
-#
-#   ladder + no belief:  43×4 = 172 params  → λ ≈ 20
-#   rich   + no belief:  95×4 = 380 params  → λ ≈ 22
-#   ladder + belief:    235×4 = 940 params  → λ ≈ 25
-#   rich   + belief:    287×4 = 1148 params → λ ≈ 25
-#
-# population_size: [15, 25] spans this range.  CMA-ES adapts the covariance
-# matrix automatically, so it handles the belief-weight subspace well; the
-# main risk is early divergence if initial_sigma is too large — [0.1, 0.3]
-# is the safe window for these parameter counts.
-#gs_sc2_cmaes_v1__arprotoss__pop50__sigma0.1
 
-base_name: "gs_sc2_cmaes_v2"
+base_name: "gs_sc2_cmaes_v3"
 game: sc2
 
 training_params:
@@ -41,9 +31,11 @@ training_params:
   agent_race: terran
   n_sims: 50                  # 50 generations; total episodes = n_sims × population_size × eval_episodes
   policy_type: sc2_cmaes
-  obs_spec_preset: rich
-  enable_belief: true
+  obs_spec_preset: move_attack_spread
+  enable_belief: false
   population_size: 50
   initial_sigma: 0.1
   policy_params:
     eval_episodes: 2
+    fn_subset: minigame_spread
+    initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}

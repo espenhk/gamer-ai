@@ -25,6 +25,7 @@ Results are written to experiments/<game>/<policy>/<map>/<base_name>/<params>/.
 from __future__ import annotations
 
 import argparse
+import importlib
 import itertools
 import json
 import logging
@@ -40,7 +41,7 @@ import yaml
 
 from framework.env_loader import load_dotenv
 from framework.obs_fingerprint import fingerprint_path
-from framework.policies import LINEAR_OUTPUT_KEYS, check_linear_output
+from framework.policies import LINEAR_OUTPUT_KEYS, POLICY_REGISTRY, check_linear_output
 
 load_dotenv()
 
@@ -150,7 +151,7 @@ _ABBREV = {
     "native_reward_scale": "nrs",
     "centerline_weight": "cw",
     "centerline_exp": "ce",
-    "centerline_path": "cp",
+    "centerline_path": "cpath",
     "score_weight": "scw",
     "beacon_distance_weight": "bdw",
     "speed_weight": "sw",
@@ -698,6 +699,26 @@ def _extract_map_axis(training_spec: dict[str, Any]) -> tuple[str | None, list |
 # ---------------------------------------------------------------------------
 
 
+def _only_the_training_loop_reads(policy_type: str, key: str) -> bool:
+    """True if *key* must stay out of *policy_type*'s policy_params.
+
+    That is ``mutation_scale`` for a hill-climbing policy without such a
+    parameter: the loop takes it from RunConfig.  Any other key that a policy
+    does not take is read by nothing, so it stays in and the policy refuses it.
+    """
+    if key != "mutation_scale":
+        return False
+    if policy_type.startswith("sc2_"):
+        # _run_local and the distributed worker build policy_params before the
+        # SC2 adapter has registered its policies.
+        importlib.import_module("games.sc2.sc2_policies")
+    cls = POLICY_REGISTRY.get(policy_type)
+    if cls is None or cls.LOOP_TYPE != "hill_climbing":
+        return False
+    # hill_climbing itself declares no parameters and accepts any key.
+    return bool(cls.VALID_POLICY_PARAMS) and key not in cls.VALID_POLICY_PARAMS
+
+
 def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
     """
     Build the policy_params dict for train_rl from a training combo.
@@ -708,10 +729,15 @@ def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
 
     Top-level keys take precedence so that grid search axes like
     `epsilon: [0.5, 1.0]` work without nesting inside policy_params.
+
+    A top-level ``mutation_scale`` is not promoted to a hill-climbing policy
+    without that parameter. Nested keys are passed through, and validated by
+    the policy.
     """
     params = dict(t.get("policy_params") or {})
+    policy_type = t.get("policy_type", "hill_climbing")
     for tkey, pkey in _POLICY_PARAM_MAP.items():
-        if tkey in t:
+        if tkey in t and not _only_the_training_loop_reads(policy_type, pkey):
             params[pkey] = t[tkey]
     return params
 

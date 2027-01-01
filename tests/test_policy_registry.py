@@ -1,9 +1,11 @@
 """Tests for the POLICY_REGISTRY and BasePolicy registry-related machinery."""
 
 import importlib
+from pathlib import Path
 
 import pytest
 
+from framework.game_adapter import GAME_ADAPTERS
 from framework.policies import (
     POLICY_REGISTRY,
     BasePolicy,
@@ -202,6 +204,25 @@ def test_compatible_framework_policy_allowed_on_non_sc2_game(tmp_path):
 
 def test_default_compatible_with_allows_all():
     assert BasePolicy.compatible_with("anything") == (True, None)
+
+
+def test_game_specific_policies_refuse_other_games():
+    """The registry is process-wide, so a game package's policy must refuse other games."""
+    games_dir = Path(__file__).resolve().parents[1] / "games"
+    for path in sorted(games_dir.rglob("*.py")):
+        if "register_policy" in path.read_text(encoding="utf-8"):
+            importlib.import_module(".".join(("games", *path.relative_to(games_dir).with_suffix("").parts)))
+
+    checked, accepted = [], []
+    for name, cls in POLICY_REGISTRY.items():
+        package, _, rest = cls.__module__.partition(".")
+        if package != "games":
+            continue
+        checked.append(name)
+        own = rest.split(".")[0]
+        accepted += [f"{name} accepts {g}" for g in GAME_ADAPTERS if g != own and cls.compatible_with(g)[0]]
+    assert {"sc2_cmaes", "sc2_genetic", "sc2_cnn"} <= set(checked)
+    assert accepted == []
 
 
 def test_registered_policies_reject_unknown_policy_params():

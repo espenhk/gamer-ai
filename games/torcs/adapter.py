@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
 
+#: Tag for saved weights.  Before issue #689 the policy saw speed and track-edge
+#: values scaled twice and four features stuck at 0.
+IO_ENCODING = "torcs-raw-sensors"
+
 
 class TorcsAdapter:
     name = "torcs"
@@ -75,6 +79,7 @@ class TorcsAdapter:
             reward_config_file=reward_cfg_file,
             save_results_fn=save_experiment_results,
             game_name=self.name,
+            io_encoding=IO_ENCODING,
         )
 
     def build_probe(self, training_params: dict) -> ProbeSpec | None:

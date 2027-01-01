@@ -834,6 +834,22 @@ def test_the_tmnf_env_reads_the_reward_config_it_is_given(tmp_path):
     assert make_env.call_args.kwargs["reward_config_file"] == "/staged/reward_config.yaml"
 
 
+def test_make_env_loads_the_reward_config_file_it_is_given(tmp_path):
+    import test_env_termination  # noqa: F401 -- stubs the Windows-only TMNF dependencies
+
+    from games.tmnf import env as tmnf_env
+
+    master = yaml.safe_load((_ROOT / "games/tmnf/config/reward_config.yaml").read_text())
+    staged = tmp_path / "staged.yaml"
+    for path, value in ((tmp_path / "reward_config.yaml", "own"), (staged, "staged")):
+        path.write_text(yaml.safe_dump({**master, "centerline_path": f"{value}.npy"}))
+    with mock.patch.object(tmnf_env, "TMNFEnv") as env:
+        for given, expected in ((staged, "staged.npy"), (None, "own.npy")):
+            tmnf_env.make_env(tmp_path, reward_config_file=given)
+            assert env.call_args.kwargs["centerline_file"] == expected
+            assert env.call_args.kwargs["reward_config"].centerline_path == expected
+
+
 def test_bc_stages_the_reward_config_until_it_saves():
     seen = {}
 

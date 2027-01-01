@@ -1094,7 +1094,7 @@ game itself are mocked.
 `games/torcs/` — the TORCS racing-simulator integration via `gym_torcs`.
 
 **Tested.** The 19-dim observation spec (names, scales, ordering, lidar
-extension); the client's mapping from a synthetic `gym_torcs` state dict to
+extension); the client's mapping from a synthetic SCR sensor dict to
 the observation vector and from a continuous action back to throttle / brake
 / steer (including clipping); the `TorcsEnv` Gym wrapper end-to-end against
 a fake client (reset, 5-tuple step, crash termination, info keys,
@@ -1102,6 +1102,9 @@ close-propagation, probe / warmup specs); the TORCS reward calculator
 (progress, centerline, speed, finish, accel, step penalty, n_ticks scaling,
 lap wraparound); analytics smoke tests for greedy action distribution,
 progress, termination reasons, weight heatmap and grid summary.
+
+The policy-facing observation (raw / scale, once) is checked through the
+adapter on a fake of upstream `gym_torcs`.
 
 **Not tested.** The actual `gym_torcs` package or the TORCS binary;
 real driving against the simulator; rendered analytics output (only that
@@ -1114,6 +1117,8 @@ files are written without crashing).
 ### test_torcs_client.py — TORCS state→obs and action mapping
 - output shape; speed conversion; lateral offset; angle; progress; rpm; wheel spin; track position
 - full throttle straight; full brake; steer clipped; combined accel+brake
+- issue #689, on a fake `gym_torcs` with upstream's scaled observation and raw `client.S.d`: after reset and step every feature is raw / scale once; progress is 0 without a track length; a saved policy without the `torcs-raw-sensors` tag is refused with nothing written, and `--re-initialize` records the tag
+- brake and throttle as the fake's clipped message would send them; `reset` hides `main.py`'s command line and restores it, also on an error
 
 ### test_torcs_env.py — Gym env wrapper
 - obs/action space shape+bounds; episode time-limit get/set; reset returns obs+info; step 5-tuple; crash terminates; info keys; close calls client.close
@@ -1982,10 +1987,8 @@ this game (`a2c` and `recurrent_ppo` were run manually, see the README table).
 3 opponents, relative features, boost pads); the reward calculator (velocity-to-ball dense
 shaping, one-shot touch bonus that resets each episode, goal-scored /
 goal-conceded sparse rewards, step penalty, combined additive total); and the
-env wrapper (obs/action spaces, episode time-limit get/set, step 5-tuple, info
-dict keys, boost detection from action[6], timeout truncation, close delegation,
-tick_skip forwarding incl. `team_size=3`), plus action coverage for every listed policy
-— all exercised against a mocked `rlgym` so no Rocket League install is required.
+observation builder and env wrapper on a fake of RLGym 1.2.0, plus action
+coverage for every listed policy, so no Rocket League install is required.
 
 **Not tested.** The actual RLGym + Bakkesmod + Rocket League binary plumbing;
 real episode rollouts and goal-detection signals from the game process.
@@ -1999,19 +2002,19 @@ real episode rollouts and goal-detection signals from the game process.
 - defaults; custom values; from_yaml; unknown key raises; loads bundled config
 - step penalty; vel_to_ball; touch bonus fires once per episode; touch bonus resets after episode reset; goal scored; goal conceded; boost weight; combined additive total
 
-### test_rocket_league_env.py — Rocket League env wrapper (mocked rlgym)
-- obs/action space shape+bounds; episode time-limit get/set; reset obs+info; step 5-tuple; info keys; boost flag from action[6]; timeout truncation; close delegates to rlgym env
-- tick_skip is forwarded from env/factory into `rlgym.make(..., team_size=3, self_play=False)`
-- multi-agent: reset/step return stacked `(n_agents, dim)` obs; single action is broadcast per agent; per-agent metric lists in info
-- raw-obs parsing (`_parse_obs` / `_parse_obs_row`): oversized raw truncated, undersized zero-padded, `None` → zeros; single-agent list → 1-D, multi-agent list → stacked `(n, dim)`, empty list → zeros
-- `_compute_vel_towards_ball`: positive when approaching, negative when receding, 0.0 (no div-by-zero) when car/ball positions coincide
-- discrete actions shape (≥9, 8-dim); probe count=6, shape; warmup shape; action bounds respected
-- `episode_obs_averages` (issue #466): terminal-step info carries per-episode means (boost, dist_to_ball, vel_towards_ball) plus the `ball_touches` step count; absent on non-terminal steps; accumulators reset between episodes
+### test_rocket_league_env.py — Rocket League env and observation builder (fake RLGym 1.2.0)
+- observation builder: every one of the 142 features is raw and in spec order; the 10 nearest boost pads; teammate / opponent slots and the mirrored data for orange; an observation of another shape raises
+- `rlgym.make` gets one car, no opponents and only the goal condition; spaces, time limit, close; one `(1, 8)` action with buttons at > 0.5
+- goals read from the score (also in a second episode) and rewarded; a touch read from the player, rewarded once; the time limit counts game time
+- per-episode averages and the 10x8 heatmap (reset each episode, clamped outside the field)
+- one `genetic` generation through the adapter and `train_rl` on the fake
+- action definitions stay in bounds
+- not covered: anything the real game or Bakkesmod plugin does
 
 ### test_rocket_league_actions.py — every Rocket League policy uses the whole action space (issue #682)
 - for each policy in the README table, the env sends both signs of throttle/steer/pitch/yaw/roll and both states of jump/boost/handbrake
 - the master config steers with intermediate values; 12 policy heads decode to the eight-value action (per agent too), table rows round-trip
-- `train_rl` refuses Rocket League and MineRL weights saved before the change, without starting the game
+- `train_rl` refuses Rocket League and MineRL weights saved before the change, without starting the game; also a folder tagged `rocket_league-paired-heads` (old observation), with nothing written
 - the `lstm` rejection names the real reason
 - not covered: RLGym or the running game
 

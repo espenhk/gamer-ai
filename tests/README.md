@@ -1916,13 +1916,18 @@ real episode rollouts and goal-detection signals from the game process.
 
 ### test_long_run_restore.py — restoring a long run on another machine (issue #707)
 
-Temporary copies of the code as "machines", the real `long_run.py` and `gym_classic` trainer, a local
-bare repository. Only `gym_classic` with `genetic` is run; `--runner` restores (TMNF under Wine) and a
-push to GitHub are not.
+Temporary copies of the code as "machines", the real `long_run.py`, a local bare repository. Each starting
+snapshot is trained once per module with `gym_classic` / `genetic` and copied per test (one by name, one by
+`--grid-config`, one without `--track`). The real trainer runs on a second machine once per form; elsewhere it
+is a no-op that notes its command line, which is asserted exactly. `--runner` restores (TMNF under Wine) and a
+push to GitHub are not tested.
 
-- `test_fresh_machine_restores_to_the_recorded_folder_and_trains_it` — name and `--grid-config`, with and without `--track`, another master `policy_type`; `--status` matches the first machine's.
+- `test_fresh_machine_restores_to_the_recorded_folder_and_trains_it` — name and `--grid-config`, with and without `--track` (the omitted cases train), another master `policy_type`; `--status` matches the first machine's.
 - `test_both_machines_hold_the_same_files_after_a_restore`, `test_directory_form_restores_without_game_or_track`.
-- `test_conflicting_arguments_...`, `test_grid_config_that_means_another_folder_...`, `test_another_run_...` (two) — refused, nothing written or overwritten.
+- `test_conflicting_arguments_...`, `test_grid_config_that_means_another_folder_...`, `test_another_run_of_the_same_name_elsewhere_...` — refused, nothing written.
+- `test_part_of_a_nested_name_is_refused` — `x`, `foo` and `bar/foo/x` for a run recorded as `foo/x`.
+- `test_every_spelling_of_the_name_trains_in_the_recorded_folder` — `foo/x`, trailing and doubled slashes, and the directory written three ways.
+- `test_another_run_in_the_destination_is_not_overwritten` — a local folder never pushed to the branch, and a folder of `runs/x` called with `--branch runs/y`.
 - `test_old_snapshot_...` (two) — a snapshot without the recorded folder and track: from its chunk data, or from its settings before the first finished chunk.
 
 ### test_long_run.py — long-run harness (issue #558, fake training script)

@@ -1,0 +1,64 @@
+# sc2_cmaes on DefeatZerglingsAndBanelings with spread_line (issues #639, #691); one combination for scripts/long_run.py.
+# 480 weights (Move_screen, attack_target_0, spread_line on move_attack_spread).  Not yet run in the game.
+base_name: long_cmaes_dzb_spread
+game: sc2
+
+training_params:
+  map_name: DefeatZerglingsAndBanelings
+  policy_type: sc2_cmaes
+  obs_spec_preset: move_attack_spread
+  n_sims: 400
+  population_size: 24
+  initial_sigma: 0.3
+  eval_episodes: 4
+  common_episode_seeds: true
+  champion_confirm_episodes: 10
+  n_workers: 3
+  policy_params:
+    fn_subset: minigame_spread
+    # Starts as "spread when available, else attack the nearest target".
+    initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}
+  agent_race: terran
+  step_mul: 8
+  in_game_episode_s: 600.0
+  screen_size: 64
+  minimap_size: 64
+  enable_belief: false
+  self_play: false
+  initial_extreme_random_fraction: 0.0
+  log_stats_every_n_sims: 1
+
+# The game score alone: +5 per kill, -1 per marine lost.
+reward_params:
+  score_weight: 1.0
+  win_bonus: 0.0
+  loss_penalty: 0.0
+  step_penalty: 0.0
+  economy_weight: 0.0
+  resource_banking_penalty: 0.0
+  idle_worker_penalty: 0.0
+  new_action_unlock_bonus: 0.0
+  new_action_usage_bonus: 0.0
+  attack_bonus: 0.0
+  attack_move_bonus: 0.0
+  click_attack_bonus: 0.0
+  attack_friendly_penalty: 0.0
+  unit_loss_penalty: 0.0
+  damage_taken_penalty: 0.0
+  move_exploration_bonus: 0.0
+  move_repeat_penalty: 0.0
+  move_self_penalty: 0.0
+  idle_bonus: 0.0
+  idle_penalty: 0.0
+  small_selection_bonus: 0.0
+  supply_block_penalty: 0.0
+  supply_growth_bonus: 0.0
+  worker_growth_bonus: 0.0
+  army_growth_bonus: 0.0
+  tech_building_bonus: 0.0
+  expansion_bonus: 0.0
+  scout_bonus: 0.0
+  build_bonus: 0.0
+  build_repeat_penalty: 0.0
+  train_bonus: 0.0
+  train_repeat_penalty: 0.0

@@ -106,6 +106,7 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         minimap_size=minimap_size,
         agent_race=agent_race,
         obs_spec_preset=obs_spec_preset,
+        spread_line_params=p.get("spread_line_params"),
         play_mode=True,
     )
 

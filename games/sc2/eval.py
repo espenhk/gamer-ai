@@ -192,6 +192,7 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         screen_layers=screen_layers or None,
         minimap_layers=minimap_layers or None,
         obs_spec_preset=obs_spec_preset,
+        spread_line_params=p.get("spread_line_params"),
         enable_belief=enable_belief,
         max_apm=max_apm,
         apm_burst_s=apm_burst_s,

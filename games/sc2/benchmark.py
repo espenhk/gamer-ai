@@ -151,6 +151,7 @@ def score_experiment(experiment_dir: str | Path, episodes: int) -> dict:
         minimap_size=params.get("minimap_size", 64),
         agent_race=params.get("agent_race", "random"),
         obs_spec_preset=params.get("obs_spec_preset"),
+        spread_line_params=params.get("spread_line_params"),
         enable_belief=bool(params.get("enable_belief", False)),
         max_apm=params.get("max_apm"),
         apm_burst_s=params.get("apm_burst_s", 2.0),

@@ -71,7 +71,10 @@ minimap_layers: []                          # optional minimap channels (sc2_cnn
 # policy_params.fn_subset: minigame_split.
 # "move_attack_targets" (94 dims) ranks targets from the selected units and adds
 # busy flags; use it with policy_params.fn_subset: minigame_targets.
+# "move_attack_spread" (96 dims) adds the spread_line state; use it with
+# policy_params.fn_subset: minigame_spread.
 # obs_spec_preset: minigame
+# spread_line_params: {standoff_px: 18, gap_px: 9, hold: true}   # spread_line only (see README)
 enable_belief: false   # set true to activate fog-of-war belief obs + scouting reward
 
 # Self-play — when true, the agent plays against another copy of itself
@@ -128,6 +131,7 @@ policy_params:
   # initial_fn_bias: {move_target_0: 3.0} # sc2_genetic / sc2_cmaes only: start a new run from this (see README)
   # fn_subset: minigame_split # the same plus select_slot_0..9; needs obs_spec_preset: move_attack_split
   # fn_subset: minigame_targets # plus move_/attack_target_0..4; needs obs_spec_preset: move_attack_targets
+  # fn_subset: minigame_spread # Move_screen, attack_target_0, spread_line; needs obs_spec_preset: move_attack_spread
 
 # Recommended sc2_reinforce hyperparams (uncomment policy_type: sc2_reinforce above):
 # policy_params:

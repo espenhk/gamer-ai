@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — SC2 `spread_line` action (issue #691)
+
+- One action that sends the own units to a line in front of the enemy, one order
+  per use (select, move, wait while units have orders, reselect the army). It
+  plans again for every new wave.
+- New action set `minigame_spread` (`Move_screen`, `attack_target_0`,
+  `spread_line`), new observation preset `move_attack_spread` (96 inputs) and new
+  key `training_params.spread_line_params` (`standoff_px`, `gap_px`, `hold`).
+- New grid config `games/sc2/config/long_cmaes_dzb_spread.yaml`.
+- Opt-in: existing action sets, presets and saved policies are unchanged. Not yet
+  scored in the game.
+
 ### Fixed — saved champions were scored while still exploring (issue #666)
 
 - `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,

@@ -56,7 +56,7 @@ _REAL_TOOLS = [
 _STUBS = {
     # Whatever "rm" is here, run with the caller's PATH: some shells put a wrapper first on it.
     "rm": 'PATH="$CALLER_PATH" exec rm "$@"',
-    "df": 'printf "Filesystem 1024-blocks Used Available\\nfake 0 0 %s\\n" "${FAKE_FREE_KB:-99999999}"',
+    "df": 'printf "Filesystem 1024-blocks Used Available\\nfake 0 0 %s\\n" "${FAKE_FREE_KB-99999999}"',
     "id": 'echo "${FAKE_UID:-1000}"',
     # Only the archive checks are faked; hashing requirements.txt is real.
     "sha256sum": '[ "$1" = -c ] && { cat >/dev/null; exit 0; }\nexec "$REAL_SHA256SUM" "$@"',
@@ -76,8 +76,8 @@ bin=$dest/StarCraftII/Versions/Base75689
 mkdir -p "$bin" "$dest/StarCraftII/Maps/mini_games"
 truncate -s 0 "$bin/SC2_x64"
 cat "$FAKE_PARTIAL" >"$bin/data"
-[ -z "${FAKE_UNPACK_KILLED:-}" ] || exit 137
 chmod +x "$bin/SC2_x64"
+[ -z "${FAKE_UNPACK_KILLED:-}" ] || exit 137
 [ -n "${FAKE_NO_MAPS:-}" ] && exit 0
 for map in BuildMarines CollectMineralShards CollectMineralsAndGas DefeatRoaches \\
     DefeatZerglingsAndBanelings FindAndDefeatZerglings MoveToBeacon; do
@@ -167,6 +167,8 @@ def test_rerun_after_interrupted_unpack_counts_the_partial_game(tmp_path):
     # Fits only if the 1 MiB the unpack left behind is subtracted as well as the archive.
     again = box.run(FAKE_FREE_KB=PEAK_KB - ARCHIVE_KB - 1000)
     assert again.returncode == 0, again.stderr
+    # The killed unpack left an executable binary: only the missing stamp makes it unpack again.
+    assert any(call.startswith("unzip") and "SC2.4.10.zip" in call for call in box.calls())
     assert not any(call.startswith("curl") for call in box.calls())
     assert (box.prefix / ".stamps" / "game").is_file()
 
@@ -193,6 +195,31 @@ def test_disk_credit_for_a_partial_game_is_capped(tmp_path, game_kb, needed_kb):
     assert "not enough disk" in refused.stderr
     assert f"{needed_kb // 1024} MB needed" in refused.stderr
     assert box.run(FAKE_FREE_KB=needed_kb).returncode == 0
+
+
+@linux_x86
+@pytest.mark.parametrize("printed", ["abc", "-", ""])
+def test_disk_check_refuses_a_non_numeric_du(tmp_path, printed):
+    box = Sandbox(tmp_path)
+    du = tmp_path / "bin" / "du"
+    du.unlink()
+    du.write_text(f"#!{bash}\nprintf '%s\\t%s\\n' '{printed}' \"$2\"\n", encoding="utf-8")
+    du.chmod(0o755)
+    (box.prefix / "StarCraftII").mkdir(parents=True)
+    result = box.run()
+    assert result.returncode != 0
+    assert f"du printed '{printed}'" in result.stderr
+    assert box.calls() == []
+
+
+@linux_x86
+@pytest.mark.parametrize("printed", ["abc", "-", ""])
+def test_disk_check_refuses_a_non_numeric_df(tmp_path, printed):
+    box = Sandbox(tmp_path)
+    result = box.run(FAKE_FREE_KB=printed)
+    assert result.returncode != 0
+    assert f"df printed '{printed}' as the free space" in result.stderr
+    assert box.calls() == []
 
 
 @linux_x86

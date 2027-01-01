@@ -17,6 +17,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — what a long run's report must show (issue #718)
+
+- `CLAUDE.md` has a "Status board and long-run reports" section: requirements for every report, per-game
+  specifics (TMNF, CarRacing, StarCraft II) and operating rules for long runs. `docs/long_runs.md` links to it.
+
 ### Changed — `patience` on a resumed SB3 run, and grid BC warm starts (issues #703, #704)
 
 - A resumed SB3 run without a run budget now counts `patience` against the best score of the earlier

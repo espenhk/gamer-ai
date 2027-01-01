@@ -72,6 +72,9 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
+  - [test\_tmnf\_best\_lap.py — the tracked best lap (issue #723)](#test_tmnf_best_lappy--the-tracked-best-lap-issue-723)
+  - [test\_tmnf\_lap\_trace.py — controls in traces and the best-lap race trace (issue #723)](#test_tmnf_lap_tracepy--controls-in-traces-and-the-best-lap-race-trace-issue-723)
+  - [test\_tmnf\_eval\_laps.py — `main.py --eval` for TMNF (issue #723)](#test_tmnf_eval_lapspy--mainpy---eval-for-tmnf-issue-723)
   - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
@@ -472,6 +475,21 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_discretize_obs.py — continuous→discrete obs binning
 - zero→middle bin; clipped high→max; clipped low→min; symmetry; tuple-of-int return; length matches obs_dim
+
+### test_qtable_binning.py — how Q-table states are formed, and refusal of older tables (issue #679)
+- bins cover -scale..+scale; even `n_bins` keeps the sign; 0..1 features are told apart; synthetic SC2 minigame and TMNF observations give many states but not one per step; `max_states` bounds all three tables; `n_bins` < 2 rejected
+- a table without the state encoding (older versions, converted pickles) or built with another `n_bins` is refused; through `main.py` the refusal changes no file, and `--re-initialize` keeps the old table in `discarded/`
+- grid BC: an unusable warm-start table is refused before any combo; inline BC uses the grid's `n_bins`
+- the default `max_states` falls with the feature count (3,395 included), policies and BC take it, and an explicit value that cannot fit is refused; the per-state estimate covers the traced save and load peaks, and a loaded table shares its keys
+- a saved table larger than the derived cap is refused and loads with `max_states` set; one built with other features or scales is refused (also under `resume/`), one without a record loads; an odd `n_bins` warns
+- grid: re-running over an old folder (`.npz` or `.pkl`) changes no file, locally, with `--distribute`, with a BC warm start and in a single combo's setup (as a worker does); inline BC builds the table at the grid's `n_bins` and refuses a swept one before it starts
+- a BC warm-start table is checked against every combination's observation, on every map, before any folder is written, with `--re-initialize` too (local and `--distribute`); a good one still runs; a staged table refused in a run is reported under the real directory; a fully refused distributed grid ends with its reasons; inline BC refuses combinations with another observation (a swept `enable_belief`) before it runs
+- not tested: SC2 or TMNF observations from the games themselves, and how well either policy learns
+
+### test_gym_classic_qtable.py / test_atari_qtable.py / test_car_racing_qtable.py — states on the real envs (issue #679)
+- random play on CartPole, MountainCar, Acrobot, Pendulum, LunarLander (needs Box2D) and CarRacing visits a bounded, non-trivial number of states; `test-gym-classic` and `integration-tests.yml:car-racing` run them
+- a short `epsilon_greedy` / `ucb_q` training run on Pong and Breakout visits more than 10 states (skipped without ale-py; runs in `test-atari`)
+- not tested: learning
 
 ### test_distributed.py — coordinator/worker protocol + HTTP server
 - ComboSpec round-trip + JSON serialisable; ResultPayload round-trip + valid JSON
@@ -908,7 +926,7 @@ real driving on the `a03_centerline` track.
 - `save_qtable_npz` / `load_qtable_npz` round-trip (q, n_sa, n_s), including an empty table
 - saved file contains no object arrays; loader refuses a pickled `.npz`
 - `scripts/migrate_qtable_pkl.py` converts a legacy `.pkl` into a loadable `.npz`
-- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment logs a WARNING naming the migration script (pkl is not read)
+- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment is refused (pkl is not read)
 
 ### test_qtable_bound.py — Q-table size cap and LRU eviction (#536)
 - filling past `max_states` keeps all three tables at the cap and in sync; the warning is logged once; `n_evictions` counts drops
@@ -977,6 +995,27 @@ game itself are mocked.
 - `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
+
+### test_tmnf_best_lap.py — the tracked best lap (issue #723)
+- a faster lap replaces `best_lap_trace.json.gz`, a slower or equal one does not, also after a resume; file schema; size of a 20 s lap
+- a write cut short (kill or full disk) leaves the old file; a lap over the sample cap is dropped with one log line; a restarted race starts over
+- `RLClient` + `TMNFEnv` on the fake game with `record_episodes` off: every lap of an episode is considered, one row per tick with the input in effect at that time (action windows of 1 and 3), counters saved per episode
+- the adapter passes `track_best_lap` to the env
+- part of the saved policy for `discarded/` and essential in snapshots; read by the race trace
+- Not tested: a running game
+
+### test_tmnf_lap_trace.py — controls in traces and the best-lap race trace (issue #723)
+- `TMNFEnv` on the fake game: `info["applied_inputs"]` is what the game is driven with (action windows of 1 and 3), with the race time
+- SB3 trace sampler: controls and times at the sampled steps, `throttle_counts` over every step, buffers cleared per episode, nothing extra for games without the hooks, thinning keeps the first and fastest lap
+- framework loop records `time_ms`; old saved traces load and new fields survive JSON round trips
+- `lap_trace`: cut at respawns and at 98%, derived timing without sample times, unfinished episodes are no lap, sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
+- Not tested: how the figure looks; a real track's lap in TMNF
+
+### test_tmnf_eval_laps.py — `main.py --eval` for TMNF (issue #723)
+- real CLI, env and client on a fake game lapping the A03 centre line: SAC training records controls and times, then `--eval` records every episode and writes results and figure under `eval_laps/`, leaving every existing file of the experiment byte-identical (also for a `hill_climbing` champion)
+- `--re-initialize` on `hill_climbing` moves the old best lap and its counters to `discarded/` untouched by the probe laps, faster or slower than the old one, and starts a new file; a failed and a successful `--bc` record no demonstrator lap
+- the SAC case needs stable-baselines3: skipped without it, run by the `test-sb3` CI job
+- Not tested: recording in a running game, or under Wine
 
 ### test_tmnf_missed_finish.py — finishes around a restart (issues #577, #587)
 - `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
@@ -1953,6 +1992,22 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_progress_record_is_staged_before_the_weights`, `test_replace_retries_a_briefly_locked_target`, `test_interrupted_sc2_save_keeps_the_old_weights`.
 - `test_snapshot_objects_stay_out_of_the_working_repository`, `test_remote_that_looks_like_an_option_is_rejected`.
 - `test_stale_runner_cannot_overwrite` / `test_refuses_branches_that_are_not_run_snapshots` / `test_unreachable_remote_...` — safety checks.
+
+### test_long_run_restore.py — restoring a long run on another machine (issue #707)
+
+Temporary copies of the code as "machines", the real `long_run.py`, a local bare repository. Each starting
+snapshot is trained once per module with `gym_classic` / `genetic` and copied per test (one by name, one by
+`--grid-config`, one without `--track`). The real trainer runs on a second machine once per form; elsewhere it
+is a no-op that notes its command line, which is asserted exactly. `--runner` restores (TMNF under Wine) and a
+push to GitHub are not tested.
+
+- `test_fresh_machine_restores_to_the_recorded_folder_and_trains_it` — name and `--grid-config`, with and without `--track` (the omitted cases train), another master `policy_type`; `--status` matches the first machine's.
+- `test_both_machines_hold_the_same_files_after_a_restore`, `test_directory_form_restores_without_game_or_track`.
+- `test_conflicting_arguments_...`, `test_grid_config_that_means_another_folder_...`, `test_another_run_of_the_same_name_elsewhere_...` — refused, nothing written.
+- `test_part_of_a_nested_name_is_refused` — `x`, `foo` and `bar/foo/x` for a run recorded as `foo/x`.
+- `test_every_spelling_of_the_name_trains_in_the_recorded_folder` — `foo/x`, trailing and doubled slashes, and the directory written three ways.
+- `test_another_run_in_the_destination_is_not_overwritten` — a local folder never pushed to the branch, and a folder of `runs/x` called with `--branch runs/y`.
+- `test_old_snapshot_...` (two) — a snapshot without the recorded folder and track: from its chunk data, or from its settings before the first finished chunk.
 
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 

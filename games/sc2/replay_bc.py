@@ -64,6 +64,7 @@ import numpy as np
 from framework.bc_io import load_dataset
 from framework.obs_fingerprint import write_obs_fingerprint
 from framework.obs_spec import ObsSpec
+from framework.policies import DEFAULT_N_BINS
 
 logger = logging.getLogger(__name__)
 
@@ -1370,17 +1371,16 @@ def _fit_bc_tabular(
 
     Returns (EpsilonGreedyPolicy or UCBQPolicy, 0.0).
     """
-    from framework.policies import _MAX_QTABLE_ENTRIES, EpsilonGreedyPolicy, UCBQPolicy, _discretize_obs
+    from framework.policies import EpsilonGreedyPolicy, UCBQPolicy, _discretize_obs
     from games.sc2.actions import DISCRETE_ACTIONS
 
     da = DISCRETE_ACTIONS
     scales = obs_spec.scales
-    cap = max_states if max_states is not None else _MAX_QTABLE_ENTRIES
 
     if target == "epsilon_greedy":
-        policy: Any = EpsilonGreedyPolicy(obs_spec, da, n_bins=n_bins, max_states=cap)
+        policy: Any = EpsilonGreedyPolicy(obs_spec, da, n_bins=n_bins, max_states=max_states)
     else:
-        policy = UCBQPolicy(obs_spec, da, n_bins=n_bins, max_states=cap)
+        policy = UCBQPolicy(obs_spec, da, n_bins=n_bins, max_states=max_states)
 
     n = len(obs_arr)
 
@@ -1445,7 +1445,7 @@ def fit_bc(
     bc_ignore_noop: bool = True,
     seed: int | None = None,
     n_channels: int = 1,
-    n_bins: int = 3,
+    n_bins: int = DEFAULT_N_BINS,
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
     covariance: str = "full",
@@ -1662,7 +1662,7 @@ def run(
     bc_ignore_noop: bool = True,
     seed: int | None = None,
     n_channels: int = 1,
-    n_bins: int = 3,
+    n_bins: int = DEFAULT_N_BINS,
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
     covariance: str = "full",

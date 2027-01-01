@@ -401,6 +401,43 @@ reproducibility limits are in
 | `record_chunk_episodes` | `50` | Episodes per compressed file |
 | `record_max_mb` | `500` | Disk cap. Sampled chunks are thinned first (keeping the spread over the run), then the oldest improvement chunks; if nothing can go, new episodes are not written |
 
+### Best lap
+
+Training keeps the fastest finished lap so far, with position, speed, steering, throttle and brake
+at every game tick, in `<experiment dir>/best_lap_trace.json.gz`, independent of
+`record_episodes`. It is replaced only by a faster lap, also across resumes
+([format](../../docs/tmnf_recording_format.md#best-lap-trace-best_lap_tracejsongz)).
+
+| Key | Default | Description |
+|---|---|---|
+| `track_best_lap` | `true` | Keep the best-lap trace |
+
+### Laps from a saved model
+
+For a run that trained without recording, drive its saved model again with recording on:
+
+```bash
+# Windows
+python main.py <experiment> --game tmnf --eval
+# headless Linux (use the TMNF_ROOT that has the run's dependencies; --sb3 for SB3 policies)
+TMNF_MAP=A03-Race OMP_NUM_THREADS=1 TMNF_ROOT=/opt/tmnf-headless \
+    scripts/tmnf_headless/run.sh main.py <experiment> --game tmnf --eval --num-episodes 3
+```
+
+`<experiment>` is the experiment's name, or its directory inside the repository. The saved
+policy drives `--num-episodes` episodes (default 3) with deterministic actions and the
+experiment's own settings, except that every episode is recorded. It takes the SB3 policies
+and `hill_climbing`, `genetic`, `neural_net` and `cmaes`; for SB3, `--eval-model best` takes the
+best-reward model instead of the latest checkpoint. Nothing is trained and no existing file
+of the experiment is changed. Each evaluation adds `<experiment>/eval_laps/<UTC time>/` with
+`recordings/` (the format above), `best_lap_trace.json.gz` (the fastest lap of this evaluation), `eval_<model>.json` (lap times; `--eval-output` puts it
+elsewhere) and `best_lap_trace.png`. Lap times are taken at 98% centre-line progress, not at
+the finish line. The figure can be redrawn with
+`python -m games.tmnf.lap_trace <experiment>/eval_laps/<UTC time>`.
+
+Only one `run.sh` can use a `TMNF_ROOT` at a time, so this cannot run beside a training run
+on the same install.
+
 ---
 
 ## Policy Guide
@@ -658,15 +695,15 @@ Over many episodes, Q-values converge to accurately reflect how much total rewar
 
 #### Why discretise the observation?
 
-A Q-table can't have an entry for every possible floating-point observation — there are infinitely many. Instead, each continuous observation feature is **binned** into `n_bins` buckets. With 21 features and 3 bins each, there are 3²¹ ≈ 10 billion possible states — too many to populate. In practice, the car only visits a small fraction of them, so the table stays manageable.
+A Q-table can't have an entry for every possible floating-point observation — there are infinitely many. Instead, each continuous observation feature is **binned** into `n_bins` buckets that cover -scale..+scale of the feature ([How states are formed](../../docs/policies/hyperparameters.md#how-states-are-formed)). With 21 features and 4 bins each, there are 4²¹ ≈ 4 trillion possible states — far too many to populate. In practice, the car only visits a small fraction of them, so the table stays manageable.
 
-More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `3`.
+More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `4`.
 
 #### Key hyperparameters
 
 | Parameter | Default | Effect |
 |---|---|---|
-| `n_bins` | `3` | How many buckets per observation dimension. More = finer but table grows exponentially. |
+| `n_bins` | `4` | How many buckets per observation dimension. More = finer but table grows exponentially. Even values keep each feature's sign. |
 | `epsilon` | `1.0` | Starting exploration rate. 1.0 = fully random at first. |
 | `epsilon_decay` | `0.995` | Multiply ε by this after each episode. 0.995 reaches ~0.05 in ~600 episodes. |
 | `epsilon_min` | `0.05` | Minimum ε — always explores at least 5% of the time. |
@@ -706,7 +743,7 @@ After each step, Q-values are updated the same way as epsilon-greedy (Bellman eq
 | `c` | `1.41` | Exploration constant (≈√2). Higher = explore more aggressively. Lower = exploit sooner. |
 | `alpha` | `0.1` | Q-learning rate. |
 | `gamma` | `0.99` | Discount factor. |
-| `n_bins` | `3` | Observation discretisation bins (same as epsilon_greedy). |
+| `n_bins` | `4` | Observation discretisation bins (same as epsilon_greedy). |
 
 #### When to use it
 
@@ -998,7 +1035,7 @@ policy_params:
 ```yaml
 policy_type: epsilon_greedy
 policy_params:
-  n_bins: 3
+  n_bins: 4
   epsilon_decay: 0.995
   alpha: 0.1
 ```

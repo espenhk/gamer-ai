@@ -33,6 +33,10 @@ record_trace_every_ticks: 10  # car position/rotation sample interval, 100 Hz ti
 record_chunk_episodes: 50     # episodes per compressed file
 record_max_mb: 500            # disk cap; older sampled chunks are thinned out first
 
+# Keep the fastest finished lap with its controls at every tick in
+# <experiment dir>/best_lap_trace.json.gz (independent of record_episodes).
+track_best_lap: true
+
 # Action windowing (issue #65) — act only every X game ticks instead of every tick.
 # Counted in game ticks, independent of `speed`.
 #
@@ -82,7 +86,7 @@ policy_params:
   #hidden_sizes: [16, 16]   # hidden layer sizes
 
   # epsilon_greedy — tabular Q-learning with epsilon-greedy exploration
-  #n_bins: 3                # discretization buckets per obs feature
+  #n_bins: 4                # discretization buckets per obs feature
   #epsilon: 1.0             # initial exploration rate
   #epsilon_decay: 0.995     # per-episode epsilon multiplier
   #epsilon_min: 0.05        # minimum epsilon
@@ -90,7 +94,7 @@ policy_params:
   #gamma: 0.99              # reward discount factor
 
   # ucb_q — UCT-style online Q-learner (UCB1 action selection)
-  #n_bins: 3                # discretization buckets per obs feature
+  #n_bins: 4                # discretization buckets per obs feature
   #c: 1.41                  # UCB1 exploration constant (sqrt(2) default)
   #alpha: 0.1               # Q-learning rate
   #gamma: 0.99              # reward discount factor

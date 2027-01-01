@@ -24,12 +24,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `obs_spec_preset` was set, weights under `experiments/sc2/<policy_type>/sc2_<Map>/`), and an Atari
   map id with a `/` arrived with a `_`. Workers now get the override itself, usually none. The
   coordinator alone needs updating; restart it.
-- Weights that a worker trained before this fix stay where they are. Move a run from
-  `experiments/sc2/<policy_type>/sc2_<Map>/` to `.../<Map>/` to continue it, if it was trained with
-  the observation preset the map gets now.
 - A grid search whose `--bc-warmstart-dir` is a combination's own folder no longer marks the model in
   it as a clone and warm-starts it again (which restarted DQN epsilon): the folder is resumed, and
-  `--re-initialize` is refused for it.
+  with `--re-initialize` the grid is refused before any folder is written.
 - `docs/distributed.md` lists `bc_summary.json` among the files to copy to another machine.
 
 ### Fixed (TMNF top-down plots, #739)

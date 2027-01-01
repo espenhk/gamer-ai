@@ -15,11 +15,13 @@ import pytest
 import distributed.worker as worker
 import grid_search
 from distributed.coordinator import Coordinator
+from distributed.protocol import ComboSpec, combo_to_dict
 from framework.game_adapter import GAME_ADAPTERS
 from games.sc2.obs_spec import get_spec
 
 #: A coordinator whose worker has died waits forever, so no grid here is waited for without a limit.
-_TIMEOUT_S = 90.0
+_TIMEOUT_S = 60.0  # the end-to-end grids, which train
+_SHORT_TIMEOUT_S = 15.0  # the per-game cases, under a second each; all must fit in the CI job
 _WORKER_THREAD = "grid-worker"
 _REPO_GAMES = Path(__file__).resolve().parents[1] / "games"
 
@@ -31,7 +33,9 @@ def _enter(monkeypatch, directory: Path) -> None:
     monkeypatch.chdir(directory)
 
 
-def _run_with_thread_worker(monkeypatch, tmp_path, game: str, combos: list, names: list, track_override=None):
+def _run_with_thread_worker(
+    monkeypatch, tmp_path, game: str, combos: list, names: list, track_override=None, timeout=_TIMEOUT_S
+):
     """``grid_search._run_distributed`` with its one local worker run in a thread."""
     threads: list[threading.Thread] = []
     errors: list[BaseException] = []
@@ -62,7 +66,7 @@ def _run_with_thread_worker(monkeypatch, tmp_path, game: str, combos: list, name
     def join_workers(_procs):
         # Called while the coordinator still answers: a worker that finds it gone retries forever.
         for thread in threads:
-            thread.join(30.0)
+            thread.join(10.0)
 
     def run():
         try:
@@ -92,11 +96,12 @@ def _run_with_thread_worker(monkeypatch, tmp_path, game: str, combos: list, name
     results: list = []
     runner = threading.Thread(target=run, daemon=True)
     runner.start()
-    runner.join(_TIMEOUT_S)
+    runner.join(timeout)
     hung = runner.is_alive()
-    for coord in coordinators:
-        if hung:
-            coord.stop()  # releases wait_for_all
+    if hung:
+        for coord in coordinators:
+            coord._done_event.set()  # releases wait_for_all; _run_distributed stops the coordinator
+        runner.join(15.0)
     assert not hung, "the distributed grid did not finish"
     assert not any(thread.is_alive() for thread in threads), "the worker did not exit"
     if errors:
@@ -235,7 +240,22 @@ def test_worker_passes_adapters_the_local_track_override(monkeypatch, tmp_path, 
     combos = [{"training_params": params, "reward_params": {}}]
     # The one combo fails, so the grid has no results to summarise.
     with pytest.raises(RuntimeError, match="far enough"):
-        _run_with_thread_worker(monkeypatch, tmp_path, game, combos, ["g"], track_override)
+        _run_with_thread_worker(monkeypatch, tmp_path, game, combos, ["g"], track_override, timeout=_SHORT_TIMEOUT_S)
 
     local_dir = GAME_ADAPTERS[game]().experiment_dir("g", params, track_override)
     assert seen == [(track_override, local_dir)] * 2  # coordinator, then worker
+
+
+def test_the_monitor_label_is_not_sent_to_workers():
+    """A worker that is not updated builds ``ComboSpec(**received)``, which fails on an unknown field."""
+    spec = ComboSpec(name="n", track="", training_params={}, reward_params={}, label="sc2_MoveToBeacon")
+
+    assert set(combo_to_dict(spec)) == {
+        "name",
+        "track",
+        "training_params",
+        "reward_params",
+        "game",
+        "attempt",
+        "run_id",
+    }

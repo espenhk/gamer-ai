@@ -11,6 +11,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from framework.analytics import ExperimentData, GreedySimResult, RunTrace
 from games.car_racing.analytics import (
@@ -20,6 +21,8 @@ from games.car_racing.analytics import (
     _termination_rates_md,
     plot_action_histograms,
     plot_speed_trace,
+    plot_standard_scores,
+    plt,
     save_experiment_results,
 )
 
@@ -142,6 +145,38 @@ class TestCarRacingSaveExperimentResults(unittest.TestCase):
             self.assertFalse(Path(tmp, "action_histograms.png").exists())
             self.assertFalse(Path(tmp, "speed_trace.png").exists())
             self.assertFalse(Path(tmp, "greedy_best_run.png").exists())
+
+
+class TestPlotStandardScores(unittest.TestCase):
+    def _draw(self, estimated: list[bool]):
+        """Return {legend label: (marker vertices, plotted (sim, score) points)} of the scatter series."""
+        data = _make_data([0.0] * len(estimated))
+        for s, flag in zip(data.greedy_sims, estimated):
+            s.game_extras = {"standard_score": 100.0 * s.sim, "standard_score_estimated": flag}
+        figs = []
+        with mock.patch("games.car_racing.analytics._save", lambda fig, path: figs.append(fig)):
+            plot_standard_scores(data, "unused")
+        ax = figs[0].axes[0]
+        legend = [t.get_text() for t in ax.get_legend().get_texts()]
+        series = {
+            c.get_label(): (len(c.get_paths()[0].vertices), [tuple(p) for p in c.get_offsets().tolist()])
+            for c in ax.collections
+        }
+        plt.close(figs[0])
+        self.assertTrue(set(series) <= set(legend))
+        return series
+
+    def test_estimated_scores_have_their_own_marker_and_legend_entry(self):
+        series = self._draw([False, True, False, True])
+        exact_marker, exact = series["standard score"]
+        estimated_marker, estimated = series["estimated (cut off off-track)"]
+        self.assertEqual(exact, [(1.0, 100.0), (3.0, 300.0)])
+        self.assertEqual(estimated, [(2.0, 200.0), (4.0, 400.0)])
+        self.assertNotEqual(exact_marker, estimated_marker)
+
+    def test_only_the_series_present_are_listed(self):
+        self.assertEqual(list(self._draw([False, False])), ["standard score"])
+        self.assertEqual(list(self._draw([True, True])), ["estimated (cut off off-track)"])
 
 
 class TestPlotActionHistograms(unittest.TestCase):

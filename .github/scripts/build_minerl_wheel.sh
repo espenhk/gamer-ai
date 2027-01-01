@@ -2,7 +2,7 @@
 # Build the patched minerl wheel into <output dir>; used by the minerl-smoke CI job.
 #
 # The job caches the wheel under a key that hashes this file, so any change here
-# rebuilds it.  Needs Java 8 and pip<24.1 / setuptools<66 / wheel<0.40.
+# rebuilds it; the job's schedule also rebuilds it once a month.  Needs Java 8 and pip<24.1 / setuptools<66 / wheel<0.40.
 #
 # The Gradle build downloads jars from outside hosts (maven.minecraftforge.net
 # among others), so a build that fails on a download is retried after a delay.
@@ -49,7 +49,8 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         exit 1
     fi
     echo "Download errors in attempt $attempt:"
-    # Not "| head": see the SIGPIPE note above.
+    # Not "| head": it would exit early, grep would die of SIGPIPE, and pipefail
+    # with "set -e" would stop the script here instead of retrying.
     grep -E -A3 "$DOWNLOAD_FAILURE" "$log" | sed -n '1,30p'
     if ((attempt == attempts)); then
         echo "::error title=MineRL build could not download a dependency::All $attempts attempts failed fetching files from an outside host (URLs above). The smoke test did not run; re-run the job once the host is back."

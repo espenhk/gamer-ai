@@ -747,6 +747,7 @@ def _fit_bc_mlp(
     act_arr: np.ndarray,
     obs_spec: ObsSpec,
     *,
+    race: str,
     hidden_sizes: list[int],
     lr: float,
     epochs: int,
@@ -766,7 +767,8 @@ def _fit_bc_mlp(
     from games.sc2.actions import SPATIAL_FN_IDS
     from games.sc2.sc2_policies import SC2REINFORCEPolicy
 
-    policy = SC2REINFORCEPolicy(obs_spec, hidden_sizes=hidden_sizes, seed=seed)
+    policy = SC2REINFORCEPolicy(obs_spec, hidden_sizes=hidden_sizes, seed=seed, race=race)
+    policy.bc_clone = True
     rng = np.random.default_rng(seed)
 
     fn_idx_arr = act_arr[:, 0].astype(int)
@@ -952,6 +954,7 @@ def _fit_bc_neural_net(
     act_arr: np.ndarray,
     obs_spec: ObsSpec,
     *,
+    race: str,
     hidden_sizes: list[int],
     lr: float,
     epochs: int,
@@ -968,7 +971,7 @@ def _fit_bc_neural_net(
     """
     from games.sc2.sc2_policies import N_FUNCTION_IDS, SC2NeuralNetPolicy
 
-    policy = SC2NeuralNetPolicy(obs_spec=obs_spec, hidden_sizes=hidden_sizes)
+    policy = SC2NeuralNetPolicy(obs_spec=obs_spec, hidden_sizes=hidden_sizes, race=race)
     rng = np.random.default_rng(seed)
 
     n = len(obs_arr)
@@ -1054,6 +1057,9 @@ def _fit_bc_dqn(
     episode_starts: np.ndarray | None,
     hidden_sizes: list[int] | None = None,
     seed: int | None,
+    race: str = "random",
+    replay_buffer_size: int | None = None,
+    dueling: bool = False,
 ) -> tuple[Any, float]:
     """Pre-fill an SC2NeuralDQNPolicy replay buffer with demonstration transitions.
 
@@ -1066,7 +1072,11 @@ def _fit_bc_dqn(
     from games.sc2.actions import DISCRETE_ACTIONS
     from games.sc2.sc2_policies import SC2NeuralDQNPolicy
 
-    policy = SC2NeuralDQNPolicy(obs_spec=obs_spec, hidden_sizes=hidden_sizes, seed=seed)
+    size = {} if replay_buffer_size is None else {"replay_buffer_size": replay_buffer_size}
+    policy = SC2NeuralDQNPolicy(
+        obs_spec=obs_spec, hidden_sizes=hidden_sizes, seed=seed, race=race, dueling=dueling, **size
+    )
+    policy.bc_clone = True
     n = len(obs_arr)
     da = DISCRETE_ACTIONS  # (M, 4)
 
@@ -1439,6 +1449,9 @@ def fit_bc(
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
     covariance: str = "full",
+    agent_race: str = "random",
+    replay_buffer_size: int | None = None,
+    dueling: bool = False,
 ) -> tuple[Any, float]:
     """Pre-train a policy on a demonstration dataset via behaviour cloning.
 
@@ -1502,6 +1515,13 @@ def fit_bc(
     covariance :
         CMA-ES covariance mode (``"sc2_cmaes"`` only), so that the trainer
         state written here loads in the training run.
+    agent_race :
+        ``agent_race`` of the training run, recorded in the champion of
+        ``"sc2_reinforce"``, ``"sc2_neural_net"`` and ``"sc2_neural_dqn"`` and
+        applied as its race mask.
+    replay_buffer_size, dueling :
+        Of the training run (``"sc2_neural_dqn"`` only); ``None`` keeps the
+        policy's buffer size.
 
     Returns
     -------
@@ -1578,6 +1598,7 @@ def fit_bc(
             epochs=bc_epochs,
             batch_size=bc_batch_size,
             seed=seed,
+            race=agent_race,
         )
 
     if target == "sc2_neural_dqn":
@@ -1588,6 +1609,9 @@ def fit_bc(
             episode_starts=dataset.get("episode_starts"),
             hidden_sizes=hidden_sizes,
             seed=seed,
+            race=agent_race,
+            replay_buffer_size=replay_buffer_size,
+            dueling=dueling,
         )
 
     if target == "sc2_cnn":
@@ -1606,6 +1630,7 @@ def fit_bc(
         epochs=bc_epochs,
         batch_size=bc_batch_size,
         seed=seed,
+        race=agent_race,
     )
 
 
@@ -1641,6 +1666,9 @@ def run(
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
     covariance: str = "full",
+    agent_race: str = "random",
+    replay_buffer_size: int | None = None,
+    dueling: bool = False,
 ) -> dict:
     """Drive an SC2 BC run end to end.
 
@@ -1694,6 +1722,9 @@ def run(
         bc_lstm_hidden_size=bc_lstm_hidden_size,
         fn_subset=fn_subset,
         covariance=covariance,
+        agent_race=agent_race,
+        replay_buffer_size=replay_buffer_size,
+        dueling=dueling,
     )
 
     weights_path = str(experiment_dir / "policy_weights.yaml")

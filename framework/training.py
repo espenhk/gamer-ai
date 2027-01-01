@@ -62,6 +62,34 @@ _TRACE_SAMPLE_EVERY = 2  # record position every N steps
 _stats_best: list[dict | None] = [None]  # mutable ref to best episode info for _log_periodic_stats
 
 
+#: Largest weight snapshot kept in ``GreedySimResult.weights``, counted in numbers.
+#: Every episode's record stays in memory and in ``experiment_data.json``, so a
+#: larger network's weights are not kept per episode (the policy still saves its
+#: champion).  The linear policies the weight-evolution plots read are well below.
+MAX_SIM_WEIGHT_VALUES = 2_000
+
+
+def _sim_weights(cfg: dict) -> dict | None:
+    """*cfg* if it holds at most ``MAX_SIM_WEIGHT_VALUES`` numbers, else ``None``."""
+    left = MAX_SIM_WEIGHT_VALUES
+    stack: list = [cfg]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            if len(item) > left:  # stop before walking a large array
+                return None
+            stack.extend(item)
+        elif isinstance(item, np.ndarray):
+            left -= item.size
+        elif isinstance(item, (int, float, np.number)):
+            left -= 1
+        if left < 0:
+            return None
+    return cfg
+
+
 def _trainer_state_path(weights_file: str) -> str:
     return _trainer_state_path_canonical(weights_file)
 
@@ -1368,7 +1396,7 @@ def _greedy_loop(
                         total_steps=ep.total_steps,
                         trace=ep.trace,
                         canonical_score=ep.trace.canonical_score if ep.trace else None,
-                        weights=candidate.to_cfg(),
+                        weights=_sim_weights(candidate.to_cfg()),
                         final_track_progress=ep.info.get("track_progress", 0.0),
                         laps_completed=ep.info.get("laps_completed", 0),
                         mutation_scale=current_scale,
@@ -1542,7 +1570,7 @@ def _greedy_loop(
                     total_steps=best_ep.total_steps,
                     trace=best_ep.trace,
                     canonical_score=best_ep.trace.canonical_score if best_ep.trace else None,
-                    weights=best_cand.to_cfg(),
+                    weights=_sim_weights(best_cand.to_cfg()),
                     final_track_progress=best_ep.info.get("track_progress", 0.0),
                     laps_completed=best_ep.info.get("laps_completed", 0),
                     mutation_scale=current_scale,
@@ -1912,7 +1940,7 @@ def _greedy_loop_cmaes(
                     total_steps=total_steps,
                     trace=last_trace,
                     canonical_score=last_trace.canonical_score if last_trace else None,
-                    weights=policy.to_cfg(),
+                    weights=_sim_weights(policy.to_cfg()),
                     final_track_progress=last_info.get("track_progress", 0.0),
                     laps_completed=last_info.get("laps_completed", 0),
                     termination_reason=last_info.get("termination_reason"),
@@ -2044,7 +2072,7 @@ def _greedy_loop_q_learning(
                     total_steps=ep.total_steps,
                     trace=ep.trace,
                     canonical_score=ep.trace.canonical_score if ep.trace else None,
-                    weights=cfg,
+                    weights=_sim_weights(cfg),
                     final_track_progress=ep.info.get("track_progress", 0.0),
                     laps_completed=ep.info.get("laps_completed", 0),
                     termination_reason=ep.info.get("termination_reason"),
@@ -2327,7 +2355,7 @@ def _greedy_loop_genetic(
                     total_steps=total_steps,
                     trace=last_trace,
                     canonical_score=last_trace.canonical_score if last_trace else None,
-                    weights=policy.to_cfg(),
+                    weights=_sim_weights(policy.to_cfg()),
                     mutation_scale=policy.mutation_scale,
                     final_track_progress=last_info.get("track_progress", 0.0),
                     laps_completed=last_info.get("laps_completed", 0),

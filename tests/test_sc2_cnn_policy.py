@@ -17,6 +17,9 @@ from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
 # ---------------------------------------------------------------------------
 
 
+_N_SCREEN_POINTS = 65  # 8x8 grid plus the centre
+
+
 def _make_model(n_channels: int = 2) -> SC2CNNModel:
     return SC2CNNModel(n_channels=n_channels, obs_spec=SC2_MINIGAME_OBS_SPEC, seed=0)
 
@@ -79,14 +82,13 @@ class TestSC2CNNModelShape(unittest.TestCase):
         self.assertLess(m1.flat_dim, m2.flat_dim)
 
     def test_forward_output_shapes(self):
-        from games.sc2.actions import DISCRETE_ACTIONS
         from games.sc2.sc2_policies import N_FUNCTION_IDS
 
         model = _make_model(n_channels=2)
         obs = _dict_obs(n_channels=2)
         fn_sc, sp_sc = model.forward(obs["spatial"], obs["flat"])
         self.assertEqual(fn_sc.shape, (N_FUNCTION_IDS,))
-        self.assertEqual(sp_sc.shape, (len(DISCRETE_ACTIONS),))
+        self.assertEqual(sp_sc.shape, (_N_SCREEN_POINTS,))
 
     def test_callable_returns_4vector(self):
         model = _make_model(n_channels=2)
@@ -113,7 +115,6 @@ class TestSC2CNNModelShape(unittest.TestCase):
 
     def test_flat_concat_dimension(self):
         """Flat obs and spatial features must be correctly concatenated."""
-        from games.sc2.actions import DISCRETE_ACTIONS
         from games.sc2.sc2_policies import N_FUNCTION_IDS
 
         model = _make_model(n_channels=2)
@@ -121,7 +122,7 @@ class TestSC2CNNModelShape(unittest.TestCase):
         # Just check no shape error occurs in forward.
         fn_sc, sp_sc = model.forward(obs["spatial"], obs["flat"])
         self.assertEqual(fn_sc.shape[0], N_FUNCTION_IDS)
-        self.assertEqual(sp_sc.shape[0], len(DISCRETE_ACTIONS))
+        self.assertEqual(sp_sc.shape[0], _N_SCREEN_POINTS)
 
     def test_available_fn_ids_masked_in_call(self):
         model = _make_model(n_channels=2)

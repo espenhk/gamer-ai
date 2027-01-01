@@ -40,7 +40,10 @@ worker_game = "tmnf"
 # For distributed training, set this to the worker command once you have the
 # coordinator IP and a shared token:
 #
-#   worker_command = "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mytoken --game tmnf --no-interrupt"
+# --max-failed-polls 0 makes a worker started at boot wait for the coordinator
+# however late it starts.
+#
+#   worker_command = "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mytoken --game tmnf --no-interrupt --max-failed-polls 0"
 #
 worker_command = ""
 

@@ -17,6 +17,21 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — memory and resume time of long runs with large networks (issue #714)
+
+- `GreedySimResult.weights` is kept only for a weight snapshot of at most 2,000 numbers
+  (`framework.training.MAX_SIM_WEIGHT_VALUES`), in every training loop; above that it is `null`.
+  Before, each episode held a full copy of the network: about 8 MB per episode and a 50 MB
+  per-chunk data file after 24 episodes for `sc2_neural_dqn` on MoveToBeacon (`sc2_reinforce`:
+  0.2 MB and 55 KB per episode). Linear policies
+  below the limit, and the TMNF / TORCS weight-evolution plots, are unchanged; a run without the
+  snapshots logs that the plot is skipped. Default-size `neural_dqn` networks, and `sc2_reinforce`
+  and `sc2_neural_dqn` on MoveToBeacon, are above the limit.
+  Old `experiment_data.json` files load as before.
+- Loading DQN trainer state (`neural_dqn`, `sc2_neural_dqn`) read each whole replay array once per
+  stored transition, so resume time grew with the square of the buffer (78 s at 5,760
+  transitions). Each array is now read once.
+
 ### Fixed — StarCraft II `--play` and behaviour-cloning gaps (issue #694)
 
 - `--play` now gives the champion each step's available functions. Before, action sets without

@@ -21,6 +21,7 @@
   - [test\_curiosity.py — ICM/RND curiosity bonuses](#test_curiositypy--icmrnd-curiosity-bonuses)
   - [test\_discretize\_obs.py — continuous→discrete obs binning](#test_discretize_obspy--continuousdiscrete-obs-binning)
   - [test\_distributed.py — coordinator/worker protocol + HTTP server](#test_distributedpy--coordinatorworker-protocol--http-server)
+  - [test\_distributed\_map\_name.py — track/map of a distributed run (issue #728)](#test_distributed_map_namepy--trackmap-of-a-distributed-run-issue-728)
   - [test\_early\_stopping.py — early-stop logic in greedy + Q loops](#test_early_stoppingpy--early-stop-logic-in-greedy--q-loops)
   - [test\_env\_termination.py — `_classify_termination()`](#test_env_terminationpy--_classify_termination)
   - [test\_game\_adapter.py — TMNF/TORCS/SC2/BeamNG/iRacing adapter abstractions](#test_game_adapterpy--tmnftorcssc2beamngiracing-adapter-abstractions)
@@ -45,6 +46,7 @@
   - [test\_utils.py — math/state-extraction utils](#test_utilspy--mathstate-extraction-utils)
   - [test\_track.py — centreline geometry helpers](#test_trackpy--centreline-geometry-helpers)
   - [test\_tmnf\_steering\_sign.py — TMNF steering sign convention (issue #601)](#test_tmnf_steering_signpy--tmnf-steering-sign-convention-issue-601)
+  - [test\_tmnf\_simple\_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)](#test_tmnf_simple_policypy--tmnf-simplepolicy-response-and-model-car-laps-issue-609)
   - [test\_version.py — git-tag version + `code_version()` reporting](#test_versionpy--git-tag-version--code_version-reporting)
   - [test\_next\_version.py — release-tag selection](#test_next_versionpy--release-tag-selection-githubscriptsnext_versionpy)
   - [test\_release\_script.py — `scripts/release.py`](#test_release_scriptpy--scriptsreleasepy)
@@ -515,6 +517,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - stale `/fail` from a previous dispatch ignored (attempt number); dispatch carries `run_id`, `/status` exposes it
 - worker robustness (#535): saved results kept on 403/404, discarded on 400 or a different coordinator run; pending file names do not collide and the dir is bounded; 403 raises `PermissionError`; wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried; BC warm start: a worker without `--bc-warmstart-dir`, or with a missing or different directory, reports the combo failed with the flag named and stops after one attempt, and another then runs it; a grid without BC ignores the flag and sends no new field; the CLI hands the flag on and exits 1 on refusal
 
+### test_distributed_map_name.py — track/map of a distributed run (issue #728)
+
+- a real coordinator, worker (in a thread, with a bounded wait) and `train_rl`, against a fake SC2 client: the env gets `MoveToBeacon`, not `sc2_MoveToBeacon`; the observation preset is the minigame one; folders are those of a local grid; `data.track` and the monitor show the label
+- a CartPole grid lands in the same folders locally and distributed
+- for every registered game, with and without a track override: the worker passes its adapter the same override as the coordinator side does, so the same folder (the run stops before the game is built)
+- the monitor label is not among the fields sent to workers
+
 ### test_early_stopping.py — early-stop logic in greedy + Q loops
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded
 - Q loop: stops on patience / patience=0 runs all
@@ -681,7 +690,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - through `main.main()` on Gymnasium classic control: `genetic`, `cmaes` (mean file, trainer state), `neural_dqn`, `epsilon_greedy` and `hill_climbing` champions end up byte-identical in `discarded/<timestamp>/`, moved before the new run's first episode; the linear policy's construction leaves the old file alone
 - nothing is moved when the run is refused: env construction, `champion_confirm_episodes`, CMA-ES memory, game compatibility, `policy_params` keys, SB3 model construction, cold-start probes that fail
 - `--bc`, with and without `--re-initialize`: a fitted policy replaces a champion that is kept in a set, named in a warning (a stale trainer state goes with it); a failed validation, import, fit or unsupported target moves nothing (stub BC adapter)
-- grid BC warm start (issue #704): a new folder is built from a staged copy of the BC weights; a folder with progress of its own is resumed and logged; with `--re-initialize` the champion goes into a set, named in a warning, and the BC files are in place before the first episode (also when the BC weights are in a set that the move prunes); a warm-start folder without weights moves nothing
+- grid BC warm start (issue #704): a new folder is built from a staged copy of the BC weights; a folder with progress of its own is resumed and logged; with `--re-initialize` the champion goes into a set, named in a warning, and the BC files are in place before the first episode (also when the BC weights are in a set that the move prunes); a warm-start folder without weights moves nothing; a warm-start directory that is the run's own folder (also through a link) is ignored and the folder resumed (the warning names a gradient clone without the `bc_clone` mark); with `--re-initialize` a grid of several combinations is refused, locally and with `--distribute`, leaving all of `experiments/` unchanged (issue #728)
 - a refused grid warm start (unknown `policy_params` key, game compatibility, env construction, `champion_confirm_episodes`, memory), with and without a champion and `--re-initialize`, leaves every file but the rewritten configs unchanged and makes no set
 - three budgeted chunks with a warm start reach the target, and a relaunch after a crash (budgeted or not) resumes; neither makes a set
 - `--distribute` leaves the folders to the workers, puts the BC files' hashes in the combos, passes local workers `--bc-warmstart-dir` and `--re-initialize` and prints the flag; a real coordinator and worker build the BC policy; the staged copy is removed
@@ -798,6 +807,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_tmnf_steering_sign.py — TMNF steering sign convention (issue #601)
 - synthetic poses on a straight centreline, through `StateData`, `RLClient._compute_yaw_error` and `TMNFEnv._build_obs`: signs of `yaw_error_rad` (car turned left / right) and `lateral_offset_m` (left / right of the line), and `SimplePolicy` / `PDHeadingController` steering back towards the track
 - lookahead signs on a bending centreline: `_yaw` positive for a left turn, `_lat` positive for a waypoint to the right
+
+### test_tmnf_simple_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)
+- heading and lateral response: sign, size and saturation at full steer (`PDHeadingController` too); constructor overrides; throttle / coast / brake around the speed cap
+- closed loop on the shipped A01, A02, A03 and A05 centrelines with a kinematic car (curvature estimated from the replays, delayed action): the defaults finish within 10 m of the line; the old gain at full throttle leaves it on A03. Not the game: no slip, slopes or walls
 
 ### test_version.py — git-tag version + `code_version()` reporting
 - `FALLBACK_VERSION` and `package_version()` are SemVer-shaped

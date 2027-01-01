@@ -4,37 +4,54 @@ from __future__ import annotations
 
 import numpy as np
 
+from games.tmnf.steering import PDHeadingController
+
 
 class SimplePolicy:
     """
-    Hardcoded PD+heading policy mirroring AdaptiveClient's steering formula.
+    Hardcoded PD+heading steering with a speed cap.
 
-    Maps obs[1] (lateral offset) and obs[3] (yaw error) to a continuous
-    steering value; always accelerates without braking.
+    Maps obs[1] (lateral offset, m) and obs[3] (yaw error, rad) to a continuous
+    steering value through :class:`PDHeadingController`, and obs[0] (speed,
+    m/s) to throttle and brake.  It reads the raw observation, so the scales in
+    ``obs_spec.py`` do not enter the gains.
 
-    The D term approximates lateral velocity as Δlateral_offset per tick.
+    The D term approximates lateral velocity as Δlateral_offset per step.
 
     Signs (measured on the game, issue #601): positive steer turns right,
     positive lateral offset is right of the centreline, and positive yaw error
     means the car points right of the track, so every term is subtracted.
+
+    The car accelerates below *max_speed_ms*, coasts above it and brakes when
+    more than ``BRAKE_MARGIN_MS`` over it (downhill).  Pass
+    ``max_speed_ms=math.inf`` for full throttle.  The derivation of the gain and
+    the cap is in the game README ("SimplePolicy").
     """
 
-    LATERAL_GAIN = 16.0  # P: steer per metre off-centre (normalised)
-    DERIVATIVE_GAIN = 8.0  # D: steer per m/tick of lateral drift
-    HEADING_GAIN = 5.0  # steer per radian of heading error
+    MAX_SPEED_MS = 25.0
+    BRAKE_MARGIN_MS = 5.0
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        lateral_gain: float | None = None,
+        derivative_gain: float | None = None,
+        heading_gain: float | None = None,
+        max_speed_ms: float | None = None,
+    ) -> None:
+        """Arguments left at ``None`` keep the defaults."""
+        self._steering = PDHeadingController(lateral_gain, derivative_gain, heading_gain)
+        self.max_speed_ms = self.MAX_SPEED_MS if max_speed_ms is None else max_speed_ms
         self._prev_lateral = 0.0
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
-        lateral = obs[1]
-        yaw = obs[3]
+        speed = float(obs[0])
+        lateral = float(obs[1])
+        yaw = float(obs[3])
 
         lateral_vel = lateral - self._prev_lateral
         self._prev_lateral = lateral
 
-        # Compute a signed steer value in units of "steer%" ÷ 100
-        # (LATERAL_GAIN is tuned for the old steer_pct range, so divide by 100)
-        steer_pct = -lateral * self.LATERAL_GAIN - lateral_vel * self.DERIVATIVE_GAIN - yaw * self.HEADING_GAIN
-        steer = float(np.clip(steer_pct / 100.0, -1.0, 1.0))
-        return np.array([steer, 1.0, 0.0], dtype=np.float32)  # always accelerate
+        steer = self._steering.compute_steer(lateral, lateral_vel, yaw) / 100.0
+        accel = 1.0 if speed < self.max_speed_ms else 0.0
+        brake = 1.0 if speed > self.max_speed_ms + self.BRAKE_MARGIN_MS else 0.0
+        return np.array([steer, accel, brake], dtype=np.float32)

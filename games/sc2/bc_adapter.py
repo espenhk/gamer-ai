@@ -118,6 +118,10 @@ class SC2BCAdapter:
         pp = training_params.get("policy_params") or {}
         settings = {**training_params, **pp}
 
+        n_channels = spatial_channels(training_params)
+        if target == "sc2_cnn" and n_channels == 0:
+            raise ValueError("sc2_cnn requires at least one spatial layer.  Set screen_layers in training_params.yaml.")
+
         return _fit(
             dataset,
             obs_spec,
@@ -128,13 +132,21 @@ class SC2BCAdapter:
             bc_batch_size=training_params.get("bc_batch_size", 256),
             bc_ignore_noop=training_params.get("bc_ignore_noop", True),
             seed=training_params.get("seed"),
-            n_channels=training_params.get("_n_channels", 1),
+            n_channels=n_channels,
+            agent_race=training_params.get("agent_race", "random"),
+            replay_buffer_size=settings.get("replay_buffer_size"),
+            dueling=bool(settings.get("dueling", False)),
             n_bins=settings.get("n_bins", DEFAULT_N_BINS),
             # The BC-only key, else the sc2_lstm policy's own size.
             bc_lstm_hidden_size=training_params.get("bc_lstm_hidden_size") or settings.get("hidden_size", 64),
             fn_subset=pp.get("fn_subset"),
             covariance=pp.get("covariance") or "full",
         )
+
+
+def spatial_channels(training_params: dict) -> int:
+    """Input channels of an ``sc2_cnn`` trained with *training_params*: one per spatial layer."""
+    return len(training_params.get("screen_layers") or []) + len(training_params.get("minimap_layers") or [])
 
 
 def _resolve_player_id(training_params: dict) -> int | str:

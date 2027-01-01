@@ -17,6 +17,44 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — StarCraft II `--play` and behaviour-cloning gaps (issue #694)
+
+- `--play` now gives the champion each step's available functions. Before, action sets without
+  slot or target actions were limited to what was available at the start of the game.
+- The inline `bc:` clone of `grid_search.py` is built with the grid's `hidden_sizes`, `n_bins`,
+  `hidden_size`, `covariance`, `agent_race` and spatial layer count. A grid that varies one of
+  these, or a saved clone of another size (also with `--bc-warmstart-dir`), is refused.
+  `gs_neural_dqn_bc_template.yaml` swept `hidden_sizes` and now uses one size.
+- A BC warm start of `sc2_reinforce` or `sc2_neural_dqn` takes only the network from the clone.
+  Before, the clone's file supplied every hyperparameter, so swept or configured values
+  (`learning_rate`, `epsilon_*`, `gamma`, `replay_buffer_size`, ...) had no effect. The DQN clone
+  honours `replay_buffer_size` and `dueling`.
+- A saved CMA-ES clone of another `covariance` mode, and a grid-search folder whose `sc2_cnn`
+  champion does not fit the combination's layers, are refused before any file is written.
+- `--bc --bc-target sc2_cnn` builds one input channel per spatial layer, not always one. An
+  `sc2_cnn` champion that does not fit the run is now refused; before, the run warned, started
+  from random weights and saved over it.
+- `--bc` champions of `sc2_reinforce`, `sc2_neural_net` and `sc2_neural_dqn` record `agent_race`,
+  and a resumed `sc2_lstm` champion keeps the race mask.
+- `sc2_cnn`: the spatial head has one output per screen point (65) instead of one per action row
+  (3,455), 871,230 weights fewer. Saved champions keep their own head and load unchanged.
+
+### Fixed — SC2 genetic grid template and quoted weight / memory sizes (issue #692)
+
+- `gs_genetic_template.yaml` is now a run that can be made: `DefeatZerglingsAndBanelings` with
+  `move_attack_spread` / `minigame_spread` (480 weights), 6 combinations of 3,000 episodes
+  (was `Simple64` with 400,610 weights, 18 combinations and up to 20,000 episodes each).
+- The SC2 README's weight counts and memory figures are corrected (the `rich` index table, the
+  `sc2_cnn` totals, the diagonal CMA-ES figure: under 0.4 GiB, not 0.3), gained a table for the
+  other policies, and are checked against the code. Out-of-date figures are gone from the SC2
+  config comments.
+
+### Added — what a long run's report must show (issue #718)
+
+- `CLAUDE.md` has a "Status board and long-run reports" section: requirements for every report, per-game
+  specifics (TMNF, CarRacing, StarCraft II) and operating rules for long runs. `docs/long_runs.md` links to it.
+- The TMNF README lists the medal times of A01 to A05.
+
 ### Changed — `patience` on a resumed SB3 run, and grid BC warm starts (issues #703, #704)
 
 - A resumed SB3 run without a run budget now counts `patience` against the best score of the earlier

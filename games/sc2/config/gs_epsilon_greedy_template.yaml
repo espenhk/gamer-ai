@@ -13,10 +13,10 @@
 # never negative, so they use two of the 4 bins (an odd or smaller n_bins makes
 # them coarser or constant, and loses the sign of the signed ones).  n_bins=4 max
 # states by preset:
-#   ladder (43 dims):  4^43 ≈ 10^26  — intractable; included for diagnostic comparison
-#   rich   (95 dims):  4^95 ≈ 10^57  — deeply intractable
+#   ladder (46 dims):  4^46 ≈ 10^28   — intractable; included for diagnostic comparison
+#   rich   (323 dims): 4^323 ≈ 10^194 — deeply intractable
 # In practice the Q-table only stores visited states (~72 000 max for 300
-# episodes).  The problem isn't table size but generalisation: with 43–95 dims,
+# episodes).  The problem isn't table size but generalisation: with 46–323 dims,
 # almost every state is unique so ε-greedy never transfers value from one visit
 # to another nearby state.  Expect slower convergence than the minigame default.
 # The sweep's n_bins=6 gives a third level to non-negative features; expect it to

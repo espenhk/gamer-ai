@@ -1,55 +1,79 @@
-# Grid search template: sc2_genetic — DefeatRoaches
+# Grid search template: sc2_genetic on DefeatZerglingsAndBanelings
 #
 # Usage:
 #   python grid_search.py games/sc2/config/gs_genetic_template.yaml --game sc2
 #
-# SC2GeneticPolicy maintains a population of SC2MultiHeadLinearPolicy individuals
-# (6 fn_idx rows + 2 spatial rows, each obs_dim wide).
+# Observation preset, action set and starting prior are the ones games/sc2/README.md recommends for the map:
+# 480 weights (Move_screen, attack_target_0 and spread_line on move_attack_spread).  The first population is
+# the starting prior and mutations of it.  Not yet trained with sc2_genetic.
 #
-# Flat parameter counts (8 rows × obs_dim):
-#   minigame (13-dim):   8 ×  13 =  104 params
-#   ladder   (43-dim):   8 ×  43 =  344 params
-#   rich     (95-dim):   8 ×  95 =  760 params
+# Size: n_sims x population_size x eval_episodes = 3,000 episodes per combination, 18,000 for all 6.
+# Wall time, an ESTIMATE from the per-step and reset times noted in long_cmaes_dzb_spread.yaml: about an hour
+# per combination on 4 workers.  Memory: 5 SC2 binaries of about 1.5 GB each (n_workers + 1); set n_workers
+# to what the machine holds.  For another map, take its row of the same README table.
 #
-# total episodes = n_sims × population_size × eval_episodes
-#
-# Mutation mechanics:
-#   mutation_scale: Gaussian noise std-dev added to each perturbed weight.
-#                   Too large → offspring diverge far from elites; after a good
-#                   generation the next is often bad (champion fitness regresses).
-#                   Too small → slow exploration.  Safe range: 0.02–0.2.
-#   mutation_share: Fraction of weights perturbed per individual.  1.0 = dense
-#                   (every weight nudged); lower values make finer local search
-#                   around the elite genome.  0.3 is a good starting point.
-#   eval_episodes:  Episodes averaged per individual for fitness estimation.
-#                   Higher values reduce reward variance (stochastic environment
-#                   noise causes "good run followed by bad run"); 2–4 is a
-#                   practical range given episode budget.
-#   population_size (λ): Rule of thumb for linear policies ≥ 2 × n_heads = 16.
-#                   Recommend 20–40 for minigame/ladder obs; too few individuals
-#                   leads to premature convergence.
-#   elite_k:        Number of individuals preserved unchanged each generation.
-#                   Setting to ~population_size/5 is typical.
-#
-# Good first sweep: mutation_scale × mutation_share
+# mutation_scale: std-dev of the Gaussian noise added to a perturbed weight.
+# mutation_share: fraction of the weights perturbed per child; 1.0 = all.
 
-base_name: "gs_sc2_genetic_v1"
+base_name: "gs_sc2_genetic_v2"
 game: sc2
 
 training_params:
-  step_mul: 1
-  map_name: Simple64
-  in_game_episode_s: 600.0
+  map_name: DefeatZerglingsAndBanelings
+  policy_type: sc2_genetic
+  obs_spec_preset: move_attack_spread
+  n_sims: 50          # generations
+  population_size: 30
+  elite_k: 6
+  eval_episodes: 2
+  mutation_scale: [0.05, 0.1, 0.2]
+  mutation_share: [0.3, 1.0]
+  common_episode_seeds: true
+  n_workers: 4
+  policy_params:
+    fn_subset: minigame_spread
+    initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}
+  agent_race: terran
+  step_mul: 8
+  in_game_episode_s: 600.0      # wall-clock safety cap, not game time
   screen_size: 64
   minimap_size: 64
-  max_apm: 300
-  agent_race: terran
-  n_sims: 100          # 50 generations; total episodes = n_sims × population_size × eval_episodes
-  policy_type: sc2_genetic
-  obs_spec_preset: rich
-  enable_belief: true
-  population_size: [20, 40, 100]
-  elite_k: 5
-  eval_episodes: 2    # higher = less reward variance per fitness estimate
-  mutation_scale: [0.05, 0.1, 0.2]
-  mutation_share: [0.3, 1.0]     # sparse vs dense mutation
+  enable_belief: false
+  self_play: false
+  initial_extreme_random_fraction: 0.0
+  log_stats_every_n_sims: 1
+
+# The game score alone: +5 per kill, -1 per marine lost.
+reward_params:
+  score_weight: 1.0
+  win_bonus: 0.0
+  loss_penalty: 0.0
+  step_penalty: 0.0
+  economy_weight: 0.0
+  resource_banking_penalty: 0.0
+  idle_worker_penalty: 0.0
+  new_action_unlock_bonus: 0.0
+  new_action_usage_bonus: 0.0
+  attack_bonus: 0.0
+  attack_move_bonus: 0.0
+  click_attack_bonus: 0.0
+  attack_friendly_penalty: 0.0
+  unit_loss_penalty: 0.0
+  damage_taken_penalty: 0.0
+  move_exploration_bonus: 0.0
+  move_repeat_penalty: 0.0
+  move_self_penalty: 0.0
+  idle_bonus: 0.0
+  idle_penalty: 0.0
+  small_selection_bonus: 0.0
+  supply_block_penalty: 0.0
+  supply_growth_bonus: 0.0
+  worker_growth_bonus: 0.0
+  army_growth_bonus: 0.0
+  tech_building_bonus: 0.0
+  expansion_bonus: 0.0
+  scout_bonus: 0.0
+  build_bonus: 0.0
+  build_repeat_penalty: 0.0
+  train_bonus: 0.0
+  train_repeat_penalty: 0.0

@@ -553,6 +553,6 @@ def test_inline_bc_builds_the_table_the_grid_will_load(spec, bc_calls):
     [({}, {"n_bins": [3, 4, 6]}), ({"n_bins": 6}, {"n_bins": [4, 6]}), ({"n_bins": 6}, {})],
 )
 def test_inline_bc_refuses_a_swept_n_bins_before_it_starts(bc_cfg, spec, bc_calls):
-    with pytest.raises(ValueError, match="BC would build its epsilon_greedy table with n_bins"):
+    with pytest.raises(ValueError, match="one BC clone, but n_bins differs"):
         bc_calls(bc_cfg, **spec)
     assert bc_calls.calls == []

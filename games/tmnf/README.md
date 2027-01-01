@@ -10,6 +10,7 @@ Trackmania Nations Forever integration for the tmnf-ai reinforcement learning fr
 - [Example commands](#example-commands)
   - [Single experiment](#single-experiment)
   - [Grid search](#grid-search)
+- [Medal times](#medal-times)
 - [Configuration](#configuration)
 - [Policy Guide](#policy-guide)
 - [Background: What Is a Policy?](#background-what-is-a-policy)
@@ -362,6 +363,19 @@ to 4 minutes of launch per chunk. On a quieter machine 20 to 30 steps/s has been
 (28 to 42 hours).
 
 ---
+
+## Medal times
+
+Seconds, from the header XML (`<times>`) of the map embedded in each file of `games/tmnf/replays/`
+(`games.tmnf.tools.lzo1x.decompress` unpacks it). No command prints them yet.
+
+| Map | Bronze | Silver | Gold | Author |
+|---|---|---|---|---|
+| A01-Race | 38.03 | 29.19 | 25.87 | 24.54 |
+| A02-Race | 24.28 | 19.47 | 17.27 | 16.25 |
+| A03-Race | 28.61 | 22.29 | 19.84 | 18.75 |
+| A04-Acrobatic | 9.62 | 7.15 | 6.36 | 5.95 |
+| A05-Race | 25.43 | 20.26 | 18.05 | 16.91 |
 
 ## Configuration
 

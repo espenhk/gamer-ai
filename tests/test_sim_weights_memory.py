@@ -1,7 +1,7 @@
 """Per-episode weight snapshots stay bounded for large networks (issue #714).
 
-Runs the q-learning loop with an ``sc2_neural_dqn`` of the size used on
-MoveToBeacon over a fake environment; PySC2 is not needed.
+Runs the q-learning loop with ``sc2_neural_dqn`` and ``sc2_reinforce`` of the
+size used on MoveToBeacon over a fake environment; PySC2 is not needed.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from framework.training import (
     resume_weights_path,
 )
 from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
-from games.sc2.sc2_policies import SC2NeuralDQNPolicy
+from games.sc2.sc2_policies import SC2LSTMEvolutionPolicy, SC2NeuralDQNPolicy, SC2REINFORCEPolicy
 
 
 class _Env:
@@ -59,6 +59,24 @@ def _policy(**kw) -> SC2NeuralDQNPolicy:
         seed=1,
     )
     return SC2NeuralDQNPolicy(**{**defaults, **kw})
+
+
+def _reinforce(**kw) -> SC2REINFORCEPolicy:
+    return SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, **{"hidden_sizes": [32, 32], "seed": 1, **kw})
+
+
+def _run(policy, env, directory: str, done: int, upto: int):
+    """Episodes ``done + 1 .. upto`` of the q-learning loop under a run budget."""
+    budget = RunBudget(os.path.join(directory, "progress.json"), stop_at=upto)
+    budget.done = done
+    # The champion file is not under test and takes seconds to write at this size.
+    policy.save, save = (lambda path: None), policy.save
+    try:
+        with patch("framework.training._print_episode_summary"):
+            weights_file = os.path.join(directory, "policy_weights.yaml")
+            return _greedy_loop_q_learning(env, policy, 10_000, weights_file, budget=budget).greedy_sims
+    finally:
+        policy.save = save
 
 
 def _data(sims, policy_dir: str) -> ExperimentData:
@@ -97,38 +115,42 @@ class TestLargePolicyRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        policy = _policy()
-        # The champion file is not under test and takes seconds to write at this size.
-        policy.save = lambda path: None
-        policy.save_trainer_state = lambda path: None
-        with patch("framework.training._print_episode_summary"):
-            cls.sims = _greedy_loop_q_learning(
-                _Env(), policy, cls.EPISODES, os.path.join(cls.tmp.name, "policy_weights.yaml")
-            ).greedy_sims
+        cls.runs = {}
+        for make in (_policy, _reinforce):
+            policy = make()
+            cls.runs[policy.POLICY_TYPE] = _run(policy, _Env(), cls.tmp.name, 0, cls.EPISODES)
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
     def test_no_record_keeps_the_weights(self):
-        self.assertEqual(len(self.sims), self.EPISODES)
-        self.assertTrue(all(s.weights is None for s in self.sims))
+        for name, sims in self.runs.items():
+            with self.subTest(name):
+                self.assertEqual(len(sims), self.EPISODES)
+                self.assertTrue(all(s.weights is None for s in sims))
 
     def test_chunk_data_for_500_episodes_is_under_one_megabyte(self):
-        path = save_experiment_data_json(_data(self.sims, self.tmp.name), self.tmp.name, "chunk_data.json")
-        self.assertLess(os.path.getsize(path), 1_000_000)
+        for name, sims in self.runs.items():
+            with self.subTest(name):
+                path = save_experiment_data_json(_data(sims, self.tmp.name), self.tmp.name, "chunk_data.json")
+                self.assertLess(os.path.getsize(path), 1_000_000)
 
     def test_analytics_run_and_the_data_loads_back(self):
         from games.sc2.analytics import save_experiment_results
 
         with tempfile.TemporaryDirectory() as out:
-            data = _data(self.sims[:20], out)
+            data = _data(self.runs["sc2_neural_dqn"][:20], out)
             results = os.path.join(out, "results")
             save_experiment_results(data, results)
             save_experiment_data_json(data, results)
             loaded = load_experiment_data(out)
         self.assertEqual(len(loaded.greedy_sims), 20)
         self.assertIsNone(loaded.greedy_sims[0].weights)
+
+    def test_sc2_lstm_record_holds_no_network(self):
+        # Runs through the CMA-ES loop; its to_cfg() is only the search settings.
+        self.assertIsNotNone(_sim_weights(SC2LSTMEvolutionPolicy(SC2_MINIGAME_OBS_SPEC, hidden_size=32).to_cfg()))
 
 
 class TestWeightEvolutionPlot(unittest.TestCase):
@@ -160,52 +182,57 @@ class TestWeightEvolutionPlot(unittest.TestCase):
 
 
 class TestResume(unittest.TestCase):
-    """What a budgeted ``sc2_neural_dqn`` chunk restores in the next one."""
+    """A budgeted chunk continued in a new process trains exactly like an uninterrupted run."""
 
-    _PARAMS = dict(hidden_sizes=[8], replay_buffer_size=64, batch_size=8, min_replay_size=8, epsilon_decay_steps=100)
+    _DQN = dict(hidden_sizes=[8], replay_buffer_size=64, batch_size=8, min_replay_size=8, epsilon_decay_steps=100)
 
-    def _train(self, policy, weights_file: str, done: int, upto: int) -> None:
-        budget = RunBudget(os.path.join(os.path.dirname(weights_file), "progress.json"), stop_at=upto)
-        budget.done = done
-        with patch("framework.training._print_episode_summary"):
-            _greedy_loop_q_learning(_Env(steps=10), policy, 100, weights_file, budget=budget)
-
-    def test_training_continues_where_it_stopped(self):
+    def _resume_matches_uninterrupted(self, make):
         with tempfile.TemporaryDirectory() as tmp:
-            weights_file = os.path.join(tmp, "policy_weights.yaml")
-            first = _policy(**self._PARAMS)
-            self._train(first, weights_file, 0, 3)
-            _save_resume_state(first, resume_weights_path(weights_file), weights=True)
+            whole, env = make(), _Env(steps=10)
+            _run(whole, env, tmp, 0, 6)
 
-            resumed = SC2NeuralDQNPolicy._construct_or_resume(
+            first, env = make(), _Env(steps=10)
+            _run(first, env, tmp, 0, 3)
+            weights_file = resume_weights_path(os.path.join(tmp, "policy_weights.yaml"))
+            _save_resume_state(first, weights_file, weights=True)
+            resumed = type(first)._construct_or_resume(
                 obs_spec=SC2_MINIGAME_OBS_SPEC,
                 head_names=[],
                 discrete_actions=None,
-                weights_file=resume_weights_path(weights_file),
+                weights_file=weights_file,
                 policy_params={},
                 re_initialize=False,
             )
-            self.assertEqual(resumed._total_steps, first._total_steps)
-            self.assertEqual(resumed._grad_steps, first._grad_steps)
-            self.assertAlmostEqual(resumed._eps, first._eps)
-            self.assertEqual(len(resumed._replay), len(first._replay))
-            for old, new in zip(first._replay._buf, resumed._replay._buf):
-                for a, b in zip(old, new):
+            self.assertIsNot(resumed, first)
+            resumed._rng = first._rng  # the random stream is not saved
+            _run(resumed, env, tmp, 3, 6)
+        return whole, resumed
+
+    def test_sc2_neural_dqn(self):
+        whole, resumed = self._resume_matches_uninterrupted(lambda: _policy(**self._DQN))
+        self.assertEqual(resumed._total_steps, 60)
+        self.assertEqual(resumed._grad_steps, whole._grad_steps)
+        self.assertAlmostEqual(resumed._eps, whole._eps, places=6)  # saved as float32
+        self.assertEqual(len(resumed._replay), len(whole._replay))
+        for name in ("weights", "biases"):
+            for net in ("_online", "_target"):
+                for a, b in zip(getattr(whole, net)[name], getattr(resumed, net)[name]):
                     np.testing.assert_array_equal(a, b)
 
-            before = [w.copy() for w in resumed._online["weights"]]
-            eps, steps = resumed._eps, resumed._total_steps
-            self._train(resumed, weights_file, 3, 6)
-            self.assertEqual(resumed._total_steps, steps + 30)
-            self.assertLess(resumed._eps, eps)
-            self.assertFalse(all(np.array_equal(a, b) for a, b in zip(before, resumed._online["weights"])))
+    def test_sc2_reinforce(self):
+        whole, resumed = self._resume_matches_uninterrupted(lambda: _reinforce(hidden_sizes=[8]))
+        self.assertEqual(resumed._baseline_val, whole._baseline_val)
+        for name in ("_fn_w", "_sp_w", "_value_w", "_value_a", "_value_b"):
+            np.testing.assert_array_equal(getattr(resumed, name), getattr(whole, name), err_msg=name)
+        for a, b in zip(resumed._trunk_w, whole._trunk_w):
+            np.testing.assert_array_equal(a, b)
 
     def test_each_replay_array_is_read_once(self):
         # Reading inside the per-transition loop made loading quadratic.
         with tempfile.TemporaryDirectory() as tmp:
             state = os.path.join(tmp, "trainer_state.npz")
-            policy = _policy(**self._PARAMS)
-            self._train(policy, os.path.join(tmp, "policy_weights.yaml"), 0, 3)
+            policy = _policy(**self._DQN)
+            _run(policy, _Env(steps=10), tmp, 0, 3)
             policy.save_trainer_state(state)
             reads: list[str] = []
             npz = np.lib.npyio.NpzFile
@@ -216,9 +243,13 @@ class TestResume(unittest.TestCase):
                 return getitem(archive, key)
 
             with patch.object(npz, "__getitem__", counting):
-                _policy(**self._PARAMS).load_trainer_state(state)
+                loaded = _policy(**self._DQN)
+                loaded.load_trainer_state(state)
         replay = [key for key in reads if key.startswith("replay_")]
         self.assertEqual(sorted(replay), sorted(set(replay)))
+        for old, new in zip(policy._replay._buf, loaded._replay._buf, strict=True):
+            for a, b in zip(old, new, strict=True):
+                np.testing.assert_array_equal(a, b)
 
 
 if __name__ == "__main__":

@@ -51,7 +51,11 @@ from framework.env_loader import load_dotenv
 from framework.experiment import POLICY_PARAM_MAP as _POLICY_PARAM_MAP  # noqa: F401 (re-export)
 from framework.experiment import build_policy_params as _build_policy_params
 from framework.experiment import saved_training_params
-from framework.obs_fingerprint import fingerprint_path
+from framework.obs_fingerprint import (
+    check_io_encoding,
+    fingerprint_path,
+    has_saved_model,
+)
 from framework.policies import (
     DEFAULT_N_BINS,
     LINEAR_OUTPUT_KEYS,
@@ -449,6 +453,17 @@ def _check_combo_qtable(adapter, name: str, t: dict[str, Any], track_override: s
         params.get("n_bins", DEFAULT_N_BINS),
         params.get("max_states"),
     )
+
+
+def _check_combo_io_encoding(adapter, name: str, t: dict[str, Any], track_override: str | None) -> None:
+    """Raise if this combo's folder holds a policy saved under another encoding.  Writes nothing."""
+    experiment_dir, weights_file, reward_cfg_file = _experiment_paths(adapter, name, t, track_override)
+    if not has_saved_model(weights_file):
+        return
+    t_with_pp = {**t, "policy_params": _build_policy_params(t)}
+    spec = adapter.build_game_spec(name, experiment_dir, weights_file, reward_cfg_file, t_with_pp, track_override)
+    if getattr(spec, "io_encoding", None) is not None:
+        check_io_encoding(weights_file, spec.io_encoding)
 
 
 def _map_combos(
@@ -1160,6 +1175,7 @@ def _setup_experiment_dir(
     os.makedirs(experiment_dir, exist_ok=True)
     # Before the config files are overwritten: an old folder must stay as it was.
     if keep_weights:
+        _check_combo_io_encoding(adapter, name, t, track_override)
         _check_saved_linear_weights(weights_file, t)
         _check_saved_cnn_champion(weights_file, t, track_override)
         _check_combo_qtable(adapter, name, t, track_override)
@@ -1558,6 +1574,7 @@ def _run_map_grid(
         # Every combo before any is written: --distribute sets all folders up in one go.
         # With a BC warm start too: a folder with progress of its own is resumed.
         for combo, name in zip(combos, names):
+            _check_combo_io_encoding(adapter, name, combo["training_params"], track_override)
             _check_combo_qtable(adapter, name, combo["training_params"], track_override)
 
     if distribute:

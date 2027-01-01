@@ -8,9 +8,13 @@ framework flat-observation policies.
 The framework's policy contract delivers actions as a 1-D array; ``action[0]``
 picks an index in the game's legal ``Discrete(N)`` action set (N ≤ 18):
 
-* Continuous policies (``hill_climbing``, ``neural_net``, ``genetic``,
-  ``cmaes``, ``ppo``, …) emit a value in ``[-1, 1]``, split into N equal-width
-  bins by :class:`framework.gym_support.GymActionCodec`.
+* The continuous policies (``ppo``, ``a2c``, ``sac``, …) emit a value in
+  ``[-1, 1]``, split into N equal-width bins by
+  :class:`framework.gym_support.GymActionCodec`.
+* ``hill_climbing``, ``neural_net``, ``genetic``, ``cmaes`` and ``lstm`` have one
+  output per action and emit the bin centre of the highest
+  (:mod:`framework.action_head`).  Their env has ``centre_obs=True``: each RAM
+  byte is observed minus its value at reset (-255 to 255, all zeros at reset).
 * With ``row_actions=True`` (the policies in
   ``games.atari.actions.ROW_POLICY_TYPES``) the value is the index itself, a
   row of the 18-row ``DISCRETE_ACTIONS``; rows the game does not have are
@@ -71,6 +75,9 @@ class AtariEnv(BaseGameEnv):
     row_actions :
         ``True`` when the policy emits action indices instead of values in
         ``[-1, 1]``; see the module docstring.
+    centre_obs :
+        ``True`` to observe each RAM byte relative to its value at reset (-255 to
+        255) instead of raw (0 to 255).
     """
 
     metadata = {"render_modes": ["human", "rgb_array"]}

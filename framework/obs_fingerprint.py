@@ -155,6 +155,11 @@ def check_io_encoding(weights_file: str, io_encoding: str) -> None:
     )
 
 
+def has_saved_model(weights_file: str) -> bool:
+    """Whether there are saved weights or a model for *weights_file*."""
+    return any(os.path.exists(p) for p in _saved_model_paths(weights_file))
+
+
 def starts_over(weights_file: str, *, io_encoding: str | None, resumes_checkpoint: bool) -> bool:
     """Whether ``--re-initialize`` moves the saved policy aside.
 

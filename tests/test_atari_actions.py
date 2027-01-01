@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import hashlib
 import itertools
 import json
 import sys
@@ -17,6 +18,7 @@ from unittest import mock
 
 import numpy as np
 import pytest
+import yaml
 from gymnasium import spaces
 from test_readme_policies import _ROOT, build_game_spec, construct, listed_policies
 
@@ -179,7 +181,10 @@ def test_score_head_output_is_one_bin_centre_and_sent_as_that_action(policy_type
 @pytest.mark.parametrize("n_actions", (4, 6, 18))
 @pytest.mark.parametrize("policy_type", _VECTOR)
 def test_random_policies_do_not_saturate_to_the_first_or_last_action(policy_type, n_actions, tmp_path):
-    """Issue #699, with RAM that mostly holds still: linear outputs sat at -1 or 1 all episode."""
+    """Issue #699, with RAM that mostly holds still: linear outputs sat at -1 or 1 all episode.
+
+    The first step is left out: its centred observation is all zeros, which forces action 0.
+    """
     inner = _Inner(n_actions, changing=16)
     with _fake_ale(inner):
         spec, _ = build_game_spec("atari", tmp_path, policy_type)
@@ -193,8 +198,8 @@ def test_random_policies_do_not_saturate_to_the_first_or_last_action(policy_type
         for _ in range(100):
             obs, _, _, _, info = env.step(actor(obs))
             seen.append(info["action_index"])
-        histogram += np.bincount(seen, minlength=n_actions)
-        one_action += len(set(seen)) == 1
+        histogram += np.bincount(seen[1:], minlength=n_actions)
+        one_action += len(set(seen[1:])) == 1
     share = histogram / histogram.sum()
     uniform = 2 / n_actions
     assert share[0] + share[-1] < uniform + 0.2, share.round(2)
@@ -381,6 +386,46 @@ def test_re_initialize_moves_old_weights_aside_and_tags_the_new_record(tmp_path)
     assert (made / "policy_weights.yaml").exists()
     record = json.loads((tmp_path / "policy_weights_obs_scales.json").read_text())
     assert record["io_encoding"] == _SCORED_TAG
+
+
+def _tree(root) -> dict:
+    return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("entry", ["main", "setup"])
+def test_refused_grid_leaves_the_old_folders_as_they_were(entry, tmp_path, monkeypatch):
+    import grid_search
+    from framework.game_adapter import GAME_ADAPTERS
+    from framework.obs_fingerprint import write_obs_fingerprint
+    from games.atari.obs_spec import ATARI_OBS_SPEC
+
+    (tmp_path / "games").symlink_to(_ROOT / "games")
+    monkeypatch.chdir(tmp_path)
+    training = {"map_name": "Breakout-v5", "policy_type": "genetic", "in_game_episode_s": 2.0, "n_sims": 7}
+    training["mutation_scale"] = [0.1, 0.2]
+    combos, varied = grid_search._expand_grid(training, {})
+    adapter = GAME_ADAPTERS["atari"]()
+    names = [grid_search._make_experiment_name("g", c["_flat"], varied) for c in combos]
+    # Only the second combo's folder is old: the first must not be written before the refusal either.
+    weights = grid_search._experiment_paths(adapter, names[1], combos[1]["training_params"], None)[1]
+    folder = (tmp_path / weights).parent
+    folder.mkdir(parents=True)
+    (folder / "policy_weights.yaml").write_text("action_weights: {}\n")
+    (folder / "training_params.yaml").write_text("n_sims: 2\n")
+    write_obs_fingerprint(weights, ATARI_OBS_SPEC, io_encoding=IO_ENCODING)
+    before = _tree(tmp_path / "experiments")
+    # Nothing may be trained; without this a missing check would train on the stand-in for ever.
+    monkeypatch.setattr(grid_search, "train_rl", mock.Mock(side_effect=AssertionError("training started")))
+
+    with _fake_ale(_Inner(4)), pytest.raises(ValueError, match="would not behave as trained"):
+        if entry == "setup":  # what a distributed worker runs on its own machine
+            grid_search._setup_experiment_dir(adapter, names[1], combos[1]["training_params"], {}, None)
+        else:
+            config = {"base_name": "g", "game": "atari", "training_params": training, "reward_params": {}}
+            (tmp_path / "grid.yaml").write_text(yaml.dump(config))
+            monkeypatch.setattr(sys, "argv", ["grid_search.py", "grid.yaml", "--no-interrupt"])
+            grid_search.main()
+    assert _tree(tmp_path / "experiments") == before
 
 
 def _warm_start(tmp_path, name: str, policy_type: str, source=None):

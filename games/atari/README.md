@@ -80,6 +80,8 @@ Key training params:
 |---|---|---|
 | `ram_000`–`ram_127` | 255.0 | Atari 2600 console RAM byte (0–255) |
 
+**`hill_climbing`, `neural_net`, `genetic`, `cmaes` and `lstm` observe each byte relative to its value at reset.** `ram_i` is the byte minus the byte the episode started with (-255 to 255), so normalised values land in `[-1, 1]` and the first observation of an episode is all zeros. Names and scales are unchanged. The other policies see the raw bytes. See [Action space](#action-space) for why.
+
 Using RAM rather than raw pixels keeps the observation a fixed-size flat vector, which means every framework flat-observation policy works out of the box.
 
 Pixel-based observations and CNN policies are deferred to a follow-up (see issue #217's "factor `SC2CNNPolicy` into a game-agnostic `framework/cnn_policy.py`" pre-req).

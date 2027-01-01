@@ -610,11 +610,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_atari_actions.py — Atari action mapping and saved-weight refusal (issues #688, #699)
 - every policy the README lists reaches every action of a 4-, 6- and 18-action stand-in game (random weights and RAM); `ppo`, `a2c`, `qr_dqn` on 6 actions (skipped without SB3)
-- one-output-per-action policies (`hill_climbing`, `genetic`, `cmaes`, `neural_net`, `lstm`): every output is one bin centre and is sent as that action; with mostly-constant RAM, 40 random policies neither saturate to the first and last action nor mostly send one action all episode (fails before #699); they observe RAM relative to its reset value
+- one-output-per-action policies (`hill_climbing`, `genetic`, `cmaes`, `neural_net`, `lstm`): every output is one bin centre and is sent as that action; with mostly-constant RAM, 40 random policies neither saturate to the first and last action nor mostly send one action all episode, the forced first step left out (fails before #699); they observe RAM relative to its reset value
 - rows of the row-emitting policies are indices, missing rows NOOP; integer actions are indices; `[-1, 1]` splits into equal bins
 - `build_game_spec` picks mapping, action table, centring and `io_encoding` from `policy_type`
 - the three policy lists match sets written out in the test and hold every registered policy type Atari accepts; an unlisted type raises `ValueError`, a rejected one with its own reason
 - saved weights of the old form (untagged, unrecorded, or tagged with the bins) are refused by `train_rl` (before the env is built), `load_saved_policy`, `eval_atari` and `warm_start_from`; row-policy folders as `main` wrote them still load; `--re-initialize` moves old weights aside and tags the record; a short `genetic` run saves one head per action and `eval_atari` builds the centred env for it
+- a refused grid re-run (whole grid and one folder's setup) leaves the old folders byte-identical
 - real ALE (Breakout, Pong, Seaquest; skipped without ale-py): random linear policies reach every action; the head size is the game's action count
 - runs in the `test-atari` CI job (with ale-py) and, for the SB3 cases, in `test-sb3`; not tested: how well any policy learns
 

@@ -29,6 +29,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   actions.
 - New: `framework.action_head.ScoredActions`, with which a game asks for this output. Other games
   are unchanged.
+- A grid search over folders whose saved model has an older encoding (here, and for any game that
+  sets `GameSpec.io_encoding`) is now refused before it rewrites their `training_params.yaml` or
+  `reward_config.yaml`.
 
 ### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
 

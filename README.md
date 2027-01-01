@@ -143,7 +143,8 @@ or a directory.
   lines to add; see
   [Policy settings at the top level](docs/grid_search.md#policy-settings-at-the-top-level).
 - `--bc` refuses to write over the saved policy of another `policy_type` in a format that policy
-  cannot read, unless `--re-initialize` is given. Either way the saved policy is kept: see
+  cannot read, unless `--re-initialize` is given (SC2 refuses any target the experiment's
+  `policy_type` cannot load, with the flag or without). Either way the saved policy is kept: see
   [Behaviour cloning over a saved policy](#behaviour-cloning-over-a-saved-policy).
 
 ### Starting over (`--re-initialize`)
@@ -187,7 +188,8 @@ BC never writes over a saved policy.
 
 - **`--bc`** moves it into `discarded/` once the fit has succeeded, with or without
   `--re-initialize`, and logs a warning naming the set; a BC run that fails leaves it in place.
-  `--re-initialize` only adds that the policy may be of another `policy_type`.
+  `--re-initialize` only adds that the policy may be of another `policy_type` (not for SC2, see
+  [its README](games/sc2/README.md#running-behaviour-cloning)).
 - **A grid search with a BC warm start** starts a combination from the BC weights only if its folder
   has no training progress of its own. A folder that has (a saved policy that is not just the BC
   files) is resumed and the log says that the warm start was skipped, so a run that is relaunched,

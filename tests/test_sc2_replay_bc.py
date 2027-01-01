@@ -189,8 +189,10 @@ def _build_mock_controller(
 ) -> MagicMock:
     """Build a mock controller for a single replay.
 
-    *observe_sequence* is a list of obs dicts (one per step).  After all
-    steps a terminal ``player_result`` response is appended automatically.
+    *observe_sequence* is a list of obs dicts (one per step).  As in a real
+    replay, a first observation without actions precedes them, and each lists
+    the actions that led to it.  After all steps a terminal ``player_result``
+    response is appended automatically.
     *actions_per_step* is a parallel list of per-step action lists.
     """
     assert len(observe_sequence) == len(actions_per_step)
@@ -201,7 +203,8 @@ def _build_mock_controller(
             self.actions = raw_actions
             self.player_result = [object()] if done else []
 
-    responses = [_FakeObsProto(obs, acts) for obs, acts in zip(observe_sequence, actions_per_step)]
+    responses = [_FakeObsProto({}, [])]
+    responses += [_FakeObsProto(obs, acts) for obs, acts in zip(observe_sequence, actions_per_step)]
     responses.append(_FakeObsProto({}, [], done=True))
     observe_iter = iter(responses)
 
@@ -534,6 +537,16 @@ class TestReplayObservations(unittest.TestCase):
             self.assertEqual(obs_vec.shape, (_OBS_DIM,))
             self.assertEqual(obs_vec.dtype, np.float32)
 
+    def test_action_is_paired_with_the_observation_before_it(self):
+        """Issue #635: a replay observation lists the actions that led to it."""
+        minerals = list(SC2_MINIGAME_OBS_SPEC.names).index("minerals")
+        move = _FakeFunctionCall(2, [[0], [10, 10]])
+        # Observation k (1-based here) holds k*100 minerals; the mock's first one holds none.
+        obs_dicts = [{"player": {"minerals": 100 * k}} for k in (1, 2, 3)]
+        actions = [[move], [], [_FakeFunctionCall(1)]]
+        pairs, _ = self._run(obs_dicts, actions)
+        self.assertEqual([(float(o[minerals]), int(a[0])) for o, a in pairs], [(0.0, 2), (200.0, 1)])
+
     def test_action_shape_and_dtype(self):
         obs_dicts = [{}]
         actions = [[_FakeFunctionCall(2, [[0], [32, 32]])]]
@@ -616,14 +629,14 @@ class TestReplayObservations(unittest.TestCase):
             [_FakeFunctionCall(2, [[0], [20, 20]])],
         ]
         _, ctrl = self._run(obs_dicts, actions)
-        self.assertEqual(ctrl.step.call_count, 4)
+        self.assertEqual(ctrl.step.call_count, 5)  # the first observation and the four steps
 
     def test_unknown_fn_id_still_calls_step(self):
         """Unknown fn_id steps are skipped but controller.step() is still called."""
         obs_dicts = [{}]
         actions = [[_FakeFunctionCall(9999)]]
         _, ctrl = self._run(obs_dicts, actions)
-        self.assertEqual(ctrl.step.call_count, 1)
+        self.assertEqual(ctrl.step.call_count, 2)
 
 
 # ---------------------------------------------------------------------------

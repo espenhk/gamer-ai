@@ -17,6 +17,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — SC2 behaviour cloning learns from what the live agent sees, and writes what the run can load (issues #635, #643, #645)
+
+- Replays are observed with fog of war as in training (it was off), each action is paired with the
+  observation before it (it was the one after), and on `MoveToBeacon` and `CollectMineralShards` the
+  neutral targets are in the `*_enemy_*` inputs of every preset, as live.
+- **Older clones are not equivalent.** `bc_summary.json` now records `replay_extraction: 2`; a run or
+  grid warm start from a clone without it warns. Run `--bc` on the replays again.
+- `bc_target` is now empty in the SC2 master config and means the experiment's `policy_type`. `--bc`
+  refuses a target the `policy_type` cannot load, before writing anything. Experiments copied from the
+  old master config hold `bc_target: sc2_reinforce`: empty that key.
+- `--bc --track` fits on that map's observation.
+- SC2 policies raise on a saved weights file of another format instead of loading all-zero weights
+  or starting a random policy over it.
+
 ### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
 
 - A run keeps each episode's trace, weight snapshot and large `game_extras` (`obs_averages`,

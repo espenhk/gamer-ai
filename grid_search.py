@@ -403,6 +403,12 @@ def _validate_bc_warmstart_combos(
             f"BC warm-start (target={bc_target!r}) is incompatible with the following "
             "combo(s):\n" + "\n".join(errors) + f"\nCompatible policy_type values: {sorted(compatible)}"
         )
+    if bc_target.startswith(("sc2_", "epsilon_greedy", "ucb_q")):
+        from games.sc2.replay_bc import stale_clone_warning
+
+        stale = stale_clone_warning(bc_warmstart_dir)
+        if stale:
+            logger.warning(stale)
     errors = _clone_mismatches(bc_warmstart_dir, bc_target, combos, names)
     if errors:
         raise ValueError(
@@ -889,7 +895,14 @@ def _run_inline_bc(
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)
 
     # BC experiment dir is a sibling of the per-combo experiment dirs.
-    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target", "sc2_reinforce")
+    policy_type = training_spec.get("policy_type", "sc2_genetic")
+    follows = isinstance(policy_type, str) and policy_type in _BC_COMPATIBLE_POLICY_TYPES
+    bc_target = (
+        bc_cfg.get("bc_target")
+        or bc_cfg.get("target")
+        or training_spec.get("bc_target")
+        or (policy_type if follows else "sc2_reinforce")
+    )
     summary_root = adapter.experiment_dir_root(training_spec, track_override)
     bc_dir = os.path.join(summary_root, f"{base_name}__bc_warmstart")
 

@@ -17,6 +17,28 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — shipped grid configs that could not build their policy (issue #683)
+
+- `grid_search.py` (and distributed workers) no longer copy a top-level
+  `mutation_scale` / `mutation_share` into `policy_params` for a policy that
+  has no such parameter. Before, every such grid stopped with "keys that have
+  no effect": Rocket League `gs_neural_net_template.yaml`, TMNF
+  `gs_neural_net.yaml` and `gs_epsilon_greedy.yaml`. `neural_net` still reads
+  the swept `mutation_scale` through the training loop. A key nested under
+  `policy_params` is still rejected.
+- SC2 `gs_cmaes_template.yaml` needed a 400,610-weight covariance matrix
+  (over 1 TiB). It now uses `obs_spec_preset: minigame` without belief (1,770
+  weights), and its `base_name` is `gs_sc2_cmaes_v3`.
+- New `tests/test_grid_configs.py` builds the policy for every combination of
+  every shipped grid config, without starting a game.
+
+### Fixed — two settings shared one experiment-name abbreviation (issue #672)
+
+- `centerline_path` is now abbreviated `cpath`; `concede_penalty` keeps `cp`.
+  **Run folder names change for a grid that sweeps `centerline_path`**, and a
+  rerun of such a grid does not find the old `cp...` folders. No shipped grid
+  sweeps it, and TMNF overwrites the value from the track.
+
 ### Fixed — saved champions were scored while still exploring (issue #666)
 
 - `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,

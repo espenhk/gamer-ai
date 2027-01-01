@@ -6,6 +6,7 @@ import glob
 import os
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
@@ -178,6 +179,20 @@ class TestBuildPolicyParams:
         pp = _build_policy_params(t)
         assert pp == {}
 
+    @pytest.mark.parametrize("policy_type", ["neural_net", "epsilon_greedy", "sc2_neural_net"])
+    def test_training_loop_keys_are_not_promoted_to_a_policy_without_them(self, policy_type):
+        t = {"policy_type": policy_type, "mutation_scale": 0.1, "mutation_share": 1.0}
+        assert _build_policy_params(t) == {}
+
+    @pytest.mark.parametrize("policy_type", ["genetic", "sc2_genetic", "hill_climbing"])
+    def test_training_loop_keys_are_promoted_to_the_others(self, policy_type):
+        t = {"policy_type": policy_type, "mutation_scale": 0.1, "mutation_share": 0.5}
+        assert _build_policy_params(t) == {"mutation_scale": 0.1, "mutation_share": 0.5}
+
+    def test_nested_training_loop_key_is_left_for_the_policy_to_reject(self):
+        t = {"policy_type": "neural_net", "policy_params": {"mutation_scale": 0.1}}
+        assert _build_policy_params(t) == {"mutation_scale": 0.1}
+
     def test_lstm_hidden_size_promoted(self):
         t = {"hidden_size": 64}
         pp = _build_policy_params(t)
@@ -294,6 +309,12 @@ class TestAbbreviationCoverage:
     def test_all_promoted_policy_params_have_abbreviations(self):
         missing = sorted(k for k in _POLICY_PARAM_MAP if k not in _ABBREV)
         assert missing == []
+
+    def test_every_abbreviation_is_unique(self):
+        # Two keys with one abbreviation give two different grids the same run names.
+        counts = Counter(_ABBREV.values())
+        shared = {a: sorted(k for k, v in _ABBREV.items() if v == a) for a, n in counts.items() if n > 1}
+        assert shared == {}
 
 
 class TestLocalDistributedWorkers:

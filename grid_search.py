@@ -25,6 +25,7 @@ Results are written to experiments/<game>/<policy>/<map>/<base_name>/<params>/.
 from __future__ import annotations
 
 import argparse
+import importlib
 import itertools
 import json
 import logging
@@ -40,7 +41,7 @@ import yaml
 
 from framework.env_loader import load_dotenv
 from framework.obs_fingerprint import fingerprint_path
-from framework.policies import LINEAR_OUTPUT_KEYS, check_linear_output
+from framework.policies import LINEAR_OUTPUT_KEYS, POLICY_REGISTRY, check_linear_output
 
 load_dotenv()
 
@@ -149,7 +150,7 @@ _ABBREV = {
     "native_reward_scale": "nrs",
     "centerline_weight": "cw",
     "centerline_exp": "ce",
-    "centerline_path": "cp",
+    "centerline_path": "cpath",
     "score_weight": "scw",
     "beacon_distance_weight": "bdw",
     "speed_weight": "sw",
@@ -697,6 +698,21 @@ def _extract_map_axis(training_spec: dict[str, Any]) -> tuple[str | None, list |
 # ---------------------------------------------------------------------------
 
 
+# Top-level keys that the training loop also reads itself (RunConfig), so a policy
+# without such a parameter still has a use for them, or ignores them as main.py does.
+_TRAINING_LOOP_KEYS = ("mutation_scale", "mutation_share")
+
+
+def _takes_param(policy_type: str, key: str) -> bool:
+    """False if *policy_type* is registered and would reject *key* in policy_params."""
+    if policy_type.startswith("sc2_"):
+        # Registered by the SC2 adapter, which may not have run yet.
+        importlib.import_module("games.sc2.sc2_policies")
+        importlib.import_module("games.sc2.cnn_policy")
+    cls = POLICY_REGISTRY.get(policy_type)
+    return cls is None or not cls.VALID_POLICY_PARAMS or key in cls.VALID_POLICY_PARAMS
+
+
 def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
     """
     Build the policy_params dict for train_rl from a training combo.
@@ -707,10 +723,14 @@ def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
 
     Top-level keys take precedence so that grid search axes like
     `epsilon: [0.5, 1.0]` work without nesting inside policy_params.
+
+    A top-level ``_TRAINING_LOOP_KEYS`` key is promoted only to a policy that
+    takes it. Nested keys are passed through, and validated by the policy.
     """
     params = dict(t.get("policy_params") or {})
+    policy_type = t.get("policy_type", "hill_climbing")
     for tkey, pkey in _POLICY_PARAM_MAP.items():
-        if tkey in t:
+        if tkey in t and (tkey not in _TRAINING_LOOP_KEYS or _takes_param(policy_type, pkey)):
             params[pkey] = t[tkey]
     return params
 

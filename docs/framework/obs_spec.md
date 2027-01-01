@@ -75,6 +75,10 @@ train under a new experiment name. That works for every policy;
 checkpoint. Weights saved before this record existed only get a one-line
 notice.
 
+The one exception: a game that sets `GameSpec.io_encoding` (MineRL, Rocket League)
+records that tag too, and saved weights or models without it are refused with a
+`ValueError`, including as a `warm_start_from` source.
+
 With `--re-initialize`, the weights and trainer state that are ignored are
 moved to `discarded/` in the experiment directory (one generation), so that a
 run which stops before saving cannot leave old weights next to a new record.

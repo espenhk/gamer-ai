@@ -35,6 +35,7 @@ the object that hands the framework everything game-specific it needs.
 | `weights_file` | `str` | Path the champion policy is saved to / loaded from. |
 | `reward_config_file` | `str` | Path to the (already decorated) `reward_config.yaml`. See [`reward.md`](reward.md). |
 | `save_results_fn` | `Callable \| None` | Optional `callable(data, results_dir)` for game-specific analytics. `None` skips it. |
+| `io_encoding` | `str \| None` | Tag for a game that changed how observations or actions reach the policy. It is recorded beside the weights; saved weights and models without the same tag are refused with a `ValueError` (own files, `warm_start_from` sources and `--eval`). `None` (default) does neither. |
 
 ## `RunConfig`
 

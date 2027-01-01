@@ -31,6 +31,9 @@ class GameSpec:
     reward_config_file: str
     game_name: str  # adapter.name; used for policy/game compatibility checks
     save_results_fn: Callable | None = None  # optional callable(data, results_dir)
+    # Set by a game whose observation/action encoding changed incompatibly: saved
+    # weights that do not carry the same tag are refused (framework/obs_fingerprint.py).
+    io_encoding: str | None = None
 
 
 # ---------------------------------------------------------------------------

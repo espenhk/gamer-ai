@@ -18,6 +18,8 @@ training_params:
   eval_episodes: 1
   mutation_scale: [0.03, 0.07]
   mutation_share: 1.0
+  policy_params:
+    proportional_pedals: true
 
 reward_params:
   vel_to_ball_weight: [0.005, 0.01]

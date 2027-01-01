@@ -16,7 +16,7 @@ StarCraft II (PySC2) integration for the tmnf-ai reinforcement learning framewor
   - [Choosing a preset](#choosing-a-preset)
   - [Preset: `minigame` (15 dims)](#preset-minigame-15-dims)
   - [Preset: `ladder` (46 dims)](#preset-ladder-46-dims)
-  - [Preset: `rich` (103 dims)](#preset-rich-103-dims)
+  - [Preset: `rich` (323 dims)](#preset-rich-323-dims)
   - [Preset: `move_attack` (74 dims)](#preset-move_attack-74-dims)
   - [Backward compatibility / weight migration](#backward-compatibility--weight-migration)
 - [Action space](#action-space)
@@ -86,7 +86,7 @@ Key config parameters:
 | `screen_size` | `64` | Screen resolution in pixels |
 | `minimap_size` | `64` | Minimap resolution in pixels |
 | `in_game_episode_s` | `120.0` | Wall-clock seconds before truncation (use `600.0` for ladder maps) |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default), `"move_attack_targets"` (94 dims, never a default). Unset = map-name default. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default), `"move_attack_targets"` (94 dims, never a default). Unset = map-name default. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channels for `sc2_cnn`. Concatenated with screen channels; requires `screen_size == minimap_size`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt mutation scale during the greedy phase. |
@@ -160,7 +160,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Six named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) and `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Six named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (323 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) and `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)).
 
 ### How a step's observation is built
 
@@ -178,7 +178,7 @@ Set `obs_spec_preset` in `games/sc2/config/training_params.yaml` (or the per-exp
 ```yaml
 # obs_spec_preset: minigame   # 15 dims — default for the 7 minigames
 # obs_spec_preset: ladder     # 46 dims — default for ladder maps
-obs_spec_preset: rich         # 103 dims — research-tier superset
+obs_spec_preset: rich         # 323 dims — research-tier superset
 # obs_spec_preset: move_attack  # 74 dims — unit slots and nearest targets
 # obs_spec_preset: move_attack_split  # 84 dims — the same plus which slots are selected
 # obs_spec_preset: move_attack_targets  # 94 dims — targets ranked from the selection, plus busy flags
@@ -253,7 +253,7 @@ Default for non-minigame maps. Adds the supply/economy split, minimap stats, the
 
 **Block view:** minigame (15) + player extras (5) + minimap summary (7) + score-cumulative (13) + screen HP (3) + top-K counts (2) + alerts (1) = 46.
 
-### Preset: `rich` (103 dims)
+### Preset: `rich` (323 dims)
 
 Full superset for research / ablation / CNN-conditioning experiments.
 
@@ -308,7 +308,7 @@ Full superset for research / ablation / CNN-conditioning experiments.
 | 101 | `screen_unit_density_aa_mean` | 16 | Mean anti-air unit density across screen |
 | 102 | `self_weapon_cooldown_mean` | 50 | Mean weapon cooldown for friendly units (0 = all ready) |
 
-**Block view:** ladder (46) + per-unit-type counts (8) + screen quadrants (8) + top-3 closest enemies × {rel_x, rel_y, hp_ratio} (9) + available-actions mask (6) + last-action one-hot (6) + enemy unit-type counts (8) + shield/energy means (3) + creep (1) + economy pipeline (3) + selected extras (2) + screen visibility (1) + anti-air density (1) + weapon cooldown (1) = 103.
+**Block view:** ladder (46) + per-unit-type counts (8) + screen quadrants (8) + top-3 closest enemies × {rel_x, rel_y, hp_ratio} (9) + available-actions mask (116) + last-action one-hot (116) + enemy unit-type counts (8) + shield/energy means (3) + creep (1) + economy pipeline (3) + selected extras (2) + screen visibility (1) + anti-air density (1) + weapon cooldown (1) = 323.
 
 > The unit-type lookup uses `pysc2.lib.units` lazily — when PySC2 isn't installed (e.g. CI), the eight `unit_count_*` and `enemy_count_*` features stay at zero and the rest of the preset still works.
 
@@ -1000,7 +1000,7 @@ Saved champion weights are incompatible across different `hidden_size` or obs_sp
 
 The CNN policy is **the only SC2 policy that consumes spatial (pixel-level) observations**. All other policies receive a flat `np.ndarray`; `sc2_cnn` receives a `dict` with two keys:
 
-- `obs["flat"]` — the standard flat obs vector (15/46/103 dims, selected by `obs_spec_preset`)
+- `obs["flat"]` — the standard flat obs vector (15/46/323 dims, selected by `obs_spec_preset`)
 - `obs["spatial"]` — a `(C, 64, 64)` float32 array of normalised feature-layer values, where `C = len(screen_layers) + len(minimap_layers)`
 
 This dual-stream input is the **foundational difference** relative to every other policy in the framework. It is what makes the CNN uniquely capable of detecting spatial structure — enemy formations, unit clusters, HP gradients across the map — that flat scalar summaries (enemy centroid, screen pixel counts) necessarily discard.
@@ -1443,7 +1443,7 @@ game-agnostic `--bc` section under **Running** above and in
 | `step_mul` | `1` | Game ticks per env step. `1` = finest granularity; the policy can act every engine tick (22.4 ticks/s). Higher values coarsen control and raise the effective APM ceiling (e.g. `step_mul=8` ≈ 168 game-time APM max). With `step_mul=1`, `max_apm` is the sole throttle on action rate. |
 | `screen_size`, `minimap_size` | `64` | Square feature-layer resolutions. |
 | `in_game_episode_s` | `120.0` | Seconds before truncation; use `600.0` for ladder maps. |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims), `"move_attack_targets"` (94 dims). Unset = minigame names → minigame, others → ladder. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims), `"move_attack_targets"` (94 dims). Unset = minigame names → minigame, others → ladder. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channel names to concatenate with screen channels for `sc2_cnn`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt `mutation_scale` during the greedy phase. |
@@ -1575,7 +1575,7 @@ Six preset specs, opt-in via the `obs_spec_preset` training param:
 |---|---|---|---|
 | `minigame` | 15 | All minigame names | Player totals, selected-unit summary, screen `player_relative` summary, and minimap beacon centroid (`minimap_enemy_cx`/`minimap_enemy_cy`). |
 | `ladder` | 46 | All non-minigame maps | Adds `food_workers`/`food_army`, idle worker / warp gate / larva counts, minimap stats (`minimap_self_count`, `minimap_enemy_count`, `minimap_visible_frac`, `minimap_explored_frac`, `minimap_camera_x/y`, `game_loop`), the 13 PySC2 score-cumulative entries, screen unit-density / mean-HP, top-K enemy counts (`topk_enemy_within_8`, `topk_enemy_within_24`), and `alert_count` (non-zero when under major attack). |
-| `rich`  | 103 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (6), last-action one-hot (6), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
+| `rich`  | 323 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (116), last-action one-hot (116), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
 | `move_attack` | 74 | Opt-in only | 10 own-unit slots, 5 nearest targets and a few scalars for the move-and-attack minigames; see [the preset](#preset-move_attack-74-dims). |
 | `move_attack_split` | 84 | Opt-in only | `move_attack` plus one "selected" input per own-unit slot; see [slot selection](#slot-selection-issue-641). |
 | `move_attack_targets` | 94 | Opt-in only | `move_attack_split` with targets ranked from the selection, plus one "busy" input per own-unit slot; see [target orders](#target-orders-issue-649). |

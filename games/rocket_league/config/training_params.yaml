@@ -15,3 +15,4 @@ policy_type: genetic
 policy_params:
   population_size: 20
   elite_k: 3
+  proportional_pedals: true   # continuous steer / pitch / yaw / roll

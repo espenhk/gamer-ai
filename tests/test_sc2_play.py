@@ -220,7 +220,9 @@ class TestLoadChampionPolicy(unittest.TestCase):
                     _load_champion_policy(path, "MoveToBeacon", {})
 
     def test_every_sc2_policy_type_loads_as_itself_or_is_refused(self):
-        import games.sc2.cnn_policy  # noqa: F401 — registers sc2_cnn
+        import games.sc2.adapter
+        import games.sc2.cnn_policy
+        import games.sc2.sc2_policies  # noqa: F401 — registers the other sc2_* policy types
         from framework.policies import POLICY_REGISTRY
         from games.sc2.actions import DISCRETE_ACTIONS
         from games.sc2.obs_spec import get_spec

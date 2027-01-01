@@ -175,6 +175,9 @@ the current policy).
   deleted, so renaming one (for example to `discarded/champion-v1`) protects it for as long as it
   keeps that name. Restoring a set ends that: its files move back into the experiment, and the next
   time they are moved aside they get a timestamp name again.
+- **`<timestamp>-leftovers` sets** are what an SB3 run that found no model moved aside (recorded
+  best score, replay buffer, best lap). They do not count towards the 5: only the newest one is kept,
+  unless renamed. They hold no policy, so restoring one leaves the folder without a model.
 - Do not leave `--re-initialize` in a command that is relaunched automatically: each launch that
   saves something makes a new set and pushes an older one out.
 

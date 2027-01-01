@@ -946,6 +946,7 @@ def _fit_bc_cmaes(
 
     linear_policy, bc_loss = _fit_bc_linear(obs_arr, act_arr, obs_spec, fn_subset)
     policy = SC2CMAESPolicy(obs_spec=obs_spec, fn_subset=fn_subset, covariance=covariance)
+    policy.bc_clone = True
     policy.initialize_from_champion(linear_policy)
     return policy, bc_loss
 
@@ -973,6 +974,7 @@ def _fit_bc_neural_net(
     from games.sc2.sc2_policies import N_FUNCTION_IDS, SC2NeuralNetPolicy
 
     policy = SC2NeuralNetPolicy(obs_spec=obs_spec, hidden_sizes=hidden_sizes, race=race)
+    policy.bc_clone = True
     rng = np.random.default_rng(seed)
 
     n = len(obs_arr)
@@ -1197,6 +1199,7 @@ def _fit_bc_lstm_supervised(
         # No steps — return untrained policy
         evo = SC2LSTMEvolutionPolicy(obs_spec=obs_spec, hidden_size=hidden_size, seed=seed)
         evo.initialize_from_champion(lstm)
+        evo.bc_clone = True
         return evo, float("inf")
 
     H_arr = np.array(all_h, dtype=np.float64)  # (N, h_sz)
@@ -1257,6 +1260,7 @@ def _fit_bc_lstm_supervised(
     # Wrap in evolution policy
     evo = SC2LSTMEvolutionPolicy(obs_spec=obs_spec, hidden_size=hidden_size, seed=seed)
     evo.initialize_from_champion(lstm)
+    evo.bc_clone = True
     return evo, avg_loss
 
 
@@ -1285,6 +1289,7 @@ def _fit_bc_cnn(
     from games.sc2.sc2_policies import N_FUNCTION_IDS
 
     policy = SC2CNNEvolutionPolicy(n_channels=n_channels, obs_spec=obs_spec, seed=seed)
+    policy.bc_clone = True
     model = policy._template  # SC2CNNModel — source of architecture info
 
     rng = np.random.default_rng(seed)
@@ -1379,6 +1384,7 @@ def _fit_bc_tabular(
 
     if target == "epsilon_greedy":
         policy: Any = EpsilonGreedyPolicy(obs_spec, da, n_bins=n_bins, max_states=max_states)
+        policy.bc_clone = True
     else:
         policy = UCBQPolicy(obs_spec, da, n_bins=n_bins, max_states=max_states)
 

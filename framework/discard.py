@@ -5,7 +5,9 @@
 Every file a loader could pick up again is moved into
 ``<experiment>/discarded/<UTC timestamp>/``, keeping its path relative to the
 experiment directory, so moving the files back restores the run.  Only the
-newest :data:`DEFAULT_KEEP` such sets are kept.
+newest :data:`DEFAULT_KEEP` such sets are kept.  What an SB3 run without a model
+leaves behind goes into ``<timestamp>-leftovers`` sets, which hold no policy and
+are counted apart: only the newest :data:`LEFTOVER_KEEP` is kept.
 """
 
 from __future__ import annotations
@@ -18,14 +20,17 @@ import re
 import shutil
 
 from framework.fsio import replace
+from framework.run_budget import read_progress
 
 logger = logging.getLogger(__name__)
 
 DISCARD_DIR = "discarded"
 #: Sets kept under ``discarded/``.  An off-policy set holds the replay buffer, which can be hundreds of MB.
 DEFAULT_KEEP = 5
+LEFTOVER_KEEP = 1
 # Only directories named like this are pruned: a renamed set is kept for good.
 _SET_NAME = re.compile(r"\d{8}T\d{6}\.\d{6}Z(-\d+)?")
+_LEFTOVER_NAME = re.compile(r"\d{8}T\d{6}\.\d{6}Z-leftovers(-\d+)?")
 
 
 class DiscardError(RuntimeError):
@@ -124,7 +129,53 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
 
     for path, target in moved:
         logger.info("Moved %s to %s", path, target)
-    _prune(parent, set_dir, keep)
+    _prune(parent, set_dir, keep, _SET_NAME)
+    return set_dir
+
+
+def discard_sb3_leftovers(weights_file: str) -> str | None:
+    """Move what an SB3 run that starts without a model would otherwise inherit (issue #717).
+
+    That is the recorded best score (``*_sb3_best.json``, ``run_progress.json``), the
+    replay buffer and a game's best lap, of a policy whose model files are gone.  They go
+    into a new set named ``<UTC timestamp>-leftovers``.  Such sets are pruned among
+    themselves: they neither count against the policy sets nor push one out.  Returns the
+    new set's path, or None.
+
+    A progress record that counts nothing (a run stopped before its first step) stays.
+    """
+    root = os.path.dirname(weights_file) or "."
+    stem = os.path.join(root, os.path.splitext(os.path.basename(weights_file))[0])
+    progress = os.path.join(root, "run_progress.json")
+    paths = [stem + "_sb3_best.json", stem + "_sb3_replay_buffer.pkl"]
+    paths += [os.path.join(root, name) for name in ("best_lap_trace.json.gz", "best_lap_state.json")]
+    record = read_progress(progress)
+    # An unreadable record is moved too: under a run budget it would be written over.
+    counted = any(record.get(key) for key in ("iterations_done", "episodes", "last_step"))
+    if not record or counted or record.get("best_reward") is not None:
+        paths.append(progress)
+    present = [p for p in paths if os.path.lexists(p)]
+    if not present:
+        return None
+    linked = [p for p in present if os.path.islink(p)]
+    if linked:
+        raise DiscardError(f"Cannot move {', '.join(linked)} aside: a symbolic link. Delete the link and run again.")
+
+    parent = os.path.join(root, DISCARD_DIR)
+    set_dir = None
+    moved: list[tuple[str, str]] = []
+    try:
+        set_dir = _new_set_dir(parent, "-leftovers")
+        _move(present, root, set_dir, moved)
+    except BaseException as exc:
+        stuck = _move_back(moved)
+        _remove_empty_set(set_dir)
+        if not isinstance(exc, OSError):
+            raise
+        raise DiscardError(
+            f"Cannot move leftover files into {parent} ({exc}). {_outcome(stuck, set_dir or parent)}"
+        ) from exc
+    _prune(parent, set_dir, LEFTOVER_KEEP, _LEFTOVER_NAME)
     return set_dir
 
 
@@ -216,9 +267,9 @@ def _outcome(stuck: list[str], where: str) -> str:
     return f"Could not move these back, look under {where}: {', '.join(stuck)}." if stuck else "Nothing moved."
 
 
-def _new_set_dir(parent: str) -> str:
+def _new_set_dir(parent: str, suffix: str = "") -> str:
     os.makedirs(parent, exist_ok=True)
-    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S.%fZ") + suffix
     path, n = os.path.join(parent, stamp), 0
     while True:
         try:
@@ -241,18 +292,18 @@ def _move_back(moved: list[tuple[str, str]]) -> list[str]:
     return stuck
 
 
-def _prune(parent: str, new_set: str, keep: int) -> None:
-    """Delete the oldest sets beyond *keep*; *new_set* always stays."""
+def _prune(parent: str, new_set: str, keep: int, names: re.Pattern) -> None:
+    """Delete the oldest sets named like *names* beyond *keep*; *new_set* always stays."""
     older = sorted(
         entry.path
         for entry in os.scandir(parent)
-        if _SET_NAME.fullmatch(entry.name)
+        if names.fullmatch(entry.name)
         and entry.is_dir(follow_symlinks=False)
         and entry.name != os.path.basename(new_set)
     )
     for path in older[: max(0, len(older) - max(0, keep - 1))]:
         try:
             shutil.rmtree(path)
-            logger.warning("Removed the oldest discarded policy set %s (the newest %d are kept)", path, keep)
+            logger.warning("Removed the oldest discarded set %s (the newest %d of its kind are kept)", path, keep)
         except OSError as exc:
-            logger.warning("Could not remove old discarded policy set %s: %s", path, exc)
+            logger.warning("Could not remove old discarded set %s: %s", path, exc)

@@ -12,6 +12,8 @@ name: Integration Tests
 # - changes to games/gym_classic/ (or shared framework code) → gym-classic job
 # - changes to games/gym_mujoco/ (or shared framework code) → gym-mujoco job
 # - pushes to main run only minerl-smoke (same path filter)
+# - the schedule (twice a week, on main) runs only minerl-smoke, to keep its
+#   wheel cache warm; the first Monday of a month also rebuilds the wheel
 # - workflow_dispatch always runs all suites
 #
 # To enforce this as a merge gate, add "Integration Tests / car-racing",
@@ -29,6 +31,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      rebuild_minerl_wheel:
+        description: Build the MineRL wheel from scratch, ignoring the cached one
+        type: boolean
+        default: false
+  # GitHub evicts a cache nobody has used for 7 days. A weekly run would leave
+  # no margin for a late start, hence Mondays and Thursdays 04:43 UTC.
+  schedule:
+    - cron: "43 4 * * 1,4"
 
 permissions:
   contents: read
@@ -64,7 +75,7 @@ jobs:
       - name: Detect changed paths
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         with:
           filters: |
             car-racing:
@@ -136,6 +147,13 @@ jobs:
             echo "run-minerl=true" >> "$GITHUB_OUTPUT"
             echo "run-gym-classic=true" >> "$GITHUB_OUTPUT"
             echo "run-gym-mujoco=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "schedule" ]]; then
+            echo "run-car-racing=false" >> "$GITHUB_OUTPUT"
+            echo "run-sc2=false" >> "$GITHUB_OUTPUT"
+            echo "run-vizdoom=false" >> "$GITHUB_OUTPUT"
+            echo "run-gym-classic=false" >> "$GITHUB_OUTPUT"
+            echo "run-gym-mujoco=false" >> "$GITHUB_OUTPUT"
+            echo "run-minerl=true" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.event_name }}" == "push" ]]; then
             # Pushes to main only run minerl-smoke (path-filtered like PRs); the
             # other suites need game binaries/heavy installs and run on PRs and
@@ -366,6 +384,12 @@ jobs:
     # downloads.  A cache saved by a PR run is visible to that PR only; the push
     # run on main saves the one every PR can restore.
     #
+    # The scheduled runs restore that cache so GitHub does not evict it.  Once a
+    # month (first Monday), or on a manual run with rebuild_minerl_wheel, the
+    # wheel is built from scratch even on a cache hit, to show that the recipe
+    # still works; the smoke test then runs on that fresh wheel.  The existing
+    # cache entry is not overwritten.
+    #
     # Supply-chain notes: the job runs third-party build code.  minerl 0.4.4's
     # Gradle build pins a MixinGradle commit nobody serves any more, so CI
     # points it at org.spongepowered:mixingradle:0.6-SNAPSHOT from
@@ -413,6 +437,23 @@ jobs:
             minerl-wheel-${{ runner.os }}-${{ steps.runner-image.outputs.name }}-${{ runner.arch
             }}-py3.11-${{ hashFiles('.github/scripts/build_minerl_wheel.sh') }}
 
+      # Never true for a pull_request or push run.
+      - name: Decide whether to rebuild despite a cache hit
+        id: rebuild
+        env:
+          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.rebuild_minerl_wheel }}
+        run: |
+          force=false
+          # The first Monday of a month: %u is the weekday (1 = Monday).
+          if [[ "$EVENT" == "schedule" && "$(date -u +%u)" == "1" ]] && (( $(date -u +%-d) <= 7 )); then
+            force=true
+          fi
+          if [[ "$REQUESTED" == "true" ]]; then
+            force=true
+          fi
+          echo "force=$force" >> "$GITHUB_OUTPUT"
+
       - name: Install Xvfb and xrandr
         # MINERL_HEADLESS=1 makes launchClient.sh wrap the client in xvfb-run;
         # LWJGL 2's Display init throws ArrayIndexOutOfBoundsException: 0 when
@@ -425,9 +466,11 @@ jobs:
           pip install "pip<24.1" "setuptools<66" "wheel<0.40"
           pip install pytest numpy scipy pyyaml gymnasium matplotlib
 
-      - name: Build the minerl wheel (cache miss; downloads from outside hosts)
-        if: steps.wheel-cache.outputs.cache-hit != 'true'
-        run: bash .github/scripts/build_minerl_wheel.sh ~/minerl-wheel
+      - name: Build the minerl wheel (cache miss or forced; downloads from outside hosts)
+        if: steps.wheel-cache.outputs.cache-hit != 'true' || steps.rebuild.outputs.force == 'true'
+        run: |
+          rm -rf ~/minerl-wheel
+          bash .github/scripts/build_minerl_wheel.sh ~/minerl-wheel
 
       # Saved before the smoke test, so a failing test does not force a rebuild.
       - name: Save the minerl wheel to the cache

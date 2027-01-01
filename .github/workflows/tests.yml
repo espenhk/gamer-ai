@@ -237,7 +237,9 @@ jobs:
               - 'tests/test_car_racing_policies.py'
               - 'tests/test_readme_policies.py'
               - 'tests/test_minerl_actions.py'
+              - 'tests/test_atari_actions.py'
               - 'tests/test_grid_configs.py'
+              - 'games/atari/**'
               - 'grid_search.py'
               - 'games/*/config/**'
               - 'games/*/README.md'
@@ -373,7 +375,8 @@ jobs:
       - name: Install dependencies from poetry.lock
         uses: ./.github/actions/setup-poetry
         with:
-          install-args: "--only main,tmnf-test"
+          # atari (ale-py): the real-game cases of test_atari_actions.py skip without it.
+          install-args: "--only main,tmnf-test,atari"
 
       - name: Run Atari tests
         env:
@@ -592,4 +595,4 @@ jobs:
         run: >-
           python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py tests/test_car_racing_evaluate.py
           tests/test_car_racing_policies.py tests/test_readme_policies.py
-          tests/test_minerl_actions.py tests/test_grid_configs.py -v -rs
+          tests/test_minerl_actions.py tests/test_atari_actions.py tests/test_grid_configs.py -v -rs

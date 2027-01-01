@@ -293,8 +293,8 @@ spatial coordinates).  SC2 also rejects `neural_dqn` and `reinforce`; its native
 equivalents are prefixed `sc2_`.  `epsilon_greedy` and `ucb_q` pick rows of
 `discrete_actions` and do work on SC2.  A game whose controls do not fit the
 encoding can translate it in its adapter and env (MineRL splits the first output
-into one bin per action; Rocket League has a positive and a negative head per
-signed control).
+into one bin per action, as Atari does for continuous-head policies; Rocket
+League has a positive and a negative head per signed control).
 
 ---
 

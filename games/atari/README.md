@@ -88,10 +88,25 @@ Pixel-based observations and CNN policies are deferred to a follow-up (see issue
 
 ## Action space
 
-The integration accepts a 1-D action vector and maps it to the underlying ALE `Discrete(N)` space (N varies per game; 18 is the maximum):
+The integration accepts a 1-D action vector and maps `action[0]` to the game's legal ALE `Discrete(N)` action set (N varies per game; 18 is the maximum). Which of two mappings applies depends on `policy_type`:
 
-* Continuous policies (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, …) emit `action[0] ∈ [-1, 1]`, which is linearly mapped to `[0, N − 1]`.
-* Tabular policies (`epsilon_greedy`, `ucb_q`) use `DISCRETE_ACTIONS = [[0], [1], …, [17]]`. Out-of-range indices for games with smaller legal sets (e.g. `Pong-v5` has 6 actions) clamp to `NOOP` (0).
+* **Continuous heads** (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, `ppo`, and the unlisted `a2c`, `sac`, `td3`, `recurrent_ppo`): `[-1, 1]` is split into `N` equal-width bins, so row `i` covers `[-1 + 2i/N, -1 + 2(i+1)/N)` and exactly `1.0` is the last action. It is the rule of `GymActionCodec`, as for the Gymnasium games.
+* **Table rows** (`epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce`, `qr_dqn`): the policy picks a row of `DISCRETE_ACTIONS = [[0], [1], …, [17]]`, which is the action index. Rows the game does not have (e.g. 6–17 on `Pong-v5`) are `NOOP` (0).
+
+**Linear policies mostly send the first or last action.** Their output is the weighted sum clipped to `[-1, 1]`, and with 128 RAM features it is often at a limit: with random weights, about 70–97% of steps were the first or last action on Breakout, Pong and Seaquest. All actions are reachable, but the middle ones need a small weighted sum. `lstm` is the opposite at the default `initial_sigma: 0.05`: its first generations stay near the middle rows (use about `0.5`).
+
+**Breakout: fewer early policies launch the ball.** Action 1 is FIRE, and a saturated output used to be sent as action 1. It is now the first or last action, so in a review measurement with 200 random `genetic` policies the share that ever sends FIRE in an episode dropped from 60% to 12%.
+
+### Saved runs from before issue #688
+
+Before this change a continuous head at exactly `1.0` was sent as action 1 and at `0.0` as action 0, so 68–93% of the steps of random linear policies were action 0 or 1.
+
+| Saved run's `policy_type` | What happens now |
+|---|---|
+| `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, `ppo`, `a2c`, `sac`, `td3`, `recurrent_ppo` | **Refused** with a `ValueError` before the game starts: on resume, `--eval` and `warm_start_from`. Use a new experiment name, or `--re-initialize` (an SB3 crash checkpoint has to be deleted by hand). |
+| `epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce`, `qr_dqn` | Loads and behaves as before. |
+
+Scores of the refused policies from before this change are **not comparable** with scores from after it.
 
 ---
 
@@ -159,6 +174,8 @@ All flat-observation framework policies work on Atari. Set `policy_type` in `gam
 | `reinforce` | Monte Carlo policy gradient |
 | `lstm` | LSTM + isotropic ES |
 | `ppo` | On-policy actor-critic |
+
+Each listed policy can reach every action of a 4-, 6- and 18-action game (`tests/test_atari_actions.py`); that says nothing about how well it learns.
 
 ---
 

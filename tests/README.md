@@ -517,9 +517,18 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - step returns the 5-tuple shape and seeds `info["native_reward"]` / `info["action_index"]`
 - episode terminates when the underlying fake env signals `terminated`
 - `n_legal_actions` mirrors the underlying env's `Discrete(N).n`
-- action mapping: continuous `[-1, +1]` → linear scale over `[0, N_legal-1]`; discrete index passthrough in range; out-of-range discrete index clamps to NOOP
+- action mapping: continuous `[-1, +1]` → equal bins over `[0, N_legal-1]`; with `row_actions=True`, index passthrough in range and out-of-range clamps to NOOP
 - RAM extraction (`_build_obs`): exact-128 unchanged; oversized raw truncated to 128; undersized raw zero-padded; batched `(1, 128)` flattened — all coerced to float32
 - env-id resolution: bare `Pong-v5` gets the `ALE/` prefix; already-qualified ids pass through
+
+### test_atari_actions.py — Atari action mapping and saved-weight refusal (issue #688)
+- every policy the README lists reaches every action of a 4-, 6- and 18-action stand-in game (random weights and RAM); `ppo`, `a2c`, `qr_dqn` on 6 actions (skipped without SB3)
+- continuous heads: each output, exactly -1 / 1 included, is sent as its equal-width bin; rows of the row-emitting policies are indices, missing rows NOOP; integer actions are indices
+- `build_game_spec` picks mapping and `io_encoding` from `policy_type`
+- the row and continuous policy lists match sets written out in the test and hold every registered policy type Atari accepts; an unlisted type raises `ValueError`, a rejected one with its own reason
+- untagged or unrecorded saved weights of continuous-head policies are refused by `train_rl` (before the env is built), `load_saved_policy`, `eval_atari` and `warm_start_from`; row-policy folders as `main` wrote them still load; `--re-initialize` moves old weights aside and tags the record
+- real ALE (Breakout, Pong, Seaquest; skipped without ale-py): random linear policies reach every action through their bins
+- runs in the `test-atari` CI job (with ale-py) and, for the SB3 cases, in `test-sb3`; not tested: how well any policy learns
 
 ### test_atari_reward.py — Atari reward calculator
 - defaults: `native_reward_scale=1.0`, `clip_sign=False`, `step_penalty=0.0`

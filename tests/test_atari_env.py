@@ -103,7 +103,7 @@ class TestAtariEnvBasics(unittest.TestCase):
         with _patched_env_module(fake):
             from games.atari.env import AtariEnv
 
-            env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
+            env = AtariEnv(map_name="Pong-v5", max_episode_steps=10, row_actions=True)
             env.reset(seed=0)
             env.step(np.array([1.0], dtype=np.float32))
             env.step(np.array([3.0], dtype=np.float32))
@@ -117,7 +117,7 @@ class TestAtariEnvBasics(unittest.TestCase):
         with _patched_env_module(fake):
             from games.atari.env import AtariEnv
 
-            env = AtariEnv(map_name="Pong-v5", max_episode_steps=10)
+            env = AtariEnv(map_name="Pong-v5", max_episode_steps=10, row_actions=True)
             env.reset(seed=0)
             _, _, _, _, mid = env.step(np.array([1.0], dtype=np.float32))
             self.assertNotIn("episode_native_return", mid)
@@ -187,23 +187,23 @@ class TestAtariEnvActionMapping(unittest.TestCase):
             self.assertIn(fake.last_action, (2, 3))
 
     def test_discrete_index_zero_passes_through(self):
-        """Discrete index 0 (integer-like) must not be remapped by the continuous path."""
+        """Discrete index 0 (integer-like) is not read as a [-1, 1] value for a row-emitting policy."""
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
             from games.atari.env import AtariEnv
 
-            env = AtariEnv(map_name="Pong-v5")
+            env = AtariEnv(map_name="Pong-v5", row_actions=True)
             env.reset(seed=0)
             env.step(np.array([0.0], dtype=np.float32))
             self.assertEqual(fake.last_action, 0)
 
     def test_discrete_index_one_passes_through(self):
-        """Discrete index 1 (integer-like) must not be remapped by the continuous path."""
+        """Discrete index 1 (integer-like) is not read as a [-1, 1] value for a row-emitting policy."""
         fake = _FakeGymEnv(n_actions=6)
         with _patched_env_module(fake):
             from games.atari.env import AtariEnv
 
-            env = AtariEnv(map_name="Pong-v5")
+            env = AtariEnv(map_name="Pong-v5", row_actions=True)
             env.reset(seed=0)
             env.step(np.array([1.0], dtype=np.float32))
             self.assertEqual(fake.last_action, 1)
@@ -216,7 +216,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
         with _patched_env_module(fake):
             from games.atari.env import AtariEnv
 
-            env = AtariEnv(map_name="Pong-v5")
+            env = AtariEnv(map_name="Pong-v5", row_actions=True)
             env.reset(seed=0)
             env.step(np.array([17.0], dtype=np.float32))
             self.assertEqual(fake.last_action, 0)
@@ -228,7 +228,7 @@ class TestAtariEnvActionMapping(unittest.TestCase):
         with _patched_env_module(fake):
             from games.atari.env import AtariEnv
 
-            env = AtariEnv(map_name="Pong-v5")
+            env = AtariEnv(map_name="Pong-v5", row_actions=True)
             env.reset(seed=0)
             env.step(np.array([3.0], dtype=np.float32))
             self.assertEqual(fake.last_action, 3)

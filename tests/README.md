@@ -124,6 +124,7 @@
   - [test\_minerl\_adapter.py — MineRL game adapter](#test_minerl_adapterpy--minerl-game-adapter)
   - [test\_minerl\_reward.py — MineRL reward config and calculator](#test_minerl_rewardpy--minerl-reward-config-and-calculator)
   - [test\_minerl\_env.py — MineRL env wrapper (mocked minerl)](#test_minerl_envpy--minerl-env-wrapper-mocked-minerl)
+  - [test\_minerl\_actions.py — every MineRL policy reaches every action (issue #682)](#test_minerl_actionspy--every-minerl-policy-reaches-every-action-issue-682)
 - [Gymnasium classic control](#gymnasium-classic-control)
   - [test\_gym\_support.py — shared Gymnasium helpers (`GymActionCodec`, `GymnasiumEnv`, …)](#test_gym_supportpy--shared-gymnasium-helpers-gymactioncodec-gymnasiumenv-)
   - [test\_gym\_classic\_obs\_spec.py — per-env observation specs + env-spec table](#test_gym_classic_obs_specpy--per-env-observation-specs--env-spec-table)
@@ -141,6 +142,7 @@
   - [test\_rocket\_league\_obs\_spec.py — Rocket League observation spec (142-dim)](#test_rocket_league_obs_specpy--rocket-league-observation-spec-142-dim)
   - [test\_rocket\_league\_reward.py — Rocket League reward calc](#test_rocket_league_rewardpy--rocket-league-reward-calc)
   - [test\_rocket\_league\_env.py — Rocket League env wrapper (mocked rlgym)](#test_rocket_league_envpy--rocket-league-env-wrapper-mocked-rlgym)
+  - [test\_rocket\_league\_actions.py — every Rocket League policy uses the whole action space (issue #682)](#test_rocket_league_actionspy--every-rocket-league-policy-uses-the-whole-action-space-issue-682)
 - [CLI / misc](#cli--misc)
   - [cli/test\_game\_flag.py — `--game` CLI flag in `main.py`](#clitest_game_flagpy----game-cli-flag-in-mainpy)
   - [assetto\_corsa/test\_smoke.py — Assetto Corsa smoke tests (against fake client)](#assetto_corsatest_smokepy--assetto-corsa-smoke-tests-against-fake-client)
@@ -1577,7 +1579,7 @@ log inventory); the reward calculator (native reward scaling, step penalty,
 finish bonus, reset clears episode accumulator); the game adapter (registered
 in `GAME_ADAPTERS`, experiment dir layout, track label with slash sanitisation,
 build_game_spec wires the correct obs_spec / head_names / discrete_actions);
-and the `MineRLEnv` wrapper mocked without a real `minerl` install (reset shape,
+action coverage for every listed policy and the refusal of older saved weights; and the `MineRLEnv` wrapper mocked without a real `minerl` install (reset shape,
 obs values, step count, truncation, close delegation, time-limit get/set, and
 ImportError when `minerl` is absent).
 
@@ -1594,7 +1596,13 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 - config defaults; `from_yaml` loads fields and ignores unknown keys; `compute` scales native reward, applies step penalty, adds finish bonus on termination only; missing `native_reward` defaults to 0.0; `reset()` clears `_total_native_reward` accumulator
 
 ### test_minerl_env.py — MineRL env wrapper (mocked minerl)
-- reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent; legacy-`gym` fallback (adapter normalises reset/step, `_make_inner_env` falls back when the id is not in Gymnasium)
+- reset returns float32 array of shape (3,); obs values returned raw (policies apply the scales); reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent; legacy-`gym` fallback (adapter normalises reset/step, `_make_inner_env` falls back when the id is not in Gymnasium)
+
+### test_minerl_actions.py — every MineRL policy reaches every action (issue #682)
+- for each policy in the README table, randomly weighted individuals on random observations make the env send all nine actions (`lstm` with `initial_sigma: 0.3`); the SB3 rows skip without SB3 and run in `test-sb3`
+- table rows and integer `Discrete(9)` actions decode to their own row; the master config acts on all-zero observations
+- weights saved under the old encoding are refused, and `--re-initialize` moves them aside
+- not covered: the real MineRL env, learning
 
 ## Gymnasium classic control
 
@@ -1717,7 +1725,7 @@ shaping, one-shot touch bonus that resets each episode, goal-scored /
 goal-conceded sparse rewards, step penalty, combined additive total); and the
 env wrapper (obs/action spaces, episode time-limit get/set, step 5-tuple, info
 dict keys, boost detection from action[6], timeout truncation, close delegation,
-tick_skip forwarding incl. `team_size=3`)
+tick_skip forwarding incl. `team_size=3`), plus action coverage for every listed policy
 — all exercised against a mocked `rlgym` so no Rocket League install is required.
 
 **Not tested.** The actual RLGym + Bakkesmod + Rocket League binary plumbing;
@@ -1740,6 +1748,13 @@ real episode rollouts and goal-detection signals from the game process.
 - `_compute_vel_towards_ball`: positive when approaching, negative when receding, 0.0 (no div-by-zero) when car/ball positions coincide
 - discrete actions shape (≥9, 8-dim); probe count=6, shape; warmup shape; action bounds respected
 - `episode_obs_averages` (issue #466): terminal-step info carries per-episode means (boost, dist_to_ball, vel_towards_ball) plus the `ball_touches` step count; absent on non-terminal steps; accumulators reset between episodes
+
+### test_rocket_league_actions.py — every Rocket League policy uses the whole action space (issue #682)
+- for each policy in the README table, the env sends both signs of throttle/steer/pitch/yaw/roll and both states of jump/boost/handbrake
+- the master config steers with intermediate values; 12 policy heads decode to the eight-value action (per agent too), table rows round-trip
+- `train_rl` refuses Rocket League and MineRL weights saved before the change, without starting the game
+- the `lstm` rejection names the real reason
+- not covered: RLGym or the running game
 
 ### test_rocket_league_analytics.py — Rocket League match analytics plots and report (issue #466)
 - `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); sims with no/unknown reason are left out of the breakdown (not draws); skipped when no sim has a recorded result

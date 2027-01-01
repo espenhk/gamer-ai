@@ -11,6 +11,10 @@ sidecar are never stamped with scales they may not have been trained under.
 For the same reason a re-initialized run moves the weights it ignores into
 ``discarded/`` before it writes a new sidecar: a run that stops before saving
 must not leave old weights next to a current record.
+
+A game can also tag the record with an ``io_encoding``.  Saved weights without
+that tag are refused, not just warned about: they would load and then act
+differently, with a champion reward they can no longer earn.
 """
 
 from __future__ import annotations
@@ -74,9 +78,11 @@ def _discard_saved_weights(weights_file: str) -> bool:
     return True
 
 
-def write_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
-    """Record *obs_spec*'s names and scales next to *weights_file*."""
+def write_obs_fingerprint(weights_file: str, obs_spec: ObsSpec, *, io_encoding: str | None = None) -> None:
+    """Record *obs_spec*'s names and scales (and *io_encoding*) next to *weights_file*."""
     data = {"names": obs_spec.names, "scales": [float(s) for s in obs_spec.scales]}
+    if io_encoding is not None:
+        data["io_encoding"] = io_encoding
     path = fingerprint_path(weights_file)
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -151,18 +157,42 @@ def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
     )
 
 
-def check_or_record_obs_fingerprint(weights_file: str, obs_spec: ObsSpec, *, re_initialize: bool = False) -> None:
+def _check_io_encoding(weights_file: str, io_encoding: str) -> None:
+    """Raise unless the record of *weights_file* carries *io_encoding*."""
+    saved = None
+    try:
+        with open(fingerprint_path(weights_file), encoding="utf-8") as fh:
+            saved = json.load(fh).get("io_encoding")
+    except (OSError, ValueError, AttributeError) as exc:
+        logger.debug("No readable record for %s: %s", weights_file, exc)
+    if saved == io_encoding:
+        return
+    raise ValueError(
+        f"Cannot load the saved model for {weights_file}: this game now encodes observations and actions "
+        f"differently ({io_encoding!r}, the saved run has {saved!r}), so it would not behave as trained. "
+        "Train under a new experiment name, or pass --re-initialize (old weights are moved to discarded/; "
+        "an SB3 crash checkpoint has to be deleted by hand). See CHANGELOG.md."
+    )
+
+
+def check_or_record_obs_fingerprint(
+    weights_file: str, obs_spec: ObsSpec, *, re_initialize: bool = False, io_encoding: str | None = None
+) -> None:
     """Call before training: record the scales for a fresh run, else check them.
 
     With ``re_initialize`` the ignored weights are moved aside first.  An SB3
     crash checkpoint is resumed even then, so it stays, keeps its record and is
     checked.
+
+    Raises ValueError if saved weights lack the game's *io_encoding*.
     """
     if not weights_file:
         return
     checkpoint = os.path.splitext(weights_file)[0] + "_sb3_checkpoint.zip"
     has_saved = any(os.path.exists(p) for p in _saved_model_paths(weights_file))
     if has_saved and (not re_initialize or os.path.exists(checkpoint)):
+        if io_encoding is not None:
+            _check_io_encoding(weights_file, io_encoding)
         check_obs_fingerprint(weights_file, obs_spec)
     elif not re_initialize or _discard_saved_weights(weights_file):
-        write_obs_fingerprint(weights_file, obs_spec)
+        write_obs_fingerprint(weights_file, obs_spec, io_encoding=io_encoding)

@@ -13,10 +13,10 @@ Framework policies live in `framework/policies.py`, with additional game-specifi
 | `epsilon_greedy` | `EpsilonGreedyPolicy` | Tabular Q-learning, ε-greedy exploration, ε decays per episode. |
 | `ucb_q` | `UCBQPolicy` | Tabular UCB1 online Q-learner (renamed from `mcts`; **not** tree search — no env cloning, builds Q/count tables over real episodes). |
 | `genetic` | `GeneticPolicy` | Population of `WeightedLinearPolicy` instances. Evolutionary selection + crossover + mutation. |
-| `cmaes` | `CMAESPolicy` | `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over flat `WeightedLinearPolicy` weights. Automatic step-size + covariance adaptation. |
+| `cmaes` | `LinearCMAESPolicy` | `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over flat `WeightedLinearPolicy` weights. Automatic step-size + covariance adaptation. |
 | `neural_dqn` | `NeuralDQNPolicy` | Deep Q-learning with replay buffer + target network. Double-DQN target, Huber loss, and gradient clipping on by default; optional Dueling architecture (see DQN knobs below). |
-| `reinforce` | `REINFORCEPolicy` | Monte Carlo policy gradient (optional running-mean baseline). |
-| `lstm` | `LSTMEvolutionPolicy` | Recurrent (LSTM) policy, trained by evolutionary search over network weights. |
+| `reinforce` | `DiscreteREINFORCEPolicy` | Monte Carlo policy gradient (optional running-mean baseline). |
+| `lstm` | `LSTMCoreEvolutionPolicy` | Recurrent (LSTM) policy, trained by evolutionary search over network weights. |
 | `alphazero_mcts` | `AlphaZeroMCTSPolicy` | **Real** model-based MCTS (pure numpy): PUCT tree search expanded by cloning + stepping the env, guided by a policy/value net trained from self-play. Needs a cloneable simulator — see below. |
 | `cnn` | `CNNEvolutionPolicy` | Pure-numpy CNN (2 conv layers + adaptive pool + FC trunk) with a `tanh` Box-action head, evolved by isotropic ES (`LOOP_TYPE = "cmaes"`). Needs dict observations `{"flat", "spatial"}`; `framework/cnn_policy.py`, shared with `sc2_cnn`. Rejected on SC2. |
 | `cnn_discrete` | `CNNDiscreteEvolutionPolicy` | Same CNN/ES as `cnn` but with an argmax head over the game's `discrete_actions` (emits the chosen row), for `Discrete(N)` pixel games such as ViZDoom. `policy_params`: `population_size`, `initial_sigma`, `eval_episodes`, `conv1_out`, `conv2_out`, `pool_h`, `pool_w`, `kernel`, `fc_dim`; the game adapter injects `_n_channels`. |

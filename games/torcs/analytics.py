@@ -41,6 +41,7 @@ from framework.analytics import (
     plot_greedy_rewards,
     plot_probe_rewards,
     plot_reward_trajectory,
+    sample_note_md,
 )
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
@@ -257,14 +258,15 @@ def plot_weight_evolution(data: ExperimentData, results_dir: str) -> None:
 
     obs_names = OBS_NAMES
     xs = [s.sim for s in sims]
-    improvement_xs = [s.sim for s in sims if s.improved]
+    # From every record: ``improved`` is kept where the weights are not.
+    improvement_xs = [s.sim for s in data.greedy_sims if s.improved]
 
     steer_m = np.array([[s.weights["steer_weights"].get(n, 0.0) for n in obs_names] for s in sims])
     accel_m = np.array([[s.weights["accel_weights"].get(n, 0.0) for n in obs_names] for s in sims])
     brake_m = np.array([[s.weights["brake_weights"].get(n, 0.0) for n in obs_names] for s in sims])
 
     fig, axes = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
-    cmap = plt.cm.get_cmap("tab20", len(obs_names))
+    cmap = matplotlib.colormaps["tab20"].resampled(len(obs_names))
     for ax, matrix, title in zip(
         axes,
         [steer_m, accel_m, brake_m],
@@ -408,6 +410,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         _timings_md(data),
         _summary_md(data),
     ]
+    sections.append(sample_note_md(data))
 
     if data.probe_results:
         plot_probe_rewards(data, results_dir)

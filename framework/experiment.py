@@ -19,6 +19,7 @@ searched for under every policy type and track of the game.
 
 from __future__ import annotations
 
+import copy
 import glob
 import gzip
 import importlib
@@ -215,7 +216,8 @@ def saved_training_params(t: dict[str, Any]) -> dict[str, Any]:
     top = _top_level_settings(t)
     if not top:
         return t
-    params = {**(t.get("policy_params") or {}), **{pkey: t[tkey] for tkey, pkey in top}}
+    # Copies: yaml.dump would write a list held twice as an anchor and an alias to it.
+    params = {**(t.get("policy_params") or {}), **{pkey: copy.deepcopy(t[tkey]) for tkey, pkey in top}}
     return {**t, "policy_params": params, SETTINGS_KEY: SETTINGS_FORMAT}
 
 

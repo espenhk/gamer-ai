@@ -197,6 +197,7 @@ def test_main_resumes_a_grid_folder_with_the_grid_policy(game, policy_type, map_
     _save_state(_via_grid(adapter, t, "gs"))
     grid = _via_grid(adapter, t, "gs")  # grid_search resuming the folder
     params_file = Path(os.path.dirname(grid.game.weights_file)) / "training_params.yaml"
+    assert "*id" not in params_file.read_text(encoding="utf-8")  # each value written out, not aliased
     if saved_by != "this version":  # the combo as it was: top level only
         params_file.write_text(_grid_dump(t), encoding="utf-8")
     if saved_by.endswith("with a record"):

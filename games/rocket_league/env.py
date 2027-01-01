@@ -1,20 +1,24 @@
 """Rocket League Gymnasium environment.
 
-Wraps RLGym (``rlgym``) which hooks into Rocket League via Bakkesmod.
+Wraps RLGym 1.2.0 (``rlgym``), which hooks into Rocket League via Bakkesmod.
+RLGym 2.x has no ``rlgym.make`` and does not work.  Not verified against the
+game.
 
 Requirements
 ------------
 - Rocket League (Steam or Epic Games, Windows only).
 - Bakkesmod + RLGym plugin — follow the install guide in
   ``games/rocket_league/README.md``.
-- Python package: ``pip install rlgym``
+- Python package ``rlgym==1.2.0``; see the README for how to install it.
 
 If ``rlgym`` is not installed, importing this module raises ``ImportError``
 with setup guidance.
 
 Observation
 -----------
-142 float32 values — see ``games.rocket_league.obs_spec`` for the full spec.
+142 raw float32 values — see ``games.rocket_league.obs_spec`` for the full spec
+and ``games.rocket_league.obs_builder`` for how they are built.  One car, no
+opponents: the teammate and opponent features are zero.
 
 Action
 ------
@@ -25,14 +29,15 @@ Box([-1,-1,-1,-1,-1, 0, 0, 0], [1,1,1,1,1,1,1,1], dtype=float32)
 
 Episode termination
 -------------------
-- *Goal scored or conceded* — sparse terminal event from RLGym.
-- *Timeout* — ``elapsed_s > max_episode_time_s``.
+- *Goal* — RLGym's ``GoalScoredCondition``; which side scored is read from the
+  score in ``info["state"]``.
+- *Timeout* — ``elapsed_s >= max_episode_time_s``, in game time
+  (``tick_skip`` physics ticks at 120 Hz per step).
 """
 
 from __future__ import annotations
 
 import logging
-import time
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +51,7 @@ try:
 except ImportError as _exc:
     raise ImportError(
         "rlgym is not installed.  Install the Rocket League gym with:\n"
-        "    pip install rlgym\n"
+        "    pip install --no-deps rlgym==1.2.0\n"
         "Rocket League (commercial, Windows) + Bakkesmod must also be installed.\n"
         "See games/rocket_league/README.md for full setup instructions."
     ) from _exc
@@ -55,6 +60,7 @@ from gymnasium import spaces
 
 from framework.base_env import BaseGameEnv
 from games.rocket_league.actions import decode_action
+from games.rocket_league.obs_builder import RocketLeagueObsBuilder
 from games.rocket_league.obs_spec import BASE_OBS_DIM, OBS_NAMES
 
 # Feature indices used by the per-episode stats accumulator.
@@ -73,10 +79,7 @@ from games.rocket_league.reward import RocketLeagueRewardCalculator, RocketLeagu
 
 logger = logging.getLogger(__name__)
 
-# RLGym arena constants (Unreal Units)
-_BALL_GOAL_Y_OPP = 5120.0  # opponent goal Y (orange goal, positive side)
-_BALL_GOAL_Y_OWN = -5120.0  # own goal Y (blue goal, negative side)
-_ARENA_DIAG = 13272.0
+_PHYSICS_HZ = 120.0  # Rocket League physics ticks per second of game time
 
 
 class RocketLeagueEnv(BaseGameEnv):
@@ -87,7 +90,7 @@ class RocketLeagueEnv(BaseGameEnv):
     reward_config :
         ``RocketLeagueRewardConfig`` instance.  If *None*, uses defaults.
     max_episode_time_s :
-        Seconds before the episode is truncated.
+        Seconds of game time before the episode is truncated.
     tick_skip :
         Number of physics frames to advance per ``step()`` call (default 8,
         matching the RLGym default).  Affects observation granularity and
@@ -95,7 +98,6 @@ class RocketLeagueEnv(BaseGameEnv):
     """
 
     metadata = {"render_modes": []}
-    _TEAM_AGENT_COUNT = 3
 
     def __init__(
         self,
@@ -122,17 +124,21 @@ class RocketLeagueEnv(BaseGameEnv):
             dtype=np.float32,
         )
 
-        # Build RLGym environment.
+        # One car and no opponents: the framework drives a single agent.  Only
+        # the goal condition is RLGym's; the time limit is applied in step().
+        from rlgym.utils.terminal_conditions.common_conditions import GoalScoredCondition
+
         self._env = rlgym.make(
             tick_skip=tick_skip,
-            team_size=self._TEAM_AGENT_COUNT,
-            self_play=False,
+            team_size=1,
+            spawn_opponents=False,
+            obs_builder=RocketLeagueObsBuilder(),
+            terminal_conditions=[GoalScoredCondition()],
         )
 
-        self._episode_start_s: float = 0.0
         self._elapsed_s: float = 0.0
-        self._prev_obs: np.ndarray = np.zeros(BASE_OBS_DIM, dtype=np.float32)
         self._step_count: int = 0
+        self._score: tuple[int, int] = (0, 0)  # (own, opposing)
         # Per-episode running sums for episode_obs_averages (bounded: fixed
         # key set, scalar sums only; cleared on every reset()).
         self._ep_obs_sums: dict[str, float] = {}
@@ -153,13 +159,12 @@ class RocketLeagueEnv(BaseGameEnv):
     ) -> tuple[np.ndarray, dict]:
         super().reset(seed=seed)
 
-        raw_obs = self._env.reset()
+        raw_obs, info = self._env.reset(return_info=True)
         obs = self._parse_obs(raw_obs)
+        self._score = self._own_score(info["state"])
 
-        self._episode_start_s = time.monotonic()
         self._elapsed_s = 0.0
         self._step_count = 0
-        self._prev_obs = obs.copy()
         self._reward_calc.reset()
         self._ep_obs_sums = {}
         self._ep_obs_steps = 0
@@ -169,48 +174,27 @@ class RocketLeagueEnv(BaseGameEnv):
         return obs, {}
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
-        action = decode_action(action)
-        if action.ndim == 1 and self._prev_obs.ndim == 2:
-            action = np.repeat(action[np.newaxis, :], self._prev_obs.shape[0], axis=0)
+        action = np.array(decode_action(action), dtype=np.float32)
+        # RLGym's DefaultAction presses a button for any value above 0.
+        action[5:] = action[5:] > 0.5
 
-        raw_obs, _rlgym_reward, done, info_raw = self._env.step(action)
+        raw_obs, _rlgym_reward, done, rlgym_info = self._env.step(action)
         obs = self._parse_obs(raw_obs)
 
         self._step_count += 1
-        self._elapsed_s = time.monotonic() - self._episode_start_s
+        self._elapsed_s = self._step_count * self._tick_skip / _PHYSICS_HZ
 
-        # Extract game events from RLGym info.
-        info_rows: list[dict] = (
-            [row for row in info_raw if isinstance(row, dict)]
-            if isinstance(info_raw, (list, tuple))
-            else [info_raw]
-            if isinstance(info_raw, dict)
-            else []
-        )
-        primary_info = info_rows[0] if info_rows else {}
+        state = rlgym_info["state"]
+        score = self._own_score(state)
+        goal_scored = score[0] > self._score[0]
+        goal_conceded = score[1] > self._score[1]
+        self._score = score
+        ball_touched = any(bool(player.ball_touched) for player in state.players)
+        boosting = bool(action[6])
+        vel_towards_ball = self._compute_vel_towards_ball(obs)
 
-        goal_scored = (
-            any(
-                bool(row.get("TimeoutException", False) is False and row.get("goal_scored", False)) for row in info_rows
-            )
-            if info_rows
-            else bool(primary_info.get("TimeoutException", False) is False and primary_info.get("goal_scored", False))
-        )
-        goal_conceded = any(bool(row.get("goal_conceded", False)) for row in info_rows)
-        ball_touched = any(bool(row.get("ball_touched", False)) for row in info_rows)
-
-        action_rows = action if action.ndim == 2 else action[np.newaxis, :]
-        boosting_agents = [bool(float(a[6]) > 0.5) for a in action_rows]
-        boosting = bool(any(boosting_agents))
-
-        # Velocity towards ball (derived from obs).
-        obs_rows = obs if obs.ndim == 2 else obs[np.newaxis, :]
-        vel_towards_ball_agents = [self._compute_vel_towards_ball(o) for o in obs_rows]
-        vel_towards_ball = float(np.mean(vel_towards_ball_agents))
-
-        time_over = self._elapsed_s >= self._max_episode_time_s
-        terminated = bool(done and not time_over)
-        truncated = bool(time_over and not terminated)
+        terminated = bool(done)
+        truncated = bool(not terminated and self._elapsed_s >= self._max_episode_time_s)
 
         termination_reason: str | None = None
         if goal_scored:
@@ -230,9 +214,6 @@ class RocketLeagueEnv(BaseGameEnv):
             "goal_conceded": goal_conceded,
             "elapsed_s": self._elapsed_s,
             "termination_reason": termination_reason,
-            "vel_towards_ball_agents": vel_towards_ball_agents,
-            "boosting_agents": boosting_agents,
-            "team_agent_count": int(obs_rows.shape[0]),
         }
 
         reward = self._reward_calc.compute(
@@ -243,14 +224,13 @@ class RocketLeagueEnv(BaseGameEnv):
             info=info,
         )
 
-        self._accumulate_episode_stats(obs_rows[0], vel_towards_ball, ball_touched)
+        self._accumulate_episode_stats(obs, vel_towards_ball, ball_touched)
         if (terminated or truncated) and self._ep_obs_steps > 0:
             averages = {k: v / self._ep_obs_steps for k, v in self._ep_obs_sums.items()}
             averages["ball_touches"] = float(self._ep_ball_touches)
             info["episode_obs_averages"] = averages
             info["episode_xy_hist"] = self._ep_xy_hist.tolist()
 
-        self._prev_obs = obs.copy()
         return obs, reward, terminated, truncated, info
 
     def close(self) -> None:
@@ -259,10 +239,8 @@ class RocketLeagueEnv(BaseGameEnv):
     def _accumulate_episode_stats(self, obs_row: np.ndarray, vel_towards_ball: float, ball_touched: bool) -> None:
         """Accumulate the per-episode sums behind episode_obs_averages.
 
-        ``boost_amount`` and ``dist_to_ball`` are taken from the primary
-        agent's obs row; ``vel_towards_ball`` is the per-step mean across all
-        agents (as computed in ``step()``); ``ball_touches`` counts steps
-        where any agent touched the ball.
+        ``boost_amount`` and ``dist_to_ball`` come from the observation;
+        ``ball_touches`` counts the steps in which the car touched the ball.
         """
         samples = {
             "boost_amount": float(obs_row[_BOOST_IDX]),
@@ -300,27 +278,17 @@ class RocketLeagueEnv(BaseGameEnv):
     # ------------------------------------------------------------------
 
     def _parse_obs(self, raw_obs: Any) -> np.ndarray:
-        """Convert raw RLGym observation to our fixed-size vector(s)."""
-        if isinstance(raw_obs, (list, tuple)):
-            if len(raw_obs) == 0:
-                return np.zeros(BASE_OBS_DIM, dtype=np.float32)
-            rows = [self._parse_obs_row(row) for row in raw_obs]
-            return np.stack(rows, axis=0) if len(rows) > 1 else rows[0]
+        """Check that RLGym returned one observation in the spec's layout."""
+        obs = np.asarray(raw_obs, dtype=np.float32)
+        if obs.shape != (BASE_OBS_DIM,):
+            raise ValueError(f"RLGym returned an observation of shape {obs.shape}, expected ({BASE_OBS_DIM},)")
+        return obs
 
-        arr = np.asarray(raw_obs, dtype=np.float32)
-        if arr.ndim == 2:
-            rows = [self._parse_obs_row(row) for row in arr]
-            return np.stack(rows, axis=0) if len(rows) > 1 else rows[0]
-        return self._parse_obs_row(raw_obs)
-
-    def _parse_obs_row(self, raw_obs: Any) -> np.ndarray:
-        """Convert one agent's raw observation to our fixed-size vector."""
-        arr = np.zeros(BASE_OBS_DIM, dtype=np.float32)
-        if raw_obs is not None:
-            raw = np.asarray(raw_obs, dtype=np.float32).ravel()
-            n = min(len(raw), BASE_OBS_DIM)
-            arr[:n] = raw[:n]
-        return arr
+    def _own_score(self, state: Any) -> tuple[int, int]:
+        """(own, opposing) match score from a ``GameState``."""
+        orange = state.players[0].team_num == 1
+        scores = (int(state.blue_score), int(state.orange_score))
+        return scores[::-1] if orange else scores
 
     def _compute_vel_towards_ball(self, obs: np.ndarray) -> float:
         """Return the car's velocity component directed towards the ball (UU/s)."""

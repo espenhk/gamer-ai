@@ -91,7 +91,7 @@ train under a new experiment name. That works for every policy;
 checkpoint (unless the run is refused, see below). Weights saved before this record existed only get a one-line
 notice.
 
-The one exception: a game that sets `GameSpec.io_encoding` (MineRL, Rocket League, and Atari for continuous-head policies)
+The one exception: a game that sets `GameSpec.io_encoding` (MineRL, Rocket League, TORCS, and Atari for continuous-head policies)
 records that tag too, and saved weights or models without it are refused with a
 `ValueError`, including as a `warm_start_from` source.
 

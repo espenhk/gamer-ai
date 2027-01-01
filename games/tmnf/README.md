@@ -179,8 +179,13 @@ python main.py my_experiment --game tmnf --bc
 python main.py my_experiment --game tmnf
 ```
 
-`SimplePolicy` is a weak demonstrator: in the headless check of issue #601
-it did not finish a lap of A01, A02, A03 or A05.
+`--bc` also needs the lap-counting fix of issue #608 (PR #622): without it a
+lap finished under auto-respawn is not counted, whatever the episode length.
+A lap also has to fit inside `in_game_episode_s` (default 30 s).
+`SimplePolicy` caps its speed at 25 m/s, and the model car below needs about
+32 s for A05 and 93 s for A01, so set at least 120 for the BC run, and more on
+A01.  Whether it finishes laps in the real game is not verified (see
+[SimplePolicy](#simplepolicy-hand-written-driver)).
 
 This replaces the legacy `do_pretrain: true` config knob (removed in
 issue #395).  `.Replay.Gbx` replay-file ingest is not currently
@@ -199,6 +204,70 @@ supported):
 If either limit is reached before the laps are done, `--bc` exits with an
 error and writes no weights. A lap only finishes if it fits inside
 `in_game_episode_s`, which spans all the laps of one episode.
+
+### SimplePolicy (hand-written driver)
+
+```
+steer = clip(-(16 * lateral_m + 8 * Δlateral_m + 350 * yaw_error_rad) / 100, -1, 1)
+accel = speed < 25 m/s
+brake = speed > 30 m/s
+```
+
+The policy reads the raw observation (metres, radians, m/s), so observation
+scales do not enter.  `SimplePolicy(lateral_gain=..., derivative_gain=...,
+heading_gain=..., max_speed_ms=...)` overrides the values.
+
+**Heading gain.**  Let `u = -(kψ·ψ + ke·e)` be the steer, with `ke` = 0.16 per
+metre and `kψ` the heading gain per radian, and let `κ` be the path curvature
+(1/m) of the car at full steer.  Then `de/ds = ψ` and `dψ/ds = κ·u` over
+distance `s`, so `e'' + κ·kψ·e' + κ·ke·e = 0`, with damping ratio
+`ζ = (kψ/2)·√(κ/ke)`.  `κ` was estimated from the steering inputs and positions
+in `games/tmnf/replays/` by `python -m games.tmnf.tools.estimate_curvature`
+(needs `pygbx`): per speed bin, a least-squares fit through the origin of path
+curvature on steer duty cycle over 0.3 s windows.  The bins are 8-20, 20-30,
+30-40, 40-50 and 50-90 m/s:
+
+| Speed (m/s) | 15 | 25 | 35 | 45 | 65 |
+|---|---|---|---|---|---|
+| `κ` at full steer (1/m, approx.) | 0.07 | 0.045 | 0.025 | 0.018 | 0.013 |
+
+`ζ = 1/√2` at 35 m/s gives `kψ = √2·√(0.16/0.025)` = 3.6, i.e. a gain of
+about 350 (full steer at 16° of heading error).  It keeps `ζ` between 0.5 and
+1.2 over the table.  The old gain of 5 gave `ζ` below 0.02.
+
+The table is rough: the drivers tapped the keys, so only 12 of 415 windows are
+near full steer (duty above 0.7), and the lowest bin has 6 windows.  With 0.6 s
+or 0.8 s windows (`--window 6` or `8`) the values range from 16% below to 57%
+above the table.
+
+**Speed cap.**  Neither the gain of 350 nor the cap has been driven in the
+game.  The cap rests on a kinematic model of the car built from the table (no
+slip, slopes or walls).  There, "leaves the line" means more than 10 m from the
+centreline; that does not end a lap in the game (`crash_threshold_m` is 25).
+At full throttle the model car leaves the line on A01, A02 and A05 with a gain
+of 100, 350 or 1000; with the cap it stays within 6 m on A01, A02, A03 and A05.
+
+The model can be compared with the game at one setting, gain 100 and full
+throttle (issue #609: 5 episodes per track, 5x speed, 90 s limit):
+
+| | A01 | A02 | A03 | A05 |
+|---|---|---|---|---|
+| Model: progress when 10 m off the line | 0.036 | 0.097 | 0.204 | 0.124 |
+| Game: mean progress | 0.059 | 0.647 | 0.897 | 0.957 |
+| Game: laps finished | 0/5 | 2/5 | 1/5 | 3/5 |
+
+The game finished laps on A02, A03 and A05, so the model is pessimistic there
+and does not show that those tracks need the cap.  A01 is different: the trial
+stopped at 0.058 to 0.059 at every gain, about 140 m in, in the first bends on
+flat ground.  That points to speed rather than gain, although the trial did not
+record speed.
+
+**Real-game check, not yet run.**  On A01, A02, A03 and A05, 5 episodes each,
+at 1x and at the training speed: the default `SimplePolicy`, and gain 350
+without the cap (`SimplePolicy(max_speed_ms=math.inf)`), so that a pass or a
+failure can be put down to one of the two changes.  Use an episode limit of at
+least 120 s, and 180 s on A01.  Record laps finished, largest lateral offset
+and lap time.
 
 ### Grid search
 
@@ -366,8 +435,14 @@ to 4 minutes of launch per chunk. On a quieter machine 20 to 30 steps/s has been
 
 ## Medal times
 
-Seconds, from the header XML (`<times>`) of the map embedded in each file of `games/tmnf/replays/`
-(`games.tmnf.tools.lzo1x.decompress` unpacks it). No command prints them yet.
+Seconds, from the header XML (`<times>`) of the map embedded in each file of `games/tmnf/replays/`.
+`tracks/registry.yaml` holds the same values as `medal_times_s`; rewrite them from the replays with
+`python -m games.tmnf.tools.medal_times` (`build_centerline` also stores them for a track it adds).
+
+The finish-time plots (`finish_progression.png`, the dashboard and `task_metrics.png`) draw them as
+dash-dotted lines, named in the legend. A medal far outside the run's lap times is listed under the axis instead, so the
+times are not squashed. Lap times are taken at 98% centre-line progress, not at the finish line
+(#599, #632), so they run a little late against the medals (about 0.36 s on A05, track-dependent).
 
 | Map | Bronze | Silver | Gold | Author |
 |---|---|---|---|---|

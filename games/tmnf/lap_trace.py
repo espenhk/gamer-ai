@@ -35,14 +35,13 @@ except ImportError:
 from framework.analytics import ExperimentData, GreedySimResult, RunTrace
 from games.tmnf.best_lap import read_best_lap
 from games.tmnf.constants import STEER_SCALE
-from games.tmnf.long_run_plots import in_race_time, load_centerline
+from games.tmnf.long_run_plots import LAP_TIME_NOTE, in_race_time, load_centerline
 from games.tmnf.recording import RaceRecord, iter_episodes
+from games.tmnf.topdown import view_from_above
 
 logger = logging.getLogger(__name__)
 
 PLOT_NAME = "best_lap_trace.png"
-LAP_TIME_NOTE = "Lap times are taken at 98% centre-line progress, not at the finish line."
-
 _FINISH_PROGRESS = 0.98
 # A trace segment shorter than this share of the track is not a whole lap.
 _MIN_LAP_SHARE = 0.9
@@ -337,10 +336,8 @@ def plot_lap_trace(best: Lap, first: Lap, centerline: np.ndarray, path: str, tit
     ax.add_collection(line)
     ax.plot(best.x[0], best.z[0], "s", color="black", markersize=7, zorder=4, label="start")
     fig.colorbar(line, ax=ax, label="Speed (km/h)", shrink=0.7)
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     ax.autoscale_view()
-    # World axes are x/z with y up: seen from above, x runs to the left when z runs up.
-    ax.invert_xaxis()
     ax.set_xlabel("World X (m)")
     ax.set_ylabel("World Z (m)")
     ax.set_title("Path, seen from above")

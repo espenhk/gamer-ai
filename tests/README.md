@@ -9,6 +9,8 @@
   - [test\_sc2\_readme\_cmaes\_table.py — SC2 weight-count / CMA-ES memory table (issue #695)](#test_sc2_readme_cmaes_tablepy--sc2-weight-count--cma-es-memory-table-issue-695)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
+  - [test\_tmnf\_plot\_projection.py — top-down plots are seen from above (issue #739)](#test_tmnf_plot_projectionpy--top-down-plots-are-seen-from-above-issue-739)
+  - [test\_tmnf\_medal\_times.py — medal times in the registry and on the finish-time plots (issue #726)](#test_tmnf_medal_timespy--medal-times-in-the-registry-and-on-the-finish-time-plots-issue-726)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
@@ -19,6 +21,7 @@
   - [test\_curiosity.py — ICM/RND curiosity bonuses](#test_curiositypy--icmrnd-curiosity-bonuses)
   - [test\_discretize\_obs.py — continuous→discrete obs binning](#test_discretize_obspy--continuousdiscrete-obs-binning)
   - [test\_distributed.py — coordinator/worker protocol + HTTP server](#test_distributedpy--coordinatorworker-protocol--http-server)
+  - [test\_distributed\_map\_name.py — track/map of a distributed run (issue #728)](#test_distributed_map_namepy--trackmap-of-a-distributed-run-issue-728)
   - [test\_early\_stopping.py — early-stop logic in greedy + Q loops](#test_early_stoppingpy--early-stop-logic-in-greedy--q-loops)
   - [test\_env\_termination.py — `_classify_termination()`](#test_env_terminationpy--_classify_termination)
   - [test\_game\_adapter.py — TMNF/TORCS/SC2/BeamNG/iRacing adapter abstractions](#test_game_adapterpy--tmnftorcssc2beamngiracing-adapter-abstractions)
@@ -43,6 +46,7 @@
   - [test\_utils.py — math/state-extraction utils](#test_utilspy--mathstate-extraction-utils)
   - [test\_track.py — centreline geometry helpers](#test_trackpy--centreline-geometry-helpers)
   - [test\_tmnf\_steering\_sign.py — TMNF steering sign convention (issue #601)](#test_tmnf_steering_signpy--tmnf-steering-sign-convention-issue-601)
+  - [test\_tmnf\_simple\_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)](#test_tmnf_simple_policypy--tmnf-simplepolicy-response-and-model-car-laps-issue-609)
   - [test\_version.py — git-tag version + `code_version()` reporting](#test_versionpy--git-tag-version--code_version-reporting)
   - [test\_next\_version.py — release-tag selection](#test_next_versionpy--release-tag-selection-githubscriptsnext_versionpy)
   - [test\_release\_script.py — `scripts/release.py`](#test_release_scriptpy--scriptsreleasepy)
@@ -376,6 +380,17 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - SB3 `_TraceSampler`: bounded count, keeps the best episode, clears buffers, no-op without positions
 - Not tested: how legible the figures are (checked by eye)
 
+### test_tmnf_plot_projection.py — top-down plots are seen from above (issue #739)
+- a path with a known left turn is drawn as a left turn, measured in screen coordinates, in every top-down plot: probe paths, cold-start and greedy best run, grid comparison paths, trajectory overlay (all panels), speed map, dashboard, best-lap trace
+- the control case (plain x/z axes) comes out mirrored; `view_from_above` is idempotent
+- Not tested: a real track's recorded path
+
+### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
+- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; the personal-best label moves off a medal line
+- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the 98%-progress note
+- the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
+- Not tested: how the lines and legend look
+
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
 - new fields default to `None`; finish_time / lateral_offset / reward_components stored
 - finish-rate aggregation: empty / none / all / partial
@@ -504,6 +519,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - failure handling (#535): `POST /fail` re-queues until `max_attempts` then records the combo as failed and sets the done event; unknown/not-in-progress and malformed bodies; error text truncated; one failed combo does not block the others; `/status` and monitor report `failed`; repeated heartbeat time-outs give up after `max_attempts`; `/skip` does not consume an attempt; a late result clears the failure record and the queued copy; `max_attempts < 1` rejected
 - stale `/fail` from a previous dispatch ignored (attempt number); dispatch carries `run_id`, `/status` exposes it
 - worker robustness (#535): saved results kept on 403/404, discarded on 400 or a different coordinator run; pending file names do not collide and the dir is bounded; 403 raises `PermissionError`; wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried; BC warm start: a worker without `--bc-warmstart-dir`, or with a missing or different directory, reports the combo failed with the flag named and stops after one attempt, and another then runs it; a grid without BC ignores the flag and sends no new field; the CLI hands the flag on and exits 1 on refusal
+
+### test_distributed_map_name.py — track/map of a distributed run (issue #728)
+
+- a real coordinator, worker (in a thread, with a bounded wait) and `train_rl`, against a fake SC2 client: the env gets `MoveToBeacon`, not `sc2_MoveToBeacon`; the observation preset is the minigame one; folders are those of a local grid; `data.track` and the monitor show the label
+- a CartPole grid lands in the same folders locally and distributed
+- for every registered game, with and without a track override: the worker passes its adapter the same override as the coordinator side does, so the same folder (the run stops before the game is built)
+- the monitor label is not among the fields sent to workers
 
 ### test_early_stopping.py — early-stop logic in greedy + Q loops
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded
@@ -671,10 +693,11 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - through `main.main()` on Gymnasium classic control: `genetic`, `cmaes` (mean file, trainer state), `neural_dqn`, `epsilon_greedy` and `hill_climbing` champions end up byte-identical in `discarded/<timestamp>/`, moved before the new run's first episode; the linear policy's construction leaves the old file alone
 - nothing is moved when the run is refused: env construction, `champion_confirm_episodes`, CMA-ES memory, game compatibility, `policy_params` keys, SB3 model construction, cold-start probes that fail
 - `--bc`, with and without `--re-initialize`: a fitted policy replaces a champion that is kept in a set, named in a warning (a stale trainer state goes with it); a failed validation, import, fit or unsupported target moves nothing (stub BC adapter)
-- grid BC warm start (issue #704): a new folder is built from a staged copy of the BC weights; a folder with progress of its own is resumed and logged; with `--re-initialize` the champion goes into a set, named in a warning, and the BC files are in place before the first episode (also when the BC weights are in a set that the move prunes); a warm-start folder without weights moves nothing
+- grid BC warm start (issue #704): a new folder is built from a staged copy of the BC weights; a folder with progress of its own is resumed and logged; with `--re-initialize` the champion goes into a set, named in a warning, and the BC files are in place before the first episode (also when the BC weights are in a set that the move prunes); a warm-start folder without weights moves nothing; a warm-start directory that is the run's own folder (also through a link) is ignored and the folder resumed (the warning names a gradient clone without the `bc_clone` mark); with `--re-initialize` a grid of several combinations is refused, locally and with `--distribute`, leaving all of `experiments/` unchanged (issue #728)
 - a refused grid warm start (unknown `policy_params` key, game compatibility, env construction, `champion_confirm_episodes`, memory), with and without a champion and `--re-initialize`, leaves every file but the rewritten configs unchanged and makes no set
 - three budgeted chunks with a warm start reach the target, and a relaunch after a crash (budgeted or not) resumes; neither makes a set
 - `--distribute` leaves the folders to the workers, puts the BC files' hashes in the combos, passes local workers `--bc-warmstart-dir` and `--re-initialize` and prints the flag; a real coordinator and worker build the BC policy; the staged copy is removed
+- `<timestamp>-leftovers` sets (issue #717): only the newest is kept, neither kind of set counts against or removes the other, and a renamed one stays
 - issue #705: a symlinked weights file, trainer state, `resume/` or file in it is refused by `--re-initialize` and `--bc` before an episode, with every file unchanged, by a grid warm start (also a dangling link), by `discard_saved_policy` itself, and by `--restore-discarded` for the current policy; the best-score record moves with the model; a refused `--re-initialize` exits with the message; a normal resume and an empty linked `resume/` are unaffected; `--restore-discarded` on a folder without `training_params.yaml` names that file
 - `--restore-discarded` / `restore_discarded`: a restored set is resumed, restoring twice loses and mixes nothing (sets lacking files included), a move that fails halfway and an unknown name change nothing; a grid folder is restored by its directory; no set is deleted; a symlinked set, file or `resume/` inside a set is refused
 - for every policy type a game lists, a run started over a recognisable old policy sends the same actions as a seeded run in an empty folder (and a resumed one does not); an Atari SB3 folder refused for its encoding is not loaded and counts from step 0
@@ -788,6 +811,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - synthetic poses on a straight centreline, through `StateData`, `RLClient._compute_yaw_error` and `TMNFEnv._build_obs`: signs of `yaw_error_rad` (car turned left / right) and `lateral_offset_m` (left / right of the line), and `SimplePolicy` / `PDHeadingController` steering back towards the track
 - lookahead signs on a bending centreline: `_yaw` positive for a left turn, `_lat` positive for a waypoint to the right
 
+### test_tmnf_simple_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)
+- heading and lateral response: sign, size and saturation at full steer (`PDHeadingController` too); constructor overrides; throttle / coast / brake around the speed cap
+- closed loop on the shipped A01, A02, A03 and A05 centrelines with a kinematic car (curvature estimated from the replays, delayed action): the defaults finish within 10 m of the line; the old gain at full throttle leaves it on A03. Not the game: no slip, slopes or walls
+
 ### test_version.py — git-tag version + `code_version()` reporting
 - `FALLBACK_VERSION` and `package_version()` are SemVer-shaped
 - with a `vX.Y.Z` tag (real throwaway git repo): `package_version()` is the highest tag, `code_version()` is `<tag>+g<sha7>`; commits after the tag keep the tag version; a dirty tree appends `.dirty`
@@ -847,6 +874,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `NormalizeObsWrapper` (regression coverage for the SB3 loop training on raw, unnormalised observations — see `framework/sb3_support.py`): divides raw observations by `ObsSpec.scales`, matching the convention numpy-native policies apply internally; an end-to-end `train_rl()` run through a non-unit-scale `ObsSpec` completes without shape/wiring errors
 - end-to-end training on a dummy Gym env (continuous `a2c`/`ppo` and discrete `qr_dqn`): episodes recorded, `*_sb3_model.zip` saved, resume + predict
 - the best-reward model across resumes (issue #703; `sac` and `ppo` on an env with scripted episode rewards): worse episodes leave the file byte-identical and a better one replaces it; a folder without a score record takes the score from the checkpoint's episode history; one whose score cannot be found keeps its model until it is moved away; the score carries between runs with and without a run budget, and the first budgeted resume of an unbudgeted folder keeps the better model; the highest of the score record, the history and `run_progress.json` counts (a stale progress or score record does not hide a better model; a kill between saving a best model and the next checkpoint, then two resumes, keeps it, with and without a budget; a reset is not undone by an older progress record); the progress record counts when the history cannot say; moving the best model away voids the recorded best with and without a budget; a model saved before any episode finished is replaced
+- leftover records and the kill window (issue #717): a fresh start without a model moves a leftover `run_progress.json`, score record and replay buffer into `discarded/<timestamp>-leftovers/` untouched and saves its own first best, with and without a run budget; a run killed after its first best and before its first checkpoint has no leftover buffer to load; a `warm_start_from` run into a folder with leftover records does not inherit their best and only reads its source; a fresh start also moves a TMNF best lap, so the new run records its own; a budgeted run cut before or after the model's serialisation, the progress record, the rename of the model or the score-record removal (an injected exception, which skips every later write) never has a saved new best replaced by a worse episode, and loses nothing to the record until the record is written
 - crash-safe resume (issue #483): off-policy (`sac`) run leaves `*_sb3_checkpoint.zip` + `*_sb3_replay_buffer.pkl`; on-policy (`ppo`) checkpoints the model but never writes a replay buffer; resuming loads the checkpoint and continues the cumulative `num_timesteps` count (with a non-empty restored replay buffer) instead of restarting; re-running once the `total_timesteps` target is already reached is a no-op that leaves the best-reward `*_sb3_model.zip` byte-identical (no clobber from the resumed checkpoint state); checkpoint/replay-buffer/best-model writes never leave a `.tmp` sibling behind (atomic save)
 - the SB3 loop copies `info["termination_reason"]` from the terminal step into `GreedySimResult.termination_reason` (`ppo` on a dummy env that classifies its terminal step records `"timeout"`) and leaves it `None` when the env sets none (added with `gym_mujoco`)
 - the SB3 loop copies track telemetry (progress, finish time, canonical score) into `GreedySimResult` and records a trace with speeds (issue #560)
@@ -1228,9 +1256,12 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
   free disk fetches and unpacks nothing.
 - `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
-  passes a disk check that only fits with the partial game counted, without downloading again.
+  (game binary already executable, so only the missing stamp marks it unfinished) passes a disk
+  check that only fits with the partial game counted, and unpacks again without downloading.
 - `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
   never credited beyond the game's size.
+- `test_disk_check_refuses_a_non_numeric_du`, `test_disk_check_refuses_a_non_numeric_df` — a size
+  that is not all digits (letters, `-`, empty) stops the install before any download.
 - `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
 - `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
   installing `curl` and `unzip`, and the install is still tried if the update fails.
@@ -2004,7 +2035,10 @@ push to GitHub are not tested.
 - `test_part_of_a_nested_name_is_refused` — `x`, `foo` and `bar/foo/x` for a run recorded as `foo/x`.
 - `test_every_spelling_of_the_name_trains_in_the_recorded_folder` — `foo/x`, trailing and doubled slashes, and the directory written three ways.
 - `test_another_run_in_the_destination_is_not_overwritten` — a local folder never pushed to the branch, and a folder of `runs/x` called with `--branch runs/y`.
-- `test_old_snapshot_...` (two) — a snapshot without the recorded folder and track: from its chunk data, or from its settings before the first finished chunk.
+- `test_old_snapshot_gets_folder_and_track_from_its_chunk_data`, `..._without_a_finished_chunk_needs_the_track` —
+  a snapshot without the recorded folder and track is read from its chunk data; before the first finished chunk
+  it is refused without `--track` (nothing written or pushed) and restored with it.
+- `test_the_first_snapshot_of_a_run_records_its_folder_and_track` — the commit pushed before training has both.
 
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 

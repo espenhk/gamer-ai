@@ -1480,6 +1480,9 @@ The `sc2_neural_dqn` clone's replay buffer holds up to `replay_buffer_size`
 demonstration transitions (the largest of a grid's; each combination keeps the newest that fit).
 A combination that has trained is resumed, not warm-started again. A folder that holds a clone
 that never trained is warm-started again only while the BC directory still holds the same files.
+If the BC directory is the combination's own folder, a grid ignores it and resumes the folder;
+with `--re-initialize` the grid is refused before anything is written, since there is no separate
+clone to start again from.
 
 **Grid search (`bc:` section or `--bc-warmstart-dir`).** One clone serves every combination, so the
 grid may not vary a setting the clone is built with (`hidden_sizes`, `hidden_size`, `n_bins`,

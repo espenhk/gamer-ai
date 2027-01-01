@@ -52,8 +52,15 @@ from framework.analytics import (
 )
 from games.tmnf.lap_trace import PLOT_NAME as LAP_TRACE_PLOT
 from games.tmnf.lap_trace import plot_best_lap_trace
-from games.tmnf.long_run_plots import PLOT_FILES, in_race_time, save_long_run_plots, split_respawns
+from games.tmnf.long_run_plots import (
+    PLOT_FILES,
+    annotate_finish_times,
+    in_race_time,
+    save_long_run_plots,
+    split_respawns,
+)
 from games.tmnf.obs_spec import OBS_NAMES
+from games.tmnf.topdown import view_from_above
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +135,7 @@ def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
         ax_path.set_title("Path (bird's eye)")
         ax_path.set_xlabel("World X")
         ax_path.set_ylabel("World Z")
-        ax_path.set_aspect("equal", adjustable="datalim")
+        view_from_above(ax_path)
     if show_thr:
         title = f"Throttle/brake  (reward {trace.total_reward:+.1f})"
         _plot_throttle_trace(axes.pop(0), trace.throttle_state, title, trace.throttle_every)
@@ -153,7 +160,7 @@ def plot_probe_paths(data: ExperimentData, results_dir: str, analytics: GameAnal
     ax.set_xlabel("World X")
     ax.set_ylabel("World Z")
     ax.legend(fontsize=8)
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     fig.tight_layout()
     _save(fig, os.path.join(results_dir, "probe_paths.png"))
 
@@ -491,7 +498,7 @@ def plot_gs_comparison_paths(
     ax.set_title("Grid Search — Best-Run Paths (green = higher reward)")
     ax.set_xlabel("World X")
     ax.set_ylabel("World Z")
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     ax.legend(fontsize=6, loc="best", framealpha=0.6)
     fig.tight_layout()
     _save(fig, os.path.join(summary_dir, "comparison_paths.png"))
@@ -674,7 +681,11 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
             plot_greedy_progress(data, results_dir)
             plot_greedy_canonical(data, results_dir)
             plot_weight_evolution(data, results_dir)
-            plot_task_metrics(data, results_dir)
+            plot_task_metrics(
+                data,
+                results_dir,
+                annotate_finish_times=lambda ax, best: annotate_finish_times(ax, data.track, best),
+            )
             plot_reward_components(data, results_dir)
             sections.append(_greedy_table_md(data))
             sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")

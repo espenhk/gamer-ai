@@ -204,8 +204,10 @@ def recorded_run(
     """``(experiment folder, --track override)`` of the run on the branch, None where nothing says.
 
     A snapshot from before both were recorded is read from its chunk data, which
-    names the weights file and track; before the first finished chunk, the folder
-    of a *name* follows from the saved settings and *track*.
+    names the weights file and track.  Before the first finished chunk nothing
+    names the track, so *track* must be given (else Refusal, rather than training
+    the config's default); the folder of a *name* then follows from the saved
+    settings and *track*.
     """
     if "experiment_path" in previous:
         path = previous["experiment_path"]
@@ -230,11 +232,12 @@ def recorded_run(
         if trained and _folder_label(adapter, trained, params) != _folder_label(adapter, None, params):
             return path, trained
         return path, None
-    logger.warning(
-        "%s does not record the run's --track, and holds no finished chunk to tell it from. "
-        "If the run was started with --track, pass it again.",
-        store.branch,
-    )
+    if track is None:
+        raise Refusal(
+            f"{store.branch} does not record the run's --track, and holds no finished chunk to tell it from. "
+            "Run again with --track: the one the run was started with, or else the track/map its settings name "
+            "(also the folder after the policy type in the experiment path)."
+        )
     if name is None or not previous.get("policy_type"):
         return None, None
     path = adapter.experiment_dir(name, {**params, "policy_type": previous["policy_type"]}, track)

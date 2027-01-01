@@ -161,8 +161,10 @@ def test_old_saved_data_loads_and_new_fields_survive_a_round_trip():
     trace = RunTrace(**old, time_ms=[10], throttle_every=2)
     sim = dataclasses.replace(_sim(0), trace=trace)
     saved = json.loads(json.dumps(dataclasses.asdict(_data([sim]))))
-    assert experiment_from_dict(saved).greedy_sims[0].trace == trace
-    assert GreedySimResult.from_dict(saved["greedy_sims"][0]).trace == trace
+    # As dicts: test_analytics_no_matplotlib re-imports framework.analytics, after which
+    # the loaders build another RunTrace class than the one imported here.
+    for loaded in (experiment_from_dict(saved).greedy_sims[0], GreedySimResult.from_dict(saved["greedy_sims"][0])):
+        assert dataclasses.asdict(loaded.trace) == dataclasses.asdict(trace)
 
 
 # ---------------------------------------------------------------------------

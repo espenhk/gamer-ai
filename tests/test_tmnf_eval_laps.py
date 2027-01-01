@@ -6,6 +6,7 @@ The SAC case needs stable-baselines3 and is skipped without it.
 """
 
 import dataclasses
+import importlib
 import json
 import shutil
 import sys
@@ -22,7 +23,7 @@ from helpers import make_state_data
 from test_tmnf_recording import _FakeGame
 
 import main
-from games.tmnf import analytics, lap_trace
+from games.tmnf import lap_trace
 from games.tmnf.best_lap import read_best_lap
 from games.tmnf.clients.rl_client import RLClient
 from games.tmnf.recording import iter_episodes
@@ -135,6 +136,8 @@ def test_sac_training_records_controls_and_eval_records_laps(tmp_path):
         checkpoint_freq=100,
     )
     saved: list = []
+    # The module the adapter will import: test_analytics_no_matplotlib replaces it.
+    analytics = importlib.import_module("games.tmnf.analytics")
     real_save = analytics.save_experiment_results
 
     def _save(data, results_dir):

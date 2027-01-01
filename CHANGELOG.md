@@ -27,6 +27,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
   or pass `--re-initialize`, which moves the old policy to `discarded/`. To keep using an old
   policy, run a code version from before this change.
 
+### Fixed (long_run.py old snapshots without a recorded track, #738)
+- A snapshot made before `long_run.py` recorded the folder and `--track`, holding no finished chunk, is now
+  refused (exit 2, nothing written or pushed) unless `--track` is given, instead of training the config's
+  default track after a warning. This includes calls on the machine that made it, so add `--track` to a
+  scheduled command that hits this. Snapshots with a finished chunk, and runs started now, are not affected.
+- `docs/long_runs.md`: machines sharing the branch of a run started by name should be on the same code version.
+
+
 ### Fixed (SC2 headless install disk check, #736)
 - `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
   Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`

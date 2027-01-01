@@ -21,6 +21,7 @@ Endpoints:
                      (used by game-filtered workers that receive an incompatible item)
   POST /fail       → 200 ack; worker reports a failed attempt (re-queue, or give up after
                      max_attempts). Ignored unless the body's "attempt" matches the live dispatch.
+                     A "refused" body (BC warm-start files missing on that worker) is not counted.
   GET  /status     → 200 + JSON summary (queue depth, done, active workers)
   POST /heartbeat  → 200 ack; updates last-seen timestamp for a worker
   GET  /monitor    → mobile-friendly web UI with username/password login
@@ -58,6 +59,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
@@ -76,6 +78,24 @@ logger = logging.getLogger(__name__)
 
 # Failure reasons are stored per failed combo; cap them so a huge traceback cannot bloat state.
 _MAX_ERROR_CHARS = 500
+
+#: Once every local worker has exited, wait_for_all gives up when no other worker
+#: has sent a request for this long (an idle worker polls every 5 s).
+LOCAL_EXIT_GRACE_S = 30.0
+
+#: Seconds between "waiting for workers" log lines while none is connected.
+_WAITING_LOG_S = 60.0
+
+# Caps on what is kept about workers that refused the grid.
+_MAX_REFUSERS = 20
+_MAX_REFUSAL_CHARS = 300
+
+#: How a worker older than the "refused" field words a missing-BC-files refusal.
+_REFUSAL_ERROR_PREFIX = "BCWarmStartError:"
+
+
+class NoWorkersError(RuntimeError):
+    """Work remains and no worker is left (or has come) to do it."""
 
 
 class _ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
@@ -99,7 +119,15 @@ class Coordinator:
         monitor_username: str = "monitor",
         monitor_password: str | None = None,
         max_attempts: int = 3,
+        refusal_timeout: float = 600.0,
+        worker_idle_timeout: float | None = None,
+        local_workers_running: Callable[[], bool | None] | None = None,
     ) -> None:
+        """See ``docs/distributed.md`` for when ``wait_for_all`` gives up.
+
+        *local_workers_running* returns True while a local worker process is alive,
+        False once all of them have exited, and None if none was started.
+        """
         if max_attempts < 1:
             raise ValueError(f"max_attempts must be >= 1, got {max_attempts}")
         self._token = token
@@ -116,6 +144,13 @@ class Coordinator:
         self._run_id = uuid.uuid4().hex
         self._attempts: dict[str, int] = {}  # name → dispatches so far
         self._failed: dict[str, str] = {}  # name → last failure reason
+        self._refusal_timeout = refusal_timeout
+        self._worker_idle_timeout = worker_idle_timeout
+        self._local_workers_running = local_workers_running
+        self._refused: dict[str, int] = {}  # name → dispatches refused, which are not attempts
+        self._refusals: dict[str, str] = {}  # worker id → reason; capped at _MAX_REFUSERS
+        self._refusing_since: float | None = None  # first refusal since a worker last showed it can run
+        self._last_contact: float | None = None  # last request of any worker
         self._port = port
         self._heartbeat_timeout = heartbeat_timeout
         self._bind_host = bind_host
@@ -150,6 +185,7 @@ class Coordinator:
                     return
                 if not coord._check_auth(self):
                     return
+                coord._note_contact(self)
                 if path == "/work":
                     coord._handle_get_work(self)
                 elif path == "/status":
@@ -167,6 +203,7 @@ class Coordinator:
                     return
                 if not coord._check_auth(self):
                     return
+                coord._note_contact(self)
                 body = self._read_body()
                 if path == "/result":
                     coord._handle_post_result(self, body)
@@ -251,16 +288,100 @@ class Coordinator:
         return self._port
 
     def wait_for_all(self) -> list[tuple[str, Any]]:
-        """Block until every combo has a result or has exhausted its attempts.
+        """Block until every combo has a result or has been given up on.
 
         Returns list of (name, ExperimentData) for the combos that succeeded;
         combos that gave up are listed by :meth:`failed_runs`.
+
+        Raises:
+            NoWorkersError: work remains, nothing is being run, and either every local
+                worker has exited and no other has been connected for
+                ``LOCAL_EXIT_GRACE_S`` (or ``worker_idle_timeout``), or no local worker
+                was started and ``worker_idle_timeout`` is set and has passed.
+                :meth:`results` holds what finished before.
         """
         if self._total == 0:
             return []
-        self._done_event.wait()
+        started = last_log = time.monotonic()
+        exited_at: float | None = None
+        while not self._done_event.wait(self._wait_poll_s()):
+            running = self._local_workers_running() if self._local_workers_running else None
+            now = time.monotonic()
+            if running is not False:
+                exited_at = None
+            elif exited_at is None:
+                exited_at = now
+                logger.warning("All local workers have exited with combinations left; waiting for other workers")
+
+            with self._lock:
+                done = len(self._results) + len(self._failed)
+                if done >= self._total:
+                    break
+                busy = bool(self._in_progress)
+                since = self._refusing_since
+                if not busy and since is not None and now - since >= self._refusal_timeout:
+                    self._give_up_refused()
+                    continue
+            if running:
+                continue  # a local worker that is still starting sends nothing yet
+
+            quiet = now - max(started, self._last_contact or started, exited_at or started)
+            limit = self._worker_idle_timeout
+            if limit is None and exited_at is not None:
+                limit = LOCAL_EXIT_GRACE_S
+            if not busy and limit is not None and quiet >= limit:
+                cause = "every local worker has exited and no other worker" if exited_at else "no worker"
+                message = (
+                    f"No worker is left to finish the grid: {cause} has been connected for {limit:g} s "
+                    f"({done}/{self._total} combinations done)."
+                )
+                with self._lock:
+                    if self._refusals:
+                        message += f" Refused by: {self._refusal_summary()}"
+                raise NoWorkersError(message)
+            if not busy and quiet >= min(_WAITING_LOG_S, LOCAL_EXIT_GRACE_S) and now - last_log >= _WAITING_LOG_S:
+                last_log = now
+                logger.info(
+                    "Waiting for workers: %d of %d combinations left, none connected for %.0f s (%s)",
+                    self._total - done,
+                    self._total,
+                    quiet,
+                    "no time limit" if limit is None else f"giving up at {limit:g} s",
+                )
+        return self.results()
+
+    def _wait_poll_s(self) -> float:
+        limits = [LOCAL_EXIT_GRACE_S, self._refusal_timeout, self._worker_idle_timeout or LOCAL_EXIT_GRACE_S]
+        return max(0.05, min(1.0, min(limits) / 4))
+
+    def results(self) -> list[tuple[str, Any]]:
+        """(name, ExperimentData) of every combo that has a result so far."""
         with self._lock:
             return list(self._results.items())
+
+    def _refusal_summary(self) -> str:
+        """Which workers refused, and why. Caller holds ``self._lock``."""
+        return "; ".join(f"{worker}: {reason}" for worker, reason in self._refusals.items())
+
+    def _give_up_refused(self) -> None:
+        """Fail every queued combo: only workers that cannot run this grid have shown up.
+
+        Caller holds ``self._lock`` and has checked that nothing is in progress.
+        """
+        reason = (
+            f"refused by the workers that asked for it, and no other worker took it for "
+            f"{self._refusal_timeout:g} s. Refused by: {self._refusal_summary()}"
+        )
+        logger.error("Giving up on %d combination(s): %s", len(self._work_queue), reason)
+        for spec in self._work_queue:
+            self._failed[spec.name] = reason
+        self._work_queue.clear()
+        self._done_event.set()
+
+    def _note_contact(self, handler: Any) -> None:
+        # Only workers send X-Worker-Id; a curl of /status must not keep the grid waiting.
+        if handler.headers.get("X-Worker-Id") is not None:
+            self._last_contact = time.monotonic()
 
     def failed_runs(self) -> dict[str, str]:
         """Combos that exhausted ``max_attempts``, mapped to their last failure reason."""
@@ -930,6 +1051,7 @@ class Coordinator:
                 handler._send_json(200, {"status": "ok", "ignored": "duplicate"})
                 return
 
+            self._refusing_since = None
             self._in_progress.pop(payload.name, None)
             # A late result (re-posted after a requeue or after giving up) wins
             # over the pending retry / failure record.
@@ -962,6 +1084,7 @@ class Coordinator:
 
         with self._lock:
             if name in self._in_progress:
+                self._refusing_since = None  # only a worker that accepted its combo heartbeats
                 self._in_progress[name]["last_hb"] = time.monotonic()
                 self._in_progress[name]["worker_id"] = worker_id
 
@@ -1007,6 +1130,7 @@ class Coordinator:
             name = d["name"]
             error = str(d.get("error", ""))[:_MAX_ERROR_CHARS]
             attempt = d.get("attempt")
+            refused = bool(d.get("refused")) or error.startswith(_REFUSAL_ERROR_PREFIX)
         except Exception as exc:
             handler._send_json(400, {"error": str(exc)})
             return
@@ -1028,14 +1152,18 @@ class Coordinator:
                 handler._send_json(200, {"status": "ok", "note": "stale attempt"})
                 return
             del self._in_progress[name]
-            outcome = self._requeue_or_fail(info["spec"], error or "worker reported failure")
+            if refused and info["spec"].bc_files is not None:
+                outcome = self._requeue_refused(info["spec"], worker_id, error)
+            else:
+                self._refusing_since = None
+                outcome = self._requeue_or_fail(info["spec"], error or "worker reported failure")
 
         logger.warning("Worker %s reported failure for %s (%s): %s", worker_id, name, outcome, error)
         handler._send_json(200, {"status": "ok", "outcome": outcome})
 
     def _requeue_or_fail(self, spec: ComboSpec, reason: str) -> str:
         """Re-queue ``spec`` or give up on it. Caller holds ``self._lock``."""
-        attempts = self._attempts.get(spec.name, 0)
+        attempts = self._attempts.get(spec.name, 0) - self._refused.get(spec.name, 0)
         if attempts >= self._max_attempts:
             self._failed[spec.name] = reason
             if len(self._results) + len(self._failed) >= self._total:
@@ -1043,6 +1171,20 @@ class Coordinator:
             return f"failed after {attempts} attempts"
         self._work_queue.appendleft(spec)
         return f"re-queued, attempt {attempts}/{self._max_attempts} used"
+
+    def _requeue_refused(self, spec: ComboSpec, worker_id: str, reason: str) -> str:
+        """Re-queue a combo a worker could not run on its machine. Caller holds ``self._lock``.
+
+        ``_attempts`` keeps counting dispatches, so a late /fail of the refused
+        dispatch cannot be mistaken for one of the next.
+        """
+        self._refused[spec.name] = self._refused.get(spec.name, 0) + 1
+        if worker_id in self._refusals or len(self._refusals) < _MAX_REFUSERS:
+            self._refusals[worker_id] = reason.removeprefix(_REFUSAL_ERROR_PREFIX).strip()[:_MAX_REFUSAL_CHARS]
+        if self._refusing_since is None:
+            self._refusing_since = time.monotonic()
+        self._work_queue.appendleft(spec)
+        return "re-queued, a refusal does not use an attempt"
 
     def _handle_get_status(self, handler: Any) -> None:
         handler._send_json(200, self._build_status_payload())

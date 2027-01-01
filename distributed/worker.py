@@ -20,6 +20,7 @@ Options:
     --no-interrupt       Pass --no-interrupt to each train_rl call
     --re-initialize      Re-initialize weights for every experiment
     --post-retries N     Attempts for POST /result before keeping the result on disk (default: 5)
+    --max-failed-polls N Consecutive failed GET /work polls before giving up (default: 60; 0: never)
     --log-level LEVEL    DEBUG/INFO/WARNING/ERROR (default: INFO)
 """
 
@@ -62,6 +63,10 @@ _MAX_PENDING_FILES = 50
 
 _RETRY_BACKOFF_S = 2.0
 _RETRY_BACKOFF_MAX_S = 30.0
+
+_POLL_RETRY_S = 5.0
+#: About five minutes of a coordinator that refuses connections.
+DEFAULT_MAX_FAILED_POLLS = 60
 
 
 # ---------------------------------------------------------------------------
@@ -232,6 +237,10 @@ class BCWarmStartError(RuntimeError):
     """This worker lacks the BC weights the grid starts from, so it can run none of it."""
 
 
+class CoordinatorGoneError(RuntimeError):
+    """The coordinator did not answer for too many polls in a row."""
+
+
 def _bc_refusal(bc_files: dict[str, str] | None, bc_warmstart_dir: str | None) -> str | None:
     """Why a combo with these *bc_files* cannot be run here, or None."""
     from grid_search import _bc_file_hashes
@@ -263,11 +272,14 @@ def _bc_refusal(bc_files: dict[str, str] | None, bc_warmstart_dir: str | None) -
 def _report_failure(
     base: str, headers: dict, name: str, exc: BaseException, attempts: int = 3, attempt: int | None = None
 ) -> None:
-    """Tell the coordinator this attempt failed so it can count it (best effort)."""
+    """Tell the coordinator this attempt failed (best effort); a BC refusal is not counted by it."""
+    body = {"name": name, "error": f"{type(exc).__name__}: {exc}", "attempt": attempt}
+    if isinstance(exc, BCWarmStartError):
+        body["refused"] = True  # ignored by a coordinator that knows no such field
     try:
         _post_with_retry(
             f"{base}/fail",
-            {"name": name, "error": f"{type(exc).__name__}: {exc}", "attempt": attempt},
+            body,
             headers,
             attempts,
             backoff_s=1.0,
@@ -324,6 +336,7 @@ def run_worker(
     post_retries: int = 5,
     pending_dir: str = DEFAULT_PENDING_DIR,
     bc_warmstart_dir: str | None = None,
+    max_failed_polls: int = DEFAULT_MAX_FAILED_POLLS,
 ) -> None:
     """Poll for work, run experiments, post results. Returns when queue is empty.
 
@@ -345,12 +358,15 @@ def run_worker(
         pending_dir: Where unacknowledged results are saved.
         bc_warmstart_dir: BC weights (on this machine) that a run without
             progress of its own starts from, as in a local grid search.
+        max_failed_polls: Consecutive ``GET /work`` polls without an answer (or with
+            an error status) before giving up; 0 retries forever.
 
     Raises:
         PermissionError: the coordinator rejected the token (401); retrying
             cannot help, so the worker stops.
         BCWarmStartError: the grid uses a BC warm start and *bc_warmstart_dir* is
-            missing or holds other files; the combo is reported as failed first.
+            missing or holds other files; the combo is reported as refused first.
+        CoordinatorGoneError: *max_failed_polls* polls in a row failed.
     """
     base = coordinator_url.rstrip("/")
     auth_headers = {
@@ -366,6 +382,18 @@ def run_worker(
     from grid_search import _build_policy_params, _setup_experiment_dir, _warm_started
 
     logger.info("Worker %s connecting to %s", worker_id, base)
+    failed_polls = 0
+
+    def poll_failed(problem: str) -> None:
+        nonlocal failed_polls
+        failed_polls += 1
+        if max_failed_polls and failed_polls >= max_failed_polls:
+            raise CoordinatorGoneError(
+                f"Giving up after {failed_polls} failed polls of {base} (last: {problem}). The coordinator "
+                "may have finished or stopped; restart the worker if it is still running."
+            )
+        logger.error("GET /work %s — retrying in %g s", problem, _POLL_RETRY_S)
+        time.sleep(_POLL_RETRY_S)
 
     while True:
         # --- re-post results a previous POST /result could not deliver ---
@@ -378,9 +406,11 @@ def run_worker(
             logger.error("Coordinator refused this worker (401/403) — worker %s exiting", worker_id)
             raise
         except Exception as exc:
-            logger.error("GET /work failed: %s — retrying in 5 s", exc)
-            time.sleep(5)
+            poll_failed(f"failed: {exc}")
             continue
+
+        if status in (200, 204):
+            failed_polls = 0
 
         if status == 204:
             # Queue is empty, but items may still be in-progress (assigned to other workers
@@ -408,8 +438,7 @@ def run_worker(
             return
 
         if status != 200:
-            logger.error("GET /work returned %d — retrying in 5 s", status)
-            time.sleep(5)
+            poll_failed(f"returned {status}")
             continue
 
         spec: ComboSpec = combo_from_dict(json.loads(body.decode()))
@@ -436,7 +465,7 @@ def run_worker(
 
         refusal = _bc_refusal(spec.bc_files, bc_warmstart_dir)
         if refusal is not None:
-            # Report once and stop: every combo of this grid would be refused, using up its attempts.
+            # Report once and stop: this worker would refuse every combo of this grid.
             error = BCWarmStartError(refusal)
             _report_failure(base, auth_headers, spec.name, error, attempt=spec.attempt or None)
             raise error
@@ -563,6 +592,14 @@ def main() -> None:
         metavar="N",
         help="Attempts (exponential backoff) for POST /result before keeping the result on disk (default: 5)",
     )
+    parser.add_argument(
+        "--max-failed-polls",
+        type=int,
+        default=DEFAULT_MAX_FAILED_POLLS,
+        metavar="N",
+        help="Consecutive failed polls of the coordinator before the worker gives up (default: 60, about "
+        "5 minutes; 0: never)",
+    )
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     args = parser.parse_args()
 
@@ -581,7 +618,7 @@ def main() -> None:
 
     try:
         _run_worker_cli(args, token)
-    except (PermissionError, BCWarmStartError) as exc:
+    except (PermissionError, BCWarmStartError, CoordinatorGoneError) as exc:
         logger.error("%s", exc)
         raise SystemExit(1) from exc
 
@@ -597,6 +634,7 @@ def _run_worker_cli(args: argparse.Namespace, token: str) -> None:
         game_filter=args.game,
         post_retries=max(1, args.post_retries),
         bc_warmstart_dir=args.bc_warmstart_dir,
+        max_failed_polls=max(0, args.max_failed_polls),
     )
 
 

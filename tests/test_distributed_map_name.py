@@ -19,7 +19,7 @@ from distributed.protocol import ComboSpec, combo_to_dict
 from framework.game_adapter import GAME_ADAPTERS
 from games.sc2.obs_spec import get_spec
 
-#: A coordinator whose worker has died waits forever, so no grid here is waited for without a limit.
+#: The worker here is a thread, which the coordinator cannot see exit, so no grid is waited for without a limit.
 _TIMEOUT_S = 60.0  # the end-to-end grids, which train
 _SHORT_TIMEOUT_S = 8.0  # the per-game cases, under a second each; all must fit in the CI job
 _WORKER_THREAD = "grid-worker"
@@ -64,7 +64,7 @@ def _run_with_thread_worker(
         return []
 
     def join_workers(_procs):
-        # Called while the coordinator still answers: a worker that finds it gone retries forever.
+        # Called while the coordinator still answers: a worker that finds it gone fails only after minutes.
         for thread in threads:
             thread.join(10.0)
 

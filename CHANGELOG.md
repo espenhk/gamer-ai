@@ -17,6 +17,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — distributed grid search no longer waits forever (issues #737, #747)
+
+- The coordinator stops when every local worker has exited, combinations are left, nothing is
+  running and no other worker has been connected for 30 s, with each local worker's exit code and
+  last lines of stderr (local workers' stderr now passes through the coordinator). What had finished
+  is saved; `grid_search.py` exits non-zero. Without local workers it waits as before, and logs that
+  it is waiting. New `--worker-idle-timeout` (`distribute.worker_idle_timeout`, off by default).
+- A worker that cannot reach the coordinator gives up after `--max-failed-polls` polls (default 60,
+  about 5 minutes; `0` retries forever) and exits non-zero.
+- A worker's refusal for missing or different BC warm-start files no longer uses one of the
+  combination's `max_attempts`. If no worker runs anything for `--refusal-timeout`
+  (`distribute.refusal_timeout`, default 600 s) after a refusal, the queued combinations fail,
+  naming the workers and their reasons. Workers of an earlier version get the same treatment.
+
 ### Fixed (settings of a behaviour-cloned warm start, #722)
 - A run that starts from a `--bc` clone now uses its own settings, not the ones stored with the
   clone: `initial_sigma` (`sc2_cmaes`, `sc2_lstm`, `sc2_cnn`), `epsilon` (`epsilon_greedy`),

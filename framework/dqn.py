@@ -626,25 +626,17 @@ class DQNPolicy(BasePolicy):
                 self._replay = MaskedReplayBuffer(self._buf_maxlen, self._n_actions)
             else:
                 self._replay = ReplayBuffer(self._buf_maxlen)
-            has_masks = self._masked and "replay_mask" in data
-            for i in range(len(data["replay_obs"])):
-                if has_masks:
-                    self._replay.push(
-                        data["replay_obs"][i],
-                        int(data["replay_act"][i]),
-                        float(data["replay_rew"][i]),
-                        data["replay_next"][i],
-                        bool(data["replay_done"][i]),
-                        mask=data["replay_mask"][i],
-                    )
+            # Read each array once: indexing an NpzFile reads the whole array again.
+            obs, act, rew = data["replay_obs"], data["replay_act"], data["replay_rew"]
+            nxt, done = data["replay_next"], data["replay_done"]
+            mask = data["replay_mask"] if self._masked and "replay_mask" in data else None
+            for i in range(len(obs)):
+                args = (obs[i], int(act[i]), float(rew[i]), nxt[i], bool(done[i]))
+                if mask is not None:
+                    self._replay.push(*args, mask=mask[i])
                 else:
-                    self._replay.push(
-                        data["replay_obs"][i],
-                        int(data["replay_act"][i]),
-                        float(data["replay_rew"][i]),
-                        data["replay_next"][i],
-                        bool(data["replay_done"][i]),
-                    )
+                    self._replay.push(*args)
+            del obs, act, rew, nxt, done, mask
 
             saved_dueling = "m_vw" in data
             if self._dueling and not saved_dueling:

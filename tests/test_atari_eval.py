@@ -14,8 +14,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
-from test_readme_policies import _ROOT, build_game_spec
+from test_readme_policies import _ROOT
 
+import games.atari.adapter as atari_adapter
 import games.atari.env as atari_env
 from framework.compare_eval import compare, load_episodes
 from framework.evaluate import HELD_OUT_SEED_BASE, check_training_seed, held_out_seeds
@@ -46,12 +47,12 @@ _SB3_PARAMS = {
 @pytest.fixture(autouse=True)
 def _no_window(monkeypatch):
     monkeypatch.setattr(AtariAdapter, "config_dir", str(_ROOT / "games/atari/config"))
-    real_make_env = atari_env.make_env
+    real_make_env = atari_adapter.make_env
 
     def _make_env(**kwargs):
         return real_make_env(**{**kwargs, "render_mode": None})
 
-    monkeypatch.setattr(atari_env, "make_env", _make_env)
+    monkeypatch.setattr(atari_adapter, "make_env", _make_env)
 
 
 def _experiment(tmp_path: Path, policy_type: str, policy_params: dict) -> Path:
@@ -70,19 +71,21 @@ def _experiment(tmp_path: Path, policy_type: str, policy_params: dict) -> Path:
 
 
 def _train(path: Path) -> None:
+    """Train in the adapter's own env for the experiment's ``map_name``, as ``main.py`` does."""
     params = yaml.safe_load((path / "training_params.yaml").read_text())
-    spec, _ = build_game_spec("atari", path, params["policy_type"])
-    spec = dataclasses.replace(
-        spec,
-        make_env_fn=lambda: atari_env.make_env(
-            experiment_dir=path,
-            map_name=params["map_name"],
-            max_episode_time_s=params["in_game_episode_s"],
-            row_actions=spec.io_encoding is None,
-        ),
-        save_results_fn=None,
+    spec = AtariAdapter().build_game_spec(
+        path.name,
+        str(path),
+        str(path / "policy_weights.yaml"),
+        str(path / "reward_config.yaml"),
+        params,
+        None,
     )
-    train_rl(spec, RunConfig.from_training_params(params), no_interrupt=True)
+    train_rl(
+        dataclasses.replace(spec, save_results_fn=None),
+        RunConfig.from_training_params(params),
+        no_interrupt=True,
+    )
 
 
 def _eval(path: Path, *extra: str, episodes: int = 2) -> dict | None:
@@ -169,8 +172,12 @@ def test_sb3_eval_without_a_model_is_refused(model, tmp_path):
     assert _tree(path) == before
 
 
-def test_champion_writes_a_results_file(tmp_path, capsys):
-    path = _experiment(tmp_path, "genetic", {"population_size": 2, "elite_k": 1})
+@pytest.mark.parametrize(
+    ("policy_type", "policy_params"),
+    [("genetic", {"population_size": 2, "elite_k": 1}), ("lstm", {"population_size": 2, "hidden_size": 4})],
+)
+def test_champion_writes_a_results_file(policy_type, policy_params, tmp_path, capsys):
+    path = _experiment(tmp_path, policy_type, policy_params)
     _train(path)
     # A shaped reward that differs from the game score in every episode.
     (path / "reward_config.yaml").write_text("native_reward_scale: 0.5\nstep_penalty: -0.01\n")

@@ -8,9 +8,13 @@ framework flat-observation policies.
 The framework's policy contract delivers actions as a 1-D array; ``action[0]``
 picks an index in the game's legal ``Discrete(N)`` action set (N ≤ 18):
 
-* Continuous policies (``hill_climbing``, ``neural_net``, ``genetic``,
-  ``cmaes``, ``ppo``, …) emit a value in ``[-1, 1]``, split into N equal-width
-  bins by :class:`framework.gym_support.GymActionCodec`.
+* The continuous policies (``ppo``, ``a2c``, ``sac``, …) emit a value in
+  ``[-1, 1]``, split into N equal-width bins by
+  :class:`framework.gym_support.GymActionCodec`.
+* ``hill_climbing``, ``neural_net``, ``genetic``, ``cmaes`` and ``lstm`` have one
+  output per action and emit the bin centre of the highest
+  (:mod:`framework.action_head`).  Their env has ``centre_obs=True``: each RAM
+  byte is observed minus its value at reset (-255 to 255, all zeros at reset).
 * With ``row_actions=True`` (the policies in
   ``games.atari.actions.ROW_POLICY_TYPES``) the value is the index itself, a
   row of the 18-row ``DISCRETE_ACTIONS``; rows the game does not have are
@@ -71,6 +75,9 @@ class AtariEnv(BaseGameEnv):
     row_actions :
         ``True`` when the policy emits action indices instead of values in
         ``[-1, 1]``; see the module docstring.
+    centre_obs :
+        ``True`` to observe each RAM byte relative to its value at reset (-255 to
+        255) instead of raw (0 to 255).
     """
 
     metadata = {"render_modes": ["human", "rgb_array"]}
@@ -83,10 +90,13 @@ class AtariEnv(BaseGameEnv):
         render_mode: str | None = None,
         *,
         row_actions: bool = False,
+        centre_obs: bool = False,
     ) -> None:
         super().__init__()
 
         self._row_actions = bool(row_actions)
+        self._centre_obs = bool(centre_obs)
+        self._obs_offset = np.zeros(BASE_OBS_DIM, dtype=np.float32)
         self._map_name = map_name
         self._reward_config = reward_config or AtariRewardConfig()
         self._reward_calc = AtariRewardCalculator(self._reward_config)
@@ -123,7 +133,7 @@ class AtariEnv(BaseGameEnv):
         self._n_legal_actions: int = int(underlying_action_space.n)
 
         self.observation_space = spaces.Box(
-            low=0.0,
+            low=-255.0 if self._centre_obs else 0.0,
             high=255.0,
             shape=(BASE_OBS_DIM,),
             dtype=np.float32,
@@ -178,7 +188,10 @@ class AtariEnv(BaseGameEnv):
         self._episode_action_counts = {}
         self._episode_native_return = 0.0
         self._reward_calc.reset()
-        return self._build_obs(raw_obs), info
+        obs = self._build_obs(raw_obs)
+        if self._centre_obs:
+            self._obs_offset = obs.copy()
+        return obs - self._obs_offset, info
 
     def step(self, action: Any) -> tuple[np.ndarray, float, bool, bool, dict]:
         idx = self._action_to_index(action)
@@ -207,7 +220,7 @@ class AtariEnv(BaseGameEnv):
             elapsed_s=self._step_count / 60.0,  # Atari ticks at ~60 fps
             info=info,
         )
-        return self._build_obs(raw_obs), reward, terminated, truncated, info
+        return self._build_obs(raw_obs) - self._obs_offset, reward, terminated, truncated, info
 
     def close(self) -> None:
         self._env.close()
@@ -266,6 +279,21 @@ class AtariEnv(BaseGameEnv):
         return self._codec.decode_index(arr)
 
 
+def legal_action_count(map_name: str) -> int:
+    """Size of the ``Discrete`` action set of *map_name* (18 without ale-py, where no game can run)."""
+    try:
+        import ale_py
+    except ImportError:
+        return N_ACTIONS_FULL
+    if hasattr(gym, "register_envs"):
+        gym.register_envs(ale_py)  # type: ignore[attr-defined]
+    env = gym.make(_resolve_env_id(map_name), obs_type="ram")
+    try:
+        return int(env.action_space.n)
+    finally:
+        env.close()
+
+
 def make_env(
     experiment_dir: str | Path,
     map_name: str = _DEFAULT_MAP_NAME,
@@ -273,6 +301,7 @@ def make_env(
     render_mode: str | None = None,
     *,
     row_actions: bool = False,
+    centre_obs: bool = False,
 ) -> AtariEnv:
     """Factory that wires up an AtariEnv from an experiment directory."""
     experiment_dir = Path(experiment_dir)
@@ -288,4 +317,5 @@ def make_env(
         max_episode_steps=max_steps,
         render_mode=render_mode,
         row_actions=row_actions,
+        centre_obs=centre_obs,
     )

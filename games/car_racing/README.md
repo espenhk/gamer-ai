@@ -107,9 +107,15 @@ Defined in `games/car_racing/obs_spec.py`. 12 base features + 2×lookahead-point
 | `lateral_offset_m` | 5.0 | Signed distance from track centreline (neg=left, pos=right) |
 | `yaw_error_rad` | π | Track heading minus car heading, [−π, π] |
 | `track_progress` | 1.0 | Fraction of the lap's centreline checkpoints passed, [0, 1] |
-| `lookahead_{step}_lat` / `lookahead_{step}_yaw` | 5.0 / π | Across-track offset of the checkpoint from the car (positive = checkpoint to the right) / heading change at each lookahead checkpoint. Default: 3 points at checkpoint-index steps `[5, 15, 30]`. Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (mirrors TMNF's issue #493 pattern) — see `games/car_racing/obs_spec.py::build_lookahead_steps()`. |
+| `lookahead_{step}_lat` / `lookahead_{step}_yaw` | 3.5 × step (17.5, 52.5, 105) / π | Across-track offset of the checkpoint from the car (positive = checkpoint to the right) / heading change at each lookahead checkpoint. Default: 3 points at checkpoint-index steps `[5, 15, 30]`. Configurable via `training_params.yaml`'s `n_lookahead_points` / `lookahead_step_spacing` (mirrors TMNF's issue #493 pattern) — see `games/car_racing/obs_spec.py::build_lookahead_steps()`. |
 
 > **Behaviour change (fix to #508):** `lateral_offset_m` and the `lookahead_*_lat` features previously projected onto the along-track axis, so they did not measure sideways distance. They are now across-track (positive = right). Weights, checkpoints and experiments trained on CarRacing since #508 learned from the wrong feature and should be retrained; there is no compatibility switch.
+
+> **Scale change (#716):** `lookahead_{step}_lat` was scaled by 5.0, the scale of the car's own offset, and reached about 20 times that. Its scale is now the distance ahead along the road (`step × 3.5` units, 3.5 being the spacing of the track's checkpoints), so on the road it stays within about ±1. The values the env returns are unchanged, and left and right are symmetric (positive = waypoint to the right).
+>
+> **Policies saved before the change keep working.** On resume and `--eval`, a saved policy (weights, Q-table or SB3 model) is loaded with the scales in its `policy_weights_obs_scales.json`, or with 5.0 if it has no such file, and stays on them. A new run, or one started over with `--re-initialize`, uses and records the new scales (`--re-initialize` resumes an SB3 crash checkpoint rather than starting over, so that keeps its scales too). To train an old policy's experiment on the new scales, use a new experiment name. `warm_start_from` an SB3 run on the old scales is refused. A saved policy whose scale file exists but cannot be read is refused: restore the file, or start over. If you copy a policy made since the change to another folder, copy that file with it; without it the policy is read as an old one.
+>
+> Left bends are more common than right ones, because the track is a loop driven counter-clockwise. A random policy never leaves the start, where the road bends left, so it sees almost only negative values far ahead.
 
 ---
 
@@ -184,7 +190,7 @@ Every episode therefore also records:
 |---|---|
 | `native_return` | Sum of Gymnasium's step rewards. |
 | `standard_score` | `native_return`, Gymnasium's score. If this repo's off-track cut-off ended the episode (training), it is an **estimate** that takes 0.1 off for each step not run: too high if the car would have left the playfield (-100), too low if it would have come back and visited more tiles. |
-| `standard_score_estimated` | `standard_score` is such an estimate (shown as `~` in `results.md`). |
+| `standard_score_estimated` | `standard_score` is such an estimate (shown as `~` in `results.md` and as a cross in `standard_score.png`). |
 | `off_track_cutoff` | The off-track cut-off fired (in `--eval`: training would have cut off here). |
 | `tiles_visited`, `tiles_total` | Track tiles driven over, and tiles on the track. |
 | `lap_completed` | The episode ended by finishing the lap. |

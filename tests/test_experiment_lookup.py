@@ -910,7 +910,7 @@ def test_seeded_eval_of_another_policy_type(given, capsys):
 
 @pytest.mark.parametrize("given", ["run", "experiments/atari/neural_dqn/Pong-v5/run"])
 def test_atari_eval_of_a_neural_dqn_folder(given, monkeypatch, capsys):
-    import games.atari.env as atari_env
+    import games.atari.adapter as atari_adapter
     from games.atari.actions import DISCRETE_ACTIONS
     from games.atari.adapter import AtariAdapter
     from games.atari.eval import eval_atari
@@ -930,7 +930,7 @@ def test_atari_eval_of_a_neural_dqn_folder(given, monkeypatch, capsys):
         game_name="atari",
     ).save(weights)
     make_env = mock.Mock(side_effect=KeyboardInterrupt("env built"))
-    monkeypatch.setattr(atari_env, "make_env", make_env)
+    monkeypatch.setattr(atari_adapter, "make_env", make_env)
     with pytest.raises(KeyboardInterrupt):
         eval_atari(given, SimpleNamespace(track=None, num_episodes=1))
     assert make_env.call_args.kwargs["experiment_dir"] == path

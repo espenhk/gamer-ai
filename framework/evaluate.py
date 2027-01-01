@@ -19,6 +19,7 @@ functions here.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -306,6 +307,8 @@ def write_eval_result(
 
 def eval_saved_policy(adapter: Any, args: Any) -> dict:
     """``main.py --eval`` for :data:`SEEDED_EVAL_GAMES`; returns what it wrote."""
+    from framework.obs_fingerprint import obs_spec_as_trained
+
     try:
         found = find_experiment(adapter, args.experiment, args.track, must_exist=True)
     except ExperimentLookupError as exc:
@@ -328,6 +331,10 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
     try:
         check_training_seed(adapter.name, policy_params)
         seeds = held_out_seeds(args.num_episodes or DEFAULT_EVAL_EPISODES)
+        former = getattr(game_spec, "former_obs_scales", None)
+        if former:
+            spec = obs_spec_as_trained(game_spec.weights_file, game_spec.obs_spec, former)
+            game_spec = dataclasses.replace(game_spec, obs_spec=spec)
         policy, loaded = load_saved_policy(game_spec, policy_type, policy_params, args.eval_model)
     except (ValueError, FileNotFoundError) as exc:
         raise SystemExit(str(exc)) from exc

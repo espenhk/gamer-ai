@@ -7,10 +7,10 @@
 # ----------
 # GeneticPolicy maintains a population of WeightedLinearPolicy individuals.
 # Each generation evaluates all individuals, keeps the top elite_k unchanged,
-# and breeds the rest via uniform crossover + mutation.  On Atari RAM the
-# policy output (a single float in [-1, 1]) is linearly mapped by the env to
-# a legal action index, so the genetic search optimises a linear RAM→action
-# mapping without needing to discretise the action space explicitly.
+# and breeds the rest via uniform crossover + mutation.  On Atari each
+# individual has one linear output per legal action and plays the highest one
+# (128 weights per action), and observes each RAM byte minus its value at
+# reset: the search optimises a linear (RAM change)→action mapping.
 #
 # Budget
 # ------

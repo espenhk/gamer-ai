@@ -98,13 +98,24 @@ class TestAtariGameSpec(unittest.TestCase):
     def test_build_game_spec_returns_atari_obs_spec_and_actions(self):
         from games.atari.obs_spec import ATARI_OBS_SPEC
 
-        spec = self._build_spec()
+        spec = self._build_spec("neural_dqn")
         self.assertEqual(spec.game_name, "atari")
         self.assertEqual(spec.head_names, ["action"])
         self.assertIs(spec.obs_spec, ATARI_OBS_SPEC)
         self.assertEqual(spec.discrete_actions.shape, (18, 1))
         self.assertTrue(callable(spec.make_env_fn))
         self.assertTrue(callable(spec.save_results_fn))
+
+    def test_score_head_policies_get_one_row_per_legal_action(self):
+        from unittest.mock import patch
+
+        from framework.action_head import ScoredActions
+
+        with patch("games.atari.adapter.legal_action_count", return_value=4) as count:
+            spec = self._build_spec("genetic")
+        count.assert_called_once_with("Pong-v5")
+        self.assertIsInstance(spec.discrete_actions, ScoredActions)
+        self.assertEqual(spec.discrete_actions.shape, (4, 1))
 
     def test_build_game_spec_render_mode_forwarded(self):
         """render_mode from training_params is forwarded to make_env()."""

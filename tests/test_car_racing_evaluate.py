@@ -188,6 +188,33 @@ class TestEnvStandardScore(unittest.TestCase):
         finally:
             env.close()
 
+    def test_episode_after_an_off_track_cut_off_matches_a_fresh_env(self):
+        """``reset()`` forgets the cut-off: same rewards and same cut-off as on a new env."""
+        action = np.array([0.0, 0.3, 0.0], dtype=np.float32)
+
+        def _episode(env):
+            env.reset(seed=0)
+            steps, info = [], {}
+            for _ in range(1000):
+                _, reward, terminated, truncated, info = env.step(action)
+                steps.append((reward, terminated, truncated))
+                if terminated or truncated:
+                    break
+            return steps, info["termination_reason"], info["episode_metrics"]
+
+        used, fresh = (_car_env_class()(max_episode_steps=1000) for _ in range(2))
+        try:
+            first_steps, reason, metrics = _episode(used)
+            self.assertEqual(reason, "crash")
+            self.assertTrue(metrics["off_track_cutoff"])
+            self.assertLess(len(first_steps), 1000)
+            self.assertTrue(any(reward > 0 for reward, _, _ in first_steps))
+            second = _episode(used)
+            self.assertEqual(second, _episode(fresh))
+        finally:
+            used.close()
+            fresh.close()
+
     def test_eval_score_is_plain_gymnasiums_even_off_the_track(self):
         """Gas 0.3 without steering leaves the track (and later the playfield)."""
         import gymnasium as gym
@@ -315,6 +342,7 @@ class TestEvalCommand(unittest.TestCase):
             from stable_baselines3 import SAC
         except ImportError as exc:
             raise unittest.SkipTest(f"stable-baselines3 unavailable: {exc}") from exc
+        from framework.obs_fingerprint import write_obs_fingerprint
         from framework.sb3_support import NormalizeObsWrapper
         from games.car_racing.env import CarRacingEnv
         from games.car_racing.obs_spec import CAR_RACING_OBS_SPEC
@@ -335,6 +363,8 @@ class TestEvalCommand(unittest.TestCase):
             model = SAC("MlpPolicy", env, seed=1, buffer_size=10, device="cpu", policy_kwargs={"net_arch": [8]})
             model.num_timesteps = 7
             model.save(self.dir / "policy_weights_sb3_checkpoint.zip")
+            # As a training run does: a model without this record is read with the former scales (#716).
+            write_obs_fingerprint(str(self.dir / "policy_weights.yaml"), CAR_RACING_OBS_SPEC)
         finally:
             env.close()
         with self.assertRaises(SystemExit):  # no best model saved yet

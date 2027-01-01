@@ -10,6 +10,7 @@ import dataclasses
 import itertools
 import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -20,6 +21,7 @@ from gymnasium import spaces
 from test_readme_policies import _ROOT, build_game_spec, construct, listed_policies
 
 from framework.base_env import BaseGameEnv
+from framework.game_adapter import GAME_ADAPTERS
 
 # A stub only so that games.minerl.env can be imported without Java/minerl.
 if "minerl" not in sys.modules:
@@ -248,13 +250,13 @@ def test_warm_start_refuses_a_source_saved_under_the_old_encoding(tmp_path):
 
 def test_warm_start_of_an_untagged_game_ignores_the_tag(tmp_path):
     pytest.importorskip("stable_baselines3")
-    source = _warm_start(tmp_path, "source", game="car_racing")
+    source = _warm_start(tmp_path, "source", game="torcs")
     record = source / "policy_weights_obs_scales.json"
     assert set(json.loads(record.read_text())) == {"names", "scales"}  # the file main writes
-    new = _warm_start(tmp_path, "warm", source, game="car_racing")
+    new = _warm_start(tmp_path, "warm", source, game="torcs")
     assert (new / "policy_weights_sb3_checkpoint.zip").exists()
     record.unlink()  # main only warns about a source without a record
-    _warm_start(tmp_path, "warm_unrecorded", source, game="car_racing")
+    _warm_start(tmp_path, "warm_unrecorded", source, game="torcs")
 
 
 def test_eval_loading_refuses_the_old_encoding(tmp_path):
@@ -264,3 +266,32 @@ def test_eval_loading_refuses_the_old_encoding(tmp_path):
     (tmp_path / "policy_weights.yaml").write_text("action_weights: {}\n")
     with pytest.raises(ValueError, match="would not behave as trained"):
         load_saved_policy(spec, "genetic", {}, None)
+
+
+@pytest.mark.parametrize("distribute", [False, True], ids=["local", "distributed"])
+def test_grid_rerun_over_an_untagged_folder_writes_nothing(distribute, tmp_path, monkeypatch):
+    import grid_search
+
+    (tmp_path / "games").symlink_to(_ROOT / "games")
+    monkeypatch.chdir(tmp_path)
+    training = {"n_sims": 1, "in_game_episode_s": 1.0, "policy_type": "genetic", "map_name": "MineRLNavigateDense-v0"}
+    adapter = GAME_ADAPTERS["minerl"]()
+    folder = Path(adapter.experiment_dir("g", training, None))
+    folder.mkdir(parents=True)
+    for name in ("policy_weights.yaml", "training_params.yaml", "reward_config.yaml"):
+        (folder / name).write_text("old: 1\n")
+
+    def snapshot():
+        return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    grid = tmp_path / "grid.yaml"
+    grid.write_text(yaml.safe_dump({"base_name": "g", "game": "minerl", "training_params": training}))
+    flags = ["--distribute"] if distribute else []
+    monkeypatch.setattr(sys, "argv", ["grid_search.py", str(grid), "--no-interrupt", *flags])
+    with pytest.raises(ValueError, match="encodes observations"):
+        grid_search.main()
+    # A distributed worker checks its own machine's folder the same way.
+    with pytest.raises(ValueError, match="encodes observations"):
+        grid_search._setup_experiment_dir(adapter, "g", training, {}, None)
+    assert snapshot() == before

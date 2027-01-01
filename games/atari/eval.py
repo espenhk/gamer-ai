@@ -34,8 +34,7 @@ def eval_atari(experiment_name: str, args) -> dict | None:
     from framework.obs_fingerprint import check_io_encoding, check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
     from framework.sb3_policies import _SB3Policy
-    from games.atari import env as atari_env
-    from games.atari.actions import DISCRETE_ACTIONS, io_encoding_for
+    from games.atari.actions import io_encoding_for
     from games.atari.adapter import AtariAdapter
     from games.atari.obs_spec import ATARI_OBS_SPEC
 
@@ -78,7 +77,8 @@ def eval_atari(experiment_name: str, args) -> dict | None:
         experiment_dir,
         weights_file,
         os.path.join(experiment_dir, "reward_config.yaml"),
-        {**p, "policy_type": policy_type},
+        # The env and action table are the adapter's, as in training, with a game window.
+        {**p, "policy_type": policy_type, "in_game_episode_s": max_episode_time_s, "render_mode": "human"},
         track_override,
     )
     try:
@@ -97,7 +97,7 @@ def eval_atari(experiment_name: str, args) -> dict | None:
             policy = policy_cls._construct_or_resume(
                 obs_spec=ATARI_OBS_SPEC,
                 head_names=["action"],
-                discrete_actions=DISCRETE_ACTIONS,
+                discrete_actions=spec.discrete_actions,
                 weights_file=weights_file,
                 policy_params=policy_params,
                 re_initialize=False,
@@ -125,13 +125,8 @@ def eval_atari(experiment_name: str, args) -> dict | None:
     print("=" * 56)
     print()
 
-    env = atari_env.make_env(
-        experiment_dir=experiment_dir,
-        map_name=map_name,
-        max_episode_time_s=max_episode_time_s,
-        render_mode="human",
-        row_actions=io_encoding is None,
-    )
+    # Built here, so that an interrupt while the game starts is not taken for one during play.
+    env = spec.make_env_fn()
     spec = dataclasses.replace(spec, make_env_fn=lambda: env)
 
     rows: list[dict] = []  # one per requested episode

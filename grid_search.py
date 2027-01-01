@@ -997,11 +997,14 @@ def _run_distributed(
         experiment_dir, _, _ = _setup_experiment_dir(
             adapter, name, t, r, track_override, keep_weights=not re_initialize
         )
-        track = adapter.track_label(t, track_override)
         combo_specs.append(
             ComboSpec(
                 name=name,
-                track=track,
+                # The override itself, as in _run_local: the worker hands it to the adapter,
+                # which resolves the track/map from it and training_params. A label such as
+                # sc2_<Map> here would be taken for the map's name.
+                track=track_override or "",
+                label=adapter.track_label(t, track_override),
                 training_params=t,
                 reward_params=r,
                 game=game_name,

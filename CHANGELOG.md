@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — headless StarCraft II install: re-runs on a small disk, bare containers (issue #715)
+
+- After an interrupted unpack, `scripts/sc2_headless/install.sh` counts the partly unpacked game as
+  already on disk, so a re-run that fits is no longer refused.
+- It runs `apt-get update` once before installing a missing `curl` or `unzip`.
+- The messages for a refused host name every host: GitHub downloads redirect to
+  `release-assets.githubusercontent.com`, and `uv` fetches Python from `releases.astral.sh` first.
+
 ### Added — seeded StarCraft II evaluation and paired comparison (issue #724)
 
 - `python -m games.sc2.benchmark score <dir> --seeds N --out <file>` plays the fixed episode seeds from

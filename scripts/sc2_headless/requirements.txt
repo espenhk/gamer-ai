@@ -1,0 +1,51 @@
+# Python packages for a headless SC2 training machine (scripts/sc2_headless/install.sh).
+# Python 3.11. The versions the project's SC2 runs used; bump them together with
+# a fresh run of install.sh, smoke test included.
+
+# Repository core (pyproject.toml) and scripts/long_run.py.
+numpy==2.4.6
+gymnasium==1.4.0
+pyyaml==6.0.5
+matplotlib==3.11.2
+
+# The `sc2` Poetry group.
+pysc2==4.0.0
+protobuf==3.20.3
+
+# Pulled in by the packages above; pinned so a new release cannot break an install.
+absl-py==2.5.1
+certifi==2026.11.20
+charset-normalizer==3.5.3
+cloudpickle==3.1.3
+contourpy==1.3.3
+cycler==0.12.1
+deepdiff==9.3.0
+dm-env==2.0
+dm-env-rpc==1.2.0
+enum34==1.1.10
+farama-notifications==0.0.6
+fonttools==4.69.1
+googleapis-common-protos==1.73.0
+grpcio==1.86.1
+idna==3.22
+immutabledict==4.3.1
+kiwisolver==1.5.1
+mock==5.2.0
+mpyq==0.2.5
+orderly-set==5.5.0
+packaging==26.4
+pillow==13.0.0
+portpicker==1.6.0
+psutil==7.2.2
+pygame==2.6.1
+pyparsing==3.3.4
+python-dateutil==4.0.0
+requests==2.34.2
+s2clientprotocol==5.0.17.98745.0
+s2protocol==5.0.17.98745.0
+scipy==1.17.1
+sk-video==1.1.10
+typing-extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+websocket-client==1.9.2

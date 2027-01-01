@@ -131,6 +131,7 @@ jobs:
               - 'tests/test_build_centerline.py'
             sc2:
               - 'games/sc2/**'
+              - 'scripts/sc2_headless/**'
               - 'framework/**'
               - 'main.py'
               - 'pyproject.toml'

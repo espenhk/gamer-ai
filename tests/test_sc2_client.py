@@ -2705,7 +2705,7 @@ class TestFUColumns(unittest.TestCase):
 
     def test_new_columns(self):
         self.assertEqual(self._FU.energy, 4)
-        self.assertEqual(self._FU.transport_slots_taken, 5)
+        self.assertEqual(self._FU.cargo_space_taken, 5)
         self.assertEqual(self._FU.build_progress, 6)
         self.assertEqual(self._FU.health_ratio, 7)
         self.assertEqual(self._FU.shield_ratio, 8)
@@ -2724,7 +2724,7 @@ class TestFUColumns(unittest.TestCase):
         self.assertEqual(self._FU.assigned_harvesters, 23)
         self.assertEqual(self._FU.ideal_harvesters, 24)
         self.assertEqual(self._FU.order_length, 26)
-        self.assertEqual(self._FU.tag, 27)
+        self.assertEqual(self._FU.tag, 29)
 
     def test_all_values_unique(self):
         """No two columns share the same index."""
@@ -2732,9 +2732,9 @@ class TestFUColumns(unittest.TestCase):
         self.assertEqual(len(vals), len(set(vals)))
 
     def test_contiguous_coverage(self):
-        """Column indices cover 0..27 with no gaps."""
+        """Column indices cover 0..26 with no gaps, plus PySC2's tag column, 29."""
         vals = sorted(v for k, v in vars(self._FU).items() if not k.startswith("_"))
-        self.assertEqual(vals, list(range(28)))
+        self.assertEqual(vals, [*range(27), 29])
 
 
 # ---------------------------------------------------------------------------
@@ -2952,6 +2952,80 @@ class TestSC2ClientActionToCallSnapsRefinery(unittest.TestCase):
         # Downstream int-truncation must land on the geyser pixel exactly.
         self.assertEqual(int(float(self._captured_action[1]) * 63), 30)
         self.assertEqual(int(float(self._captured_action[2]) * 63), 40)
+
+
+# ---------------------------------------------------------------------------
+# ANY_UNIT selection skips what cannot take the order (issue #633)
+# ---------------------------------------------------------------------------
+
+
+class TestAnyUnitSelectorSkipsImmobile(unittest.TestCase):
+    """No army: Move_screen must not be queued behind a building selection."""
+
+    NAMES = {
+        1: "Nexus",
+        2: "Probe",
+        3: "Hatchery",
+        4: "Larva",
+        5: "Drone",
+        6: "Marine",
+        7: "RavagerCocoon",
+        8: "SupplyDepotLowered",
+    }
+    MOVE, RALLY = 2, 18  # Move_screen, Rally_Workers_screen
+
+    def setUp(self):
+        self.client = SC2Client(map_name="Simple64")
+        self.client._unit_type_id_to_name = self.NAMES
+        self.client._available_actions = {0}  # nothing selected, no army
+        self.client._selected_count = 0.0
+
+    def _show(self, *names):
+        """Put friendly units on screen, the i-th at (10 * (i + 1), 10 * (i + 1))."""
+        ids = {name: unit_id for unit_id, name in self.NAMES.items()}
+        rows = np.zeros((len(names), 30), dtype=np.int32)
+        for i, name in enumerate(names):
+            rows[i, 0], rows[i, 1] = ids[name], 1
+            rows[i, 12] = rows[i, 13] = 10 * (i + 1)
+        self.client._update_unit_screen_positions({"feature_units": rows})
+
+    def _resolve(self, fn_idx):
+        return self.client._resolve_action(np.array([fn_idx, 0.5, 0.5, 0], dtype=np.float32))
+
+    def _selected_pixel(self, action):
+        self.assertEqual(int(action[0]), 6)  # select_point
+        return round(float(action[1]) * 63)
+
+    def test_nexus_and_probe_selects_the_probe(self):
+        self._show("Nexus", "Probe")
+        selector, deferred = self._resolve(self.MOVE)
+        self.assertEqual(self._selected_pixel(selector), 20)
+        self.assertEqual(int(deferred[0]), self.MOVE)
+
+    def test_larva_is_passed_over_for_the_drone(self):
+        self._show("Hatchery", "Larva", "Drone")
+        self.assertEqual(self._selected_pixel(self._resolve(self.MOVE)[0]), 30)
+
+    def test_cocoon_and_lowered_depot_are_passed_over(self):
+        for immobile in ("RavagerCocoon", "SupplyDepotLowered"):
+            self._show("Hatchery", immobile, "Drone")
+            self.assertEqual(self._selected_pixel(self._resolve(self.MOVE)[0]), 30, immobile)
+
+    def test_combat_unit_still_wins_over_a_worker(self):
+        self._show("Nexus", "Probe", "Marine")
+        self.assertEqual(self._selected_pixel(self._resolve(self.MOVE)[0]), 30)
+
+    def test_only_buildings_selects_nothing_and_masks_the_move(self):
+        self._show("Nexus")
+        executed, deferred = self._resolve(self.MOVE)
+        self.assertEqual(int(executed[0]), self.MOVE)
+        self.assertIsNone(deferred)
+        self.assertFalse(self.client._can_select_for(self.MOVE))
+
+    def test_rally_still_selects_a_building(self):
+        self._show("Nexus")
+        self.assertEqual(self._selected_pixel(self._resolve(self.RALLY)[0]), 10)
+        self.assertTrue(self.client._can_select_for(self.RALLY))
 
 
 if __name__ == "__main__":

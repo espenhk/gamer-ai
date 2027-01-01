@@ -30,6 +30,24 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - The SC2 README records the in-game findings on the slot selections (misses when units stand 2 px or closer) and
   that a move onto an enemy follows it.
 
+### Fixed (SC2 client: selection, attack ranges, self-play state, #633, #634, #644, #654)
+- With no army, a move, attack, stop or hold order could first select a unit that cannot move (a
+  building, larva, egg, cocoon or burrowed unit) and then run as `no_op`. The selection now takes a
+  unit that can move, and with none on screen the order is not offered. This changes behaviour, for
+  saved policies too, only in a step with no army and nothing selected: early ladder play, and the
+  `BuildMarines` and `CollectMineralsAndGas` minigames, which start with a CommandCenter and SCVs.
+  The other minigames are unchanged.
+- Reward shaping (`idle_bonus`, `passive_under_fire_penalty`) saw no attack range for a Lurker
+  (burrowed or not) or a Thor in High Impact Mode: the table used names PySC2 does not have. A screen
+  whose longest-ranged own unit is one of these now gets its range instead of a shorter one or the
+  screen-size fallback. No observation input changes.
+- The tag column constant is 29, PySC2's, not 27 (the first order id). Nothing reads it.
+- Self-play only: the opponent's turn overwrote the primary player's state (`last_fn_idx` and so
+  `action_fn_idx` and the `rich` preset's `last_fn_*`), its order was checked against the primary's
+  `available_actions`, and the two shared the buildings seen, the explored map and the previous score.
+  Each player now has its own. Self-play runs saved before this trained on the mixed values.
+- Docs: `docs/research/competing-projects.md` gave 103 inputs for the `rich` preset; it has 323.
+
 ### Changed (Atari action choice for linear and evolutionary policies, #699) — **breaking**
 - `hill_climbing`, `genetic`, `cmaes`, `neural_net` and `lstm` on Atari now have one output per
   legal action of the game and send the highest one, instead of cutting one value into bins; the

@@ -1393,7 +1393,7 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - screen_visibility_frac: all visible → 1.0; half visible → 0.25; fogged not counted; None screen / missing layer → 0
 - screen_unit_density_aa_mean: mean of unit_density_aa layer; zero layer; None screen / missing layer → 0
 - self_weapon_cooldown_mean: mean for alliance==1 from col 25; all ready → 0; no self units → 0; missing feature_units → 0; too few cols → 0
-- `TestAnyUnitSelectorSkipsImmobile` (#633): with no army, the move is queued behind a `select_point` on a Probe, not the Nexus, on a Drone, not a larva, and on a Marine before a worker; with only buildings there is no selector; a rally order still selects a building
+- `TestAnyUnitSelectorSkipsImmobile` (#633): with no army, the move is queued behind a `select_point` on a Probe, not the Nexus, on a Drone, not a larva, a cocoon or a lowered depot, and on a Marine before a worker; with only buildings there is no selector; a rally order still selects a building
 - alerts: empty array → 0; one alert → 1; two alerts → 2; missing key → 0; None value → 0; alert_count present in ladder names
 - minimap enemy centroid: minimap_enemy_cx/cy computed from player_relative==4 layer; correct when beacon present; zero when no beacon on minimap (edge case)
 - `test_neutral_targets_reach_obs_only_on_target_minigames`: neutral (beacon / shard) pixels fill the `*_enemy_*` obs dims on MoveToBeacon and CollectMineralShards only; `info` is unchanged

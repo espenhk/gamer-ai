@@ -2954,10 +2954,6 @@ class TestSC2ClientActionToCallSnapsRefinery(unittest.TestCase):
         self.assertEqual(int(float(self._captured_action[2]) * 63), 40)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ---------------------------------------------------------------------------
 # ANY_UNIT selection skips what cannot take the order (issue #633)
 # ---------------------------------------------------------------------------
@@ -2966,7 +2962,16 @@ if __name__ == "__main__":
 class TestAnyUnitSelectorSkipsImmobile(unittest.TestCase):
     """No army: Move_screen must not be queued behind a building selection."""
 
-    NAMES = {1: "Nexus", 2: "Probe", 3: "Hatchery", 4: "Larva", 5: "Drone", 6: "Marine"}
+    NAMES = {
+        1: "Nexus",
+        2: "Probe",
+        3: "Hatchery",
+        4: "Larva",
+        5: "Drone",
+        6: "Marine",
+        7: "RavagerCocoon",
+        8: "SupplyDepotLowered",
+    }
     MOVE, RALLY = 2, 18  # Move_screen, Rally_Workers_screen
 
     def setUp(self):
@@ -3001,6 +3006,11 @@ class TestAnyUnitSelectorSkipsImmobile(unittest.TestCase):
         self._show("Hatchery", "Larva", "Drone")
         self.assertEqual(self._selected_pixel(self._resolve(self.MOVE)[0]), 30)
 
+    def test_cocoon_and_lowered_depot_are_passed_over(self):
+        for immobile in ("RavagerCocoon", "SupplyDepotLowered"):
+            self._show("Hatchery", immobile, "Drone")
+            self.assertEqual(self._selected_pixel(self._resolve(self.MOVE)[0]), 30, immobile)
+
     def test_combat_unit_still_wins_over_a_worker(self):
         self._show("Nexus", "Probe", "Marine")
         self.assertEqual(self._selected_pixel(self._resolve(self.MOVE)[0]), 30)
@@ -3016,3 +3026,7 @@ class TestAnyUnitSelectorSkipsImmobile(unittest.TestCase):
         self._show("Nexus")
         self.assertEqual(self._selected_pixel(self._resolve(self.RALLY)[0]), 10)
         self.assertTrue(self.client._can_select_for(self.RALLY))
+
+
+if __name__ == "__main__":
+    unittest.main()

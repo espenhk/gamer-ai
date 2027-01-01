@@ -803,10 +803,6 @@ class TestTrainRLSelfPlayModes(unittest.TestCase):
         self._run_with_mode("top_n")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ---------------------------------------------------------------------------
 # Each player's state is its own (issue #654)
 # ---------------------------------------------------------------------------
@@ -938,3 +934,7 @@ class TestSC2SelfPlayStatePerPlayer(unittest.TestCase):
         self._reset(without, without)
         self.assertEqual(self.client._opponent_state["_owned_buildings"], frozenset())
         self.assertEqual(self._last_fn(self.client._opponent_obs), [self.NOOP])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,10 +18,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ## [Unreleased]
 
 ### Fixed (SC2 client: selection, attack ranges, self-play state, #633, #634, #644, #654)
-- With no army, a move, attack, stop or hold order could first select a building (or a larva) and then
-  run as `no_op`. The selection now takes a unit that can move, and with none on screen the order is not
-  offered. This changes behaviour, for saved policies too, only in a step with no army and nothing
-  selected: early ladder play. Minigames start with an army.
+- With no army, a move, attack, stop or hold order could first select a unit that cannot move (a
+  building, larva, egg, cocoon or burrowed unit) and then run as `no_op`. The selection now takes a
+  unit that can move, and with none on screen the order is not offered. This changes behaviour, for
+  saved policies too, only in a step with no army and nothing selected: early ladder play, and the
+  `BuildMarines` and `CollectMineralsAndGas` minigames, which start with a CommandCenter and SCVs.
+  The other minigames are unchanged.
 - Reward shaping (`idle_bonus`, `passive_under_fire_penalty`) saw no attack range for a Lurker
   (burrowed or not) or a Thor in High Impact Mode: the table used names PySC2 does not have. A screen
   whose longest-ranged own unit is one of these now gets its range instead of a shorter one or the

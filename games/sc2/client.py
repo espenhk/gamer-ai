@@ -65,22 +65,56 @@ _ANY_UNIT_FN_IDS: frozenset[int] = frozenset(
 # The ANY_UNIT functions a building can run; every other one is a no_op on it.
 _RALLY_FN_IDS: frozenset[int] = frozenset(i for i in _ANY_UNIT_FN_IDS if FUNCTION_IDS[i].startswith("Rally_"))
 
-# Unit types that cannot take a move or attack order.  STRUCTURE_NAMES is the
-# tech tree's list; the rest are the other immobile types.  Flying buildings and
-# uprooted crawlers can move and are left out.
+# Unit types that cannot be told to move.  STRUCTURE_NAMES is the tech tree's
+# list; for the rest, every Terran, Protoss and Zerg type in pysc2.lib.units was
+# spawned in SC2 4.10 and asked for its abilities.  Flying buildings and uprooted
+# crawlers can move.  Some of these can still attack (a sieged tank), but count as
+# army, so select_army takes them.
 _IMMOBILE_NAMES: frozenset[str] = STRUCTURE_NAMES | {
     "AssimilatorRich",
     "AutoTurret",
+    "BanelingBurrowed",
+    "BanelingCocoon",
+    "BroodLordCocoon",
     "Cocoon",
     "CreepTumorQueen",
+    "DroneBurrowed",
     "ExtractorRich",
+    "ForceField",
+    "HydraliskBurrowed",
+    "InfestedTerranBurrowed",
+    "InfestedTerranCocoon",
+    "KD8Charge",
     "Larva",
+    "LiberatorAG",
+    "LurkerBurrowed",
+    "LurkerCocoon",
+    "Nuke",
     "NydusCanal",
+    "ObserverSurveillanceMode",
+    "OverlordTransportCocoon",
+    "OverseerCocoon",
+    "OverseerOversightMode",
+    "ParasiticBombDummy",
+    "PointDefenseDrone",
     "PylonOvercharged",
+    "QueenBurrowed",
+    "RavagerBurrowed",
+    "RavagerCocoon",
     "Reactor",
     "RefineryRich",
+    "RepairDrone",
+    "RoachBurrowed",
     "SensorTower",
+    "SiegeTankSieged",
+    "StasisTrap",
+    "SupplyDepotLowered",
+    "SwarmHostBurrowed",
     "TechLab",
+    "UltraliskBurrowed",
+    "WarpPrismPhasing",
+    "WidowMineBurrowed",
+    "ZerglingBurrowed",
 }
 
 logger = logging.getLogger(__name__)
@@ -1053,8 +1087,8 @@ class SC2Client:
 
         Prefers ``select_army`` when PySC2 reports it available; otherwise
         ``select_point`` on a non-worker unit that can move, then on a worker,
-        from the ``feature_units`` cache.  With nothing but buildings (or larvae)
-        on screen there is nothing to select and this returns None: the mask
+        from the ``feature_units`` cache.  With nothing on screen that can move
+        (buildings, larvae, cocoons) there is nothing to select and this returns None: the mask
         then drops *fn_idx*, and one that arrives anyway is a ``no_op``.
         Rally orders are for buildings, so for them a building also counts.
         """

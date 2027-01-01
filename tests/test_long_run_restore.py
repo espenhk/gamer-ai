@@ -18,6 +18,7 @@ import json
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -114,23 +115,21 @@ def _form(form: str, machine: Path) -> list[str]:
     return ["foo/x" if form == "name" else "x"]
 
 
+def _train_snapshot(form: str, root: Path) -> tuple[Path, Path]:
+    first, remote = _machine(root / "first"), root / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    track = [] if form == "plain" else ["--track", "Acrobot-v1"]
+    _chunk(first, remote, *_form(form, first), "--game", "gym_classic", *track)
+    assert _folders(first) == {FOLDERS[form]}
+    return first, remote
+
+
 @pytest.fixture(scope="module")
 def trained(tmp_path_factory):
-    """``(machine, remote)`` of each starting snapshot, trained at its first use."""
-    made: dict[str, tuple[Path, Path]] = {}
-
-    def get(form: str) -> tuple[Path, Path]:
-        if form not in made:
-            root = tmp_path_factory.mktemp(form)
-            first, remote = _machine(root / "first"), root / "remote.git"
-            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
-            track = [] if form == "plain" else ["--track", "Acrobot-v1"]
-            _chunk(first, remote, *_form(form, first), "--game", "gym_classic", *track)
-            assert _folders(first) == {FOLDERS[form]}
-            made[form] = (first, remote)
-        return made[form]
-
-    return get
+    """``(machine, remote)`` of each starting snapshot; they are trained side by side."""
+    roots = {form: tmp_path_factory.mktemp(form) for form in FOLDERS}
+    with ThreadPoolExecutor(len(roots)) as pool:
+        return dict(zip(roots, pool.map(_train_snapshot, roots, roots.values()), strict=True))
 
 
 @pytest.fixture
@@ -138,7 +137,7 @@ def start(trained, tmp_path):
     """A copy of a starting snapshot for one test to change."""
 
     def copy(form: str) -> tuple[Path, Path]:
-        first, remote = trained(form)
+        first, remote = trained[form]
         shutil.copytree(first, tmp_path / "first")
         shutil.copytree(remote, tmp_path / "remote.git")
         return tmp_path / "first", tmp_path / "remote.git"

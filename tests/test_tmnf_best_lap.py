@@ -184,6 +184,7 @@ def test_episode_counters_survive_a_resume(tmp_path):
     env, game = _env(str(tmp_path))
     env._max_episode_time_s = -1.0
     env.reset()
+    game.tick()
     env.step(_DRIVE)
     assert json.loads((tmp_path / STATE_NAME).read_text()) == {"episodes": 1, "total_steps": 1}
 

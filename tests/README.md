@@ -1093,7 +1093,7 @@ files are written without crashing).
 ## CarRacing
 
 ### test_car_racing_lateral_offset.py — CarRacing across-track lateral features (regression)
-- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
+- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The `lookahead_{s}_lat` scales are `3.5 * s` (gymnasium's checkpoint spacing times the steps ahead); left and right arcs give mirrored values (also a left and a right bend of a generated track); on the centreline of 5 tracks and over a seeded 600-step scripted drive they stay within the scale and take both signs; weights recorded with the old scale of 5 are refused and `--re-initialize` discards them (issue #716). Not tested: the ranges under a trained policy, or whether learning changes. The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
 - lookahead `lat` features are across-track with the same sign convention
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 

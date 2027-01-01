@@ -17,6 +17,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed (CarRacing lookahead scale, #716), breaking
+- `lookahead_{step}_lat` is now scaled by the distance ahead along the road, `3.5 * step`
+  (17.5, 52.5 and 105 for the default steps), instead of 5.0. The features reached about 20 times
+  their scale, so the Q-table policies clipped them into the outer bins and other policies got
+  inputs far larger than the rest. The raw values are unchanged.
+- **Every saved CarRacing policy from before this change (weights, Q-tables, SB3 models and
+  checkpoints) is refused** on resume, `--eval` and warm start. Train under a new experiment name,
+  or pass `--re-initialize`, which moves the old policy to `discarded/`. To keep using an old
+  policy, run a code version from before this change.
+
 ### Fixed (SC2 headless install disk check, #736)
 - `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
   Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`

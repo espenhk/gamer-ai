@@ -72,7 +72,11 @@ class CarRacingAdapter:
     ) -> GameSpec:
         from games.car_racing.actions import DISCRETE_ACTIONS
         from games.car_racing.analytics import save_experiment_results
-        from games.car_racing.obs_spec import build_car_racing_obs_spec_from_steps, build_lookahead_steps
+        from games.car_racing.obs_spec import (
+            IO_ENCODING,
+            build_car_racing_obs_spec_from_steps,
+            build_lookahead_steps,
+        )
 
         # Configurable lookahead schedule (mirrors games/tmnf/adapter.py).
         # Leaving both keys unset reproduces the legacy 3-point schedule exactly.
@@ -100,6 +104,7 @@ class CarRacingAdapter:
             reward_config_file=reward_cfg_file,
             save_results_fn=save_experiment_results,
             game_name=self.name,
+            io_encoding=IO_ENCODING,
         )
 
     def build_probe(self, training_params: dict) -> ProbeSpec | None:

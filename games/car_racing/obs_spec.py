@@ -33,6 +33,14 @@ N_LOOKAHEAD: int = 3
 # Track-checkpoint-index offsets (relative to the nearest point) for each
 # lookahead slot (legacy default).
 LOOKAHEAD_STEPS: list[int] = [5, 15, 30]
+# Distance between two track checkpoints (gymnasium's ``TRACK_DETAIL_STEP``,
+# 21 / 6).  ``s`` checkpoints ahead is ``s * 3.5`` units along the road, which is
+# about the most the waypoint can be to one side, so it scales
+# ``lookahead_{s}_lat`` (issue #716).
+CHECKPOINT_SPACING: float = 3.5
+
+#: Tag for saved weights: ``lookahead_*_lat`` scaled by distance ahead (issue #716).
+IO_ENCODING = "car_racing-lookahead-lat-by-distance"
 
 
 def build_lookahead_steps(
@@ -82,7 +90,10 @@ def _lookahead_dims(lookahead_steps: list[int]) -> list[ObsDim]:
     for each entry in *lookahead_steps*, in order."""
     dims: list[ObsDim] = []
     for step in lookahead_steps:
-        dims.append(ObsDim(f"lookahead_{step}_lat", 5.0, f"Lateral offset {step} checkpoints ahead (track units)"))
+        lat_scale = CHECKPOINT_SPACING * max(1, abs(step))
+        dims.append(
+            ObsDim(f"lookahead_{step}_lat", lat_scale, f"Lateral offset {step} checkpoints ahead (track units)")
+        )
         dims.append(ObsDim(f"lookahead_{step}_yaw", 3.14159, f"Heading change {step} checkpoints ahead (rad)"))
     return dims
 

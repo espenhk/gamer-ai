@@ -10,11 +10,14 @@ unit tests can mock the client without installing the SC2 binary.
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import random
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -58,6 +61,27 @@ REFINERY_FN_IDS: frozenset[int] = frozenset({22, 51, 82})
 _ANY_UNIT_FN_IDS: frozenset[int] = frozenset(
     i for i, pre in PRECONDITIONS.items() if pre.required_selection == SelectionReq.ANY_UNIT
 )
+
+# The ANY_UNIT functions a building can run; every other one is a no_op on it.
+_RALLY_FN_IDS: frozenset[int] = frozenset(i for i in _ANY_UNIT_FN_IDS if FUNCTION_IDS[i].startswith("Rally_"))
+
+# Unit types that cannot take a move or attack order.  STRUCTURE_NAMES is the
+# tech tree's list; the rest are the other immobile types.  Flying buildings and
+# uprooted crawlers can move and are left out.
+_IMMOBILE_NAMES: frozenset[str] = STRUCTURE_NAMES | {
+    "AssimilatorRich",
+    "AutoTurret",
+    "Cocoon",
+    "CreepTumorQueen",
+    "ExtractorRich",
+    "Larva",
+    "NydusCanal",
+    "PylonOvercharged",
+    "Reactor",
+    "RefineryRich",
+    "SensorTower",
+    "TechLab",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +137,7 @@ _UNIT_ATTACK_RANGE_GU: dict[str, float] = {
     "SiegeTank": 7.0,
     "SiegeTankSieged": 13.0,
     "Thor": 7.0,
-    "ThorAP": 7.0,
+    "ThorHighImpactMode": 7.0,
     "VikingAssault": 6.0,
     "Banshee": 6.0,
     "Battlecruiser": 6.0,
@@ -149,8 +173,8 @@ _UNIT_ATTACK_RANGE_GU: dict[str, float] = {
     "BroodLord": 10.0,
     "SpineCrawler": 7.0,
     "SporeCrawler": 7.0,
-    "LurkerMP": 8.0,
-    "LurkerMPBurrowed": 10.0,
+    "Lurker": 8.0,
+    "LurkerBurrowed": 10.0,
 }
 _MARINE_RANGE_GU: float = 5.0
 _MARINE_RANGE_PX_AT_64: float = 20.0
@@ -178,7 +202,7 @@ class _FU:
     health = 2
     shield = 3
     energy = 4
-    transport_slots_taken = 5
+    cargo_space_taken = 5
     build_progress = 6
     health_ratio = 7
     shield_ratio = 8
@@ -200,7 +224,7 @@ class _FU:
     ideal_harvesters = 24
     weapon_cooldown = 25
     order_length = 26
-    tag = 27
+    tag = 29
 
 
 # ---------------------------------------------------------------------------
@@ -310,6 +334,29 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
     return _pysc2_id_to_fn_idx
 
 
+# What SC2Client keeps per player.  In self-play the opponent's values are swapped
+# in for its turn, so neither player reads or overwrites the other's.  Anything
+# new that _action_to_call or _timestep_to_obs_info writes belongs here.
+_PLAYER_STATE: tuple[str, ...] = (
+    "_available_actions",
+    "_available_fn_ids",
+    "_completed_upgrades",
+    "_cumulative_score",
+    "_explored_mask",
+    "_fn_ids_cache_keys",
+    "_fn_ids_cache_result",
+    "_geyser_screen_positions",
+    "_last_fn_idx",
+    "_last_target_xy",
+    "_minerals",
+    "_owned_buildings",
+    "_owned_buildings_seen",
+    "_screen_xy_by_unit_type",
+    "_selected_count",
+    "_selected_unit_types",
+    "_vespene",
+)
+
 # Minigames whose objective (beacon, mineral shards) is player_relative NEUTRAL.
 _NEUTRAL_TARGET_MAPS = frozenset({"MoveToBeacon", "CollectMineralShards"})
 
@@ -339,7 +386,8 @@ EPISODE_SEED_STRIDE = 30
 # unit slot on top, and a quickload rewinds the slots: with no further restarts
 # the MoveToBeacon marine was under the beacon in episode 0 of every seed, and
 # seeded scores ran low (issue #734).  Each seed therefore gets 0 to 15 extra
-# restarts, which put the marine on top about as often as unseeded play does.
+# restarts, which put the marine on top in about a third of episodes, against a
+# quarter unseeded.
 EPISODE_SEED_OFFSETS = 16
 
 
@@ -537,6 +585,24 @@ class SC2Client:
         # eyeball units / buildings / upgrades / valid action set without
         # tailing 22.4 obs/s of raw step logs.  (Issue #346 follow-up.)
         self._last_state_log_wall_s: float | None = None
+        # The self-play opponent's copy of _PLAYER_STATE.
+        self._opponent_state: dict[str, Any] = self._copy_player_state()
+
+    def _copy_player_state(self) -> dict[str, Any]:
+        return {name: copy.copy(getattr(self, name)) for name in _PLAYER_STATE}
+
+    @contextmanager
+    def _as_opponent(self) -> Iterator[None]:
+        """Run the block with the self-play opponent's player state."""
+        own = {name: getattr(self, name) for name in _PLAYER_STATE}
+        for name, value in self._opponent_state.items():
+            setattr(self, name, value)
+        try:
+            yield
+        finally:
+            self._opponent_state = {name: getattr(self, name) for name in _PLAYER_STATE}
+            for name, value in own.items():
+                setattr(self, name, value)
 
     # ------------------------------------------------------------------
     # Public interface
@@ -577,8 +643,11 @@ class SC2Client:
         self._unit_slots.reset()
         self._opponent_unit_slots.reset()
         self._last_target_xy = None
+        # Everything above is fresh: both players start the episode from it.
+        self._opponent_state = self._copy_player_state()
         if self._self_play and len(timesteps) > 1:
-            self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1], self._opponent_unit_slots)
+            with self._as_opponent():
+                self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1], self._opponent_unit_slots)
         return self._timestep_to_obs_info(timesteps[0])
 
     def check_episode_seed_support(self) -> None:
@@ -702,13 +771,13 @@ class SC2Client:
                 else np.zeros(len(self._obs_names), dtype=np.float32)
             )
             opp_action = self._opponent_policy(opp_obs)
-            own_target_xy = self._last_target_xy
-            opp_fn_call = self._action_to_call(np.asarray(opp_action, dtype=np.float32), self._opponent_unit_slots)
-            self._last_target_xy = own_target_xy
+            with self._as_opponent():
+                opp_fn_call = self._action_to_call(np.asarray(opp_action, dtype=np.float32), self._opponent_unit_slots)
             timesteps = self._sc2_env.step([fn_call, opp_fn_call])
             # Update cached opponent observation for the next step.
             if len(timesteps) > 1:
-                self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1], self._opponent_unit_slots)
+                with self._as_opponent():
+                    self._opponent_obs, _ = self._timestep_to_obs_info(timesteps[1], self._opponent_unit_slots)
         else:
             timesteps = self._sc2_env.step([fn_call])
         timestep = timesteps[0]
@@ -941,7 +1010,7 @@ class SC2Client:
 
         # ANY_UNIT — any non-building unit selected is fine.
         if pre.required_selection == SelectionReq.ANY_UNIT:
-            selector = self._pick_any_unit_selector()
+            selector = self._pick_any_unit_selector(fn_idx)
             if selector is None:
                 return action, None  # no recourse; PySC2 will no-op it
             return selector, action
@@ -976,15 +1045,18 @@ class SC2Client:
         action could only run as ``no_op``.
         """
         if fn_idx in _ANY_UNIT_FN_IDS:
-            return self._pick_any_unit_selector() is not None
+            return self._pick_any_unit_selector(fn_idx) is not None
         return self._pick_typed_selector(PRECONDITIONS[fn_idx].selection_target) is not None
 
-    def _pick_any_unit_selector(self) -> np.ndarray | None:
+    def _pick_any_unit_selector(self, fn_idx: int) -> np.ndarray | None:
         """Return a ``select_*`` action that picks any visible friendly unit.
 
         Prefers ``select_army`` when PySC2 reports it available; otherwise
-        falls back to ``select_point`` on any non-worker, non-structure
-        unit cached from ``feature_units``.
+        ``select_point`` on a non-worker unit that can move, then on a worker,
+        from the ``feature_units`` cache.  With nothing but buildings (or larvae)
+        on screen there is nothing to select and this returns None: the mask
+        then drops *fn_idx*, and one that arrives anyway is a ``no_op``.
+        Rally orders are for buildings, so for them a building also counts.
         """
         from games.sc2.actions import WARMUP_ACTION  # select_army at fn_idx=1
 
@@ -995,7 +1067,7 @@ class SC2Client:
             return WARMUP_ACTION.copy()
         # No army — try select_point on any cached friendly unit.
         for name, (sx, sy) in self._screen_xy_by_unit_type.items():
-            if name in WORKER_NAMES:
+            if name in WORKER_NAMES or (name in _IMMOBILE_NAMES and fn_idx not in _RALLY_FN_IDS):
                 continue
             return self._select_point_action(sx, sy)
         # Last-ditch: select any worker.

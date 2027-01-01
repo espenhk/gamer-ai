@@ -88,6 +88,8 @@ DEP_INSTALLED_BY = {
     # pytest.importorskip("stable_baselines3") / ("sb3_contrib"); the test-sb3
     # job installs CPU torch + SB3.  test-framework still collects (and skips) it.
     "tests/test_sb3_policies.py": "tests.yml:test-sb3",
+    # pytest.importorskip("pysc2..."); the sc2 job pip-installs PySC2.
+    "tests/test_sc2_client_realmodules.py": "integration-tests.yml:sc2",
 }
 # 2. No job installs the dependency, so CI never actually runs the file:
 #    map file -> reason.  Prefer wiring the dependency into a job instead.

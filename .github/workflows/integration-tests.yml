@@ -114,6 +114,7 @@ jobs:
               - 'games/sc2/**'
               - 'tests/integration/test_sc2.py'
               - 'tests/test_sc2_replay_bc_realmodules.py'
+              - 'tests/test_sc2_client_realmodules.py'
               - 'framework/**'
               - 'main.py'
               - 'grid_search.py'
@@ -316,10 +317,10 @@ jobs:
           echo "Maps installed:"
           ls -la "$MAPS_DIR"
 
-      - name: Run SC2 replay BC against the real PySC2 (no binary needed)
+      - name: Run SC2 client and replay BC against the real PySC2 (no binary needed)
         env:
           PYTHONPATH: .
-        run: python -m pytest tests/test_sc2_replay_bc_realmodules.py -v -rs
+        run: python -m pytest tests/test_sc2_client_realmodules.py tests/test_sc2_replay_bc_realmodules.py -v -rs
 
       - name: Run SC2 integration tests
         env:

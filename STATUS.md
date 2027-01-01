@@ -1,0 +1,23 @@
+# Long run: sc2-cmaes-dzb-spread
+
+| | |
+|---|---|
+| State | running |
+| Game / experiment | sc2 / long_cmaes_dzb_spread4 |
+| Policy | sc2_cmaes |
+| Progress | 92 of 400 iterations |
+| Best reward | 192.75 |
+| Last checkpoint | 2027-01-01 20:38:27 UTC |
+| Code version | 0.10.12+g4f53334 |
+| Updated | 2027-01-01 20:38:41 UTC |
+
+## Recent chunks
+
+| Ended | Done | Best reward | Relaunches |
+|---|---|---|---|
+| 2027-01-01 20:08:09 UTC | 89 | 192.75 | 0 |
+| 2027-01-01 18:15:59 UTC | 75 | 192.75 | 0 |
+| 2027-01-01 16:20:20 UTC | 61 | 192.75 | 0 |
+| 2027-01-01 14:19:23 UTC | 50 | 192.75 | 0 |
+| 2027-01-01 12:23:23 UTC | 32 | 192.75 | 0 |
+| 2027-01-01 10:29:34 UTC | 16 | 192.75 | 0 |

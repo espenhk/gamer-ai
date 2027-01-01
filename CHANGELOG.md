@@ -28,6 +28,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   whose scale record is unreadable.
 - Docs (#623): `--re-initialize` moves the observation-scale record with the policy and deletes none
   of the policy's files.
+- A grid re-run over a folder whose saved policy is refused for its observation/action encoding
+  (MineRL, Rocket League, Atari) no longer rewrites the folder's config files first.
 - New `GameSpec.former_obs_scales`, for a game that changes a feature's scale
   (`docs/framework/obs_spec.md`).
 

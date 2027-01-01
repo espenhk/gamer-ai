@@ -2,14 +2,24 @@
  "format": 1,
  "files": [
   {
+   "path": "RUN_COMPLETE",
+   "gzip": false,
+   "size": 63
+  },
+  {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 184
+   "size": 183
+  },
+  {
+   "path": "policy_weights.yaml",
+   "gzip": false,
+   "size": 338
   },
   {
    "path": "policy_weights_sb3_checkpoint.zip",
    "gzip": false,
-   "size": 3209378
+   "size": 3209362
   },
   {
    "path": "training_params.yaml",
@@ -22,11 +32,6 @@
    "size": 117
   },
   {
-   "path": "policy_weights.yaml",
-   "gzip": false,
-   "size": 338
-  },
-  {
    "path": "policy_weights_sb3_model.zip",
    "gzip": false,
    "size": 3209378
@@ -35,6 +40,11 @@
    "path": "policy_weights_obs_scales.json",
    "gzip": false,
    "size": 465
+  },
+  {
+   "path": "chunks/chunk_00007.json.gz",
+   "gzip": false,
+   "size": 5965
   },
   {
    "path": "chunks/chunk_00006.json.gz",
@@ -69,42 +79,42 @@
   {
    "path": "results/experiment_data.json",
    "gzip": false,
-   "size": 230121
+   "size": 106189
   },
   {
    "path": "results/results.md",
    "gzip": false,
-   "size": 31729
+   "size": 16013
   },
   {
    "path": "results/reward_trajectory.png",
    "gzip": false,
-   "size": 183082
+   "size": 107801
   },
   {
    "path": "results/reward_moving_average.png",
    "gzip": false,
-   "size": 120965
+   "size": 83717
   },
   {
    "path": "results/standard_score.png",
    "gzip": false,
-   "size": 87584
+   "size": 71834
   },
   {
    "path": "results/termination_reasons.png",
    "gzip": false,
-   "size": 41801
+   "size": 40577
   },
   {
    "path": "results/greedy_action_dist.png",
    "gzip": false,
-   "size": 73679
+   "size": 58213
   },
   {
    "path": "results/greedy_rewards.png",
    "gzip": false,
-   "size": 112506
+   "size": 78794
   }
  ],
  "excluded": [
@@ -113,5 +123,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798790706.7338169
+ "created_at": 1798791964.7746162
 }

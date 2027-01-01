@@ -3,17 +3,17 @@
  "game": "car_racing",
  "experiment": "gs_sac_laptime",
  "branch": "runs/car-racing-sac-laptime",
- "state": "running",
+ "state": "complete",
  "note": "",
  "policy_type": "sac",
  "unit": "timesteps",
- "iterations_done": 1927485,
+ "iterations_done": 2000000,
  "target": 2000000,
  "best_reward": 877.2,
- "last_checkpoint": "2027-01-01 08:00:47 UTC",
+ "last_checkpoint": "2027-01-01 08:25:50 UTC",
  "code_version": "0.10.12+g657285a",
- "updated_at": 1798790706.3166852,
- "updated": "2027-01-01 08:05:06 UTC",
+ "updated_at": 1798791964.314038,
+ "updated": "2027-01-01 08:26:04 UTC",
  "history": [
   {
    "ended": "2026-12-31 20:27:52 UTC",
@@ -54,6 +54,12 @@
   {
    "ended": "2027-01-01 07:34:31 UTC",
    "iterations_done": 1847485,
+   "best_reward": 877.2,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 08:26:04 UTC",
+   "iterations_done": 2000000,
    "best_reward": 877.2,
    "relaunches": 0
   }

@@ -13,9 +13,9 @@ logger = logging.getLogger(__name__)
 
 def eval_atari(experiment_name: str, args) -> None:
     import games.atari.policies  # noqa: F401 — old class names; registration lives in framework/
-    from framework.obs_fingerprint import check_obs_fingerprint
+    from framework.obs_fingerprint import check_io_encoding, check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
-    from games.atari.actions import DISCRETE_ACTIONS
+    from games.atari.actions import DISCRETE_ACTIONS, io_encoding_for
     from games.atari.adapter import AtariAdapter
     from games.atari.env import make_env
     from games.atari.obs_spec import ATARI_OBS_SPEC
@@ -55,6 +55,9 @@ def eval_atari(experiment_name: str, args) -> None:
     if policy_cls is None:
         raise SystemExit(f"Unknown policy_type {policy_type!r} — was the experiment trained with a valid policy?")
 
+    io_encoding = io_encoding_for(policy_type)
+    if io_encoding is not None:
+        check_io_encoding(weights_file, io_encoding)
     check_obs_fingerprint(weights_file, ATARI_OBS_SPEC)
     policy = policy_cls._construct_or_resume(
         obs_spec=ATARI_OBS_SPEC,
@@ -84,6 +87,7 @@ def eval_atari(experiment_name: str, args) -> None:
         map_name=map_name,
         max_episode_time_s=max_episode_time_s,
         render_mode="human",
+        row_actions=io_encoding is None,
     )
 
     scores: list[float] = []

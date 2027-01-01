@@ -17,6 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — Atari: a saturated policy output was sent as the wrong action (issue #688)
+
+- Continuous-head policies on Atari (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`,
+  `ppo`, `a2c`, `sac`, `td3`, `recurrent_ppo`) now split their [-1, 1] output into one equal bin per
+  legal action of the game. Before, exactly 1.0 was sent as action 1 and 0.0 as action 0, so most
+  steps of the linear policies were action 0 or 1.
+- **Breaking:** saved Atari runs of those policies are refused with a `ValueError` (resume,
+  `--eval`, `warm_start_from`). Train under a new experiment name or pass `--re-initialize`.
+- **Scores of linear and LSTM policies (and the other policies above) on Atari from before this
+  change are not comparable with scores from after it.**
+- `epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce` and `qr_dqn` behave as before and their saved
+  runs still load.
+
 ### Added — CMA-ES: diagonal covariance, and a refusal that counts the real memory (issue #695)
 
 - New `policy_params.covariance` for `cmaes` and `sc2_cmaes`: `diagonal` keeps one variance per

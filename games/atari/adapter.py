@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
-from games.atari.actions import DISCRETE_ACTIONS
+from games.atari.actions import DISCRETE_ACTIONS, io_encoding_for
 from games.atari.analytics import save_experiment_results
 from games.atari.env import make_env
 from games.atari.obs_spec import ATARI_OBS_SPEC
@@ -66,6 +66,8 @@ class AtariAdapter:
 
         map_name = track_override or training_params.get("map_name", "Pong-v5")
         render_mode = training_params.get("render_mode")
+        # None for the row-emitting policies, whose saved weights behave as before.
+        io_encoding = io_encoding_for(training_params.get("policy_type", "hill_climbing"))
 
         def _make_env():
             return make_env(
@@ -73,6 +75,7 @@ class AtariAdapter:
                 map_name=map_name,
                 max_episode_time_s=training_params["in_game_episode_s"],
                 render_mode=render_mode,
+                row_actions=io_encoding is None,
             )
 
         return GameSpec(
@@ -86,6 +89,7 @@ class AtariAdapter:
             reward_config_file=reward_cfg_file,
             save_results_fn=save_experiment_results,
             game_name=self.name,
+            io_encoding=io_encoding,
         )
 
     def build_probe(self, training_params: dict) -> ProbeSpec | None:

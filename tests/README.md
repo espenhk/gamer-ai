@@ -110,6 +110,7 @@
   - [test\_sc2\_reinforce\_policy.py — `SC2REINFORCEPolicy` (thin subclass of `TwoHeadREINFORCEPolicy`)](#test_sc2_reinforce_policypy--sc2reinforcepolicy-thin-subclass-of-twoheadreinforce)
   - [test\_sc2\_eval.py — `--eval` evaluation mode](#test_sc2_evalpy----eval-evaluation-mode)
   - [test\_sc2\_play.py — `play_sc2.py` script](#test_sc2_playpy--play_sc2py-script)
+  - [test\_sc2\_champion\_reload.py — reloaded champions play as trained (issue #684)](#test_sc2_champion_reloadpy--reloaded-champions-play-as-trained-issue-684)
   - [test\_sc2\_simple64\_training.py — Simple64 ladder integration](#test_sc2_simple64_trainingpy--simple64-ladder-integration)
   - [test\_sc2\_self\_play.py — `SelfPlayManager` (three self-play opponent modes)](#test_sc2_self_playpy--selfplaymanager-three-self-play-opponent-modes)
   - [test\_sc2\_analytics.py — SC2-specific analytics plots and flags](#test_sc2_analyticspy--sc2-specific-analytics-plots-and-flags)
@@ -1022,7 +1023,7 @@ plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
 **Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
-84-dim move_attack_split, 94-dim move_attack_targets, 103-dim rich) and the get-spec dispatch; the `select_slot_*` and
+84-dim move_attack_split, 94-dim move_attack_targets, 323-dim rich) and the get-spec dispatch; the `select_slot_*` and
 `*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
 split with them); the shard-map attack mask, the no-`no_op` tie break and `initial_fn_bias`; the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
@@ -1054,7 +1055,9 @@ from both parents, evolution, champion YAML round-trip, `from_cfg` defaulting
 missing features to zero); the masked DQN with action-availability masking,
 including a regression test that an illegal action is never bootstrapped from;
 the CNN encoder + CMA-ES variant with spatial obs; the `play_sc2.py` script's
-policy loading, episode loop, lifecycle hooks and outcome handling; a
+policy loading, episode loop, lifecycle hooks and outcome handling; that a
+champion of every loadable `policy_type` reloads through the one loader of
+`--eval`, `--play` and the benchmark to identical actions; a
 Simple64-specific integration suite that runs every supported policy through one
 training-loop iteration against a mocked env, plus trainer-state save/load
 round-trips for cmaes and neural_dqn; and the SC2-specific analytics module
@@ -1371,6 +1374,11 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Play-mode flag: stored / default false; `make_sc2_env` lazy on reset
 - Game loop: present in info / value extracted from obs
 
+### test_sc2_champion_reload.py — reloaded champions play as trained (issue #684)
+- Every loadable SC2 `policy_type`, built with a non-default race and settings, trained a little, saved and reloaded: identical actions on 300 seeded observations (including an `fn_subset` with belief observations and `initial_fn_bias`); a new SC2 policy type without a case fails
+- The comparison notices a lost race mask; a weights file without a `race` key takes the config's; a configured `fn_subset` that does not fit the file is refused
+- `--eval`, `--play` and the benchmark pass the experiment's `training_params` to the loader; `--play` refuses an `enable_belief` champion
+
 ### test_sc2_simple64_training.py — Simple64 ladder integration
 - Obs: 21 dim; reset shape; step 5-tuple
 - Outcomes: win+bonus / loss+penalty; economy reward flows through
@@ -1480,6 +1488,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `TestBugFixes354`: tabular Q-values sum to exactly 1.0 per state (not per-action count-divided);
   DQN terminal transitions store a zero-vector `next_obs` (not the next episode's first obs);
   `sc2_lstm` raises `ValueError` with "episode_starts" in the message when those keys are absent
+- `sc2_neural_dqn` takes `hidden_sizes` (PR #686)
 
 ### test_sc2_bc_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)
 - Protocol surface: `name="sc2"`, `default_target="sc2_reinforce"`, all nine
@@ -1496,6 +1505,9 @@ No SC2 binary. Training on the game with a subset is not tested.
   per-target fitter added to `games.sc2.replay_bc.fit_bc` without the
   corresponding adapter entry fails this test rather than silently being
   unreachable from `--bc`
+- `hidden_sizes`, `n_bins` and `hidden_size` are read from `policy_params`, which
+  wins over the top level; top-level values and `bc_lstm_hidden_size` still work
+  (issue #677)
 
 ## Framework BC seam
 

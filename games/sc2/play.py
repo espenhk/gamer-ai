@@ -83,7 +83,10 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     agent_race = p.get("agent_race", "random")
 
     obs_spec_preset = p.get("obs_spec_preset")
-    policy = _load_champion_policy(weights_file, map_name, obs_spec_preset=obs_spec_preset)
+    if p.get("enable_belief", False):
+        # SC2Client yields no belief features: they are added by SC2Env.
+        raise SystemExit("--play cannot play a champion trained with enable_belief: true. Use --eval.")
+    policy = _load_champion_policy(weights_file, map_name, p)
     action_note = start_evaluation(policy)
 
     print()
@@ -157,10 +160,17 @@ def _run_episode(client: SC2Client, policy) -> None:
 def _load_champion_policy(
     weights_file: str,
     map_name: str,
-    obs_spec_preset: str | None = None,
-    enable_belief: bool = False,
+    training_params: dict,
 ):
     """Return the champion policy loaded from *weights_file*.
+
+    The one loader of ``--eval``, ``--play`` and the benchmark.
+
+    *training_params* is the experiment's ``training_params.yaml``.  It supplies
+    what the policy was built with in training and the weights file does not
+    hold (``agent_race``, ``obs_spec_preset``, ``enable_belief`` and keys of
+    ``policy_params``); a value the file does record wins.  ``initial_fn_bias``
+    only shapes the start of a run and is not applied.
 
     Detection order:
 
@@ -187,9 +197,9 @@ def _load_champion_policy(
 
     from games.sc2.obs_spec import get_spec
 
-    obs_spec = get_spec(map_name, preset=obs_spec_preset)
+    obs_spec = get_spec(map_name, preset=training_params.get("obs_spec_preset"))
 
-    if enable_belief:
+    if training_params.get("enable_belief", False):
         from pathlib import Path
 
         from games.sc2.belief_schema import extend_obs_spec, load_belief_config
@@ -203,32 +213,46 @@ def _load_champion_policy(
     with open(weights_file) as f:
         cfg = yaml.safe_load(f) or {}
 
+    race = training_params.get("agent_race", "random")
+    pp = training_params.get("policy_params") or {}
+
+    def _multi_head():
+        from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
+
+        # As in training, a subset that differs from the file's raises (unset
+        # means all functions).  Only with no config at all does the file decide.
+        fn_ids = pp.get("fn_subset") if training_params else cfg.get("fn_subset")
+        return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec, race=race, fn_ids=fn_ids)
+
+    def _lstm():
+        from games.sc2.sc2_policies import SC2LSTMPolicy
+
+        saved = {"reset_on_episode": pp.get("reset_on_episode", True), **cfg}
+        return SC2LSTMPolicy.from_cfg(saved, obs_spec, race=race)
+
     policy_type = cfg.get("policy_type")
     logger.info("[Play] Loading champion policy (type=%s) from %s", policy_type, weights_file)
 
     if policy_type in ("sc2_genetic", "sc2_cmaes"):
-        from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
-
-        return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec, fn_ids=cfg.get("fn_subset"))
+        return _multi_head()
 
     if policy_type == "sc2_neural_net":
         from games.sc2.sc2_policies import SC2NeuralNetPolicy
 
-        return SC2NeuralNetPolicy.from_cfg(cfg, obs_spec)
+        return SC2NeuralNetPolicy.from_cfg({"race": race, **cfg}, obs_spec)
 
     if policy_type == "sc2_reinforce":
-        return _load_reinforce(cfg, obs_spec)
+        saved = {"race": race, **{k: pp[k] for k in ("spatial_std", "gae_lambda") if k in pp}, **cfg}
+        return _load_reinforce(saved, obs_spec)
 
     if policy_type == "sc2_lstm":
-        from games.sc2.sc2_policies import SC2LSTMPolicy
-
-        return SC2LSTMPolicy.from_cfg(cfg, obs_spec)
+        return _lstm()
 
     if policy_type == "sc2_neural_dqn":
-        return _load_neural_dqn(cfg, obs_spec)
+        return _load_neural_dqn({"race": race, **cfg}, obs_spec)
 
     if policy_type in ("epsilon_greedy", "ucb_q"):
-        return _load_q_table(policy_type, cfg, obs_spec, weights_file)
+        return _load_q_table(policy_type, {**pp, **cfg}, obs_spec, weights_file)
 
     if policy_type == "sc2_cnn":
         # SC2CNNEvolutionPolicy saves its champion as a .npz file (not YAML).
@@ -244,7 +268,7 @@ def _load_champion_policy(
 
         with _np.load(npz_path) as _data:
             n_channels = int(_data["n_channels"])
-        policy = SC2CNNEvolutionPolicy(n_channels=n_channels, obs_spec=obs_spec)
+        policy = SC2CNNEvolutionPolicy(n_channels=n_channels, obs_spec=obs_spec, race=race)
         policy.load_champion(npz_path)
         return policy
 
@@ -298,12 +322,10 @@ def _load_champion_policy(
     if policy_type in (None, "sc2_hierarchical") and "meta_0_weights" in cfg:
         from games.sc2.sc2_policies import SC2HierarchicalLinearPolicy
 
-        return SC2HierarchicalLinearPolicy.from_cfg(cfg, obs_spec)
+        return SC2HierarchicalLinearPolicy.from_cfg(cfg, obs_spec, race=race)
 
     if policy_type is None and ("fn_idx_0_weights" in cfg or "fn_subset" in cfg):
-        from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
-
-        return SC2MultiHeadLinearPolicy.load(weights_file, obs_spec, fn_ids=cfg.get("fn_subset"))
+        return _multi_head()
 
     if policy_type in (None, "cmaes", "genetic") and "fn_idx_weights" in cfg:
         from games.sc2.policies import SC2LinearPolicy

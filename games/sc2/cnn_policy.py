@@ -15,7 +15,7 @@ Architecture (per the issue spec)::
         │
       ┌───┴────┐
     fn_head   spatial_head
-      (6,)       (9,)
+     (116,)     (3455,)
 
 Weights are evolved by the same isotropic ES used by
 :class:`games.sc2.sc2_policies.SC2LSTMEvolutionPolicy` (sample_population /
@@ -51,8 +51,8 @@ logger = logging.getLogger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 
-_N_FUNCS = len(FUNCTION_IDS)  # 6
-_N_SPATIAL_CELLS = len(DISCRETE_ACTIONS)  # 9
+_N_FUNCS = len(FUNCTION_IDS)  # 116
+_N_SPATIAL_CELLS = len(DISCRETE_ACTIONS)  # 3455, one per action row
 
 # Pre-build (x, y) coordinates for each grid cell from DISCRETE_ACTIONS.
 _GRID_XY: list[tuple[float, float]] = [

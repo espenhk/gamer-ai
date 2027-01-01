@@ -60,8 +60,8 @@ screen_layers: []                           # spatial feature layers for sc2_cnn
 minimap_layers: []                          # optional minimap channels (sc2_cnn only; requires screen_size == minimap_size)
 
 # Observation spec preset (issue #126).  Leave unset to use the default
-# mapping: minigame names → "minigame" (13 dims), ladder maps → "ladder"
-# (43 dims).  Override with "rich" (80 dims) for the research-tier
+# mapping: minigame names → "minigame" (15 dims), ladder maps → "ladder"
+# (46 dims).  Override with "rich" (323 dims) for the research-tier
 # superset that adds per-unit-type counts, screen quadrants, top-3 nearest
 # enemies and available-actions / last-action features.  Existing weight
 # files migrate via the standard "missing key → 0.0" path.

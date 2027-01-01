@@ -35,7 +35,12 @@ yourself needs `--bc-warmstart-dir <dir>` as well; on another machine, first cop
 the coordinator's BC directory there (its `policy_weights.yaml` / `.npz`,
 `policy_weights_qtable.npz`, `trainer_state.npz` and
 `policy_weights_obs_scales.json`, whichever exist; an inline `bc:` section writes
-it to `<base_name>__bc_warmstart`). A worker without the flag, or whose files
+it to `<base_name>__bc_warmstart`). Copy `bc_summary.json` too. Workers do not
+compare it, so nothing reports it missing, but an SC2 gradient clone
+(`sc2_reinforce`, `sc2_neural_dqn`) made by an older version carries its
+`bc_clone` mark only through that file: without it the worker trains the clone
+with the clone's own hyperparameters (learning rate included) instead of the
+combination's. A worker without the flag, or whose files
 differ from the coordinator's, reports the combination as failed with that reason
 and exits; the combination is handed out again, up to `distribute.max_attempts`
 times in all.

@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — distributed grid search: workers resolve the track/map as a local grid does (issue #728)
+
+- The coordinator sent each worker the track *label* in place of the track override. An SC2 worker
+  took `sc2_MoveToBeacon` for the map name (wrong map, ladder observation preset unless
+  `obs_spec_preset` was set, weights under `experiments/sc2/<policy_type>/sc2_<Map>/`), and an Atari
+  map id with a `/` arrived with a `_`. Workers now get the override itself, usually none. The
+  coordinator alone needs updating; restart it.
+- A grid search whose `--bc-warmstart-dir` is a combination's own folder no longer marks the model in
+  it as a clone and warm-starts it again (which restarted DQN epsilon): the folder is resumed, and
+  with `--re-initialize` the grid is refused before any folder is written.
+- `docs/distributed.md` lists `bc_summary.json` among the files to copy to another machine.
+
 ### Fixed — SB3 best-model records: leftover files and a kill window (issue #717)
 
 - An SB3 run that starts without a model (no checkpoint, no `*_sb3_model.zip`; also a

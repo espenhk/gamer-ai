@@ -450,11 +450,16 @@ def _check_combo_qtable(adapter, name: str, t: dict[str, Any], track_override: s
     )
 
 
-def _map_combos(base_name: str, map_specs: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
-    """``(name, training_params)`` of every combo of every map's grid."""
+def _map_combos(
+    base_name: str, map_specs: list[dict[str, Any]], reward_spec: dict[str, Any] | None = None
+) -> list[tuple[str, dict[str, Any]]]:
+    """``(name, training_params)`` of every combo of every map's grid.
+
+    Without *reward_spec* the names lack the swept reward params.
+    """
     out = []
     for spec in map_specs:
-        combos, varied_keys = _expand_grid(spec, {})
+        combos, varied_keys = _expand_grid(spec, reward_spec or {})
         for combo in combos:
             name = _make_experiment_name(base_name, combo.get("_flat", {}), varied_keys)
             out.append((name, combo["training_params"]))
@@ -616,6 +621,44 @@ def _holds_only(weights_file: str, source_dir: str) -> bool:
     return True
 
 
+def _is_own_folder(bc_warmstart_dir: str, experiment_dir: str) -> bool:
+    return os.path.realpath(bc_warmstart_dir) == os.path.realpath(experiment_dir)
+
+
+def _own_folder_refusal(bc_warmstart_dir: str) -> str:
+    return (
+        f"The BC warm-start directory {bc_warmstart_dir} is the folder of a run itself, so --re-initialize "
+        "has no separate clone to start it again from. Use a copy of the clone from another folder, or "
+        "leave out --bc-warmstart-dir to start from scratch."
+    )
+
+
+def _check_bc_own_folder(
+    bc_warmstart_dir: str, adapter: Any, combos: list[tuple[str, dict[str, Any]]], track_override: str | None
+) -> None:
+    """For ``--re-initialize``: refuse a BC directory that is a combo's own folder, before any is written.
+
+    *combos* are ``(name, training_params)``.
+    """
+    for name, t in combos:
+        if _is_own_folder(bc_warmstart_dir, _experiment_paths(adapter, name, t, track_override)[0]):
+            raise ValueError(_own_folder_refusal(bc_warmstart_dir))
+
+
+def _unmarked_gradient_clone(experiment_dir: str) -> bool:
+    """True if the folder may hold an SC2 gradient clone saved without the ``bc_clone`` mark."""
+    summary_path = os.path.join(experiment_dir, "bc_summary.json")
+    weights = os.path.join(experiment_dir, "policy_weights.yaml")
+    if not (os.path.exists(summary_path) and os.path.exists(weights)):
+        return False
+    with open(summary_path) as f:
+        target = json.load(f).get("bc_target")
+    if target not in ("sc2_reinforce", "sc2_neural_dqn"):
+        return False
+    with open(weights) as f:
+        return not any(line == "bc_clone: true\n" for line in f)
+
+
 @contextlib.contextmanager
 def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: bool) -> Iterator[Any]:
     """*game_spec* for a combination's run, set to start from the BC weights if it should.
@@ -625,12 +668,31 @@ def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: b
     again, unless *re_initialize*.  Nothing in the folder is touched here:
     ``train_rl`` builds the policy from a staged copy, and moves the old policy
     and installs the BC files only once nothing can refuse the run.
+
+    A *bc_warmstart_dir* that is the combination's own folder holds no separate
+    clone: the folder is resumed, and *re_initialize* is refused (issue #728).
     """
     if bc_warmstart_dir is None:
         yield game_spec
         return
     weights_file = game_spec.weights_file
     experiment_dir = os.path.dirname(weights_file)
+    if _is_own_folder(bc_warmstart_dir, experiment_dir):
+        if re_initialize:  # main() has refused it already; a worker started by hand has not
+            raise ValueError(_own_folder_refusal(bc_warmstart_dir))
+        note = ""
+        if _unmarked_gradient_clone(experiment_dir):
+            note = (
+                " Its clone has no bc_clone mark: one made by an older version keeps its own hyperparameters "
+                "(learning rate included) instead of this run's. A copy of the clone in another folder avoids that."
+            )
+        logger.warning(
+            "BC warm start ignored for %s: the directory is this run's own folder, which is resumed as it is.%s",
+            experiment_dir,
+            note,
+        )
+        yield game_spec
+        return
     with tempfile.TemporaryDirectory(prefix="gamer-ai-bc-") as staged:
         # A copy: *bc_warmstart_dir* may be inside the combination's own folder.
         _copy_bc_weights(bc_warmstart_dir, staged)
@@ -1123,11 +1185,14 @@ def _run_distributed(
         experiment_dir, _, _ = _setup_experiment_dir(
             adapter, name, t, r, track_override, keep_weights=not re_initialize
         )
-        track = adapter.track_label(t, track_override)
         combo_specs.append(
             ComboSpec(
                 name=name,
-                track=track,
+                # The override itself, as in _run_local: the worker hands it to the adapter,
+                # which resolves the track/map from it and training_params. A label such as
+                # sc2_<Map> here would be taken for the map's name.
+                track=track_override or "",
+                label=adapter.track_label(t, track_override),
                 training_params=t,
                 reward_params=r,
                 game=game_name,
@@ -1748,6 +1813,9 @@ def main() -> None:
         bc_warmstart_dir = _run_inline_bc(
             bc_cfg, adapter, base_name, bc_spec, track_override, game_name, map_specs=map_specs
         )
+    if bc_warmstart_dir is not None and args.re_initialize:
+        combos = _map_combos(base_name, map_specs, reward_spec)
+        _check_bc_own_folder(bc_warmstart_dir, adapter, combos, track_override)
     # Every combo of every map, before any folder is written.
     # --re-initialize too: a combo that starts over starts from the BC weights again.
     if bc_warmstart_dir is not None:

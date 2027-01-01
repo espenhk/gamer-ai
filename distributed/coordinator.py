@@ -391,7 +391,7 @@ class Coordinator:
                         "worker_id": None,
                         "idle_s": None,
                         "game": spec.game,
-                        "track": spec.track,
+                        "track": spec.label or spec.track,
                         "policy_type": spec.training_params.get("policy_type"),
                         "best_reward": best_rewards.get(name),
                     }
@@ -405,7 +405,7 @@ class Coordinator:
                         "worker_id": None,
                         "idle_s": None,
                         "game": spec.game,
-                        "track": spec.track,
+                        "track": spec.label or spec.track,
                         "policy_type": spec.training_params.get("policy_type"),
                         "best_reward": None,
                     }
@@ -420,7 +420,7 @@ class Coordinator:
                         "worker_id": info["worker_id"],
                         "idle_s": round(max(0.0, now - info["last_hb"]), 1),
                         "game": spec.game,
-                        "track": spec.track,
+                        "track": spec.label or spec.track,
                         "policy_type": spec.training_params.get("policy_type"),
                         "best_reward": None,
                     }
@@ -433,7 +433,7 @@ class Coordinator:
                     "worker_id": None,
                     "idle_s": None,
                     "game": spec.game,
-                    "track": spec.track,
+                    "track": spec.label or spec.track,
                     "policy_type": spec.training_params.get("policy_type"),
                     "best_reward": None,
                 }

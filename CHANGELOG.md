@@ -34,7 +34,6 @@ formatting, internal refactors with no behaviour change — can be skipped.
   scheduled command that hits this. Snapshots with a finished chunk, and runs started now, are not affected.
 - `docs/long_runs.md`: machines sharing the branch of a run started by name should be on the same code version.
 
-
 ### Fixed (SC2 headless install disk check, #736)
 - `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
   Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`

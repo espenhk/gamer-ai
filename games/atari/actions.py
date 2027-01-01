@@ -9,22 +9,30 @@ build-time, before the env is created.  We use the full 18-action grid:
 games with smaller legal sets clamp out-of-range indices to a NOOP in
 ``AtariEnv.step``.
 
-Two kinds of policy drive the env, and the value alone cannot tell them apart
+Three kinds of policy drive the env, and the value alone cannot tell them apart
 (``1.0`` is both row 1 and the top of [-1, 1]), so the env is told which kind
-it has (issue #688):
+it has (issues #688, #699):
 
-* the policies in ``ROW_POLICY_TYPES`` emit a row of ``DISCRETE_ACTIONS``, which
-  holds the action index itself;
-* the policies in ``CONTINUOUS_POLICY_TYPES`` emit one value in [-1, 1], split
-  into one equal-width bin per legal action of the game
+* ``ROW_POLICY_TYPES`` emit a row of ``DISCRETE_ACTIONS``, which holds the
+  action index itself;
+* ``SCORE_HEAD_POLICY_TYPES`` have one output per legal action of the game and
+  emit the row of the highest (:mod:`framework.action_head`).  They also observe
+  each RAM byte relative to its value at reset: most bytes hardly change in an
+  episode and would otherwise act as a fixed offset that decides the argmax;
+* ``CONTINUOUS_POLICY_TYPES`` emit one value in [-1, 1], split into one
+  equal-width bin per legal action of the game
   (:class:`framework.gym_support.GymActionCodec`).
 
-A new policy type has to be added to one of the two; there is no default.
+A new policy type has to be added to one of the three; there is no default.
 """
 
 from __future__ import annotations
 
 import numpy as np
+from gymnasium import spaces
+
+from framework.action_head import ScoredActions
+from framework.gym_support import GymActionCodec
 
 #: Full Atari action space size (ALE base set).
 N_ACTIONS_FULL: int = 18
@@ -37,14 +45,23 @@ DISCRETE_ACTIONS: np.ndarray = np.arange(N_ACTIONS_FULL, dtype=np.float32).resha
 #: Policies whose action is a row of ``DISCRETE_ACTIONS``.
 ROW_POLICY_TYPES: frozenset[str] = frozenset({"epsilon_greedy", "ucb_q", "neural_dqn", "reinforce", "qr_dqn"})
 
+#: Policies with one output per legal action (argmax) and reset-centred RAM (issue #699).
+SCORE_HEAD_POLICY_TYPES: frozenset[str] = frozenset({"hill_climbing", "neural_net", "genetic", "cmaes", "lstm"})
+
 #: Policies whose action is a value in [-1, 1].
-CONTINUOUS_POLICY_TYPES: frozenset[str] = frozenset(
-    {"hill_climbing", "neural_net", "genetic", "cmaes", "lstm", "ppo", "a2c", "sac", "td3", "recurrent_ppo"}
-)
+CONTINUOUS_POLICY_TYPES: frozenset[str] = frozenset({"ppo", "a2c", "sac", "td3", "recurrent_ppo"})
 
 #: Tag for saved weights of ``CONTINUOUS_POLICY_TYPES``: [-1, 1] action bins (issue #688).
 #: Runs of ``ROW_POLICY_TYPES`` behave as before and stay untagged.
 IO_ENCODING = "atari-action-bins"
+
+#: Tag for saved weights of ``SCORE_HEAD_POLICY_TYPES``.
+SCORE_HEAD_IO_ENCODING = "atari-argmax-reset-centred"
+
+
+def score_head_actions(n_actions: int) -> ScoredActions:
+    """The action table of a score head over *n_actions*: the bin centres the env decodes."""
+    return ScoredActions(GymActionCodec(spaces.Discrete(n_actions)).discrete_actions)
 
 
 def io_encoding_for(policy_type: str) -> str | None:
@@ -54,6 +71,8 @@ def io_encoding_for(policy_type: str) -> str | None:
     """
     if policy_type in ROW_POLICY_TYPES:
         return None
+    if policy_type in SCORE_HEAD_POLICY_TYPES:
+        return SCORE_HEAD_IO_ENCODING
     if policy_type in CONTINUOUS_POLICY_TYPES:
         return IO_ENCODING
     from framework.policies import POLICY_REGISTRY
@@ -65,5 +84,6 @@ def io_encoding_for(policy_type: str) -> str | None:
             raise ValueError(f"policy_type={policy_type!r} is not compatible with game='atari'. {hint or ''}".rstrip())
     raise ValueError(
         f"policy_type={policy_type!r} has no Atari action mapping. Add it to ROW_POLICY_TYPES (it emits rows of "
-        "DISCRETE_ACTIONS) or CONTINUOUS_POLICY_TYPES (it emits a value in [-1, 1]) in games/atari/actions.py."
+        "DISCRETE_ACTIONS), SCORE_HEAD_POLICY_TYPES (one output per action) or CONTINUOUS_POLICY_TYPES "
+        "(it emits a value in [-1, 1]) in games/atari/actions.py."
     )

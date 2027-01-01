@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from games.tmnf.tools.gbx_replay import GbxError, parse_replay
+from games.tmnf.tools.gbx_replay import parse_replay
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ def read_medal_times(replay_path: str | os.PathLike) -> dict[str, float] | None:
     """Medal times in seconds from the map embedded in a replay, or None if they cannot be read."""
     try:
         header = parse_replay(Path(replay_path).read_bytes()).prefix
-    except (OSError, GbxError) as error:
+    except (OSError, ValueError) as error:  # GbxError, or a corrupt LZO stream
         logger.warning("%s: %s", replay_path, error)
         return None
     element = re.search(rb"<times\s[^>]*>", header)

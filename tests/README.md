@@ -381,7 +381,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Not tested: a real track's recorded path
 
 ### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
-- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay leaves its entry alone
+- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; the personal-best label moves off a medal line
 - medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the 98%-progress note
 - the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
 - Not tested: how the lines and legend look

@@ -373,7 +373,7 @@ Seconds, from the header XML (`<times>`) of the map embedded in each file of `ga
 The finish-time plots (`finish_progression.png`, the dashboard and `task_metrics.png`) draw them as
 dash-dotted lines, named in the legend. A medal far outside the run's lap times is listed under the axis instead, so the
 times are not squashed. Lap times are taken at 98% centre-line progress, not at the finish line
-(#599, #632), so they run a little ahead of the medals.
+(#599, #632), so they run a little late against the medals (about 0.36 s on A05, track-dependent).
 
 | Map | Bronze | Silver | Gold | Author |
 |---|---|---|---|---|

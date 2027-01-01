@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 
 from games.tmnf.long_run_plots import LAP_TIME_NOTE, annotate_finish_times
 from games.tmnf.tools import medal_times
+from games.tmnf.tools.gbx_replay import parse_replay
 
 _A03 = {"bronze": 28.61, "silver": 22.29, "gold": 19.84, "author": 18.75}
 
@@ -39,6 +40,41 @@ def test_unreadable_replay_leaves_the_entry_alone(tmp_path):
     assert medal_times.read_medal_times(broken) is None
     assert medal_times.update_registry(registry) == {"b01": None}
     assert yaml.safe_load(registry.read_text()) == {"b01": {"source_replay": str(broken)}}
+
+
+def test_damaged_map_body_does_not_stop_the_update(tmp_path):
+    data = bytearray((medal_times.TMNF_DIR / "replays" / "a04_acrobatic_centerline.Gbx").read_bytes())
+    data[13414:13418] = b"\xff" * 4  # inside the compressed body
+    damaged = tmp_path / "damaged.Replay.Gbx"
+    damaged.write_bytes(data)
+    with pytest.raises(ValueError, match="LZO"):
+        parse_replay(bytes(data))
+    good = medal_times.TMNF_DIR / "replays" / "a03_centerline.Replay.Gbx"
+    registry = tmp_path / "registry.yaml"
+    registry.write_text(yaml.dump({"b01": {"source_replay": str(damaged)}, "b02": {"source_replay": str(good)}}))
+    assert medal_times.update_registry(registry) == {"b01": None, "b02": _A03}
+    assert yaml.safe_load(registry.read_text())["b02"]["medal_times_s"] == _A03
+
+
+def test_pb_label_moves_off_a_medal_line(tmp_path, monkeypatch):
+    from games.tmnf import long_run_plots
+    from tests.long_run_fixture import make_long_run
+
+    kept = []
+    close = plt.close
+    monkeypatch.setattr(plt, "close", lambda fig=None: kept.append(fig))
+    data = make_long_run(300, trace_every=10)
+    best = min(s.finish_time_s for s in data.greedy_sims if s.finish_time_s is not None)
+    # One medal just below the personal best, where the label goes by default.
+    monkeypatch.setattr(long_run_plots, "track_medal_times", lambda track: {"gold": best - 0.6})
+    long_run_plots.plot_finish_progression(data, str(tmp_path))
+    ax = kept[0].axes[1]
+    kept[0].canvas.draw()
+    label = next(t for t in ax.texts if t.get_text().startswith("PB "))
+    box = label.get_window_extent()
+    line_y = ax.transData.transform((1, best - 0.6))[1]
+    assert not box.y0 <= line_y <= box.y1
+    close(kept[0])
 
 
 def _annotated(track, ylim, best):

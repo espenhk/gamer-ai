@@ -178,7 +178,7 @@ class _AtariEnv:
         self.actions: list[int] = []
         self._steps = 0
 
-    def reset(self):
+    def reset(self, *, seed=None):
         self._steps = 0
         return self.obs, {}
 

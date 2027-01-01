@@ -149,6 +149,11 @@ class AtariEnv(BaseGameEnv):
     # ------------------------------------------------------------------
 
     @property
+    def max_episode_steps(self) -> int:
+        """Step cap of one episode."""
+        return self._max_episode_steps
+
+    @property
     def n_legal_actions(self) -> int:
         """Number of valid actions for the current ALE game."""
         return self._n_legal_actions

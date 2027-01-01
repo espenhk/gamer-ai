@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed (Atari `--eval`, #680)
+- `--game atari --eval` of an SB3 policy (`ppo`, `a2c`, `qr_dqn`, ...) failed with `no model`; it now
+  loads the saved model as the other games do, with `--eval-model final` (default) or `best`.
+- Atari `--eval` plays the held-out seeds, writes `results/eval_<model>.json` with `settings`
+  (`--eval-output` overrides; `framework.compare_eval` reads it), and honours `--eval-model mean` for
+  `cmaes`. The printed score is now the native game score, not the shaped reward. A training
+  `policy_params.seed` in the held-out range is rejected for Atari too.
+
 ### Fixed (TMNF top-down plots, #739)
 - `probe_paths.png`, `cold_start_best_run.png`, `greedy_best_run.png`, `comparison_paths.png`,
   `trajectory_overlay.png`, `speed_map.png` and the dashboard's path panel were mirror images of the

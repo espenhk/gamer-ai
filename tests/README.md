@@ -292,7 +292,8 @@ fails otherwise):
 `tests/test_sb3_policies.py` is registered in `DEP_INSTALLED_BY` as
 `tests.yml:test-sb3`: that job installs CPU-only torch + `stable-baselines3` +
 `sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file (with the
-`car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`). It is
+`car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`, and the
+`atari` group, for `test_atari_eval.py` and `test_atari_actions.py`). It is
 gated by its own `sb3` path filter in `detect-changes` (`framework/**`, its test
 files, `games/car_racing/**`, `games/gym_classic/**`, game READMEs and adapters, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
 `poetry.lock`, the workflow); `framework/**` rather than a narrow list because
@@ -596,6 +597,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - untagged or unrecorded saved weights of continuous-head policies are refused by `train_rl` (before the env is built), `load_saved_policy`, `eval_atari` and `warm_start_from`; row-policy folders as `main` wrote them still load; `--re-initialize` moves old weights aside and tags the record
 - real ALE (Breakout, Pong, Seaquest; skipped without ale-py): random linear policies reach every action through their bins
 - runs in the `test-atari` CI job (with ale-py) and, for the SB3 cases, in `test-sb3`; not tested: how well any policy learns
+
+### test_atari_eval.py — Atari `--eval` on real ALE games (issue #680)
+- `ppo` and `qr_dqn` trained for 200 steps on Breakout: `--eval` loads the `final` and `best` zip, plays held-out seeds greedily (checked against the saved model's own `predict(deterministic=True)`), repeats the file exactly, changes nothing but `results/eval_*.json`, and `compare_eval` pairs the two files
+- no saved model: a clean "No final/best model" exit, nothing written
+- `genetic` champion: `--eval-output`, `settings`, repeatable; `--eval-model` refused for it and for a Q-table
+- a training seed in the held-out range is rejected
+- the game window is switched off; skipped without ale-py; runs in `test-atari` (SB3 cases skip there) and `test-sb3` (all). Not tested: the window itself
 
 ### test_atari_reward.py — Atari reward calculator
 - defaults: `native_reward_scale=1.0`, `clip_sign=False`, `step_penalty=0.0`

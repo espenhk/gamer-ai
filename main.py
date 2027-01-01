@@ -153,7 +153,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
             "Loads the saved policy from the experiment and runs it for "
             "--num-episodes episodes, reporting aggregate statistics.  "
             "For Atari, opens a human-visible game window automatically.  "
-            "car_racing and the Gymnasium games play a fixed list of held-out seeds "
+            "Atari, car_racing and the Gymnasium games play a fixed list of held-out seeds "
             "and write the results to a JSON file.  TMNF drives the saved policy "
             "with episode recording on and writes laps, results and a race trace "
             "into a new eval_laps/ folder.  No weight updates occur."
@@ -230,7 +230,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help=(
             "Which SB3 model --eval loads: 'final' (default, the last resume checkpoint) or "
             "'best' (saved at the best single training episode), or 'mean' for the CMA-ES search "
-            "mean instead of its champion.  tmnf / car_racing / gym_* only."
+            "mean instead of its champion.  tmnf / atari / car_racing / gym_* only."
         ),
     )
     parser.add_argument(
@@ -238,7 +238,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help=(
-            "JSON file for --eval results (tmnf / car_racing / gym_*; default "
+            "JSON file for --eval results (tmnf / atari / car_racing / gym_*; default "
             "<experiment>/results/eval_<model>.json, for tmnf in its eval_laps/ folder)."
         ),
     )

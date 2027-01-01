@@ -239,6 +239,7 @@ jobs:
               - 'tests/test_readme_policies.py'
               - 'tests/test_minerl_actions.py'
               - 'tests/test_atari_actions.py'
+              - 'tests/test_atari_eval.py'
               - 'tests/test_grid_configs.py'
               - 'tests/test_reinitialize.py'
               - 'tests/test_tmnf_eval_laps.py'
@@ -583,8 +584,9 @@ jobs:
       - name: Install dependencies from poetry.lock
         uses: ./.github/actions/setup-poetry
         with:
-          # car_racing (Box2D) for the SB3 case of test_car_racing_evaluate.py
-          install-args: "--only main,tmnf-test,car_racing"
+          # car_racing (Box2D) for the SB3 case of test_car_racing_evaluate.py; atari (ale-py) for the
+          # real-game cases of test_atari_eval.py and test_atari_actions.py.
+          install-args: "--only main,tmnf-test,car_racing,atari"
 
       # CPU-only torch first (the lock resolves the CUDA wheels, multi-GB).
       # torch 2.11.0 is what poetry.lock resolves on Python 3.11 (SB3 pins match too); pip leaves SB3's torch requirement
@@ -600,5 +602,5 @@ jobs:
         run: >-
           python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py tests/test_car_racing_evaluate.py
           tests/test_car_racing_policies.py tests/test_readme_policies.py
-          tests/test_minerl_actions.py tests/test_atari_actions.py tests/test_grid_configs.py tests/test_reinitialize.py
+          tests/test_minerl_actions.py tests/test_atari_actions.py tests/test_atari_eval.py tests/test_grid_configs.py tests/test_reinitialize.py
           tests/test_tmnf_eval_laps.py -v -rs

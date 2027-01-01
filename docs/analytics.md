@@ -72,9 +72,9 @@ Which episodes carry a trajectory (`GreedySimResult.trace`):
 
 | Training loop | Traces |
 |---|---|
-| hill climbing, Q-learning family | every episode |
-| CMA-ES, genetic | one per generation |
-| SB3 (PPO, SAC, ...) | an evenly thinned sample of at most about 400, plus recent new bests; TMNF also keeps the first finished and the fastest lap |
+| hill climbing, Q-learning family | every episode, thinned beyond about 400 (see below) |
+| CMA-ES, genetic | one per generation, thinned likewise |
+| SB3 (PPO, SAC, ...) | an evenly thinned sample of at most about 400, plus recent new bests |
 | AlphaZero | none |
 
 TMNF traces also hold the race time of each sample (`time_ms`). Their `throttle_state` has one
@@ -90,6 +90,16 @@ at the line (#599, #632).
 
 The speed map also needs `RunTrace.speed_trace`: TMNF runs saved before #560, and SB3 runs saved
 before it, have none (nor, for SB3, progress or finish times), so those plots are skipped.
+
+**Bulk data in long runs (#729).** Beyond about 400 episodes an unbudgeted run keeps a record's
+bulk fields (what `GreedySimResult.slim()` strips: `trace`, `weights`, `obs_averages`, `xy_hist`,
+build order and series) for an evenly thinned sample plus recent new bests, the best reward, the
+latest improvement and the first and fastest finish (`framework/sim_retention.py`). Plots that
+read them are drawn from that sample, and heat maps are sums over it; `results.md` then says
+"cover N of M episodes" (`framework.analytics.sample_note_md`). Table numbers and improvement
+markers come from the scalar fields, which every record keeps, so they and `experiment_data.json`
+are complete. Those fields still grow, by about 2.8 KB per episode on SC2-sized records. A budgeted chunk keeps everything and writes it to
+`chunk_data.json` (SB3 thins its traces there too).
 
 **Per-episode weights (#714).** `GreedySimResult.weights` is kept only when the snapshot holds
 at most `framework.training.MAX_SIM_WEIGHT_VALUES` (2,000) numbers, because every episode's

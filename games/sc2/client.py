@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 import threading
 import time
 from dataclasses import dataclass, field
@@ -334,6 +335,12 @@ def masked_fn_ids(map_name: str) -> frozenset[int]:
 # random stream on by only a marine start and a first beacon, so neighbouring
 # restarts share nearly all their beacons; this many clears a whole episode.
 EPISODE_SEED_STRIDE = 30
+# Where two units overlap, the feature layers draw only the one in the higher
+# unit slot on top, and a quickload rewinds the slots: with no further restarts
+# the MoveToBeacon marine was under the beacon in episode 0 of every seed, and
+# seeded scores ran low (issue #734).  Each seed therefore gets 0 to 15 extra
+# restarts, which put the marine on top about as often as unseeded play does.
+EPISODE_SEED_OFFSETS = 16
 
 
 class SC2Client:
@@ -612,7 +619,8 @@ class SC2Client:
         ``reset()`` is an in-game restart whose random state depends on how
         the previous episode went.  So a game is created once per seed and
         quicksaved; each call quickloads it and restarts
-        ``episode * EPISODE_SEED_STRIDE`` times without playing, and
+        ``episode * EPISODE_SEED_STRIDE`` times, plus a number of times below
+        ``EPISODE_SEED_OFFSETS`` that the seed fixes, without playing, and
         ``reset()`` restarts once more.
         """
         if self._is_ladder or self._play_mode or self._self_play:
@@ -631,7 +639,8 @@ class SC2Client:
             controller._client.send(quick_save=sc_pb.RequestQuickSave())
             self._anchor_seed = seed
         controller._client.send(quick_load=sc_pb.RequestQuickLoad())
-        for _ in range(episode * EPISODE_SEED_STRIDE):
+        offset = int(random.Random(seed).random() * EPISODE_SEED_OFFSETS)
+        for _ in range(episode * EPISODE_SEED_STRIDE + offset):
             controller.restart()
         # Non-zero makes PySC2's reset() restart the game rather than reuse it.
         self._sc2_env._episode_count = 1

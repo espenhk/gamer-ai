@@ -370,8 +370,10 @@ class CMAESDistribution:
                 saved, current = ("full", "diagonal") if self._diagonal else ("diagonal", "full")
                 raise CovarianceModeMismatch(
                     f"{path} was saved with covariance: {saved}, but this run has covariance: {current}. "
-                    f"Set policy_params.covariance back to {saved!r}, or delete that file to start a fresh "
-                    "distribution from the champion weights (--re-initialize discards those too)."
+                    f"Make the config match the saved state: set covariance: {saved} under policy_params in "
+                    "the experiment's training_params.yaml. Only as a last resort delete that file: this "
+                    "discards the trained distribution, and the next run starts a fresh one from the "
+                    "champion weights."
                 )
             if n_saved != self._n:
                 raise ValueError(

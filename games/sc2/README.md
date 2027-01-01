@@ -161,7 +161,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Seven named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Seven named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (323 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)).
 
 ### How a step's observation is built
 

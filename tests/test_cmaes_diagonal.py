@@ -16,14 +16,17 @@ os.environ["PYTHONPATH"] = os.pathsep.join([_REPO_ROOT] + ([_existing] if _exist
 
 import numpy as np
 import pytest
+import yaml
 
 from framework.cmaes import CMAESDistribution, CovarianceModeMismatch, LinearCMAESPolicy
 from framework.parallel_eval import ParallelEvaluator
 from framework.policies import trainer_state_path
+from framework.run_config import RunConfig
 from framework.training import _greedy_loop_cmaes
 from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC, get_spec
 from games.sc2.sc2_policies import SC2CMAESPolicy
 from games.tmnf.obs_spec import TMNF_OBS_SPEC
+from grid_search import _build_policy_params, _setup_experiment_dir
 
 _HEADS = ["steer", "accel", "brake"]
 
@@ -64,6 +67,7 @@ def test_variances_follow_the_diagonal_update():
     for _ in range(4):
         _step(dist)
     before_c, before_d, before_pc = dist._C.copy(), dist._D.copy(), dist._pc.copy()
+    before_ps = dist._ps.copy()
     xs = dist.sample()
     mean, sigma = dist._mean.copy(), dist._sigma
     rewards = [-float(np.sum(x**2)) for x in xs]
@@ -72,6 +76,9 @@ def test_variances_follow_the_diagonal_update():
     order = np.argsort(rewards)[::-1][: dist._mu]
     ys = np.stack([(xs[i] - mean) / sigma for i in order])
     z = ys / before_d
+    # The step-size path is driven by the whitened step, the weighted mean of z.
+    ps_scale = math.sqrt(dist._cs * (2 - dist._cs) * dist._mu_eff)
+    np.testing.assert_allclose(dist._ps, (1 - dist._cs) * before_ps + ps_scale * (dist._weights @ z), rtol=1e-9)
     pc = dist._pc
     h_sigma_off = np.allclose(pc, (1 - dist._cc) * before_pc)
     delta_h = dist._cc * (2 - dist._cc) if h_sigma_off else 0.0
@@ -175,8 +182,12 @@ def test_the_other_modes_state_is_refused(tmp_path, saved, current):
     dist = _dist(8, covariance=current)
     mean = dist._mean.copy()
 
-    with pytest.raises(CovarianceModeMismatch, match=f"covariance: {saved}, but this run has covariance: {current}"):
+    with pytest.raises(
+        CovarianceModeMismatch, match=f"covariance: {saved}, but this run has covariance: {current}"
+    ) as error:
         dist.load_state(path)
+    message = str(error.value)
+    assert message.index(f"set covariance: {saved} under policy_params") < message.index("last resort delete")
     np.testing.assert_array_equal(dist._mean, mean)  # nothing was half loaded
 
 
@@ -309,6 +320,47 @@ def test_sc2_bc_writes_a_state_the_diagonal_run_loads(tmp_path):
     policy.save_trainer_state(trainer_state_path(str(weights)))
 
     assert _make("sc2_cmaes", weights, covariance="diagonal")._C.ndim == 1
+
+
+# ---------------------------------------------------------------------------
+# Grid search: from a top-level key to main.py
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["full", "diagonal"])
+def test_top_level_grid_key_loads_through_the_saved_training_params(mode, tmp_path):
+    from framework.evaluate import load_saved_policy
+    from framework.training import _mean_weights_path
+
+    adapter = types.SimpleNamespace(
+        config_dir=os.path.join(_REPO_ROOT, "games", "car_racing", "config"),
+        experiment_dir=lambda name, t, track: str(tmp_path / name),
+        decorate_reward_cfg=lambda cfg, t, track: None,
+    )
+    training = {"n_sims": 1, "in_game_episode_s": 1.0, "policy_type": "cmaes", "covariance": mode}
+    training["policy_params"] = {"population_size": 6}
+    experiment_dir, weights, _ = _setup_experiment_dir(adapter, "run", training, {}, None)
+    # The run itself, as _run_local and the distributed worker build it.
+    trained = _make("cmaes", weights, **_build_policy_params(training))
+    _train_and_save(trained, weights)
+    trained.save_mean(_mean_weights_path(weights))
+
+    with open(os.path.join(experiment_dir, "training_params.yaml")) as f:
+        saved = yaml.safe_load(f)
+    assert saved["policy_params"] == {"population_size": 6, "covariance": mode}
+    assert "covariance" not in saved
+    assert training["policy_params"] == {"population_size": 6}  # the combo itself is untouched
+
+    # main.py resume reads RunConfig; --eval and --eval-model mean read policy_params.
+    resumed = _make("cmaes", weights, **RunConfig.from_training_params(saved).policy_params)
+    # The full mode stores one triangle of C and mirrors it: equal up to rounding.
+    np.testing.assert_allclose(resumed._C, trained._C, rtol=1e-12)
+    assert resumed._C.ndim == (1 if mode == "diagonal" else 2)
+    spec = types.SimpleNamespace(
+        weights_file=weights, obs_spec=TMNF_OBS_SPEC, head_names=_HEADS, discrete_actions=None, game_name="tmnf"
+    )
+    for model in (None, "mean"):
+        load_saved_policy(spec, "cmaes", saved["policy_params"], model)
 
 
 # ---------------------------------------------------------------------------

@@ -63,7 +63,7 @@ training_params:
   n_sims: 50                 # 50 episodes; ~168 000 env steps total
   policy_type: sc2_neural_dqn
   obs_spec_preset: rich
-  enable_belief: false      # false: obs only; true: obs+192 belief dims + scout reward
+  enable_belief: false      # false: obs only; true: obs+3072 belief dims + scout reward
   learning_rate: 0.01
   epsilon_decay_steps: [42000, 126000]  # 25 % and 75 % of ~168 000 total steps
   hidden_sizes: [[64, 256, 256, 64]]

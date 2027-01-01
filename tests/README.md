@@ -333,7 +333,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - learning rates of Ros and Hansen, capped at 1 / one update matches the diagonal formula computed by hand
 - 200-dim separable ellipsoid: reaches 1e-2 within 50,000 evaluations, an isotropic search (covariance left at identity) does not / 10-dim sphere and ellipsoids: at most 1.2 × the evaluations of full covariance
 - n = 40,000: only vectors, bytes linear in n, no memory refusal
-- trainer state: round trip gives the same next population / one variance per weight on disk / the other mode's state (either way, old full format too) is an error and nothing is overwritten
+- trainer state: round trip gives the same next population / one variance per weight on disk / the other mode's state (either way, old full format too) is an error and nothing is overwritten, and the message says how to match the config before deleting
+- the step-size path of one update is driven by the weighted mean of z
+- a top-level grid `covariance` is saved under `policy_params`, and the experiment then resumes and evaluates (champion and mean) from that file
 - `cmaes` and `sc2_cmaes`: built from `policy_params`, resume, full is the default, `initial_fn_bias` and pedal biases, `--eval` champion and mean, SC2 behaviour-cloning state, two spawn workers give the result of the serial loop
 - no game binary; no run shows how the mode learns a game
 

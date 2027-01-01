@@ -25,8 +25,8 @@
 #
 # Belief system: NOT compatible with tabular policies
 # ---------------------------------------------------
-# enable_belief is fixed to false.  Belief adds 192 dims on top of 43–95, giving
-# 3^235–3^287 ≈ 10^112 possible states — no state is ever revisited.  Use
+# enable_belief is fixed to false.  Belief adds 3,072 dims on top of 15–323, giving
+# 3^3087–3^3395 ≈ 10^1473–10^1620 possible states — no state is ever revisited.  Use
 # neural_dqn (gs_neural_dqn_template.yaml) for belief + Q-learning.
 
 base_name: "gs_sc2_eps_greedy_v2"

@@ -160,8 +160,11 @@ adapts at these population sizes anyway, and wherever the full one does not fit 
 to twenty thousand weights). The
 [SC2 README](../../games/sc2/README.md#covariance-full-or-diagonal) lists the weight counts.
 
-The saved `trainer_state.npz` belongs to one mode: resuming it with the other is an error. To
-switch, delete that file, which keeps the champion as the starting mean of a fresh distribution.
+The saved `trainer_state.npz` belongs to one mode: resuming it with the other is an error, so keep
+`covariance` as it was. Deleting that file is the only way to switch an experiment; it discards the
+trained distribution and keeps the champion as the starting mean of a fresh one. In a grid config,
+`covariance` can also be a top-level `training_params` key (`covariance: [full, diagonal]` sweeps
+it); the experiment's saved `training_params.yaml` holds it under `policy_params`.
 
 `save()` writes the champion in `WeightedLinearPolicy` YAML format so analytics,
 weight heatmaps, and inference work unchanged.

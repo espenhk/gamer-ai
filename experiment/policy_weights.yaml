@@ -1,0 +1,16 @@
+policy_type: sac
+sb3_algo: stable_baselines3:SAC
+sb3_net: MlpPolicy
+requires_discrete: false
+recurrent: false
+obs_dim: 21
+model_path: policy_weights_sb3_model.zip
+policy_params:
+  total_timesteps: 3000000
+  buffer_size: 750000
+  batch_size: 256
+  learning_starts: 5000
+  train_freq: 1
+  tau: 0.005
+  gamma: 0.99
+  checkpoint_freq: 15000

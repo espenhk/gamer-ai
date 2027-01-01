@@ -1,0 +1,169 @@
+{
+ "run_name": "tmnf-sac-a03",
+ "game": "tmnf",
+ "experiment": "gs_sac_long_horizon_headless",
+ "branch": "runs/tmnf-sac-a03",
+ "state": "running",
+ "note": "",
+ "policy_type": "sac",
+ "unit": "timesteps",
+ "iterations_done": 2929754,
+ "target": 3000000,
+ "best_reward": 10965.385433,
+ "last_checkpoint": "2027-01-01 16:46:50 UTC",
+ "code_version": "0.10.12+gcc0630d",
+ "updated_at": 1798822045.4096735,
+ "updated": "2027-01-01 16:47:25 UTC",
+ "history": [
+  {
+   "ended": "2026-12-30 19:43:18 UTC",
+   "iterations_done": 121549,
+   "best_reward": 7513.402036,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 21:35:15 UTC",
+   "iterations_done": 237810,
+   "best_reward": 10047.873697,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-30 23:27:04 UTC",
+   "iterations_done": 360283,
+   "best_reward": 10157.278139,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 01:19:00 UTC",
+   "iterations_done": 473877,
+   "best_reward": 10157.278139,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 03:10:43 UTC",
+   "iterations_done": 602638,
+   "best_reward": 10157.278139,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 05:02:32 UTC",
+   "iterations_done": 728102,
+   "best_reward": 10157.278139,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 06:54:16 UTC",
+   "iterations_done": 852413,
+   "best_reward": 10318.525892,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 08:46:02 UTC",
+   "iterations_done": 964530,
+   "best_reward": 10445.857123,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 10:37:54 UTC",
+   "iterations_done": 1090235,
+   "best_reward": 10546.524363,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 12:29:37 UTC",
+   "iterations_done": 1216835,
+   "best_reward": 10546.524363,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 14:21:20 UTC",
+   "iterations_done": 1340924,
+   "best_reward": 10668.180435,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 16:54:44 UTC",
+   "iterations_done": 1486818,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 18:46:36 UTC",
+   "iterations_done": 1582879,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 20:38:30 UTC",
+   "iterations_done": 1704167,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 22:30:16 UTC",
+   "iterations_done": 1833021,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 00:21:59 UTC",
+   "iterations_done": 1916984,
+   "best_reward": 10965.385433,
+   "relaunches": 1
+  },
+  {
+   "ended": "2027-01-01 02:13:42 UTC",
+   "iterations_done": 1987015,
+   "best_reward": 10965.385433,
+   "relaunches": 2
+  },
+  {
+   "ended": "2027-01-01 04:05:28 UTC",
+   "iterations_done": 2103295,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 05:57:06 UTC",
+   "iterations_done": 2225775,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 07:48:52 UTC",
+   "iterations_done": 2344588,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 09:40:38 UTC",
+   "iterations_done": 2471369,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 11:32:23 UTC",
+   "iterations_done": 2600796,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 13:24:12 UTC",
+   "iterations_done": 2719577,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 15:16:05 UTC",
+   "iterations_done": 2839754,
+   "best_reward": 10965.385433,
+   "relaunches": 0
+  }
+ ],
+ "excluded": [
+  {
+   "path": "policy_weights_sb3_replay_buffer.pkl",
+   "reason": "replay buffer (--include-replay-buffer to store it)"
+  }
+ ]
+}

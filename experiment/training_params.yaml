@@ -1,0 +1,17 @@
+speed: 5.0
+in_game_episode_s: 60.0
+n_sims: 1
+patience: 0
+n_lidar_rays: 0
+policy_type: sac
+action_window_ticks: 5
+decision_offset_pct: 0.75
+policy_params:
+  total_timesteps: 3000000
+  buffer_size: 750000
+  batch_size: 256
+  learning_starts: 5000
+  train_freq: 1
+  tau: 0.005
+  gamma: 0.99
+  checkpoint_freq: 15000

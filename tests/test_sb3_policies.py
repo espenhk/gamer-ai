@@ -34,6 +34,7 @@ from framework.run_config import GameSpec, RunConfig
 from framework.sb3_policies import _best_record_path, _checkpoint_zip_path, _model_zip_path, _replay_buffer_path
 from framework.sb3_support import wrap_env_for_sb3
 from framework.training import train_rl
+from games.tmnf.best_lap import BestLapTracker, LapCapture, read_best_lap
 
 _OBS_DIM = 3
 _ACT_DIM = 2
@@ -976,9 +977,58 @@ def test_a_warm_started_run_does_not_inherit_a_recorded_best(budgeted, tmp_path,
     assert _tree_bytes(source) == untouched
 
 
-# Where a budgeted run is cut while it persists a new best: around the progress record, the model
-# and the removal of an unbudgeted run's score record.
-_KILL_POINTS = ["before-record", "after-record", "before-model", "after-model", "before-drop"]
+class _LapEnv(_ScriptedEnv):
+    """Every episode is one lap of *lap_ms*, offered to a real best-lap tracker as TMNF does."""
+
+    def __init__(self, directory, lap_ms: int) -> None:
+        super().__init__([1.0])
+        self._tracker, self._lap_ms = BestLapTracker(directory), lap_ms
+
+    def step(self, action):
+        obs, reward, terminated, truncated, info = super().step(action)
+        self._tracker.step()
+        if terminated or truncated:
+            self._tracker.end_episode()
+            lap = LapCapture()
+            lap.add(0, 0.0, 0.0, 0.0, 0.0, (1, 0, 0), 1)
+            lap.finish_time_ms = self._lap_ms
+            self._tracker.offer(lap)
+        return obs, reward, terminated, truncated, info
+
+
+def test_a_fresh_start_does_not_inherit_a_best_lap(tmp_path):
+    spec = _game_spec(tmp_path)
+    params = {**_SAC, **_TINY, "total_timesteps": 2 * _EP_LEN}
+    train_rl(
+        dataclasses.replace(spec, make_env_fn=lambda: _LapEnv(tmp_path, 30_000)),
+        _run_config("sac", **params),
+        no_interrupt=True,
+    )
+    os.remove(_model_zip_path(spec.weights_file))
+    os.remove(_checkpoint_zip_path(spec.weights_file))
+
+    train_rl(
+        dataclasses.replace(spec, make_env_fn=lambda: _LapEnv(tmp_path, 40_000)),
+        _run_config("sac", **params),
+        no_interrupt=True,
+    )
+
+    assert read_best_lap(tmp_path)["lap_time_ms"] == 40_000
+    assert json.loads((tmp_path / "best_lap_state.json").read_text())["episodes"] == 2
+    assert {"best_lap_trace.json.gz", "best_lap_state.json"} <= set(_discarded(tmp_path))
+
+
+# Where a budgeted run is cut while it persists a new best: around the model's serialisation, the
+# progress record, the rename of the model and the removal of an unbudgeted run's score record.
+_KILL_POINTS = [
+    "before-serialise",
+    "after-serialise",
+    "before-record",
+    "after-record",
+    "before-rename",
+    "after-rename",
+    "before-drop",
+]
 
 
 @pytest.mark.parametrize("point", _KILL_POINTS)
@@ -989,9 +1039,12 @@ def test_a_kill_while_a_budgeted_run_saves_a_new_best(point, tmp_path, monkeypat
     run.run(5.0, 9.0)  # unbudgeted: leaves a score record of 9
     old = run.best.read_bytes()
     when, _, what = point.partition("-")
+    from stable_baselines3.common.base_class import BaseAlgorithm
+
     real = {
+        "serialise": (BaseAlgorithm, "save"),
         "record": (sb3_support.RunBudget, "flush"),
-        "model": (sb3_support, "_atomic_save"),
+        "rename": (sb3_support, "replace"),
         "drop": (sb3_support, "_drop_best_record"),
     }
     owner, name = real[what]
@@ -1022,7 +1075,7 @@ def test_a_kill_while_a_budgeted_run_saves_a_new_best(point, tmp_path, monkeypat
     if at_kill != old:  # the new best reached the disk: nothing worse may replace it
         assert run.best.read_bytes() == at_kill
         expected = 20.0
-    elif point == "before-record":  # nothing was written: 15 beats the old 9
+    elif point in ("before-serialise", "after-serialise", "before-record"):  # nothing persisted: 15 beats 9
         assert run.best.read_bytes() != old
         expected = 15.0
     else:  # the record is ahead of the model: too high a score, which only delays the next save

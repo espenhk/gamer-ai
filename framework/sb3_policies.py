@@ -33,7 +33,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from framework.fsio import atomic_path
-from framework.obs_fingerprint import obs_fingerprint_diffs, read_io_encoding
+from framework.obs_fingerprint import obs_fingerprint_diffs, obs_spec_as_trained, read_io_encoding
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy, register_policy
 
@@ -151,6 +151,8 @@ class _SB3Policy(BasePolicy):
     RECURRENT: ClassVar[bool] = False
     # The game's GameSpec.io_encoding, set by train_rl: a warm-start source must carry it.
     io_encoding: str | None = None
+    # The game's GameSpec.former_obs_scales, set by train_rl.
+    former_obs_scales: dict[str, float] | None = None
     # Off-policy algos (replay buffer) get the buffer persisted/restored alongside
     # the model checkpoint; on-policy algos (rollout buffer) don't need it.
     OFF_POLICY: ClassVar[bool] = False
@@ -381,6 +383,13 @@ class _SB3Policy(BasePolicy):
                 "Warm-start from a run trained with the current encoding. See CHANGELOG.md."
             )
         diffs = obs_fingerprint_diffs(source_weights, self._obs_spec)
+        if diffs is None:  # no record: such a source may still be known to use the former scales
+            trained = obs_spec_as_trained(source_weights, self._obs_spec, self.former_obs_scales)
+            diffs = [
+                f"{a.name}: {a.scale:g} -> {b.scale:g}"
+                for a, b in zip(trained.dims, self._obs_spec.dims)
+                if a.scale != b.scale
+            ] or None
         if diffs:
             raise ValueError(
                 f"Cannot warm-start from {path}: it was trained with different observations ({', '.join(diffs[:8])})."

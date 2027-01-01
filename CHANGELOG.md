@@ -33,6 +33,38 @@ formatting, internal refactors with no behaviour change — can be skipped.
   over the old best score and could run for ever without saving a champion. A run with any learner
   state counts on as before.
 
+### Changed (Atari action choice for linear and evolutionary policies, #699) — **breaking**
+- `hill_climbing`, `genetic`, `cmaes`, `neural_net` and `lstm` on Atari now have one output per
+  legal action of the game and send the highest one, instead of cutting one value into bins; the
+  weighted sums mostly sat at -1 or 1, so they used only the first and last action. They also
+  observe each RAM byte relative to its value at reset.
+- **Saved Atari runs of these five policy types are refused** (resume, `--eval`,
+  `warm_start_from`): use a new experiment name, or `--re-initialize`. `ppo` and the other SB3
+  policies, and the table-row policies, load as before.
+- The weights are 128 per action (`action_<i>_weights`), so `cmaes` is slower on games with many
+  actions.
+- New: `framework.action_head.ScoredActions`, with which a game asks for this output. Other games
+  are unchanged.
+- A grid search over folders whose saved model has an older encoding (here, and for any game that
+  sets `GameSpec.io_encoding`) is now refused before it rewrites their `training_params.yaml` or
+  `reward_config.yaml`.
+
+### Changed (CarRacing lookahead scale, #716)
+- `lookahead_{step}_lat` is now scaled by the distance ahead along the road, `3.5 * step`
+  (17.5, 52.5 and 105 for the default steps), instead of 5.0. The features reached about 20 times
+  their scale, so the Q-table policies clipped them into the outer bins and other policies got
+  inputs far larger than the rest. The raw values are unchanged.
+- **Saved CarRacing policies keep working.** Resume and `--eval` load a policy with the scales
+  recorded beside it (5.0 for one saved without a record); new and `--re-initialize` runs use and
+  record the new ones. `warm_start_from` a run on the old scales is refused, as is a saved policy
+  whose scale record is unreadable.
+- Docs (#623): `--re-initialize` moves the observation-scale record with the policy and deletes none
+  of the policy's files.
+- A grid re-run over a folder whose saved policy is refused for its observation/action encoding
+  (MineRL, Rocket League, Atari) no longer rewrites the folder's config files first.
+- New `GameSpec.former_obs_scales`, for a game that changes a feature's scale
+  (`docs/framework/obs_spec.md`).
+
 ### Fixed — distributed grid search no longer waits forever (issues #737, #747)
 
 - The coordinator stops when every local worker has exited, combinations are left, nothing is

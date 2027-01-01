@@ -45,7 +45,7 @@ from framework.discard import (
 from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
-from framework.obs_fingerprint import check_or_record_obs_fingerprint, starts_over
+from framework.obs_fingerprint import check_or_record_obs_fingerprint, obs_spec_as_trained, starts_over
 from framework.obs_spec import ObsSpec
 from framework.policies import (
     LINEAR_OUTPUT_KEYS,
@@ -2575,6 +2575,7 @@ def train_rl(
     io_encoding = getattr(game, "io_encoding", None)  # optional: stand-in specs lack it
     before_first_write = getattr(game, "before_first_write", None)
     warm_start = getattr(game, "warm_start", None)
+    former_obs_scales = getattr(game, "former_obs_scales", None)
 
     speed = config.speed
     n_sims = config.n_sims
@@ -2641,6 +2642,9 @@ def train_rl(
             resumes_checkpoint=not cold_start and _preflight_cls.LOOP_TYPE == "sb3",
         )
     )
+    # A policy that is continued keeps its scales; one that starts over gets the current ones.
+    if not starting_over and warm_start is None:
+        obs_spec = obs_spec_as_trained(weights_file, obs_spec, former_obs_scales)
     if starting_over:
         check_movable(weights_file)  # refuse now, not after the probe runs
     elif warm_start is None:
@@ -2774,6 +2778,8 @@ def train_rl(
         )
         if io_encoding is not None and hasattr(best_policy, "io_encoding"):
             best_policy.io_encoding = io_encoding  # SB3: checked on warm start
+        if former_obs_scales and hasattr(best_policy, "former_obs_scales"):
+            best_policy.former_obs_scales = former_obs_scales  # the same, for a source without a record
         best_reward = float("-inf")
 
     logger.info(

@@ -620,13 +620,15 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - RAM extraction (`_build_obs`): exact-128 unchanged; oversized raw truncated to 128; undersized raw zero-padded; batched `(1, 128)` flattened — all coerced to float32
 - env-id resolution: bare `Pong-v5` gets the `ALE/` prefix; already-qualified ids pass through
 
-### test_atari_actions.py — Atari action mapping and saved-weight refusal (issue #688)
+### test_atari_actions.py — Atari action mapping and saved-weight refusal (issues #688, #699)
 - every policy the README lists reaches every action of a 4-, 6- and 18-action stand-in game (random weights and RAM); `ppo`, `a2c`, `qr_dqn` on 6 actions (skipped without SB3)
-- continuous heads: each output, exactly -1 / 1 included, is sent as its equal-width bin; rows of the row-emitting policies are indices, missing rows NOOP; integer actions are indices
-- `build_game_spec` picks mapping and `io_encoding` from `policy_type`
-- the row and continuous policy lists match sets written out in the test and hold every registered policy type Atari accepts; an unlisted type raises `ValueError`, a rejected one with its own reason
-- untagged or unrecorded saved weights of continuous-head policies are refused by `train_rl` (before the env is built), `load_saved_policy`, `eval_atari` and `warm_start_from`; row-policy folders as `main` wrote them still load; `--re-initialize` moves old weights aside and tags the record
-- real ALE (Breakout, Pong, Seaquest; skipped without ale-py): random linear policies reach every action through their bins
+- one-output-per-action policies (`hill_climbing`, `genetic`, `cmaes`, `neural_net`, `lstm`): every output is one bin centre and is sent as that action; with mostly-constant RAM, 40 random policies neither saturate to the first and last action nor mostly send one action all episode, the forced first step left out (fails before #699); they observe RAM relative to its reset value
+- rows of the row-emitting policies are indices, missing rows NOOP; integer actions are indices; `[-1, 1]` splits into equal bins
+- `build_game_spec` picks mapping, action table, centring and `io_encoding` from `policy_type`
+- the three policy lists match sets written out in the test and hold every registered policy type Atari accepts; an unlisted type raises `ValueError`, a rejected one with its own reason
+- saved weights of the old form (untagged, unrecorded, or tagged with the bins) are refused by `train_rl` (before the env is built), `load_saved_policy`, `eval_atari` and `warm_start_from`; row-policy folders as `main` wrote them still load; `--re-initialize` moves old weights aside and tags the record; a short `genetic` run saves one head per action and `eval_atari` builds the centred env for it
+- a refused grid re-run (whole grid and one folder's setup) leaves the old folders byte-identical
+- real ALE (Breakout, Pong, Seaquest; skipped without ale-py): random linear policies reach every action; the head size is the game's action count
 - runs in the `test-atari` CI job (with ale-py) and, for the SB3 cases, in `test-sb3`; not tested: how well any policy learns
 
 ### test_atari_reward.py — Atari reward calculator
@@ -641,6 +643,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `track_label` defaults to `Pong-v5`, sanitises slashes (e.g. `ALE/Pong-v5` → `ALE_Pong-v5`)
 - `build_probe` / `build_warmup` / `decorate_reward_cfg` are no-ops
 - `build_game_spec` wires in the 128-dim obs spec, the 18-row `DISCRETE_ACTIONS`, and a callable `make_env_fn` / `save_results_fn`
+- one-output-per-action policies get a `ScoredActions` table with one row per legal action of the map (issue #699)
 - `build_game_spec` threads `render_mode` from `training_params` into `make_env()` (patched to verify the kwarg)
 - `build_game_spec` side-effect: `neural_dqn`, `reinforce`, and `lstm` are registered in `POLICY_REGISTRY` after the call
 
@@ -707,7 +710,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - real-clock integration: a single end-to-end call against the real `time.sleep` / `time.monotonic` confirms the test-seam wiring matches actual behaviour
 
 ### test_obs_fingerprint.py — observation-scale record next to weights (issue #602)
-- silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to a `discarded/<timestamp>/` set and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move raises and keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / `train_rl` checks before connecting to the game
+- silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to a `discarded/<timestamp>/` set and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move raises and keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / the record is written although the first rename raises `PermissionError`, as on Windows (issue #623) / a zero, negative, NaN or infinite scale makes the record unreadable to a game with former scales / `train_rl` checks before connecting to the game
 
 ### test_reinitialize.py — `--re-initialize` keeps the old champion (issue #700)
 - through `main.main()` on Gymnasium classic control: `genetic`, `cmaes` (mean file, trainer state), `neural_dqn`, `epsilon_greedy` and `hill_climbing` champions end up byte-identical in `discarded/<timestamp>/`, moved before the new run's first episode; the linear policy's construction leaves the old file alone
@@ -902,6 +905,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - graceful stop (issue #662, POSIX): an env that signals its own process mid-episode under a run budget (SIGTERM, SIGINT, SIGINT ignored as in a background job) leaves a checkpoint and replay buffer at exactly that step, records the last logged step, restores the signal handlers, and the next run resumes at the same step; without a budget (`sac`, `ppo`) the state is saved and `KeyboardInterrupt` is then raised
 - warm start (issue #657): for all six algorithms a new experiment acts exactly like the source at step 0, with an empty replay buffer and fresh optimisers (SAC keeps the entropy coefficient, QR-DQN skips the 1.0 epsilon), and the source folder stays byte-identical; the warm-up is filled by the policy, not random actions, without updates; a resume ignores `warm_start_from` (source deleted); `best`/`final`/file selection and the opt-in buffer copy; mismatched scales, observation space, action bounds, algorithm or `hidden_sizes` and bad config values are refused; across PPO/A2C (and with another QR-DQN `batch_size`) the new run's own optimiser settings apply
 - two signals during the save: under a run budget everything is still saved, without one `KeyboardInterrupt` gives up; a save cut short between model and buffer resumes from the model's step and says so
+
+### test_action_head.py — score head, one output per discrete action (issue #699)
+- `ScoredActions` marks a table; `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm` return its rows, the linear one the row of the highest weighted sum
+- saved champions reload and act the same; `mutated` / `with_flat` keep the head
+- weights of the ordinary output form, or for another number of actions, are refused; `proportional_pedals` is refused
+- a seeded 8-generation `genetic` run on CartPole through the head more than doubles the mean population return
+- not tested: learning on games with more than two actions
 
 ### test_alphazero_mcts.py — AlphaZero-style model-based MCTS
 - `alphazero_mcts` registered with `LOOP_TYPE == "alphazero"`; gated off non-cloneable games, allowed on a cloneable game name
@@ -1131,7 +1141,7 @@ files are written without crashing).
 ## CarRacing
 
 ### test_car_racing_lateral_offset.py — CarRacing across-track lateral features (regression)
-- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
+- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The `lookahead_{s}_lat` scales are `3.5 * s` (gymnasium's checkpoint spacing times the steps ahead); left and right arcs give mirrored values (also a left and a right bend of a generated track); on the centreline of 5 tracks and over a seeded 600-step scripted drive they stay within the scale and take both signs; (issue #716; old saved policies are tested in `test_car_racing_policies.py`). Not tested: the ranges under a trained policy, or whether learning changes. The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
 - lookahead `lat` features are across-track with the same sign convention
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
@@ -1150,6 +1160,8 @@ files are written without crashing).
 - with 2 workers and shared seeds every candidate drives the same tracks
 - a grid rerun with incompatible linear weights leaves the old folder byte-identical and evaluable
 - `cmaes` `--eval-model mean` loads and evaluates the search mean
+- policies saved with the former lookahead scale of 5, with and without their scale record (issue #716): `genetic`, `epsilon_greedy` and `sac` resume with the same actions and rewards as with the old spec, and do not get a new record; `genetic` and `sac` `--eval` send the same actions and give the same rows (the current scales would not); new and `--re-initialize` runs record the new scales; a grid re-run continues an old Q-table; `warm_start_from` an old source is refused
+- an unreadable scale record is refused by `train_rl` and by a local or `--distribute` grid re-run with the folder unchanged
 - not tested: that any policy learns to drive
 
 ### test_episode_metrics_records.py — evolutionary records with `episode_metrics` (issue #655)
@@ -1835,7 +1847,8 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 - for each policy in the README table, randomly weighted individuals on random observations make the env send all nine actions (`lstm` with `initial_sigma: 0.3`); the SB3 rows skip without SB3 and run in `test-sb3`
 - table rows and integer `Discrete(9)` actions decode to their own row; the master config acts on all-zero observations
 - weights saved under the old encoding are refused, and `--re-initialize` moves them aside
-- a `warm_start_from` source without the tag is refused (PPO through `train_rl`), as is `--eval` loading; an untagged game (CarRacing spec, stub env) warm-starts from a record without a tag, or with none, as before
+- a local or `--distribute` grid re-run over such a folder is refused before any config file is rewritten
+- a `warm_start_from` source without the tag is refused (PPO through `train_rl`), as is `--eval` loading; an untagged game (TORCS spec, stub env) warm-starts from a record without a tag, or with none, as before
 - not covered: the real MineRL env, learning
 
 ## Gymnasium classic control

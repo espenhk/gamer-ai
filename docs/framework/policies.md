@@ -91,6 +91,35 @@ A policy that explores while it acts (epsilon, a UCB bonus, action noise)
 must override it. So must one that stays stochastic in evaluation (it samples
 its action): it returns a line that says so.
 
+## Score head: one output per action
+
+For a game with `N` discrete actions, a value in `[-1, 1]` cut into `N` bins is a poor
+output for weighted sums: they are mostly far outside the range and reach only the first
+and last action. A game's adapter asks for one output per action instead by wrapping the
+action table it puts in `GameSpec.discrete_actions`:
+
+```python
+from framework.action_head import ScoredActions
+
+discrete_actions = ScoredActions(codec.discrete_actions)  # (N, D), rows as the env takes them
+```
+
+`hill_climbing`, `genetic`, `cmaes`, `neural_net` and `lstm` then have `N` outputs and
+`__call__` returns the row of the highest one (as `cnn_discrete` always does). Their heads
+are `action_0` to `action_<N-1>`; `GameSpec.head_names` is not used. Policies that pick
+rows themselves (Q-learning, DQN, REINFORCE) are unaffected. A policy of your own opts in
+by checking `framework.action_head.scored_table(discrete_actions)` in
+`_construct_or_resume`.
+
+Saved weights of the two forms differ in shape. Loading weights that do not have one
+output per action is refused, and a game that switches must also set a new
+`GameSpec.io_encoding`. Linear outputs also need inputs that vary: Atari, where most
+observed bytes are constant within an episode, gives these policies each byte relative to
+its value at reset.
+
+Atari uses the score head. The Gymnasium games and MineRL still use action bins
+(`GymActionCodec`).
+
 ## How loading works (there is no `load()` method)
 
 `BasePolicy` has no `load` method. Policies **load through construction**

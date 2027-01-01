@@ -4,13 +4,13 @@
 
 ## Timings
 
-- **Start:** 2027-01-01 18:16:32
-- **End:** 2027-01-01 20:07:54
-- **Total runtime:** 1h 51m 21.9s
+- **Start:** 2027-01-01 21:00:44
+- **End:** 2027-01-01 22:15:00
+- **Total runtime:** 1h 14m 16.2s
 
 | Phase | Duration |
 |-------|----------|
-| Greedy | 1h 51m 20.8s |
+| Greedy | 1h 14m 15.0s |
 
 ## Run Parameters
 
@@ -89,24 +89,17 @@
 
 ## Greedy Phase
 
-Best reward: **+182.8**
+Best reward: **+189.5**
 
 | Sim  | Reward   | Steps  | Reason       | Result       |
 |------|----------|--------|--------------|-------------|
-|   76 |   +146.2 | 17286  | finish       | **NEW BEST** |
-|   77 |   +125.8 | 16490  | finish       |  |
-|   78 |   +182.0 | 21463  | finish       |  |
-|   79 |   +100.2 | 15887  | finish       |  |
-|   80 |   +110.5 | 16207  | finish       |  |
-|   81 |   +141.2 | 17343  | finish       |  |
-|   82 |   +129.0 | 17344  | finish       | **NEW BEST** |
-|   83 |   +136.0 | 13436  | finish       |  |
-|   84 |   +160.0 | 16566  | finish       | **NEW BEST** |
-|   85 |   +151.2 | 18879  | finish       | **NEW BEST** |
-|   86 |   +135.0 | 17040  | finish       |  |
-|   87 |   +182.8 | 18246  | finish       |  |
-|   88 |   +146.2 | 15661  | finish       |  |
-|   89 |   +149.8 | 13171  | finish       |  |
+|   95 |   +142.2 | 17147  | finish       |  |
+|   96 |   +152.5 | 18779  | finish       | **NEW BEST** |
+|   97 |   +189.5 | 19890  | finish       |  |
+|   98 |   +184.0 | 21081  | finish       |  |
+|   99 |   +145.0 | 18517  | finish       | **NEW BEST** |
+|  100 |   +151.0 | 20139  | finish       |  |
+|  101 |   +164.2 | 18671  | finish       |  |
 ## Task Metrics
 
 | Metric | Value |

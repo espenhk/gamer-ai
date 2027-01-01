@@ -9,6 +9,8 @@
   - [test\_sc2\_readme\_cmaes\_table.py — SC2 weight-count / CMA-ES memory table (issue #695)](#test_sc2_readme_cmaes_tablepy--sc2-weight-count--cma-es-memory-table-issue-695)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
+  - [test\_tmnf\_plot\_projection.py — top-down plots are seen from above (issue #739)](#test_tmnf_plot_projectionpy--top-down-plots-are-seen-from-above-issue-739)
+  - [test\_tmnf\_medal\_times.py — medal times in the registry and on the finish-time plots (issue #726)](#test_tmnf_medal_timespy--medal-times-in-the-registry-and-on-the-finish-time-plots-issue-726)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
@@ -372,6 +374,17 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - runs without traces / finishes, `redo_analytics` round trip, centerline lookup, personal-best and speed-binning helpers
 - SB3 `_TraceSampler`: bounded count, keeps the best episode, clears buffers, no-op without positions
 - Not tested: how legible the figures are (checked by eye)
+
+### test_tmnf_plot_projection.py — top-down plots are seen from above (issue #739)
+- a path with a known left turn is drawn as a left turn, measured in screen coordinates, in every top-down plot: probe paths, cold-start and greedy best run, grid comparison paths, trajectory overlay (all panels), speed map, dashboard, best-lap trace
+- the control case (plain x/z axes) comes out mirrored; `view_from_above` is idempotent
+- Not tested: a real track's recorded path
+
+### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
+- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay leaves its entry alone
+- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the 98%-progress note
+- the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
+- Not tested: how the lines and legend look
 
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
 - new fields default to `None`; finish_time / lateral_offset / reward_components stored

@@ -2524,6 +2524,7 @@ def train_rl(
     save_results_fn = game.save_results_fn
     track = game.track
     game_name = game.game_name
+    io_encoding = getattr(game, "io_encoding", None)  # optional: stand-in specs lack it
 
     speed = config.speed
     n_sims = config.n_sims
@@ -2578,7 +2579,7 @@ def train_rl(
         raise ValueError(f"policy_params {list(LINEAR_OUTPUT_KEYS)} are not applied by the probe/cold-start phase")
 
     check_training_seed(game_name, policy_params)
-    check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=game.io_encoding)
+    check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=io_encoding)
 
     if cold_start and not no_interrupt:
         input("\n  [PROBE PHASE]  Press Enter to connect and start probe runs...")
@@ -2642,8 +2643,8 @@ def train_rl(
             re_initialize=re_initialize,
             game_name=game_name,
         )
-        if game.io_encoding is not None and hasattr(best_policy, "io_encoding"):
-            best_policy.io_encoding = game.io_encoding  # SB3: checked on warm start
+        if io_encoding is not None and hasattr(best_policy, "io_encoding"):
+            best_policy.io_encoding = io_encoding  # SB3: checked on warm start
         best_reward = float("-inf")
 
     logger.info(

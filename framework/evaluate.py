@@ -110,8 +110,9 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
     cls = POLICY_REGISTRY.get(policy_type)
     if cls is None:
         raise ValueError(f"Unknown policy_type {policy_type!r}")
-    if game_spec.io_encoding is not None:
-        check_io_encoding(weights_file, game_spec.io_encoding)
+    io_encoding = getattr(game_spec, "io_encoding", None)
+    if io_encoding is not None:
+        check_io_encoding(weights_file, io_encoding)
 
     policy: Any
     if issubclass(cls, _SB3Policy):

@@ -32,6 +32,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
   stored transition, so resume time grew with the square of the buffer (78 s at 5,760
   transitions). Each array is now read once.
 
+### Added — what a long run's report must show (issue #718)
+
+- `CLAUDE.md` has a "Status board and long-run reports" section: requirements for every report, per-game
+  specifics (TMNF, CarRacing, StarCraft II) and operating rules for long runs. `docs/long_runs.md` links to it.
+- The TMNF README lists the medal times of A01 to A05.
+
 ### Changed — `patience` on a resumed SB3 run, and grid BC warm starts (issues #703, #704)
 
 - A resumed SB3 run without a run budget now counts `patience` against the best score of the earlier

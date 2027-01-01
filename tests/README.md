@@ -1465,7 +1465,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `long_{cmaes,genetic}_mtb.yaml` pass the preset through to `policy_params`
 
 ### test_sc2_common_seeds.py — common episode seeds (issue #583)
-- `SC2Client.set_episode_seed` against a mocked PySC2 env: one game created and quicksaved per seed, quickload plus `k × EPISODE_SEED_STRIDE` restarts for episode `k`, `close()` forgets the save; ladder, self-play and human-play games rejected, as is a PySC2 without the internals; `train_rl` rejects ladder and self-play before any worker is spawned
+- `SC2Client.set_episode_seed` against a mocked PySC2 env: one game created and quicksaved per seed, quickload plus `k × EPISODE_SEED_STRIDE` restarts for episode `k` and a seed-fixed number below `EPISODE_SEED_OFFSETS`, which differs between seeds (issue #734), `close()` forgets the save; ladder, self-play and human-play games rejected, as is a PySC2 without the internals; `train_rl` rejects ladder and self-play before any worker is spawned
 - genetic and CMA-ES loops: every candidate and the champion play the generation's episodes, new ones each generation; the champion's reward is replaced by its new score; no seeding by default
 - parallel worker seeds each episode of a candidate
 - the per-generation record's reward and reward components describe the same individual when a champion outside the generation beats all of it (serial and parallel), with the champion's score in `game_extras` only under shared seeds
@@ -2161,7 +2161,7 @@ Fake env and policy, or the real `SC2Env` around a fake client; no SC2 binary or
 - `test_collect_results_reads_each_file_once`: overlapping roots don't double count
 - `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned, and the policy starts on the warm-up step's info (#593)
 - `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs
-- `--seeds` rows (issue #724): every seed reaches `set_episode_seed`; each row has seed, score, env steps, action hash, the weights file's SHA-256, code version and settings; no `benchmark_score.json` is written
+- `--seeds` rows (issue #724): every seed reaches `set_episode_seed`; each row has seed, score, env steps, action hash, the weights file's SHA-256, code version and settings (with `episode_seeding`); no `benchmark_score.json` is written
 - the same seeds give identical rows again and other seeds other episodes; `--seed-start` moves them; `compare_eval` reads the files
 - an existing `--out` or `.partial` file is never overwritten
 - `--verify` fails on a policy that does not replay and leaves only the `.partial` file

@@ -46,6 +46,7 @@ MEAN_SCORE_FILE = "benchmark_score_mean.json"
 DEFAULT_SEED_START = 100_000
 # PySC2 sends the seed as an unsigned 32-bit integer.
 _SEED_LIMIT = 2**31
+EPISODE_SEEDING = 2  # 1: no seed-dependent extra restarts (before issue #734)
 REFERENCES_FILE = Path(__file__).parent / "config" / "benchmark_references.yaml"
 
 # A result is "preliminary" below either bound.  2,000 is the cheapest cell of
@@ -221,6 +222,9 @@ def score_settings(params: dict) -> dict:
 
     settings = env_settings(params)
     settings["fn_subset"] = list(resolve_fn_subset((params.get("policy_params") or {}).get("fn_subset")))
+    # Which episode a seed means; bump when set_episode_seed changes, so that
+    # compare_eval refuses to pair files that played different episodes.
+    settings["episode_seeding"] = EPISODE_SEEDING
     return settings
 
 

@@ -59,6 +59,7 @@ from framework.policies import (
     QTableRefused,
     check_linear_output,
     check_saved_qtable,
+    mark_clone_trainer_state,
 )
 
 load_dotenv()
@@ -534,18 +535,45 @@ def _check_bc_qtable(
         )
 
 
+def _loads_clone_by_name(bc_target: str, training_params: dict[str, Any]) -> bool:
+    """True if this combo can start from a *bc_target* clone over other observation features.
+
+    The two linear clones write the same champion file, matched by feature name:
+    features the clone lacks start at weight zero.  ``sc2_genetic`` reads nothing
+    else.  ``sc2_cmaes`` also reads the ``sc2_cmaes`` clone's distribution, which
+    has one size: with the default ``fn_subset`` it is dropped with a warning,
+    with another the run raises.
+    """
+    if bc_target not in ("sc2_genetic", "sc2_cmaes"):
+        return False
+    if bc_target == "sc2_genetic" or training_params.get("policy_type", "sc2_genetic") == "sc2_genetic":
+        return True
+    from games.sc2.actions import resolve_fn_subset
+    from games.sc2.sc2_policies import _BASE_FN_IDS
+
+    return resolve_fn_subset(_build_policy_params(training_params).get("fn_subset")) == _BASE_FN_IDS
+
+
 def _check_bc_observations(
     bc_obs_spec: Any, bc_target: str, map_specs: list[dict[str, Any]], track_override: str | None
 ) -> None:
-    """Refuse a tabular inline BC whose table some combo could not look states up in."""
+    """Refuse an inline BC whose clone some combo could not load.
+
+    A Q-table needs the same features and scales, any other clone the same number
+    of features, except where :func:`_loads_clone_by_name`.
+    """
     from games.sc2.adapter import _get_obs_spec
 
-    def observation(spec: Any) -> tuple:
-        return tuple(zip(spec.names, spec.scales.tolist()))
+    tabular = bc_target in _TABULAR_POLICY_TYPES
+
+    def observation(spec: Any) -> Any:
+        return tuple(zip(spec.names, spec.scales.tolist())) if tabular else spec.dim
 
     wanted = observation(bc_obs_spec)
     other: list[str] = []
     for name, t in _map_combos("combo", map_specs):
+        if _loads_clone_by_name(bc_target, t):
+            continue
         map_name = track_override or t.get("map_name", "MoveToBeacon")
         spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), bool(t.get("enable_belief", False)))
         if observation(spec) != wanted:
@@ -554,10 +582,53 @@ def _check_bc_observations(
                 f"{t.get('enable_belief', False)}: {spec.dim} features)"
             )
     if other:
+        clone, limit = ("table", "A Q-table") if tabular else ("clone", "Such a clone")
         raise ValueError(
-            f"BC would build its {bc_target} table over {bc_obs_spec.dim} features, but the grid has combos with "
-            f"another observation: {'; '.join(dict.fromkeys(other))}. A Q-table cannot be continued with another "
+            f"BC would build its {bc_target} {clone} over {bc_obs_spec.dim} features, but the grid has combos with "
+            f"another observation: {'; '.join(dict.fromkeys(other))}. {limit} cannot be continued with another "
             "observation. Run one grid per observation, each with its own base_name."
+        )
+
+
+def _check_bc_clone_observations(
+    bc_warmstart_dir: str, combos: list[tuple[str, dict[str, Any]]], track_override: str | None
+) -> None:
+    """Refuse a saved clone over another number of features than some combo has, before any is written.
+
+    For the targets :func:`_check_bc_qtable` does not cover, except where
+    :func:`_loads_clone_by_name`.  *combos* are ``(name, training_params)``.
+    """
+    summary_path = os.path.join(bc_warmstart_dir, "bc_summary.json")
+    record = fingerprint_path(os.path.join(bc_warmstart_dir, "policy_weights.yaml"))
+    if not (os.path.exists(summary_path) and os.path.exists(record)):
+        return  # no summary is refused later; a clone without the record cannot be checked
+    with open(summary_path) as f:
+        target = json.load(f).get("bc_target")
+    if target in _TABULAR_POLICY_TYPES or target not in _BC_COMPATIBLE_POLICY_TYPES:
+        return
+    from games.sc2.adapter import _get_obs_spec
+
+    with open(record, encoding="utf-8") as f:
+        dim = len(json.load(f)["names"])
+    other: list[str] = []
+    for name, t in combos:
+        if t.get("policy_type", "sc2_genetic") not in _BC_COMPATIBLE_POLICY_TYPES[target]:
+            continue  # refused for its policy_type
+        if _loads_clone_by_name(target, t):
+            continue
+        map_name = track_override or t.get("map_name", "MoveToBeacon")
+        enable_belief = bool(t.get("enable_belief", False))
+        spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), enable_belief)
+        if spec.dim != dim:
+            other.append(
+                f"  {map_name} {name}: {spec.dim} features (obs_spec_preset={t.get('obs_spec_preset')}, "
+                f"enable_belief={enable_belief})"
+            )
+    if other:
+        raise ValueError(
+            f"The BC clone in {bc_warmstart_dir} was built over {dim} features and cannot be used by these "
+            "combo(s):\n" + "\n".join(other) + f"\nTo go on, delete {bc_warmstart_dir} to run BC again (inline "
+            "'bc:' section) or make another clone (--bc-warmstart-dir), and run one grid per observation."
         )
 
 
@@ -598,19 +669,29 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     logger.debug("BC warm-start: copied %s → %s", copied, experiment_dir)
 
 
-def _mark_bc_clone(bc_warmstart_dir: str, experiment_dir: str) -> None:
-    """Mark a copied SC2 gradient clone, so that the combo trains it with its own hyperparameters.
+# The clone targets whose mark is in the weights file, and those where it is in the trainer state.
+_BC_MARKED_WEIGHTS = ("sc2_reinforce", "sc2_neural_net", "sc2_neural_dqn", "epsilon_greedy")
+_BC_MARKED_TRAINER_STATE = ("sc2_cmaes", "sc2_lstm", "sc2_cnn")
 
-    Clones made by current code carry the mark already; this covers older ones.
-    Called on the staged copy of a warm start only, never on a folder that is resumed.
+
+def _mark_bc_clone(bc_warmstart_dir: str, experiment_dir: str) -> None:
+    """Mark a copied clone, so that the combo runs it with its own settings.
+
+    What is marked and why: docs/framework/bc_adapter.md.  Clones made by current
+    code carry the mark already; this covers older ones.  Only the staged copy
+    of a warm start is marked, never a run's folder; when the BC directory is the
+    run's own folder nothing is staged, so an older clone there stays unmarked.
     """
     summary_path = os.path.join(bc_warmstart_dir, "bc_summary.json")
-    weights = os.path.join(experiment_dir, "policy_weights.yaml")
-    if not (os.path.exists(summary_path) and os.path.exists(weights)):
+    if not os.path.exists(summary_path):
         return
     with open(summary_path) as f:
         target = json.load(f).get("bc_target")
-    if target not in ("sc2_reinforce", "sc2_neural_dqn"):
+    state = os.path.join(experiment_dir, "trainer_state.npz")
+    if target in _BC_MARKED_TRAINER_STATE and os.path.exists(state):
+        mark_clone_trainer_state(state)
+    weights = os.path.join(experiment_dir, "policy_weights.yaml")
+    if target not in _BC_MARKED_WEIGHTS or not os.path.exists(weights):
         return
     with open(weights) as f:
         if any(line == "bc_clone: true\n" for line in f):
@@ -709,7 +790,8 @@ def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: b
         if _unmarked_gradient_clone(experiment_dir):
             note = (
                 " Its clone has no bc_clone mark: one made by an older version keeps its own hyperparameters "
-                "(learning rate included) instead of this run's. A copy of the clone in another folder avoids that."
+                "(learning rate included) instead of this run's. Running BC again, or a copy of the clone in another "
+                "folder, avoids that."
             )
         logger.warning(
             "BC warm start ignored for %s: the directory is this run's own folder, which is resumed as it is.%s",
@@ -826,7 +908,9 @@ def _run_inline_bc(
     # Build obs_spec from the base training spec (before grid expansion).
     map_name = training_spec.get("map_name", "MoveToBeacon")
     obs_spec_preset = training_spec.get("obs_spec_preset")
-    enable_belief = bool(training_spec.get("enable_belief", False))
+    # A one-item list is a value, not "on"; a sweep of both is refused below where the clone cannot serve it.
+    belief = training_spec.get("enable_belief", False)
+    enable_belief = any(belief) if isinstance(belief, list) else bool(belief)
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)
 
     # BC experiment dir is a sibling of the per-combo experiment dirs.
@@ -849,8 +933,7 @@ def _run_inline_bc(
 
     # Before anything is written: this refuses a grid that one clone cannot serve.
     clone = _inline_clone_settings(bc_cfg, bc_target, training_spec)
-    if bc_target in _TABULAR_POLICY_TYPES:
-        _check_bc_observations(obs_spec, bc_target, map_specs or [training_spec], track_override)
+    _check_bc_observations(obs_spec, bc_target, map_specs or [training_spec], track_override)
     os.makedirs(bc_dir, exist_ok=True)
 
     # Resolve BC options; bc_cfg keys take precedence over training_spec fallbacks.
@@ -1848,6 +1931,7 @@ def main() -> None:
     # --re-initialize too: a combo that starts over starts from the BC weights again.
     if bc_warmstart_dir is not None:
         _check_bc_qtable(bc_warmstart_dir, adapter, _map_combos(base_name, map_specs), track_override)
+        _check_bc_clone_observations(bc_warmstart_dir, _map_combos(base_name, map_specs), track_override)
 
     # ------------------------------------------------------------------
     # Distributed mode: resolve all kwargs once before any map loop.

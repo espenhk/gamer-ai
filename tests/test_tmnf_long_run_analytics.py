@@ -116,14 +116,12 @@ def test_sb3_trace_sampler_is_bounded_and_keeps_best(monkeypatch):
     monkeypatch.setattr(sb3_support, "_MAX_SB3_TRACES", 8)
     sampler = sb3_support._TraceSampler()
     sims = []
-    best = None
     for i in range(500):
         sim = GreedySimResult(sim=i, reward=0.0, improved=i == 3, throttle_counts=[0, 0, 0], total_steps=4)
         sims.append(sim)
-        best = sim if sim.improved else best
         for step in range(4):
             sampler.step(0, {"pos_x": float(step), "pos_z": 1.0, "speed_ms": 2.0})
-        sampler.finish(0, sim, {"track_progress": 0.5}, best)
+        sampler.finish(0, sim, {"track_progress": 0.5})
 
     kept = [s for s in sims if s.trace is not None]
     assert 1 <= len(kept) <= 8
@@ -140,7 +138,7 @@ def test_sb3_trace_sampler_ignores_games_without_positions():
     sampler = sb3_support._TraceSampler()
     sim = GreedySimResult(sim=0, reward=0.0, improved=True, throttle_counts=[0, 0, 0], total_steps=1)
     sampler.step(0, {})
-    sampler.finish(0, sim, {}, sim)
+    sampler.finish(0, sim, {})
     assert sim.trace is None
 
 

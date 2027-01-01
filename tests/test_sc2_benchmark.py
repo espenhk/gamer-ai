@@ -261,6 +261,7 @@ def test_seeded_rows_carry_the_seed_the_policy_and_the_settings(experiment, tmp_
         assert r["policy_sha256"] == hashlib.sha256(weights).hexdigest()
         assert r["game"] == "sc2" and r["map_name"] == "MoveToBeacon" and r["model"] == "final"
         assert r["code_version"] and r["run"] == "run" and len(r["action_hash"]) == 16
+        assert r["settings"]["episode_seeding"] == 2
         assert r["settings"]["step_mul"] == 8 and r["settings"]["max_episode_time_s"] == 600.0
         assert r["settings"]["obs_spec_preset"] == "minigame" and 2 in r["settings"]["fn_subset"]
     # _FakeClient: 3 + seed % 4 game steps, the warm-up included.

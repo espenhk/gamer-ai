@@ -273,6 +273,28 @@ class ExperimentData:
 # ---------------------------------------------------------------------------
 
 
+def sample_note_md(data: ExperimentData) -> str:
+    """The ``results.md`` line saying how many episodes the bulk-data plots cover.
+
+    Empty unless some episodes, but not all, still hold a trace, averages, a
+    heat map or weights (a long run keeps them for a sample, ``SimRetention``).
+    """
+    total = len(data.greedy_sims)
+    covered = sum(
+        s.trace is not None
+        or s.weights is not None
+        or s.extra("obs_averages") is not None
+        or s.extra("xy_hist") is not None
+        for s in data.greedy_sims
+    )
+    if not 0 < covered < total:
+        return ""
+    return (
+        "\n*Trajectories, per-episode averages, heat maps (totals are sample totals) and weights "
+        f"cover {covered:,} of {total:,} episodes.*\n\n"
+    )
+
+
 def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)

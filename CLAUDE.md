@@ -399,9 +399,9 @@ further episodes before it replaces the champion. See [`docs/policies/README.md`
 
 The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. No tool
 in the repository yet does these, so write them for the report: a seeded StarCraft II scorer; the paired difference,
-its standard error and higher / same / lower count; the StarCraft II episode recorder and replay viewer (SC2 saves no
-replay of `set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's race trace
-(`trajectory_overlay.png` draws sampled paths, best reward on top, not the fastest lap, speed or sideways distance).
+standard error and higher / same / lower count; the StarCraft II episode recorder and replay viewer (SC2 saves no replay
+of `set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's animated race trace
+with controls (`trajectory_overlay.png` is not it); recording a TMNF lap with a saved model.
 
 **Every long run's report**
 - What ran and why, parameters that differ from the master config, start and finish (UTC).
@@ -418,11 +418,14 @@ replay of `set_episode_seed`'s quickloaded games: log positions and orders from 
   ([table](games/tmnf/README.md#medal-times)). Also laps finished, and median lap time over training.
 - Lap times here are taken at 98% centre-line progress, not at the line (about 0.36 s late on A05, track-dependent), and
   a medal comparison must say so (Refs #599, #632; PR #628 would change this and is not merged).
-- Race trace of the best lap: XY (world x/z) from above against the centre line (`games/tmnf/tracks/aNN.npy` for track
-  `aNN_centerline`), coloured by speed, plus sideways distance from it along the lap, with the first finished lap beside
-  it.
-- Traces need `record_episodes: true` (off by default). After a finish the car respawns and the episode runs on (unless
-  it crashes or stalls) to its time limit, one race per lap: cut each trace at the race's `finish_time_ms`.
+- Throttle and brake application, and an ANIMATED race trace of the best lap: XY (world x/z) from above against the
+  centre line (`games/tmnf/tracks/aNN.npy` for track `aNN_centerline`), a car moving along it coloured by speed, with
+  steering, throttle and brake as they were at each point, sideways distance along the lap and the first finished lap.
+- Per-lap timed inputs need `record_episodes: true` (off by default); SB3 runs need it, as their `trace.throttle_state`
+  is empty and `throttle_counts` zero. Without recorded controls show only values derived from the motion (speeding up
+  or slowing, turning), labelled as derived.
+- After a finish the car respawns and the episode runs on (unless it crashes or stalls) to its time limit, one race per
+  lap: cut each trace at the race's `finish_time_ms`.
 
 **CarRacing**
 - From `--eval` (100 held-out tracks, default 20 s episode): mean score against 900 (solved), share of laps completed,
@@ -434,7 +437,9 @@ replay of `set_episode_seed`'s quickloaded games: log positions and orders from 
   seeds), against the start policy or random play, and a reference for the map (a hand-written script, or a figure from
   `games/sc2/config/benchmark_references.yaml`, named as such).
 - A replay viewer of four episodes (best, worst, median, typical), trained policy and baseline from the same seed: unit
-  positions, the order at each step, one scrubber. Show a recording only if it reproduces the scored episode exactly.
+  positions, the order at each step, one scrubber. Both playfields, their captions and order strips and the Play control
+  fit on one phone screen; keep the episode picker, captions and legend compact or folded. Show a recording only if it
+  reproduces the scored episode exactly.
 
 **Other games**
 - Its standard score, plus any threshold or reference in its README. Add a subsection at its first long run.

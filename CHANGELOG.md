@@ -29,6 +29,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
   with `--re-initialize` the grid is refused before any folder is written.
 - `docs/distributed.md` lists `bc_summary.json` among the files to copy to another machine.
 
+### Fixed (SC2 headless install disk check, #736)
+- `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
+  Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`
+  got past the disk check.
+
 ### Fixed (TMNF top-down plots, #739)
 - `probe_paths.png`, `cold_start_best_run.png`, `greedy_best_run.png`, `comparison_paths.png`,
   `trajectory_overlay.png`, `speed_map.png` and the dashboard's path panel were mirror images of the

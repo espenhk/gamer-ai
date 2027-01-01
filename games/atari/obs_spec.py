@@ -5,6 +5,11 @@ returns these as a uint8 vector when the env is built with
 ``obs_type="ram"``.  Each byte is scaled by 255.0 so normalised values land
 in [0, 1] across all features.
 
+The policies in ``games.atari.actions.SCORE_HEAD_POLICY_TYPES`` (``hill_climbing``,
+``neural_net``, ``genetic``, ``cmaes``, ``lstm``) instead observe each byte minus its
+value at reset, under the same names and scales: normalised values land in [-1, 1]
+and the first observation of an episode is all zeros.
+
 A fixed-size flat vector lets all framework flat-observation policies
 (``hill_climbing``, ``neural_net``, ``genetic``, ``cmaes``, ``epsilon_greedy``,
 ``ucb_q``, ``neural_dqn``, ``reinforce``, ``lstm``, ``ppo``) run on Atari
@@ -20,7 +25,8 @@ from framework.obs_spec import ObsDim, ObsSpec
 RAM_SIZE: int = 128
 
 _ATARI_RAM_DIMS: list[ObsDim] = [
-    ObsDim(f"ram_{i:03d}", 255.0, f"Console RAM byte {i} (0–255)") for i in range(RAM_SIZE)
+    ObsDim(f"ram_{i:03d}", 255.0, f"Console RAM byte {i} (0–255; minus its reset value for score-head policies)")
+    for i in range(RAM_SIZE)
 ]
 
 #: The canonical Atari RAM observation spec (128 dims).

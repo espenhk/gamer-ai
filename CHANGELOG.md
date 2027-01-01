@@ -801,6 +801,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
   locked `graphifyy`) instead of pushing to `main`; the graph is no longer refreshed on every
   minor/major merge.
 
+
 ---
 
 ## [0.10.12] - 2026-12-19

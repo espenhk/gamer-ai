@@ -56,6 +56,7 @@ from framework.analytics import (
     plot_reward_component_breakdown,
     plot_reward_components,
     plot_reward_trajectory,
+    sample_note_md,
 )
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
@@ -299,7 +300,9 @@ def plot_spatial_heatmap(data: ExperimentData, results_dir: str) -> None:
     # Log-scale: log1p so zero cells show as 0.
     img = ax.imshow(np.log1p(agg), cmap="YlOrRd", origin="upper", extent=[0, 1, 1, 0], aspect="equal")
     fig.colorbar(img, ax=ax, label="log1p(steps)")
-    ax.set_title(f"{data.experiment_name} — Action Target Heatmap (all greedy sims)")
+    n, total = len(sims_with_hist), len(data.greedy_sims)
+    scope = "all greedy sims" if n == total else f"sample total: {n:,} of {total:,} greedy sims"
+    ax.set_title(f"{data.experiment_name} — Action Target Heatmap ({scope})")
     ax.set_xlabel("Screen X (normalised)")
     ax.set_ylabel("Screen Y (normalised)")
     # Draw grid lines at cell boundaries.
@@ -1068,6 +1071,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         _timings_md(data),
         _summary_md(data),
     ]
+    sections.append(sample_note_md(data))
 
     if data.probe_results:
         plot_probe_rewards(data, results_dir)

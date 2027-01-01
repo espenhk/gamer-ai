@@ -47,7 +47,7 @@ from framework.cnn_policy import (
 )
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
-from framework.policies import register_policy, trainer_state_path
+from framework.policies import is_clone_trainer_state, register_policy, trainer_state_path, warn_unmarked_clone
 from games.sc2.actions import DISCRETE_ACTIONS, FUNCTION_IDS, fn_ids_for_race
 
 logger = logging.getLogger(__name__)
@@ -340,6 +340,7 @@ class SC2CNNEvolutionPolicy(_CNNESBase):
     POLICY_TYPE = "sc2_cnn"
     LOOP_TYPE = "cmaes"
     VALID_POLICY_PARAMS = frozenset({"population_size", "initial_sigma", "eval_episodes"})
+    bc_clone = False  # set by behaviour cloning, not by a run
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -417,6 +418,13 @@ class SC2CNNEvolutionPolicy(_CNNESBase):
             race=policy_params.get("_agent_race", "random"),
         )
         policy._load_if_exists(weights_file, re_initialize)
+        ts = trainer_state_path(weights_file)
+        if not re_initialize and os.path.exists(ts):
+            configured = float(policy_params.get("initial_sigma", 0.01))
+            if is_clone_trainer_state(ts):
+                policy._sigma = configured  # no run has adapted the clone's
+            else:
+                warn_unmarked_clone(weights_file, "sigma", policy.sigma, 0.01, configured)
         return policy
 
     # ------------------------------------------------------------------

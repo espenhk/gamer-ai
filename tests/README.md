@@ -602,7 +602,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `ppo` and `qr_dqn` trained for 200 steps on Breakout: `--eval` loads the `final` and `best` zip, plays held-out seeds greedily (checked against the saved model's own `predict(deterministic=True)`), repeats the file exactly, changes nothing but `results/eval_*.json`, and `compare_eval` pairs the two files
 - no saved model: a clean "No final/best model" exit, nothing written
 - `genetic` champion: `--eval-output`, `settings`, repeatable; `--eval-model` refused for it and for a Q-table
-- a training seed in the held-out range is rejected
+- a training seed in the held-out range is rejected, by the check and by `eval_atari` (nothing written)
+- the printed score is the native game score (shaped by a scale and step penalty so the two differ)
+- a `reinforce` champion, which samples, plays the same actions in a second evaluation
 - the game window is switched off; skipped without ale-py; runs in `test-atari` (SB3 cases skip there) and `test-sb3` (all). Not tested: the window itself
 
 ### test_atari_reward.py — Atari reward calculator

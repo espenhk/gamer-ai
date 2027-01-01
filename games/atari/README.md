@@ -148,7 +148,7 @@ python main.py experiments/atari/neural_dqn/Pong-v5/<name> --game atari --eval  
 The name or directory may be of any `policy_type` (see "Naming an experiment" in the root README).
 
 - **Which saved file.** SB3 policies (`ppo`, `a2c`, `qr_dqn`, ...) load the `final` model (the last resume checkpoint) or, with `--eval-model best`, the one saved at the best training episode; their actions are deterministic. The others load their champion; `cmaes` also takes `--eval-model mean`. With no saved file, `--eval` exits and says so.
-- **Episodes** (default 1) are played on the fixed held-out seeds that `car_racing` and the Gymnasium games use, so a second run repeats the first and two experiments play the same games. A training `policy_params.seed` in that range is rejected.
+- **Episodes** (default 1) are played on the fixed held-out seeds that `car_racing` and the Gymnasium games use, so a second run repeats the first (`reinforce` still samples its actions, from a generator that `--eval` seeds) and two experiments play the same games. A training `policy_params.seed` in that range (1,000,000,000 to 1,000,009,999) is rejected, by training, resuming and `--eval`.
 - **Output:** the printed score is the un-clipped native game score, and `results/eval_<final|best|champion|mean>.json` (or `--eval-output PATH`) holds the per-episode rows and `settings` (game and episode step cap). Pair two with `python -m framework.compare_eval a/results/eval_final.json b/results/eval_final.json` ([paired comparison](../../docs/analytics.md#paired-comparison-frameworkcompare_eval)); it needs at least 2 episodes. Nothing else in the experiment is written, and an interrupted evaluation writes no file.
 
 ### Grid search

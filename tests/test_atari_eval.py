@@ -169,18 +169,54 @@ def test_sb3_eval_without_a_model_is_refused(model, tmp_path):
     assert _tree(path) == before
 
 
-def test_champion_writes_a_results_file(tmp_path):
+def test_champion_writes_a_results_file(tmp_path, capsys):
     path = _experiment(tmp_path, "genetic", {"population_size": 2, "elite_k": 1})
     _train(path)
+    # A shaped reward that differs from the game score in every episode.
+    (path / "reward_config.yaml").write_text("native_reward_scale: 0.5\nstep_penalty: -0.01\n")
     before = _tree(path)
     output = tmp_path / "out.json"
     first = _eval(path, "--eval-output", str(output))
+    printed = capsys.readouterr().out
+    for i, row in enumerate(first["episodes"], 1):
+        assert row["native_return"] != row["reward"]
+        assert f"Episode {i}/2  score={row['native_return']:.1f}  " in printed
+    mean = np.mean([row["native_return"] for row in first["episodes"]])
+    assert f"Score    : mean={mean:.1f}  " in printed
     assert json.loads(output.read_text()) == first
     assert _eval(path, "--eval-output", str(output)) == first
     assert (first["model"], first["settings"]["max_episode_steps"]) == ("champion", _EPISODE_STEPS)
     assert _tree(path) == before
     with pytest.raises(SystemExit, match="does not apply"):
         _eval(path, "--eval-model", "final")
+
+
+def test_reinforce_evaluation_repeats_itself(tmp_path, monkeypatch):
+    path = _experiment(tmp_path, "reinforce", {"hidden_sizes": [4]})
+    _train(path)
+    sent: list[int] = []  # bounded by the two short evaluations
+    real_step = atari_env.AtariEnv.step
+
+    def _recording_step(env, action):
+        sent.append(int(action[0]))
+        return real_step(env, action)
+
+    monkeypatch.setattr(atari_env.AtariEnv, "step", _recording_step)
+    first = _eval(path)
+    first_actions = sent.copy()
+    sent.clear()
+    assert _eval(path) == first
+    assert sent == first_actions
+    assert len(set(sent)) > 1  # still sampled, not greedy
+
+
+def test_eval_of_a_run_trained_on_a_held_out_seed_is_refused(tmp_path):
+    path = _experiment(tmp_path, "genetic", {"seed": HELD_OUT_SEED_BASE + 5})
+    (path / "policy_weights.yaml").write_text("{}\n")
+    before = _tree(path)
+    with pytest.raises(SystemExit, match="reserved for held-out evaluation"):
+        _eval(path)
+    assert _tree(path) == before
 
 
 def test_model_choice_is_refused_for_a_q_table(tmp_path):

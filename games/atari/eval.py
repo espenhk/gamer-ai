@@ -24,6 +24,7 @@ def eval_atari(experiment_name: str, args) -> dict | None:
     import games.atari.policies  # noqa: F401 — old class names; registration lives in framework/
     from framework.evaluate import (
         _DETERMINISTIC_CHAMPION_POLICIES,
+        check_training_seed,
         evaluate_policy,
         held_out_seeds,
         load_saved_policy,
@@ -80,9 +81,13 @@ def eval_atari(experiment_name: str, args) -> dict | None:
         {**p, "policy_type": policy_type},
         track_override,
     )
+    try:
+        check_training_seed(adapter.name, policy_params)
+        seeds = held_out_seeds(num_episodes)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     io_encoding = io_encoding_for(policy_type)
     try:
-        seeds = held_out_seeds(num_episodes)
         if sb3 or policy_type in _DETERMINISTIC_CHAMPION_POLICIES:
             policy, loaded = load_saved_policy(spec, policy_type, policy_params, model)
         else:
@@ -100,6 +105,9 @@ def eval_atari(experiment_name: str, args) -> dict | None:
             loaded = {"model": "champion", "model_file": weights_file}
     except FileNotFoundError as exc:
         raise SystemExit(str(exc)) from exc
+    if policy_type == "reinforce":
+        # It samples its actions: seeded, so that a second evaluation repeats the first.
+        policy._rng = np.random.default_rng(seeds[0])
     action_note = loaded.get("action_selection") or start_evaluation(policy)
     if action_note:
         loaded["action_selection"] = action_note

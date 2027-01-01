@@ -33,6 +33,15 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - New `GameSpec.former_obs_scales`, for a game that changes a feature's scale
   (`docs/framework/obs_spec.md`).
 
+### Changed — CI keeps the MineRL wheel cache warm; two small display fixes (issues #650, #664)
+
+- `integration-tests.yml` now also runs `minerl-smoke` on `main` on Mondays and Thursdays, so GitHub does not evict
+  the cached minerl wheel. The run on the first Monday of a month, or a manual run with `rebuild_minerl_wheel`,
+  builds the wheel from scratch. Editing `build_minerl_wheel.sh` (a comment fix) rebuilds the cache once.
+- CarRacing `standard_score.png` draws estimated scores (episodes cut off off-track) as crosses with a legend entry.
+- TMNF `finish_progression.png` and the long-run dashboard place the personal-best label clear of the median curve
+  as well as the medal lines, where there is room.
+
 ### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
 
 - A run keeps each episode's trace, weight snapshot and large `game_extras` (`obs_averages`,

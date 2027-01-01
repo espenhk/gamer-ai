@@ -190,7 +190,7 @@ Every episode therefore also records:
 |---|---|
 | `native_return` | Sum of Gymnasium's step rewards. |
 | `standard_score` | `native_return`, Gymnasium's score. If this repo's off-track cut-off ended the episode (training), it is an **estimate** that takes 0.1 off for each step not run: too high if the car would have left the playfield (-100), too low if it would have come back and visited more tiles. |
-| `standard_score_estimated` | `standard_score` is such an estimate (shown as `~` in `results.md`). |
+| `standard_score_estimated` | `standard_score` is such an estimate (shown as `~` in `results.md` and as a cross in `standard_score.png`). |
 | `off_track_cutoff` | The off-track cut-off fired (in `--eval`: training would have cut off here). |
 | `tiles_visited`, `tiles_total` | Track tiles driven over, and tiles on the track. |
 | `lap_completed` | The episode ended by finishing the lap. |

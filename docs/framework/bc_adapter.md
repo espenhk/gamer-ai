@@ -99,6 +99,39 @@ written. A grid search's BC warm start never moves a policy without
 `--re-initialize`: a combination with progress of its own is resumed instead. See
 [Behaviour cloning over a saved policy](../../README.md#behaviour-cloning-over-a-saved-policy).
 
+## What a warm start takes from a clone
+
+A clone supplies **what was learned and the shape it has**. Every **setting is the
+run's own** and wins over what the clone's files hold, for `main.py` after
+`--bc` and for every combination of a grid warm start.
+
+| `bc_target` | From the clone | Settings the run overrides in the clone's files |
+|---|---|---|
+| `sc2_reinforce` | network, `hidden_sizes` | every hyperparameter, `agent_race` |
+| `sc2_neural_dqn` | network, `hidden_sizes`, `dueling`, demonstration transitions | every hyperparameter (exploration starts at `epsilon_start`), `agent_race` |
+| `sc2_neural_net` | network, `hidden_sizes` | `agent_race` |
+| `sc2_cmaes` | champion and search mean, `covariance` | `initial_sigma` |
+| `sc2_lstm` | champion and search mean, `hidden_size` | `initial_sigma`, `reset_on_episode` |
+| `sc2_cnn` | champion and search mean, input channels | `initial_sigma` |
+| `epsilon_greedy` | Q-table and visit counts, `n_bins` | `epsilon` |
+| `ucb_q`, `sc2_genetic`, `hill_climbing` | Q-table or weights | nothing is stored that a setting competes with |
+
+The rule holds only until the run saves. From then on it resumes its own state:
+the adapted step size and the decayed `epsilon`.
+
+A clone is recognised by a `bc_clone` mark, in `policy_weights.yaml` or (for the
+three ES targets) in `trainer_state.npz`; `framework.bc.run` and the policy's
+`to_cfg` write it, and the run's own saves drop it. A grid search adds it to its
+staged copy of a clone made before the mark existed. `main.py` cannot tell such
+an older clone from a run's own files, so run `--bc` again to have the table
+above apply. `sc2_reinforce` and `sc2_neural_dqn` clones made since #710 carry
+the mark already.
+
+The **shape** is fixed by the clone, so a grid may not vary it; `grid_search.py`
+refuses such a grid before writing anything. That includes the number of
+observation features (`enable_belief`, `obs_spec_preset`, maps of another size)
+for every SC2 target except `sc2_genetic`, whose weights are matched by name.
+
 ## Wiring the adapter
 
 Expose your adapter on the game's `GameAdapter` via the `bc` attribute:

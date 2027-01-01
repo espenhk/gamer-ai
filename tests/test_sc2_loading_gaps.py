@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,21 +13,28 @@ import numpy as np
 import pytest
 import yaml
 
+import grid_search
+from framework.bc import run as bc_run
+from framework.policies import POLICY_REGISTRY, EpsilonGreedyPolicy, UCBQPolicy
 from games.sc2.actions import DISCRETE_ACTIONS, fn_ids_for_race
-from games.sc2.adapter import SC2Adapter
+from games.sc2.adapter import SC2Adapter, _get_obs_spec
 from games.sc2.bc_adapter import SC2BCAdapter, spatial_channels
 from games.sc2.cnn_policy import _GRID_XY, _ROW_XY, SC2CNNEvolutionPolicy, SC2CNNModel
 from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC as SPEC
 from games.sc2.play import _run_episode
 from games.sc2.sc2_policies import (
     N_FUNCTION_IDS,
+    SC2CMAESPolicy,
+    SC2GeneticPolicy,
     SC2LSTMEvolutionPolicy,
     SC2LSTMPolicy,
     SC2MultiHeadLinearPolicy,
     SC2NeuralDQNPolicy,
+    SC2NeuralNetPolicy,
     SC2REINFORCEPolicy,
 )
 from grid_search import (
+    _check_bc_clone_observations,
     _copy_bc_weights,
     _inline_clone_settings,
     _load_grid_config,
@@ -410,6 +419,216 @@ def test_the_dqn_clone_fills_the_runs_replay_buffer():
     params = {"policy_params": {"replay_buffer_size": 5, "hidden_sizes": [4]}}
     policy, fill = SC2BCAdapter().fit_bc(_demos(), SPEC, target="sc2_neural_dqn", training_params=params)
     assert (len(policy._replay), fill) == (5, 1.0)
+
+
+# -- the run's own initial_sigma / epsilon / race win over the clone's (#722) -
+
+_BY_TYPE = {
+    "sc2_cmaes": SC2CMAESPolicy,
+    "sc2_lstm": SC2LSTMEvolutionPolicy,
+    "sc2_cnn": SC2CNNEvolutionPolicy,
+    "sc2_genetic": SC2GeneticPolicy,
+    "sc2_neural_net": SC2NeuralNetPolicy,
+    "epsilon_greedy": EpsilonGreedyPolicy,
+    "ucb_q": UCBQPolicy,
+}
+_SMALL = {"hidden_size": 4, "population_size": 4, "_n_channels": 1, "fn_subset": "minigame_move"}
+
+
+def _write_clone(folder: Path, target: str, *, marked: bool = True) -> None:
+    """A clone folder as ``--bc`` writes it; ``marked=False``: as code before #722 wrote it."""
+    params = {
+        "hidden_sizes": [4],
+        "bc_epochs": 1,
+        "seed": 0,
+        "screen_layers": ["a"],
+        "bc_lstm_hidden_size": 4,
+        "policy_params": {"fn_subset": "minigame_move"},
+    }
+    adapter = SC2BCAdapter()
+    fit = adapter.fit_bc
+
+    def fit_as_asked(*args, **kwargs):
+        policy, loss = fit(*args, **kwargs)
+        if not marked:
+            policy.bc_clone = False
+        return policy, loss
+
+    dataset = {**_demos(), "episode_starts": np.array([0]), "episode_lengths": np.array([12])}
+    with patch.object(adapter, "validate_replay_dir"), patch.object(adapter, "fit_bc", fit_as_asked):
+        with patch.object(adapter, "build_dataset", return_value={"n_episodes": 1, "n_steps": 12}):
+            with patch("framework.bc.load_dataset", return_value=dataset):
+                bc_run(adapter, None, folder, obs_spec=SPEC, target=target, training_params=params)
+
+
+def _make(policy_type: str, weights: str, wanted: dict):
+    return _BY_TYPE[policy_type]._construct_or_resume(
+        obs_spec=SPEC,
+        head_names=_HEADS,
+        discrete_actions=DISCRETE_ACTIONS,
+        weights_file=weights,
+        policy_params={**_SMALL, **wanted},
+        re_initialize=False,
+    )
+
+
+def _warm_run(tmp_path: Path, name: str, policy_type: str, wanted: dict):
+    """The policy a grid combo starts from, and its folder's weights file."""
+    (tmp_path / name).mkdir()
+    weights = str(tmp_path / name / "policy_weights.yaml")
+    with _warm_started(_Spec(weights), str(tmp_path / "bc"), False) as spec:
+        policy = _make(policy_type, spec.warm_start.weights_file, wanted)
+        spec.warm_start.install()
+    return policy, weights
+
+
+def _network(policy) -> np.ndarray:
+    champion = getattr(policy, "_champion", None)
+    return (champion if champion is not None else policy).to_flat()
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["new clone", "clone without the mark"])
+@pytest.mark.parametrize("target", ["sc2_cmaes", "sc2_lstm", "sc2_cnn"])
+def test_each_combo_of_a_warm_start_has_its_own_initial_sigma(tmp_path, target, marked):
+    _write_clone(tmp_path / "bc", target, marked=marked)
+    first, _ = _warm_run(tmp_path, "a", target, {"initial_sigma": 0.123})
+    second, _ = _warm_run(tmp_path, "b", target, {"initial_sigma": 0.25})
+    assert (first.sigma, second.sigma) == (0.123, 0.25)
+    np.testing.assert_array_equal(_network(first), _network(second))
+    # Installed but not yet trained: the combo starts again, with its own value.
+    with _warm_started(_Spec(str(tmp_path / "a" / "policy_weights.yaml")), str(tmp_path / "bc"), False) as spec:
+        assert spec.warm_start is not None
+
+
+@pytest.mark.parametrize("target", ["sc2_cmaes", "sc2_lstm", "sc2_cnn"])
+def test_a_run_after_main_py_bc_has_its_initial_sigma_and_then_keeps_its_own(tmp_path, target):
+    _write_clone(tmp_path / "bc", target)
+    weights = str(tmp_path / "bc" / "policy_weights.yaml")
+    policy = _make(target, weights, {"initial_sigma": 0.123})
+    assert policy.sigma == 0.123
+    population = len(policy.sample_population())
+    if hasattr(policy, "update_distribution"):
+        policy.update_distribution([float(i) for i in range(population)])
+    adapted = policy.sigma
+    assert adapted != 0.123
+    policy.save(weights)
+    policy.save_trainer_state(str(tmp_path / "bc" / "trainer_state.npz"))
+    assert _make(target, weights, {"initial_sigma": 0.5}).sigma == pytest.approx(adapted)
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["new clone", "clone without the mark"])
+def test_each_combo_of_a_warm_started_epsilon_greedy_has_its_own_epsilon(tmp_path, marked):
+    _write_clone(tmp_path / "bc", "epsilon_greedy", marked=marked)
+    first, weights = _warm_run(tmp_path, "a", "epsilon_greedy", {"epsilon": 0.33})
+    second, _ = _warm_run(tmp_path, "b", "epsilon_greedy", {"epsilon": 0.5})
+    assert (first.to_cfg()["epsilon"], second.to_cfg()["epsilon"]) == (0.33, 0.5)
+    assert first.n_states_visited > 0  # the table is the clone's
+    assert "bc_clone" not in first.to_cfg()
+    first.on_episode_end()
+    first.save(weights)
+    # Saved by the run: its decayed epsilon is resumed, whatever is configured.
+    assert _make("epsilon_greedy", weights, {"epsilon": 0.9}).to_cfg()["epsilon"] == first.to_cfg()["epsilon"]
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["new clone", "clone without the mark"])
+def test_a_warm_started_neural_net_has_the_runs_race(tmp_path, marked):
+    _write_clone(tmp_path / "bc", "sc2_neural_net", marked=marked)
+    policy, _ = _warm_run(tmp_path, "a", "sc2_neural_net", {"_agent_race": "terran"})
+    assert policy.to_cfg()["race"] == "terran"
+    assert "bc_clone" not in policy.to_cfg()
+
+
+def test_a_warm_started_lstm_champion_has_the_runs_reset_on_episode(tmp_path):
+    _write_clone(tmp_path / "bc", "sc2_lstm")
+    policy, _ = _warm_run(tmp_path, "a", "sc2_lstm", {"reset_on_episode": False})
+    assert policy._champion.to_cfg()["reset_on_episode"] is False
+
+
+def test_the_other_clones_carry_no_setting(tmp_path):
+    _write_clone(tmp_path / "bc", "ucb_q")
+    policy, _ = _warm_run(tmp_path, "a", "ucb_q", {"c": 0.2, "alpha": 0.3})
+    assert (policy.to_cfg()["c"], policy.to_cfg()["alpha"]) == (0.2, 0.3)
+    shutil.rmtree(tmp_path / "bc")
+    _write_clone(tmp_path / "bc", "sc2_genetic")
+    genetic, _ = _warm_run(tmp_path, "b", "sc2_genetic", {"mutation_scale": 0.7})
+    assert genetic.to_cfg()["mutation_scale"] == 0.7
+    assert _warm_run(tmp_path, "c", "sc2_cmaes", {"initial_sigma": 0.123})[0].sigma == 0.123
+
+
+# -- a clone has one observation (#722) --------------------------------------
+
+_ARRAY_CLONES = ["sc2_reinforce", "sc2_neural_net", "sc2_neural_dqn", "sc2_lstm", "sc2_cmaes", "sc2_cnn"]
+
+
+def _belief_grid(target: str, **changes) -> dict:
+    training = {"policy_type": target, "bc_target": target, "screen_layers": ["a"], "enable_belief": [False, True]}
+    return {**training, **changes}
+
+
+@pytest.mark.parametrize("target", _ARRAY_CLONES)
+def test_an_inline_bc_grid_over_enable_belief_is_refused_before_anything_is_written(tmp_path, monkeypatch, target):
+    with pytest.raises(ValueError, match="another observation.*enable_belief=False"):
+        _inline_bc(tmp_path, monkeypatch, _belief_grid(target))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_inline_sc2_genetic_clone_serves_both_values_of_enable_belief(tmp_path, monkeypatch):
+    """Its weights are matched by feature name."""
+    built = _inline_bc(tmp_path, monkeypatch, _belief_grid("sc2_genetic"))
+    assert built["agent_race"] == "random"
+
+
+@pytest.mark.parametrize(("value", "belief"), [([False], False), ([True], True), (False, False)])
+def test_the_inline_clone_has_the_grids_enable_belief(tmp_path, monkeypatch, value, belief):
+    monkeypatch.chdir(tmp_path)
+    training = _belief_grid("sc2_reinforce", enable_belief=value, map_name="MoveToBeacon")
+    with patch("games.sc2.replay_bc.run") as run:
+        _run_inline_bc({"replay_dir": "replays"}, SC2Adapter(), "g", training, None, "sc2")
+    assert run.call_args.args[2].dim == _get_obs_spec("MoveToBeacon", None, belief).dim
+
+
+@pytest.mark.parametrize("target", _ARRAY_CLONES)
+def test_a_grid_over_enable_belief_with_a_saved_clone_is_refused_before_anything_is_written(
+    tmp_path, monkeypatch, target
+):
+    _write_clone(tmp_path / "bc", target)  # built without the belief features
+    training = _belief_grid(
+        target, map_name="MoveToBeacon", enable_belief=[True, False], n_sims=1, in_game_episode_s=1.0
+    )
+    training["policy_params"] = {"fn_subset": "minigame_move", "hidden_size": 4, "population_size": 4}
+    (tmp_path / "grid.yaml").write_text(yaml.safe_dump({"base_name": "g", "game": "sc2", "training_params": training}))
+    (tmp_path / "games").symlink_to(Path(__file__).resolve().parents[1] / "games")
+    monkeypatch.chdir(tmp_path)
+    argv = ["grid_search.py", "grid.yaml", "--no-interrupt", "--bc-warmstart-dir", str(tmp_path / "bc")]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    def load_the_policy(game, config, **_):
+        """What a run does with the clone before its first episode."""
+        POLICY_REGISTRY[config.policy_type]._construct_or_resume(
+            obs_spec=game.obs_spec,
+            head_names=game.head_names,
+            discrete_actions=game.discrete_actions,
+            weights_file=game.warm_start.weights_file,
+            policy_params={**config.policy_params, "_n_channels": 1},
+            re_initialize=False,
+        )
+        raise AssertionError("the clone loaded")
+
+    monkeypatch.setattr(grid_search, "train_rl", load_the_policy)
+    before = sorted(tmp_path.rglob("*"))
+    with pytest.raises(ValueError, match=f"built over {SPEC.dim} features.*\n.*enable_belief=True"):
+        grid_search.main()
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_the_observation_check_allows_what_loads(tmp_path):
+    combos = [("a", {"policy_type": "sc2_reinforce"}), ("b", {"policy_type": "sc2_reinforce", "enable_belief": False})]
+    _write_clone(tmp_path / "bc", "sc2_reinforce")
+    _check_bc_clone_observations(str(tmp_path / "bc"), combos, None)
+    shutil.rmtree(tmp_path / "bc")
+    _write_clone(tmp_path / "bc", "sc2_genetic")
+    both = [("a", {"policy_type": "sc2_genetic", "enable_belief": True})]
+    _check_bc_clone_observations(str(tmp_path / "bc"), both, None)
 
 
 # -- a grid folder with an sc2_cnn champion ----------------------------------

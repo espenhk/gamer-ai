@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed (settings of a behaviour-cloned warm start, #722)
+- A run that starts from a `--bc` clone now uses its own settings, not the ones stored with the
+  clone: `initial_sigma` (`sc2_cmaes`, `sc2_lstm`, `sc2_cnn`), `epsilon` (`epsilon_greedy`),
+  `agent_race` (`sc2_neural_net`) and `reset_on_episode` (`sc2_lstm`). Grid sweeps of these now have
+  an effect. A run that has saved resumes its own values, as before. Clones made earlier get this in
+  a grid search; for `main.py`, run `--bc` again. See
+  `docs/framework/bc_adapter.md`.
+- A BC grid whose combinations differ in the number of observation features (such as a sweep of
+  `enable_belief`) is now refused before anything is written, instead of crashing with a shape error
+  after the clone was built. `sc2_genetic` clones are matched by feature name and still serve such a
+  grid. `enable_belief: [false]` no longer builds the inline clone with the belief features.
+
 ### Added (TMNF run reports, #723)
 - TMNF training keeps the fastest finished lap so far, with position, speed, steering, throttle and
   brake at every game tick, in `<experiment>/best_lap_trace.json.gz` (new `training_params.yaml` key

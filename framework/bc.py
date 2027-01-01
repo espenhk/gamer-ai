@@ -34,6 +34,7 @@ is owned by the ``BCAdapter`` implementation, which is free to inspect the
 from __future__ import annotations
 
 import logging
+import os
 import pathlib
 import tempfile
 from collections.abc import Callable
@@ -203,7 +204,7 @@ def run(
         BC summary (same content written to ``bc_summary.json``).
     """
     from framework.obs_fingerprint import write_obs_fingerprint
-    from framework.policies import BasePolicy, trainer_state_path
+    from framework.policies import BasePolicy, mark_clone_trainer_state, trainer_state_path
 
     if target not in bc_adapter.supported_targets:
         raise ValueError(
@@ -261,6 +262,8 @@ def run(
     if isinstance(policy, BasePolicy):
         ts_path = trainer_state_path(weights_path)
         policy.save_trainer_state(ts_path)
+        if getattr(policy, "bc_clone", False) and os.path.exists(ts_path):
+            mark_clone_trainer_state(ts_path)
         logger.info("BC: saved trainer state → %s", ts_path)
 
     extras: dict = dict(meta.get("summary_extras", {}))

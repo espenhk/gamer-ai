@@ -329,6 +329,35 @@ class BasePolicy(ABC):
 
 
 # ---------------------------------------------------------------------------
+# Behaviour-cloned trainer state
+# ---------------------------------------------------------------------------
+
+# What a warm start takes from a clone: docs/framework/bc_adapter.md.
+_CLONE_KEY = "bc_clone"
+
+
+def mark_clone_trainer_state(path: str) -> None:
+    """Mark the trainer state at *path* as a behaviour clone's: no run has adapted it.
+
+    The run's own ``save_trainer_state`` drops the mark.
+    """
+    with np.load(path) as data:
+        if _CLONE_KEY in data.files:
+            return
+        arrays = {name: data[name] for name in data.files}
+    with atomic_path(path) as tmp:
+        np.savez_compressed(tmp, **arrays, **{_CLONE_KEY: np.bool_(True)})
+
+
+def is_clone_trainer_state(path: str) -> bool:
+    """True if *path* holds trainer state as behaviour cloning wrote it."""
+    if not os.path.exists(path):
+        return False
+    with np.load(path) as data:
+        return _CLONE_KEY in data.files
+
+
+# ---------------------------------------------------------------------------
 # Policy registry
 # ---------------------------------------------------------------------------
 
@@ -995,6 +1024,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
 
     POLICY_TYPE = "epsilon_greedy"
     LOOP_TYPE = "q_learning"
+    bc_clone = False  # set by behaviour cloning, not by a run
     VALID_POLICY_PARAMS: ClassVar[frozenset] = frozenset(
         {"epsilon", "n_bins", "epsilon_decay", "epsilon_min", "alpha", "gamma", "max_states"}
     )
@@ -1032,7 +1062,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
         self._epsilon = max(self._epsilon_min, self._epsilon * self._epsilon_decay)
 
     def to_cfg(self) -> dict:
-        return {
+        cfg = {
             "policy_type": "epsilon_greedy",
             "n_bins": self._n_bins,
             "epsilon": float(self._epsilon),
@@ -1043,6 +1073,9 @@ class EpsilonGreedyPolicy(QTablePolicy):
             "max_states": self._max_states,
             "n_states_visited": self.n_states_visited,
         }
+        if self.bc_clone:
+            cfg["bc_clone"] = True
+        return cfg
 
     @classmethod
     def _construct_or_resume(
@@ -1053,7 +1086,8 @@ class EpsilonGreedyPolicy(QTablePolicy):
             with open(weights_file) as f:
                 _raw = yaml.safe_load(f)
             saved_cfg = _raw if isinstance(_raw, dict) else {}
-            epsilon = float(saved_cfg.get("epsilon", epsilon))
+            if not saved_cfg.get("bc_clone"):  # a clone has explored nothing: the run's epsilon
+                epsilon = float(saved_cfg.get("epsilon", epsilon))
         policy = cls(
             obs_spec=obs_spec,
             discrete_actions=discrete_actions,

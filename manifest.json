@@ -4,22 +4,22 @@
   {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 194
+   "size": 195
   },
   {
    "path": "trainer_state.npz",
    "gzip": false,
-   "size": 901268
+   "size": 901113
   },
   {
    "path": "policy_weights_mean.yaml",
    "gzip": false,
-   "size": 16809
+   "size": 16782
   },
   {
    "path": "policy_weights.yaml",
    "gzip": false,
-   "size": 16808
+   "size": 16777
   },
   {
    "path": "training_params.yaml",
@@ -143,5 +143,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798839043.7048538
+ "created_at": 1798840844.2310193
 }

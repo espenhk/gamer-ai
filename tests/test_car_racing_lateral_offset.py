@@ -8,7 +8,6 @@ They previously projected onto the along-track axis.  Also the lookahead
 
 import tempfile
 import unittest
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -21,14 +20,10 @@ pytest.importorskip("pygame", reason="gymnasium[box2d] not installed", exc_type=
 
 from gymnasium.envs.box2d import car_racing
 
-from framework.obs_fingerprint import check_or_record_obs_fingerprint, write_obs_fingerprint
-from framework.obs_spec import ObsDim, ObsSpec
-from games.car_racing.adapter import make_adapter
 from games.car_racing.env import CarRacingEnv
 from games.car_racing.obs_spec import (
     CAR_RACING_OBS_SPEC,
     CHECKPOINT_SPACING,
-    IO_ENCODING,
     build_car_racing_obs_spec_from_steps,
 )
 
@@ -191,28 +186,6 @@ class TestLookaheadScale(unittest.TestCase):
         self.assertLess(np.abs(scaled).max(), 1.0)
         self.assertTrue((scaled.max(axis=0) > 0.03).all(), scaled.max(axis=0))
         self.assertTrue((scaled.min(axis=0) < -0.08).all(), scaled.min(axis=0))
-
-
-class TestOldWeightsRefused(unittest.TestCase):
-    def test_weights_saved_with_the_old_scale_are_refused_then_discarded(self):
-        folder = Path(tempfile.mkdtemp())
-        weights = folder / "policy_weights.yaml"
-        spec = make_adapter().build_game_spec(
-            "x", str(folder), str(weights), str(folder / "reward_config.yaml"), {"in_game_episode_s": 1.0}, None
-        )
-        self.assertEqual(spec.io_encoding, IO_ENCODING)
-        weights.write_text("old: 1\n")
-        old = ObsSpec(
-            [ObsDim(d.name, 5.0 if d.name.endswith("_lat") else d.scale, d.description) for d in spec.obs_spec.dims]
-        )
-        write_obs_fingerprint(str(weights), old)
-        with self.assertRaisesRegex(ValueError, "encodes observations"):
-            check_or_record_obs_fingerprint(str(weights), spec.obs_spec, io_encoding=spec.io_encoding)
-        self.assertTrue(weights.exists())
-
-        check_or_record_obs_fingerprint(str(weights), spec.obs_spec, io_encoding=spec.io_encoding, re_initialize=True)
-        self.assertFalse(weights.exists())
-        self.assertEqual(len(list(folder.glob("discarded/*/policy_weights.yaml"))), 1)
 
 
 if __name__ == "__main__":

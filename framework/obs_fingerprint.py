@@ -12,6 +12,10 @@ For the same reason a re-initialized run moves the saved policy into
 ``discarded/`` (:mod:`framework.discard`) before it writes a new sidecar: a run
 that stops before saving must not leave old weights next to a current record.
 
+A game that changes only the scale of a feature names the former scales
+(``GameSpec.former_obs_scales``): a saved policy is then loaded with the scales
+it was trained with (:func:`obs_spec_as_trained`).
+
 A game can also tag the record with an ``io_encoding``.  Saved weights without
 that tag are refused, not just warned about: they would load and then act
 differently, with a champion reward they can no longer earn.
@@ -22,6 +26,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Mapping
+from dataclasses import replace
 
 import numpy as np
 
@@ -94,6 +100,50 @@ def obs_fingerprint_diffs(weights_file: str, obs_spec: ObsSpec) -> list[str] | N
     if not diffs and names != saved_names:
         diffs = ["feature order changed"]
     return diffs
+
+
+def read_record_scales(path: str) -> dict[str, float]:
+    """Name -> scale from the record at *path*.
+
+    Raises OSError, ValueError, KeyError or TypeError if it cannot be read.
+    """
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    return dict(zip(data["names"], map(float, data["scales"]), strict=True))
+
+
+def obs_spec_as_trained(weights_file: str, obs_spec: ObsSpec, former_scales: Mapping[str, float] | None) -> ObsSpec:
+    """*obs_spec* with the scales the saved policy of *weights_file* was trained with.
+
+    *former_scales* (name -> scale) is what the game used before it changed them;
+    it stands in for the record of a policy saved without one.  Returns *obs_spec*
+    itself if the game gives none, nothing is saved, or the scales are the same.
+    Features the record does not name keep their current scale.
+
+    Raises ValueError if there is a record but it cannot be read: the scales are
+    then unknown.
+    """
+    if not former_scales or not any(os.path.exists(p) for p in _saved_model_paths(weights_file)):
+        return obs_spec
+    path = fingerprint_path(weights_file)
+    saved: Mapping[str, float] = former_scales
+    if os.path.exists(path):
+        try:
+            saved = read_record_scales(path)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ValueError(
+                f"Cannot tell which observation scales the saved policy of {weights_file} was trained with: "
+                f"its record {path} is unreadable ({exc}). Restore that file, or train under a new experiment name."
+            ) from exc
+    changed = [d.name for d in obs_spec.dims if d.name in saved and not np.isclose(saved[d.name], d.scale)]
+    if not changed:
+        return obs_spec
+    logger.info(
+        "The saved policy of %s was trained with other scales for %s, and is loaded with its own.",
+        weights_file,
+        ", ".join(changed[:_MAX_LISTED]),
+    )
+    return ObsSpec([replace(d, scale=saved.get(d.name, d.scale)) for d in obs_spec.dims])
 
 
 def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:

@@ -17,15 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
-### Changed (CarRacing lookahead scale, #716), breaking
+### Changed (CarRacing lookahead scale, #716)
 - `lookahead_{step}_lat` is now scaled by the distance ahead along the road, `3.5 * step`
   (17.5, 52.5 and 105 for the default steps), instead of 5.0. The features reached about 20 times
   their scale, so the Q-table policies clipped them into the outer bins and other policies got
   inputs far larger than the rest. The raw values are unchanged.
-- **Every saved CarRacing policy from before this change (weights, Q-tables, SB3 models and
-  checkpoints) is refused** on resume, `--eval` and warm start. Train under a new experiment name,
-  or pass `--re-initialize`, which moves the old policy to `discarded/`. To keep using an old
-  policy, run a code version from before this change.
+- **Saved CarRacing policies keep working.** Resume and `--eval` load a policy with the scales
+  recorded beside it (5.0 for one saved without a record); new and `--re-initialize` runs use and
+  record the new ones. `warm_start_from` a run on the old scales is refused, as is a saved policy
+  whose scale record is unreadable.
+- Docs (#623): `--re-initialize` moves the observation-scale record with the policy and deletes none
+  of the policy's files.
+- New `GameSpec.former_obs_scales`, for a game that changes a feature's scale
+  (`docs/framework/obs_spec.md`).
 
 ### Fixed — distributed grid search: workers resolve the track/map as a local grid does (issue #728)
 

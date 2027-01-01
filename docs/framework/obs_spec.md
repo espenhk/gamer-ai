@@ -64,7 +64,17 @@ this order. Append new features at the **end** — see auto-migration below.
 
 ## Changing a scale
 
-Weights are only valid for the scales they were trained with. A run that
+Weights are only valid for the scales they were trained with. A game that
+changes a scale, and nothing else about the feature, sets
+`GameSpec.former_obs_scales` (feature name -> former scale; CarRacing does). A
+saved policy is then continued (resume, `--eval`) with the scales in its record,
+or with the former ones if it was saved without a record; a run that starts
+over uses and records the current ones. `warm_start_from` across scales is
+refused, and so is a saved policy whose record cannot be read
+(`obs_spec_as_trained` in `framework/obs_fingerprint.py`). The rest of this
+section is what happens otherwise.
+
+A run that
 starts without saved weights (and BC pre-training) writes the names and scales
 to `policy_weights_obs_scales.json` next to the weights
 (`framework/obs_fingerprint.py`). Loading them, or an SB3 model, under other
@@ -83,6 +93,13 @@ With `--re-initialize`, the saved policy is moved to `discarded/<timestamp>/`
 in the experiment directory (`framework/discard.py`, newest 5 kept; see
 [Starting over](../../README.md#starting-over---re-initialize)), so that a run
 which stops before saving cannot leave old weights next to a new record.
+
+The record is one of the files that move. The new run writes one with the
+current scales, and `--restore-discarded` brings the old record back with its
+weights. `--re-initialize` (`main.py`, `grid_search.py` and distributed
+workers) deletes none of the policy's files; the only thing removed is the
+oldest `discarded/` set beyond the newest 5. An SB3 run that resumes its crash
+checkpoint moves nothing, and keeps its record and its scales.
 
 ## The auto-migration story ("missing key → 0.0")
 

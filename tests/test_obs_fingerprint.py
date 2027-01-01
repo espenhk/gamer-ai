@@ -119,6 +119,23 @@ def test_failed_move_keeps_old_record(weights, caplog, monkeypatch):
     assert "turning_rate: 65536 -> 1" in caplog.text
 
 
+def test_record_is_written_although_the_file_is_open_for_a_moment(weights, monkeypatch):
+    # Windows raises PermissionError while another process has the record open (issue #623).
+    fp.write_obs_fingerprint(weights, OLD)
+    real, failures = os.replace, [PermissionError("open elsewhere")]
+
+    def replace(src, dst):
+        if failures:
+            raise failures.pop()
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr("framework.fsio.time.sleep", lambda _s: None)
+    fp.write_obs_fingerprint(weights, NEW)
+    assert not failures
+    assert fp.read_record_scales(fp.fingerprint_path(weights)) == {"speed": 50.0, "turning_rate": 1.0}
+
+
 @pytest.mark.parametrize("suffix", ["_sb3_checkpoint.zip", "_sb3_model.zip", ".npz", "_qtable.npz"])
 def test_checks_models_saved_without_yaml(weights, caplog, suffix):
     fp.write_obs_fingerprint(weights, OLD)

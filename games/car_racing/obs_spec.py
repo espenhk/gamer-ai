@@ -39,9 +39,6 @@ LOOKAHEAD_STEPS: list[int] = [5, 15, 30]
 # ``lookahead_{s}_lat`` (issue #716).
 CHECKPOINT_SPACING: float = 3.5
 
-#: Tag for saved weights: ``lookahead_*_lat`` scaled by distance ahead (issue #716).
-IO_ENCODING = "car_racing-lookahead-lat-by-distance"
-
 
 def build_lookahead_steps(
     n_lookahead_points: int | None = None,
@@ -96,6 +93,14 @@ def _lookahead_dims(lookahead_steps: list[int]) -> list[ObsDim]:
         )
         dims.append(ObsDim(f"lookahead_{step}_yaw", 3.14159, f"Heading change {step} checkpoints ahead (rad)"))
     return dims
+
+
+def former_obs_scales(obs_spec: ObsSpec) -> dict[str, float]:
+    """The scales *obs_spec*'s changed features had before issue #716 (5.0 since they were added).
+
+    Saved policies without a record of their scales were trained with these.
+    """
+    return {n: 5.0 for n in obs_spec.names if n.startswith("lookahead_") and n.endswith("_lat")}
 
 
 def build_car_racing_obs_spec_from_steps(lookahead_steps: list[int]) -> ObsSpec:

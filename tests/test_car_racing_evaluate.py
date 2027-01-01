@@ -279,13 +279,6 @@ class TestEvalCommand(unittest.TestCase):
         Path(self.dir, "training_params.yaml").write_text(yaml.safe_dump(base), encoding="utf-8")
         Path(self.dir, "reward_config.yaml").write_text("native_reward_scale: 1.0\n", encoding="utf-8")
 
-    def _record_encoding(self):
-        """The observation record a training run leaves beside its policy."""
-        from framework.obs_fingerprint import write_obs_fingerprint
-        from games.car_racing.obs_spec import CAR_RACING_OBS_SPEC, IO_ENCODING
-
-        write_obs_fingerprint(str(self.dir / "policy_weights.yaml"), CAR_RACING_OBS_SPEC, io_encoding=IO_ENCODING)
-
     def _eval(self, output, *extra):
         from framework.evaluate import eval_saved_policy
         from framework.game_adapter import GAME_ADAPTERS
@@ -305,9 +298,6 @@ class TestEvalCommand(unittest.TestCase):
         self._write_params(policy_type="genetic", policy_params={"population_size": 2, "elite_k": 1})
         # Creates a random champion file, as a finished run would leave behind.
         WeightedLinearPolicy(CAR_RACING_OBS_SPEC, ["steer", "accel", "brake"], str(self.dir / "policy_weights.yaml"))
-        with self.assertRaisesRegex(SystemExit, "encodes observations"):  # no record: an old policy (#716)
-            self._eval("old.json")
-        self._record_encoding()
         first = self._eval("a.json")
         self.assertEqual(first, self._eval("b.json"))
         result = json.loads(first)
@@ -325,6 +315,7 @@ class TestEvalCommand(unittest.TestCase):
             from stable_baselines3 import SAC
         except ImportError as exc:
             raise unittest.SkipTest(f"stable-baselines3 unavailable: {exc}") from exc
+        from framework.obs_fingerprint import write_obs_fingerprint
         from framework.sb3_support import NormalizeObsWrapper
         from games.car_racing.env import CarRacingEnv
         from games.car_racing.obs_spec import CAR_RACING_OBS_SPEC
@@ -345,9 +336,10 @@ class TestEvalCommand(unittest.TestCase):
             model = SAC("MlpPolicy", env, seed=1, buffer_size=10, device="cpu", policy_kwargs={"net_arch": [8]})
             model.num_timesteps = 7
             model.save(self.dir / "policy_weights_sb3_checkpoint.zip")
+            # As a training run does: a model without this record is read with the former scales (#716).
+            write_obs_fingerprint(str(self.dir / "policy_weights.yaml"), CAR_RACING_OBS_SPEC)
         finally:
             env.close()
-        self._record_encoding()
         with self.assertRaises(SystemExit):  # no best model saved yet
             self._eval("a.json", "--eval-model", "best")
         first = self._eval("a.json")

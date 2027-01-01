@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from framework.policies import POLICY_REGISTRY
 from framework.run_config import RunConfig
 from framework.sb3_policies import SACPolicy
 from games.tmnf.reward import RewardCalculator, RewardConfig
@@ -179,13 +180,28 @@ class TestBuildPolicyParams:
         pp = _build_policy_params(t)
         assert pp == {}
 
-    @pytest.mark.parametrize("policy_type", ["neural_net", "epsilon_greedy", "sc2_neural_net"])
-    def test_training_loop_keys_are_not_promoted_to_a_policy_without_them(self, policy_type):
-        t = {"policy_type": policy_type, "mutation_scale": 0.1, "mutation_share": 1.0}
-        assert _build_policy_params(t) == {}
+    @pytest.mark.parametrize("policy_type", ["neural_net", "sc2_neural_net"])
+    def test_mutation_scale_is_not_promoted_to_a_hill_climbing_policy_without_it(self, policy_type):
+        assert _build_policy_params({"policy_type": policy_type, "mutation_scale": 0.1}) == {}
+
+    @pytest.mark.parametrize(
+        ("policy_type", "key"),
+        [
+            ("cmaes", "mutation_scale"),
+            ("epsilon_greedy", "mutation_scale"),
+            ("sc2_cmaes", "mutation_scale"),
+            ("neural_net", "mutation_share"),
+            ("sc2_neural_net", "mutation_share"),
+        ],
+    )
+    def test_a_key_that_nothing_reads_is_still_refused(self, policy_type, key):
+        params = _build_policy_params({"policy_type": policy_type, key: 0.1})
+        assert params == {key: 0.1}
+        with pytest.raises(ValueError, match="no effect"):
+            POLICY_REGISTRY[policy_type]._validate_params(params)
 
     @pytest.mark.parametrize("policy_type", ["genetic", "sc2_genetic", "hill_climbing"])
-    def test_training_loop_keys_are_promoted_to_the_others(self, policy_type):
+    def test_mutation_keys_are_promoted_to_policies_that_take_them(self, policy_type):
         t = {"policy_type": policy_type, "mutation_scale": 0.1, "mutation_share": 0.5}
         assert _build_policy_params(t) == {"mutation_scale": 0.1, "mutation_share": 0.5}
 

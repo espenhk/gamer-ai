@@ -1756,6 +1756,12 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         {"population_size", "initial_sigma", "eval_episodes", "fn_subset", "initial_fn_bias"}
     )
 
+    @classmethod
+    def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
+        if game_name != "sc2":
+            return False, "This policy is SC2-specific; use game='sc2'."
+        return True, None
+
     def __init__(
         self,
         obs_spec: ObsSpec = SC2_MINIGAME_OBS_SPEC,

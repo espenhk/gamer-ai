@@ -319,6 +319,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - update: returns (best_r, best_idx) tuple / correct best values / gen increments / mean shifts / σ positive / C symmetric / C positive-definite / multiple generations move mean / wrong reward count raises / no-sample raises
 - Convergence: mean converges toward quadratic minimum after 30 generations
 - Save/load: preserves mean / σ / covariance / generation / dim mismatch raises / evolution continues correctly from loaded state
+- Memory limit: a search space whose matrices exceed installed RAM is refused before allocating, with the weight count and sizes; no check where RAM is unknown. The real RAM probe and container memory limits are not covered
 - State format: only `C`'s upper triangle stored (no `B`/`D`/`invsqrtC`) / identical next samples for a fixed seed, both with a current decomposition and saved straight after `update()` / old full-matrix files load and are dimension-checked / new file < 40% of the old size
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing
@@ -587,7 +588,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_grid_search.py — Cartesian-product expansion + naming
 - every experiment-name abbreviation belongs to one key only
-- a top-level `mutation_scale` / `mutation_share` reaches `policy_params` only for a policy that takes it; a nested one is passed through
+- a top-level `mutation_scale` is kept out of `policy_params` only for a hill-climbing policy without that parameter (the training loop reads it); a `mutation_scale` / `mutation_share` that nothing reads is still refused; a nested one is passed through
 - expansion: no variation / single training axis / single reward axis / cartesian product / fixed params preserved
 - flat dict: contains varied / no-flat-key when not varied
 - naming: no varied / single varied / negative-float `n` prefix / multiple varied / unknown key passthrough / split `<base>__<params>` into nested folder components
@@ -709,6 +710,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Each registered class maps to the correct concrete class
 - Each registered class has `LOOP_TYPE` in `{"hill_climbing", "q_learning", "cmaes", "genetic", "sb3", "alphazero"}`
 - `_validate_params` raises on unknown keys when `VALID_POLICY_PARAMS` is non-empty
+- every policy registered by a game package (modules found by scanning `games/` for `register_policy`) refuses every other game
 - `_validate_params` is a no-op when `VALID_POLICY_PARAMS` is empty
 - `_validate_params` accepts all valid keys without raising
 - `_make_policy("hill_climbing", ...)` returns a `WeightedLinearPolicy` via the registry path
@@ -1275,6 +1277,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Call: raises before first generation / returns valid 4-vec after one generation
 - Masking: restricts fn_idx to available set / fallback to no_op when set empty / updated via update() kwargs / no masking when None
 - Serialisation: champion YAML round-trip lossless / trainer-state npz round-trip / dim mismatch raises / initialize_from_champion sets mean / initialize_random zeros mean
+- construction fails with the weight count when the covariance matrices exceed installed RAM
 
 ### test_sc2_lstm_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy`
 - Structure: hidden state zero at init / W_out shape = (N_FUNCTION_IDS+N_LSTM_SPATIAL_CELLS, hidden_size) / flat_dim formula matches both minigame and ladder / to_flat length correct / with_flat round-trip / wrong size raises

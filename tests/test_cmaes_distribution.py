@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -11,6 +12,19 @@ from framework.cmaes import CMAESDistribution
 
 def _make(n=5, lam=10, sigma=0.3, seed=0) -> CMAESDistribution:
     return CMAESDistribution(n, population_size=lam, initial_sigma=sigma, seed=seed)
+
+
+class TestCovarianceMemoryLimit(unittest.TestCase):
+    def test_too_many_weights_are_refused_before_allocating(self):
+        memory = mock.patch("framework.cmaes._physical_memory_bytes", return_value=16 * 2**30)
+        with memory, mock.patch("numpy.eye") as eye:
+            with self.assertRaisesRegex(ValueError, r"400,610 weights needs 3,587\.\d GiB .* 16\.0 GiB"):
+                _make(n=400_610)
+        eye.assert_not_called()
+
+    def test_unknown_memory_size_is_not_checked(self):
+        with mock.patch("framework.cmaes._physical_memory_bytes", return_value=None):
+            self.assertEqual(_make(n=7)._n, 7)
 
 
 class TestCMAESDistributionInit(unittest.TestCase):

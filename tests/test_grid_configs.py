@@ -3,7 +3,8 @@
 Each combination goes through ``grid_search._run_local`` and ``train_rl`` as a real
 run would; only the environment is replaced, and the run stops once the policy exists.
 Populations are capped at ``_MAX_POPULATION``: the members are alike, and building
-a hundred of the largest SC2 ones takes minutes.
+a hundred of the largest SC2 ones takes minutes.  So whether a config fits in
+memory at its real population size is not checked here.
 """
 
 from __future__ import annotations

@@ -20,15 +20,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ### Fixed — shipped grid configs that could not build their policy (issue #683)
 
 - `grid_search.py` (and distributed workers) no longer copy a top-level
-  `mutation_scale` / `mutation_share` into `policy_params` for a policy that
-  has no such parameter. Before, every such grid stopped with "keys that have
-  no effect": Rocket League `gs_neural_net_template.yaml`, TMNF
-  `gs_neural_net.yaml` and `gs_epsilon_greedy.yaml`. `neural_net` still reads
-  the swept `mutation_scale` through the training loop. A key nested under
-  `policy_params` is still rejected.
+  `mutation_scale` into `policy_params` for a hill-climbing policy without that
+  parameter (`neural_net`, `sc2_neural_net`): the training loop reads it. TMNF
+  `gs_neural_net.yaml` and Rocket League `gs_neural_net_template.yaml` stopped
+  with "keys that have no effect"; the latter also loses its unread
+  `mutation_share`. TMNF `gs_epsilon_greedy.yaml` loses its unread
+  `mutation_scale`, `cold_restarts` and `cold_sims`. A key that nothing reads
+  is still refused.
 - SC2 `gs_cmaes_template.yaml` needed a 400,610-weight covariance matrix
-  (over 1 TiB). It now uses `obs_spec_preset: minigame` without belief (1,770
-  weights), and its `base_name` is `gs_sc2_cmaes_v3`.
+  (over 1 TiB). It now uses `move_attack_targets` with `fn_subset:
+  minigame_targets` (2,444 weights), and its `base_name` is `gs_sc2_cmaes_v3`.
+- `cmaes` and `sc2_cmaes` now refuse at construction, with the weight count and
+  the size needed, a search space whose covariance matrices exceed the
+  machine's memory (not checked on Windows).
+- `sc2_cmaes` now refuses games other than `sc2`, like the other SC2 policies.
 - New `tests/test_grid_configs.py` builds the policy for every combination of
   every shipped grid config, without starting a game.
 

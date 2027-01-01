@@ -698,19 +698,24 @@ def _extract_map_axis(training_spec: dict[str, Any]) -> tuple[str | None, list |
 # ---------------------------------------------------------------------------
 
 
-# Top-level keys that the training loop also reads itself (RunConfig), so a policy
-# without such a parameter still has a use for them, or ignores them as main.py does.
-_TRAINING_LOOP_KEYS = ("mutation_scale", "mutation_share")
+def _only_the_training_loop_reads(policy_type: str, key: str) -> bool:
+    """True if *key* must stay out of *policy_type*'s policy_params.
 
-
-def _takes_param(policy_type: str, key: str) -> bool:
-    """False if *policy_type* is registered and would reject *key* in policy_params."""
+    That is ``mutation_scale`` for a hill-climbing policy without such a
+    parameter: the loop takes it from RunConfig.  Any other key that a policy
+    does not take is read by nothing, so it stays in and the policy refuses it.
+    """
+    if key != "mutation_scale":
+        return False
     if policy_type.startswith("sc2_"):
-        # Registered by the SC2 adapter, which may not have run yet.
+        # _run_local and the distributed worker build policy_params before the
+        # SC2 adapter has registered its policies.
         importlib.import_module("games.sc2.sc2_policies")
-        importlib.import_module("games.sc2.cnn_policy")
     cls = POLICY_REGISTRY.get(policy_type)
-    return cls is None or not cls.VALID_POLICY_PARAMS or key in cls.VALID_POLICY_PARAMS
+    if cls is None or cls.LOOP_TYPE != "hill_climbing":
+        return False
+    # hill_climbing itself declares no parameters and accepts any key.
+    return bool(cls.VALID_POLICY_PARAMS) and key not in cls.VALID_POLICY_PARAMS
 
 
 def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
@@ -724,13 +729,14 @@ def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
     Top-level keys take precedence so that grid search axes like
     `epsilon: [0.5, 1.0]` work without nesting inside policy_params.
 
-    A top-level ``_TRAINING_LOOP_KEYS`` key is promoted only to a policy that
-    takes it. Nested keys are passed through, and validated by the policy.
+    A top-level ``mutation_scale`` is not promoted to a hill-climbing policy
+    without that parameter. Nested keys are passed through, and validated by
+    the policy.
     """
     params = dict(t.get("policy_params") or {})
     policy_type = t.get("policy_type", "hill_climbing")
     for tkey, pkey in _POLICY_PARAM_MAP.items():
-        if tkey in t and (tkey not in _TRAINING_LOOP_KEYS or _takes_param(policy_type, pkey)):
+        if tkey in t and not _only_the_training_loop_reads(policy_type, pkey):
             params[pkey] = t[tkey]
     return params
 

@@ -17,6 +17,28 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — MineRL and Rocket League: policies could not use the controls (issue #682)
+
+- **MineRL:** the linear, MLP and LSTM policies could only reach "noop" and
+  "forward". Their value in [-1, 1] is now split into nine equal bins, one per
+  action. The env also divided observations by the spec's scales before the
+  policies divided by them again, which left every input near zero; it now
+  returns raw values. The master config sets `bias_term: true`.
+- **Rocket League:** the linear and MLP policies could not steer left (or pitch,
+  yaw or roll negatively). They now have 12 heads, a positive and a negative one
+  per signed control. The discrete table gained six rows for pitch, yaw and roll
+  (`neural_dqn`, `reinforce`, `epsilon_greedy`, `ucb_q` could not use those). The
+  master config and linear grid templates set `proportional_pedals: true`.
+- **Breaking:** every MineRL and Rocket League model saved before this change is
+  refused with a `ValueError` on the next training run, because it would not
+  behave as trained and its best reward could no longer be reproduced. Use a new
+  experiment name or `--re-initialize`. Such a run is also refused as a
+  `warm_start_from` source. Other games are unaffected. New optional
+  `GameSpec.io_encoding` field.
+- Rocket League's `lstm` rejection now gives the real reason (three outputs).
+- Doc fixes: SC2 master-config policy comment, Assetto Corsa action docstring,
+  `framework/README.md` SC2 paragraph, class names in `docs/policies/README.md`.
+
 ### Fixed — saved champions were scored while still exploring (issue #666)
 
 - `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,

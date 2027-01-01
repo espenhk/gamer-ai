@@ -1,16 +1,14 @@
 """Assetto Corsa action definitions.
 
-The continuous action layout is identical to TMNF's, so the framework's
-supported continuous-action policy types for Assetto (`hill_climbing` and
-`neural_net`) can use it unchanged:
+The continuous action layout is identical to TMNF's, so the framework policies
+listed in ``games/assetto_corsa/README.md`` can use it unchanged:
 
     action[0] steer  ∈ [-1, 1]
     action[1] accel  ∈ [0, 1]   (thresholded at 0.5 for discrete output heads)
     action[2] brake  ∈ [0, 1]   (thresholded at 0.5)
 
-The same 9-action discrete grid as TMNF is used for the supported framework
-`policy_type` values: `hill_climbing`, `neural_net`, `epsilon_greedy`,
-`ucb_q`, and `genetic`.
+The table-based policies (``epsilon_greedy``, ``ucb_q``, ``neural_dqn``,
+``reinforce``) pick rows of the same 9-action discrete grid as TMNF.
 """
 
 from __future__ import annotations

@@ -143,7 +143,8 @@ None of the following could be checked against a running game.
 Separate from episode recording: every TMNF training run keeps the fastest lap finished so far,
 with its controls, in `<experiment dir>/best_lap_trace.json.gz`, whatever `record_episodes` says.
 `track_best_lap: false` turns it off. Every finished lap of every episode counts, in every training
-phase. The file is replaced (atomically) only by a faster lap, also after a resume. It is part of
+phase (not the demonstrator's laps of `--bc`, nor the probe laps of a `--re-initialize`, which are
+driven before the old file is moved). The file is replaced (atomically) only by a faster lap, also after a resume. It is part of
 the saved policy: `--re-initialize` and `--bc` move it to `discarded/`, and run snapshots keep it.
 `--eval` writes its own under `eval_laps/<UTC time>/` and leaves the run's alone.
 

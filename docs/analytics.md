@@ -2,6 +2,32 @@
 
 Moved from `CLAUDE.md` (#539).
 
+## Paired comparison (`framework.compare_eval`)
+
+Compares two policies on the same evaluation episodes.
+
+```bash
+python -m framework.compare_eval a.jsonl b.jsonl [--out comparison.json] [--threshold-se 2]
+```
+
+A file is either the JSON lines of [`games.sc2.benchmark score --seeds`](../games/sc2/README.md#seeded-evaluation-and-paired-comparison)
+or the `results/eval_*.json` of `main.py <experiment> --eval` (CarRacing and the other seeded-eval games). The score
+compared is `score`, else `standard_score`; never the shaped `reward` unless `--score-key reward` asks for it.
+
+Episodes are matched by seed. The JSON (printed, and written with `--out`, never overwriting) holds both means and
+sample standard deviations, `difference_b_minus_a` (mean of the per-seed differences), `standard_error`
+(their sample standard deviation / √n), `difference_in_se` (`null` when the standard error is 0), and the counts of
+seeds B scored `higher`, the `same` and `lower`.
+
+It refuses, naming the difference, when the seed sets or the score-affecting settings differ. To compare on purpose
+across a setting (two action sets on the same map), name it: `--allow-different fn_subset`; the output lists it.
+`--eval` records the track or map and the episode step cap as `settings`. Files written before that are checked on
+the game and CarRacing's episode-length note only, with a warning: their episode length may differ unnoticed.
+
+There is no verdict by default. `--threshold-se X` adds `verdict`: `PASS` when B − A is more than X standard errors,
+else `FAIL` with exit code 1. Exit code 2 means the files could not be compared. One training run per policy says
+nothing about run-to-run spread, whatever the standard error.
+
 ## Analytics (`framework/analytics.py`)
 
 Called automatically at end of each experiment/grid-search run. Writes plots and summary JSON to `experiments/<track>/<name>/results/`. Skipped phases produce no output files.

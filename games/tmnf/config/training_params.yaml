@@ -86,7 +86,7 @@ policy_params:
   #hidden_sizes: [16, 16]   # hidden layer sizes
 
   # epsilon_greedy — tabular Q-learning with epsilon-greedy exploration
-  #n_bins: 3                # discretization buckets per obs feature
+  #n_bins: 4                # discretization buckets per obs feature
   #epsilon: 1.0             # initial exploration rate
   #epsilon_decay: 0.995     # per-episode epsilon multiplier
   #epsilon_min: 0.05        # minimum epsilon
@@ -94,7 +94,7 @@ policy_params:
   #gamma: 0.99              # reward discount factor
 
   # ucb_q — UCT-style online Q-learner (UCB1 action selection)
-  #n_bins: 3                # discretization buckets per obs feature
+  #n_bins: 4                # discretization buckets per obs feature
   #c: 1.41                  # UCB1 exploration constant (sqrt(2) default)
   #alpha: 0.1               # Q-learning rate
   #gamma: 0.99              # reward discount factor

@@ -211,10 +211,16 @@ def summarise(rows: list[dict], solved_score: float | None = None, setting_note:
     return summary
 
 
-def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int]) -> list[dict]:
-    """Play one episode per seed in a fresh env from *game_spec*."""
+def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int], settings: dict | None = None) -> list[dict]:
+    """Play one episode per seed in a fresh env from *game_spec*.
+
+    *settings*, if given, gets the env's step cap: ``max_episode_steps``, what the
+    experiment's length keys resolve to.
+    """
     env = game_spec.make_env_fn()
     try:
+        if settings is not None and hasattr(env, "max_episode_steps"):
+            settings["max_episode_steps"] = env.max_episode_steps
         # A game's own early episode cut-offs are off, so scores are exact.
         if hasattr(env, "play_out_episodes"):
             env.play_out_episodes()
@@ -269,13 +275,16 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
     except (ValueError, FileNotFoundError) as exc:
         raise SystemExit(str(exc)) from exc
 
-    rows = evaluate_policy(game_spec, policy, seeds)
+    # What framework.compare_eval checks before pairing two files.
+    settings = {"track": game_spec.track}
+    rows = evaluate_policy(game_spec, policy, seeds, settings)
     result = {
         "game": adapter.name,
         "experiment_dir": experiment_dir,
         "policy_type": policy_type,
         **loaded,
         "code_version": code_version(),
+        "settings": settings,
         "first_seed": seeds[0],
         "summary": summarise(
             rows,

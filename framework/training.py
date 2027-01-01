@@ -2635,6 +2635,11 @@ def train_rl(
     move_pending = starting_over
     install_pending = warm_start is not None
 
+    def _hold_env(held: bool) -> None:
+        hold = getattr(env, "hold_saved_artifacts", None)  # a BaseGameEnv has it
+        if hold is not None:
+            hold(held)
+
     def start_over(policy: Any = None) -> None:
         """The one place every entry point moves the old policy into ``discarded/``."""
         nonlocal move_pending, install_pending, before_first_write
@@ -2646,6 +2651,7 @@ def train_rl(
             if move_pending:
                 move_pending = False
                 moved = discard_saved_policy(weights_file)
+                _hold_env(False)
                 if moved:
                     logger.warning(
                         "BC warm start: the saved policy of %s was moved to %s (restore with --restore-discarded %s)",
@@ -2660,6 +2666,7 @@ def train_rl(
         check_or_record_obs_fingerprint(
             weights_file, obs_spec, re_initialize=True, io_encoding=io_encoding, resumes_checkpoint=False
         )
+        _hold_env(False)
         # A linear policy holds its first weights back while the old file is still there.
         if isinstance(policy, WeightedLinearPolicy) and not os.path.exists(weights_file):
             policy.save(weights_file)
@@ -2669,6 +2676,8 @@ def train_rl(
 
     logger.info("Connecting to game...")
     env = make_env_fn()
+    if move_pending:
+        _hold_env(True)  # until start_over() has moved the old policy
     live_monitor = make_live_monitor(training_params, obs_spec)
 
     probe_results: list[ProbeResult] = []

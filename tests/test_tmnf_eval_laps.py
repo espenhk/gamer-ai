@@ -24,7 +24,7 @@ from test_tmnf_recording import _FakeGame
 
 import main
 from games.tmnf import lap_trace
-from games.tmnf.best_lap import read_best_lap
+from games.tmnf.best_lap import FILE_NAME, STATE_NAME, BestLapTracker, LapCapture, read_best_lap
 from games.tmnf.clients.rl_client import RLClient
 from games.tmnf.recording import iter_episodes
 
@@ -174,3 +174,60 @@ def test_numpy_champion_eval_leaves_the_experiment_alone(tmp_path):
     before = _tree(directory)
     _main(directory, "--eval", "--num-episodes", "2")
     _check_eval(directory, before, "champion")
+
+
+# ---------------------------------------------------------------------------
+# --re-initialize and --bc leave the saved policy's best lap alone
+# ---------------------------------------------------------------------------
+
+
+def _saved_lap(directory: Path, lap_time_ms: int) -> bytes:
+    """A saved policy's best lap, 777 episodes in."""
+    (directory / STATE_NAME).write_text(json.dumps({"episodes": 777, "total_steps": 99_999}))
+    lap = LapCapture()
+    lap.add(0, 0.0, 0.0, 0.0, 0.0, (False, False, 0), 65536)
+    lap.finish_time_ms = lap_time_ms
+    assert BestLapTracker(directory).offer(lap)
+    return (directory / FILE_NAME).read_bytes()
+
+
+# The fake game's laps take about 980 ms: slower than 900, faster than 5000.
+@pytest.mark.parametrize("old_ms", [900, 5000])
+def test_re_initialize_moves_the_old_best_lap_untouched_and_starts_afresh(tmp_path, old_ms):
+    directory = _experiment(tmp_path, "hill_climbing")
+    params = yaml.safe_load((directory / "training_params.yaml").read_text())
+    params.update(probe_s=2.5, cold_restarts=1, cold_sims=1)
+    (directory / "training_params.yaml").write_text(yaml.safe_dump(params))
+    shutil.copy(_CONFIG / "policy_weights.yaml", directory / "policy_weights.yaml")
+    old = _saved_lap(directory, old_ms)
+
+    _main(directory, "--no-interrupt", "--re-initialize")
+
+    (moved,) = (directory / "discarded").iterdir()
+    assert (moved / FILE_NAME).read_bytes() == old
+    assert json.loads((moved / STATE_NAME).read_text())["episodes"] == 777
+    new = read_best_lap(directory)
+    assert 900 < new["lap_time_ms"] < 5000
+    assert new["episode"] < 777
+    assert json.loads((directory / STATE_NAME).read_text())["episodes"] < 777
+
+
+@pytest.mark.parametrize("succeeds", [False, True])
+def test_bc_does_not_record_the_demonstrators_laps(tmp_path, succeeds):
+    directory = _experiment(tmp_path, "hill_climbing")
+    params = yaml.safe_load((directory / "training_params.yaml").read_text())
+    params.update(bc_n_demo_laps=1, bc_max_demo_steps=100_000 if succeeds else 20)
+    (directory / "training_params.yaml").write_text(yaml.safe_dump(params))
+    shutil.copy(_CONFIG / "policy_weights.yaml", directory / "policy_weights.yaml")
+    old = _saved_lap(directory, 5000)
+
+    if succeeds:
+        _main(directory, "--bc")
+        (moved,) = (directory / "discarded").iterdir()
+        assert (moved / FILE_NAME).read_bytes() == old
+        assert not (directory / FILE_NAME).exists()
+    else:
+        with pytest.raises((SystemExit, ValueError), match="bc_max_demo_steps"):
+            _main(directory, "--bc")
+        assert (directory / FILE_NAME).read_bytes() == old
+        assert json.loads((directory / STATE_NAME).read_text())["episodes"] == 777

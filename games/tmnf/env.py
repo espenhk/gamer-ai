@@ -517,6 +517,10 @@ class TMNFEnv(BaseGameEnv):
         self._client.stop()
         self._iface.close()
 
+    def hold_saved_artifacts(self, held: bool) -> None:
+        if self._best_lap is not None:
+            self._best_lap.hold(held)
+
     # ------------------------------------------------------------------
     # BaseGameEnv episode-time API
     # ------------------------------------------------------------------

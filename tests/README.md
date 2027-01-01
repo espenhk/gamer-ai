@@ -401,6 +401,19 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
 - Not tested: each game's own `save_experiment_results` wiring beyond the SC2/Atari/MineRL reports already covered by `test_game_analytics_declaration.py`
 
+### test_compare_eval.py — paired comparison of per-episode files (issue #724)
+
+`framework/compare_eval.py` on hand-written files; no game.
+
+- means, sample standard deviations, paired difference, standard error and higher / same / lower against a hand-computed case with ties
+- rows are matched by seed, not order; identical files give a standard error of 0 and no SE-unit value
+- `--threshold-se` gives PASS or FAIL; there is no verdict without it
+- different seed sets (extra seeds on either side), repeated seeds and mixed settings within a file are refused
+- differing settings are refused and named; `--allow-different` allows each by name
+- the CarRacing `--eval` shape compares `standard_score`; files without recorded settings warn
+- different games are refused; shaped `reward` only with `--score-key`
+- the command prints and writes the same JSON, never overwrites, and exits 1 on FAIL, 2 on unusable input
+
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)
 - `compute_canonical_score`: full clean lap ≈1500; half-lap crash at 2m offset; `finished` flag adds a flat +500; lateral-offset penalty is quadratic; all-zero inputs → 0
 - `RunTrace` new fields (`track_progress`, `finished`, `mean_lateral_offset_m`, `canonical_score`) default to `None`; stored when set
@@ -456,6 +469,21 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_discretize_obs.py — continuous→discrete obs binning
 - zero→middle bin; clipped high→max; clipped low→min; symmetry; tuple-of-int return; length matches obs_dim
+
+### test_qtable_binning.py — how Q-table states are formed, and refusal of older tables (issue #679)
+- bins cover -scale..+scale; even `n_bins` keeps the sign; 0..1 features are told apart; synthetic SC2 minigame and TMNF observations give many states but not one per step; `max_states` bounds all three tables; `n_bins` < 2 rejected
+- a table without the state encoding (older versions, converted pickles) or built with another `n_bins` is refused; through `main.py` the refusal changes no file, and `--re-initialize` keeps the old table in `discarded/`
+- grid BC: an unusable warm-start table is refused before any combo; inline BC uses the grid's `n_bins`
+- the default `max_states` falls with the feature count (3,395 included), policies and BC take it, and an explicit value that cannot fit is refused; the per-state estimate covers the traced save and load peaks, and a loaded table shares its keys
+- a saved table larger than the derived cap is refused and loads with `max_states` set; one built with other features or scales is refused (also under `resume/`), one without a record loads; an odd `n_bins` warns
+- grid: re-running over an old folder (`.npz` or `.pkl`) changes no file, locally, with `--distribute`, with a BC warm start and in a single combo's setup (as a worker does); inline BC builds the table at the grid's `n_bins` and refuses a swept one before it starts
+- a BC warm-start table is checked against every combination's observation, on every map, before any folder is written, with `--re-initialize` too (local and `--distribute`); a good one still runs; a staged table refused in a run is reported under the real directory; a fully refused distributed grid ends with its reasons; inline BC refuses combinations with another observation (a swept `enable_belief`) before it runs
+- not tested: SC2 or TMNF observations from the games themselves, and how well either policy learns
+
+### test_gym_classic_qtable.py / test_atari_qtable.py / test_car_racing_qtable.py — states on the real envs (issue #679)
+- random play on CartPole, MountainCar, Acrobot, Pendulum, LunarLander (needs Box2D) and CarRacing visits a bounded, non-trivial number of states; `test-gym-classic` and `integration-tests.yml:car-racing` run them
+- a short `epsilon_greedy` / `ucb_q` training run on Pong and Breakout visits more than 10 states (skipped without ale-py; runs in `test-atari`)
+- not tested: learning
 
 ### test_distributed.py — coordinator/worker protocol + HTTP server
 - ComboSpec round-trip + JSON serialisable; ResultPayload round-trip + valid JSON
@@ -892,7 +920,7 @@ real driving on the `a03_centerline` track.
 - `save_qtable_npz` / `load_qtable_npz` round-trip (q, n_sa, n_s), including an empty table
 - saved file contains no object arrays; loader refuses a pickled `.npz`
 - `scripts/migrate_qtable_pkl.py` converts a legacy `.pkl` into a loadable `.npz`
-- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment logs a WARNING naming the migration script (pkl is not read)
+- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment is refused (pkl is not read)
 
 ### test_qtable_bound.py — Q-table size cap and LRU eviction (#536)
 - filling past `max_states` keeps all three tables at the cap and in sync; the warning is logged once; `n_evictions` counts drops
@@ -966,6 +994,7 @@ game itself are mocked.
 - a faster lap replaces `best_lap_trace.json.gz`, a slower or equal one does not, also after a resume; file schema; size of a 20 s lap
 - a write cut short (kill or full disk) leaves the old file; a lap over the sample cap is dropped with one log line; a restarted race starts over
 - `RLClient` + `TMNFEnv` on the fake game with `record_episodes` off: every lap of an episode is considered, one row per tick with the input in effect at that time (action windows of 1 and 3), counters saved per episode
+- the adapter passes `track_best_lap` to the env
 - part of the saved policy for `discarded/` and essential in snapshots; read by the race trace
 - Not tested: a running game
 
@@ -978,6 +1007,7 @@ game itself are mocked.
 
 ### test_tmnf_eval_laps.py — `main.py --eval` for TMNF (issue #723)
 - real CLI, env and client on a fake game lapping the A03 centre line: SAC training records controls and times, then `--eval` records every episode and writes results and figure under `eval_laps/`, leaving every existing file of the experiment byte-identical (also for a `hill_climbing` champion)
+- `--re-initialize` on `hill_climbing` moves the old best lap and its counters to `discarded/` untouched by the probe laps, faster or slower than the old one, and starts a new file; a failed and a successful `--bc` record no demonstrator lap
 - the SAC case needs stable-baselines3: skipped without it, run by the `test-sb3` CI job
 - Not tested: recording in a running game, or under Wine
 
@@ -1181,8 +1211,10 @@ with the SC2 binary.
 
 ### test_sc2_headless_install.py — headless SC2 install script (issue #711)
 
-Not tested: the download, unpack, virtual environment and smoke test themselves (they need
-about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
+The stub tests (x86_64 Linux only) run `install.sh` with `--no-smoke-test` in a temporary
+prefix, with fake `curl`, `unzip`, `df`, `uv` and `apt-get` and a sparse file for the archive.
+Not tested: a real download, unpack, virtual environment or smoke test (they need about 10 GB
+and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 
 - `test_script_parses` — `install.sh` and `env.sh` pass `bash -n`.
 - `test_refuses_without_licence_acceptance` — without `--accept-eula` / `SC2_ACCEPT_EULA=1`
@@ -1190,6 +1222,19 @@ about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when ch
 - `test_env_sh_fails_without_an_install` — sourcing `env.sh` with no install says what to run.
 - `test_pins_satisfy_the_poetry_groups` — `requirements.txt` holds exact pins that satisfy the
   core and `sc2` Poetry dependencies.
+- `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
+  free disk fetches and unpacks nothing.
+- `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
+  passes a disk check that only fits with the partial game counted, without downloading again.
+- `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
+  never credited beyond the game's size.
+- `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
+- `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
+  installing `curl` and `unzip`, and the install is still tried if the update fails.
+- `test_missing_tool_without_apt_or_root_says_what_to_install` — without `apt-get` or root the
+  script names the package.
+- `test_refused_github_redirect_names_both_hosts`,
+  `test_failing_uv_names_the_python_download_hosts` — the error messages list every host.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
 - minigame dim (15); ladder dim (46); rich dim (323 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
@@ -1740,6 +1785,12 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 
 ## Gymnasium classic control
 
+### test_gym_classic_evaluate.py — `--eval` settings (issue #724)
+
+Real CartPole with a random linear champion.
+
+- `--eval` records the track and the resolved step cap; two spellings of the same cap compare, different caps are refused by `compare_eval`
+
 `games/gym_classic/` (issue #216) plus the shared `framework/gym_support.py`
 it is built on.
 
@@ -1936,6 +1987,22 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_snapshot_objects_stay_out_of_the_working_repository`, `test_remote_that_looks_like_an_option_is_rejected`.
 - `test_stale_runner_cannot_overwrite` / `test_refuses_branches_that_are_not_run_snapshots` / `test_unreachable_remote_...` — safety checks.
 
+### test_long_run_restore.py — restoring a long run on another machine (issue #707)
+
+Temporary copies of the code as "machines", the real `long_run.py`, a local bare repository. Each starting
+snapshot is trained once per module with `gym_classic` / `genetic` and copied per test (one by name, one by
+`--grid-config`, one without `--track`). The real trainer runs on a second machine once per form; elsewhere it
+is a no-op that notes its command line, which is asserted exactly. `--runner` restores (TMNF under Wine) and a
+push to GitHub are not tested.
+
+- `test_fresh_machine_restores_to_the_recorded_folder_and_trains_it` — name and `--grid-config`, with and without `--track` (the omitted cases train), another master `policy_type`; `--status` matches the first machine's.
+- `test_both_machines_hold_the_same_files_after_a_restore`, `test_directory_form_restores_without_game_or_track`.
+- `test_conflicting_arguments_...`, `test_grid_config_that_means_another_folder_...`, `test_another_run_of_the_same_name_elsewhere_...` — refused, nothing written.
+- `test_part_of_a_nested_name_is_refused` — `x`, `foo` and `bar/foo/x` for a run recorded as `foo/x`.
+- `test_every_spelling_of_the_name_trains_in_the_recorded_folder` — `foo/x`, trailing and doubled slashes, and the directory written three ways.
+- `test_another_run_in_the_destination_is_not_overwritten` — a local folder never pushed to the branch, and a folder of `runs/x` called with `--branch runs/y`.
+- `test_old_snapshot_...` (two) — a snapshot without the recorded folder and track: from its chunk data, or from its settings before the first finished chunk.
+
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 
 - `test_decide_restore`, `test_other_runner_active_...` — resume and live-runner decisions.
@@ -2024,7 +2091,7 @@ Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only
 
 ### test_sc2_benchmark.py — SC2 benchmark scoring/report and PySC2 3.11+ shim (issue #486)
 
-Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are not tested.
+Fake env and policy, or the real `SC2Env` around a fake client; no SC2 binary or PySC2 install. Real scoring episodes are not tested, nor whether a real seeded game replays.
 
 - the report marks a score of an exploring policy that has no `action_selection`
 - `test_fixed_shuffle_matches_pre_311_shuffle_with_half`: the shim's shuffle reproduces `random.shuffle(x, lambda: 0.5)`
@@ -2038,6 +2105,15 @@ Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are n
 - `test_collect_results_reads_each_file_once`: overlapping roots don't double count
 - `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned, and the policy starts on the warm-up step's info (#593)
 - `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs
+- `--seeds` rows (issue #724): every seed reaches `set_episode_seed`; each row has seed, score, env steps, action hash, the weights file's SHA-256, code version and settings; no `benchmark_score.json` is written
+- the same seeds give identical rows again and other seeds other episodes; `--seed-start` moves them; `compare_eval` reads the files
+- an existing `--out` or `.partial` file is never overwritten
+- `--verify` fails on a policy that does not replay and leaves only the `.partial` file
+- a sampling champion (`sc2_lstm`) replays because its generator is seeded from the episode seed
+- `--eval-model mean` plays and hashes `policy_weights_mean.yaml`; unseeded, it writes a file `report` ignores
+- an `epsilon_greedy` champion is loaded with its `.npz` table, which the hash covers, and replays
+- without `--seeds`, no seed is set and the score file is as before
+- bad argument combinations exit with a usage error
 
 ## Integration tests (`tests/integration/`)
 

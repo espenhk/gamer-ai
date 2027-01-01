@@ -397,17 +397,19 @@ further episodes before it replaces the champion. See [`docs/policies/README.md`
 
 ## Status board and long-run reports
 
-The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. No tool
-in the repository yet does these, so write them for the report: a seeded StarCraft II scorer; the paired difference,
-standard error and higher / same / lower count; the StarCraft II episode recorder and replay viewer (SC2 saves no replay
-of `set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's ANIMATED race trace
-with controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
+The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. Three
+tools exist: the seeded StarCraft II scorer (`python -m games.sc2.benchmark score <dir> --seeds 100 --out <file>`), the
+paired difference, standard error and higher / same / lower count (`python -m framework.compare_eval <a> <b>`), and
+recording a TMNF lap with a saved model (`main.py <experiment> --game tmnf --eval`). No tool in the repository yet does
+these, so write them for the report: the StarCraft II episode recorder and replay viewer (SC2 saves no replay of
+`set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's ANIMATED race trace with
+controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
 
 **Every long run's report**
 - What ran and why, parameters that differ from the master config, start and finish (UTC).
 - One headline figure in the game's own score, never the shaped training reward; from the evaluation command where one
-  exists (`--eval`). StarCraft II minigames use the seeded evaluation below; `games.sc2.benchmark score` gives only an
-  unpaired score until a seeded scorer exists.
+  exists (`--eval`). StarCraft II minigames use the seeded evaluation below (`games.sc2.benchmark score --seeds`; without
+  `--seeds` it gives an unseeded, unpaired score).
 - Against a baseline (untrained, random play or an earlier run) and a level that counts as good (solved threshold or
   reference score). Label which is which; never present a baseline as a target.
 - One small chart per question, a curve over training, caveats (what was not verified, what flatters the number).
@@ -435,8 +437,7 @@ with controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is s
   policies, `hill_climbing`, `genetic`, `neural_net` and `cmaes` only.
 
 **StarCraft II minigames**
-- Mean game score over 100 episodes on a fixed seed set (`SC2Env.set_episode_seed`; `benchmark score` does not fix
-  seeds), against the start policy or random play, and a reference for the map (a hand-written script, or a figure from
+- Mean game score over 100 episodes on a fixed seed set (`benchmark score --seeds 100`, default start 100000), against the start policy or random play, and a reference for the map (a hand-written script, or a figure from
   `games/sc2/config/benchmark_references.yaml`, named as such).
 - A replay viewer of four episodes (best, worst, median, typical), trained policy and baseline from the same seed: unit
   positions, the order at each step, one scrubber. Both playfields, their captions and order strips and the Play control

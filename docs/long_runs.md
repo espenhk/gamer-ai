@@ -64,8 +64,7 @@ Do a short chunk of your own run first and check its `STATUS.md`.
    ```
 
    `python scripts/long_run.py <experiment> --game <game> ...` works too: a name or a directory,
-   looked up as `main.py` does it. On a fresh machine a name can only be restored to the master
-   config's `policy_type` path, so for any other policy use `--grid-config` or give the directory.
+   looked up as `main.py` does it.
 
 To keep a run going unattended, schedule the same command (a scheduled cloud-session task, or
 cron), e.g. hourly with `--max-minutes 50`. A run that has reached its target writes
@@ -181,13 +180,52 @@ the state (`running`, `paused`, `complete`, `failed`), progress against the targ
 last checkpoint time, code version, recent chunks and any file that was not stored.
 `--alert-webhook` (or `GAMER_AI_ALERT_WEBHOOK`) posts a message on completion or failure.
 
-## Resume after a lost container
+## Continue on another machine
 
-Check out the repository, install the dependencies and run the same command. The experiment
-directory is restored before training. If the machine disappeared mid-chunk, the status still
-says `running`; a new call refuses for about two snapshot intervals (default 22 minutes) in case
-the old runner is alive. Pass `--takeover` to skip the wait. If two runners do overlap, only one
-can push: the other stops with exit code 3.
+This also covers a lost container. The snapshot records the game, the experiment folder
+(`experiments/<game>/<policy_type>/<track>/<name>`) and the `--track` override, and the run is
+restored to exactly that folder, whatever the new machine's master config says.
+
+1. Check out the repository and install the dependencies (step 1 of [Start a run](#start-a-run)).
+2. If you use a grid config, have the same file there (commit it, or copy it over).
+3. Check where the run stands. This reads the branch only and writes nothing:
+
+   ```bash
+   python scripts/long_run.py myrun --game gym_classic --status
+   ```
+
+4. Run a chunk with the same command as before:
+
+   ```bash
+   python scripts/long_run.py myrun --game gym_classic --max-minutes 50
+   ```
+
+   With a grid config: `python scripts/long_run.py --grid-config my_run.yaml --game gym_classic
+   --run-name pendulum-sac --max-minutes 50`.
+
+**What to pass.** The branch is `runs/<run-name>`, and the default run name is
+`<game>-<experiment>` (`<game>-<config file stem>` for a grid config). So pass `--game` as
+before, or `--run-name` / `--branch`; without either, the call looks for a `tmnf` run and, finding
+no branch, starts a new one. `--track` may be left out: the recorded one is used.
+
+**Refused, with exit code 2, before anything is restored or written:**
+
+- a `--game` or `--track` that differs from the recorded one;
+- a grid config, directory or name that means another folder than the recorded one;
+- a folder at that path which was never restored from or pushed to this branch (for example made
+  by `main.py` on the new machine), or, for a name, another folder of the same name that the
+  lookup would pick. Move the folder away to restore the snapshot. To train the local folder
+  instead, pass another `--run-name`. (Do not delete the branch for this: it may hold the only
+  copy of the other run.)
+
+**Snapshots made before the folder and `--track` were recorded** restore from what their last
+finished chunk recorded. Before the first finished chunk there is no record of `--track`: the
+call warns, and you must pass it if the run was started with it. The next snapshot records both.
+
+If the old machine disappeared mid-chunk, the status still says `running`; a new call refuses for
+about two snapshot intervals (default 22 minutes) in case the old runner is alive. Pass
+`--takeover` to skip the wait. If two runners do overlap, only one can push: the other stops with
+exit code 3.
 
 What a loss costs: whatever happened since the last snapshot (`--snapshot-interval-min`,
 default 10), plus for SB3 the steps since the last `checkpoint_freq` checkpoint.
@@ -280,8 +318,9 @@ sessions only allow pushes to certain branch names; if `runs/...` is refused, tr
 
 ## Exit codes
 
-`0` chunk finished or nothing to do, `1` training failed, `2` snapshot branch unreadable
-(nothing was started, so a network error never restarts a run from scratch), `3` another runner
+`0` chunk finished or nothing to do, `1` training failed, `2` nothing was started: the snapshot
+branch is unreadable (so a network error never restarts a run from scratch), or the arguments or
+the local folder [conflict with it](#continue-on-another-machine), `3` another runner
 owns the run, `4` push failed.
 
 See also `scripts/run_supervised.py` for a persistent VM with a durable disk; `long_run.py`

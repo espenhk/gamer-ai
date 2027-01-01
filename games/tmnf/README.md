@@ -695,15 +695,15 @@ Over many episodes, Q-values converge to accurately reflect how much total rewar
 
 #### Why discretise the observation?
 
-A Q-table can't have an entry for every possible floating-point observation — there are infinitely many. Instead, each continuous observation feature is **binned** into `n_bins` buckets. With 21 features and 3 bins each, there are 3²¹ ≈ 10 billion possible states — too many to populate. In practice, the car only visits a small fraction of them, so the table stays manageable.
+A Q-table can't have an entry for every possible floating-point observation — there are infinitely many. Instead, each continuous observation feature is **binned** into `n_bins` buckets that cover -scale..+scale of the feature ([How states are formed](../../docs/policies/hyperparameters.md#how-states-are-formed)). With 21 features and 4 bins each, there are 4²¹ ≈ 4 trillion possible states — far too many to populate. In practice, the car only visits a small fraction of them, so the table stays manageable.
 
-More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `3`.
+More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `4`.
 
 #### Key hyperparameters
 
 | Parameter | Default | Effect |
 |---|---|---|
-| `n_bins` | `3` | How many buckets per observation dimension. More = finer but table grows exponentially. |
+| `n_bins` | `4` | How many buckets per observation dimension. More = finer but table grows exponentially. Even values keep each feature's sign. |
 | `epsilon` | `1.0` | Starting exploration rate. 1.0 = fully random at first. |
 | `epsilon_decay` | `0.995` | Multiply ε by this after each episode. 0.995 reaches ~0.05 in ~600 episodes. |
 | `epsilon_min` | `0.05` | Minimum ε — always explores at least 5% of the time. |
@@ -743,7 +743,7 @@ After each step, Q-values are updated the same way as epsilon-greedy (Bellman eq
 | `c` | `1.41` | Exploration constant (≈√2). Higher = explore more aggressively. Lower = exploit sooner. |
 | `alpha` | `0.1` | Q-learning rate. |
 | `gamma` | `0.99` | Discount factor. |
-| `n_bins` | `3` | Observation discretisation bins (same as epsilon_greedy). |
+| `n_bins` | `4` | Observation discretisation bins (same as epsilon_greedy). |
 
 #### When to use it
 
@@ -1035,7 +1035,7 @@ policy_params:
 ```yaml
 policy_type: epsilon_greedy
 policy_params:
-  n_bins: 3
+  n_bins: 4
   epsilon_decay: 0.995
   alpha: 0.1
 ```

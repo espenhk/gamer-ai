@@ -84,16 +84,27 @@ class BestLapTracker:
     """Replaces the saved lap when a faster one is finished.
 
     The file is read when first needed, not at construction: ``--re-initialize``
-    may move it aside after the env exists.  Disk errors are logged, never raised.
+    may move it aside after the env exists, and until it has (:meth:`hold`)
+    nothing is read or written.  Disk errors are logged, never raised.
     """
 
     def __init__(self, directory: str | Path, meta: dict | None = None) -> None:
         self.directory = Path(directory)
         self._meta = dict(meta or {})
+        self._held = False
+        self._reset()
+
+    def _reset(self) -> None:
         self._loaded = False
         self.best_ms: int | None = None
         self.episodes = 0  # finished env episodes
         self.total_steps = 0  # env steps
+
+    def hold(self, held: bool) -> None:
+        """Held: the files are about to be moved aside.  Released: start from what is then there."""
+        self._held = held
+        if not held:
+            self._reset()
 
     def _load(self) -> None:
         if self._loaded:
@@ -113,10 +124,14 @@ class BestLapTracker:
         self.total_steps += int(state.get("total_steps", 0))
 
     def step(self) -> None:
+        if self._held:
+            return
         self._load()
         self.total_steps += 1
 
     def end_episode(self) -> None:
+        if self._held:
+            return
         self._load()
         self.episodes += 1
         try:
@@ -127,6 +142,8 @@ class BestLapTracker:
 
     def offer(self, lap: LapCapture) -> bool:
         """Save *lap* if it is finished and faster than the saved one."""
+        if self._held:
+            return False
         self._load()
         if lap.finish_time_ms is None or lap.too_long or not lap.samples:
             return False

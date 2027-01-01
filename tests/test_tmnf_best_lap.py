@@ -14,6 +14,7 @@ from test_tmnf_recording import _FakeGame, _make_env
 
 from framework import discard, snapshot
 from games.tmnf import best_lap, lap_trace
+from games.tmnf.adapter import TMNFAdapter
 from games.tmnf.best_lap import COLUMNS, FILE_NAME, STATE_NAME, BestLapTracker, LapCapture, read_best_lap
 
 _DRIVE = np.array([-0.5, 1.0, 0.0], dtype=np.float32)
@@ -211,3 +212,12 @@ def test_the_race_trace_reads_it(tmp_path):
     assert shown.lap_time_s == 40 * i / 1000
     assert shown.controls[0].tolist() == [0.25, 1.0, 0.0]
     assert np.abs(shown.offset).max() < 0.01
+
+
+@pytest.mark.parametrize("track", [True, False])
+def test_the_adapter_passes_track_best_lap_to_the_env(tmp_path, track):
+    params = {"speed": 1.0, "in_game_episode_s": 1.0, "track_best_lap": track}
+    spec = TMNFAdapter().build_game_spec("run", str(tmp_path), "w.yaml", "r.yaml", params, None)
+    with patch("games.tmnf.env.make_env") as make_env:
+        spec.make_env_fn()
+    assert make_env.call_args.kwargs["track_best_lap"] is track

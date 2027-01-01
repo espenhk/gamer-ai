@@ -187,7 +187,7 @@ checked for every policy × env cell below; it is not a claim about final qualit
 | `neural_net` | ran | ran | ran | ran | ran | |
 | `genetic` | ran | ran | ran | ran | ran | Reached the 500 cap on CartPole in most but not all repeat runs (see [Known limitations](#known-limitations)). |
 | `cmaes` | ran | ran | ran | ran | ran | Reached the 500 cap on CartPole in 30 of 30 repeat runs at 15 generations × 10 individuals. |
-| `epsilon_greedy` | ran | ran | ran | ran | ran | Tabular; state space is `n_bins ** obs_dim`, so keep `n_bins` small for the 6/8-dim envs. |
+| `epsilon_greedy` | ran | ran | ran | ran | ran | Tabular; state space is `n_bins ** obs_dim` (default `n_bins: 4`, [how states are formed](../../docs/policies/hyperparameters.md#how-states-are-formed)). |
 | `ucb_q` | ran | ran | ran | ran | ran | Same tabular caveat. |
 | `neural_dqn` | ran | ran | ran | ran | ran | Size runs in env steps, not episodes. |
 | `reinforce` | ran | ran | ran | ran | ran | |

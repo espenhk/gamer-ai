@@ -1449,6 +1449,13 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - close calls client.close; info keys; prev_score threaded; prev_army_count + prev_total_self_hp seeded from reset and updated each step; executed `last_fn_idx` (not merely requested fn_idx) drives reward-shaping metadata; skipped-frame counters (default 0, per-step accumulation from game_loop deltas); custom reward config
 - end-screen analytics: series absent on mid-episode step; present on terminal step; supply_capped_fraction correct; army series value; resource series sums minerals+vespene; starting units excluded from build order; new units produce events; empty build order when no unit_counts
 
+### test_sc2_replay_viewer.py — episode recorder and replay viewer (issue #725)
+- The real `SC2Env`, policy loading and `SC2Client` observation code around a fake game, with `sc2_cmaes`, `sc2_genetic` and `sc2_neural_dqn` weights saved by the policies: recording schema, one frame per step plus the end state, byte-identical re-recording, nothing written into the experiment folder, running from outside the repository
+- `--check` against a `benchmark score --seeds` file (match, wrong action hash, missing seed, another policy); a weights file with a long-run config; a `fn_subset` that does not fit is refused; an unsettled old grid folder is refused without a traceback, by folder or weights file
+- Bounds: step and unit caps (score still the episode's), seed limit, no overwriting
+- Viewer: self-contained (no `http`, `src`, `href`), deterministic, both policies and all episodes, one recording, only shared seeds, different maps or seeding refused, labels / map / unit names cannot leave their `<script>` element, `--fragment` is the page's block; dropped units and undrawn unit kinds are said in the page
+- Not tested in CI: the viewer in a browser, and a real game
+
 ### test_sc2_replay.py — SC2 replay saving on new-best events (issue #210)
 - `SC2Client.save_replay`: returns None when SC2 env not running; delegates to pysc2 save_replay with correct dir and prefix keyword; `os.makedirs` inside try block so directory creation failures are swallowed; swallows SC2 exceptions and returns None
 - `SC2Env.save_replay`: thin delegation to client

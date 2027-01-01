@@ -33,6 +33,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
   over the old best score and could run for ever without saving a champion. A run with any learner
   state counts on as before.
 
+### Added — StarCraft II episode recorder and replay viewer (issue #725)
+
+- `python -m games.sc2.tools.record_episodes <experiment | weights.yaml> --out x.json.gz` plays a saved policy on fixed
+  episode seeds and records unit positions, health, the order at each step and the score. It loads and plays as
+  `games.sc2.benchmark score --seeds` does; `--check` fails unless score, steps and action hash match a scored file.
+- `python -m games.sc2.tools.build_viewer a.json.gz [b.json.gz] --out viewer.html [--fragment]` builds one HTML file with
+  no network access: two policies side by side on the same seeds, a scrubber, play / pause, light and dark, phone width.
+
 ### Fixed (TORCS observations, #689)
 - The TORCS env now reads the raw SCR sensors, so each feature is scaled once by the `ObsSpec`.
   Before, `speed_ms` reached the policy 21.6 times too large, the track edges 200 times too small,

@@ -6,7 +6,9 @@ the test covers the whole path: raw obs dict -> obs vector -> policy -> decode.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
+import json
 import sys
 from types import SimpleNamespace
 from unittest import mock
@@ -14,7 +16,10 @@ from unittest import mock
 import numpy as np
 import pytest
 import yaml
+from gymnasium import spaces
 from test_readme_policies import _ROOT, build_game_spec, construct, listed_policies
+
+from framework.base_env import BaseGameEnv
 
 # A stub only so that games.minerl.env can be imported without Java/minerl.
 if "minerl" not in sys.modules:
@@ -184,3 +189,77 @@ def test_weights_saved_under_the_old_encoding_are_refused(tmp_path):
     assert (tmp_path / "discarded" / weights.name).exists()
     weights.write_text("action_weights: {}\n")
     check()  # weights trained under the current encoding load
+
+
+class _RacingEnv(BaseGameEnv):
+    """Stand-in with the shape of a pedal-and-wheel game."""
+
+    def __init__(self, obs_dim: int) -> None:
+        self.observation_space = spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
+        self.action_space = spaces.Box(-1.0, 1.0, (3,), np.float32)
+
+    def _build_obs(self, step=None):
+        return np.ones(self.observation_space.shape, np.float32)
+
+    def reset(self, **_):
+        return self._build_obs(), {}
+
+    def step(self, action):
+        return self._build_obs(), 0.0, False, False, {}
+
+
+def _warm_start(tmp_path, name: str, source=None, game: str = "minerl"):
+    """Train PPO for a few steps on a stub env through train_rl; returns the experiment dir."""
+    from framework.run_config import RunConfig
+    from framework.training import train_rl
+
+    path = tmp_path / name
+    path.mkdir()
+    spec, params = build_game_spec(game, path, "ppo")
+    params.update(n_sims=1, policy_params={"total_timesteps": 8, "n_steps": 8, "batch_size": 8, "seed": 0})
+    if source is not None:
+        params["policy_params"]["warm_start_from"] = str(source)
+    (path / "reward_config.yaml").write_text((_ROOT / f"games/{game}/config/reward_config.yaml").read_text())
+    env = _make_env()[0] if game == "minerl" else _RacingEnv(spec.obs_spec.dim)
+    env.set_episode_time_limit = lambda seconds: None
+    env.get_episode_time_limit = lambda: None
+    spec = dataclasses.replace(spec, make_env_fn=lambda: env, save_results_fn=None)
+    train_rl(spec, RunConfig.from_training_params(params), no_interrupt=True)
+    return path
+
+
+def test_warm_start_refuses_a_source_saved_under_the_old_encoding(tmp_path):
+    pytest.importorskip("stable_baselines3")
+    source = _warm_start(tmp_path, "source")
+    _warm_start(tmp_path, "from_current", source)  # a current source is accepted
+
+    record = source / "policy_weights_obs_scales.json"
+    data = json.loads(record.read_text())
+    del data["io_encoding"]  # what main wrote before issue #682: same names and scales
+    record.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Cannot warm-start"):
+        _warm_start(tmp_path, "from_old", source)
+    record.unlink()
+    with pytest.raises(ValueError, match="Cannot warm-start"):
+        _warm_start(tmp_path, "from_unrecorded", source)
+    assert not list((tmp_path / "from_old").glob("*.zip"))
+
+
+def test_warm_start_of_an_untagged_game_ignores_the_tag(tmp_path):
+    pytest.importorskip("stable_baselines3")
+    source = _warm_start(tmp_path, "source", game="car_racing")
+    record = source / "policy_weights_obs_scales.json"
+    assert set(json.loads(record.read_text())) == {"names", "scales"}  # the file main writes
+    new = _warm_start(tmp_path, "warm", source, game="car_racing")
+    assert (new / "policy_weights_sb3_checkpoint.zip").exists()
+    record.unlink()  # main only warns about a source without a record
+    _warm_start(tmp_path, "warm_unrecorded", source, game="car_racing")
+
+
+def test_eval_loading_refuses_the_old_encoding(tmp_path):
+    from framework.evaluate import load_saved_policy
+
+    spec, _ = build_game_spec("minerl", tmp_path, "genetic")
+    (tmp_path / "policy_weights.yaml").write_text("action_weights: {}\n")
+    with pytest.raises(ValueError, match="would not behave as trained"):
+        load_saved_policy(spec, "genetic", {}, None)

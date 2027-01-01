@@ -2642,6 +2642,8 @@ def train_rl(
             re_initialize=re_initialize,
             game_name=game_name,
         )
+        if game.io_encoding is not None and hasattr(best_policy, "io_encoding"):
+            best_policy.io_encoding = game.io_encoding  # SB3: checked on warm start
         best_reward = float("-inf")
 
     logger.info(

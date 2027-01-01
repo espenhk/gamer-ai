@@ -157,14 +157,19 @@ def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:
     )
 
 
-def _check_io_encoding(weights_file: str, io_encoding: str) -> None:
-    """Raise unless the record of *weights_file* carries *io_encoding*."""
-    saved = None
+def read_io_encoding(weights_file: str) -> str | None:
+    """The ``io_encoding`` tag recorded for *weights_file* (None: no tag or no record)."""
     try:
         with open(fingerprint_path(weights_file), encoding="utf-8") as fh:
-            saved = json.load(fh).get("io_encoding")
+            return json.load(fh).get("io_encoding")
     except (OSError, ValueError, AttributeError) as exc:
         logger.debug("No readable record for %s: %s", weights_file, exc)
+        return None
+
+
+def check_io_encoding(weights_file: str, io_encoding: str) -> None:
+    """Raise unless the record of *weights_file* carries *io_encoding*."""
+    saved = read_io_encoding(weights_file)
     if saved == io_encoding:
         return
     raise ValueError(
@@ -192,7 +197,7 @@ def check_or_record_obs_fingerprint(
     has_saved = any(os.path.exists(p) for p in _saved_model_paths(weights_file))
     if has_saved and (not re_initialize or os.path.exists(checkpoint)):
         if io_encoding is not None:
-            _check_io_encoding(weights_file, io_encoding)
+            check_io_encoding(weights_file, io_encoding)
         check_obs_fingerprint(weights_file, obs_spec)
     elif not re_initialize or _discard_saved_weights(weights_file):
         write_obs_fingerprint(weights_file, obs_spec, io_encoding=io_encoding)

@@ -101,7 +101,7 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
 
     Returns ``(policy, info)`` where *info* says what was loaded.
     """
-    from framework.obs_fingerprint import check_obs_fingerprint
+    from framework.obs_fingerprint import check_io_encoding, check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
     from framework.sb3_policies import _SB3Policy
     from framework.training import _make_policy, _mean_weights_path
@@ -110,6 +110,8 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
     cls = POLICY_REGISTRY.get(policy_type)
     if cls is None:
         raise ValueError(f"Unknown policy_type {policy_type!r}")
+    if game_spec.io_encoding is not None:
+        check_io_encoding(weights_file, game_spec.io_encoding)
 
     policy: Any
     if issubclass(cls, _SB3Policy):

@@ -32,7 +32,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - **Breaking:** every MineRL and Rocket League model saved before this change is
   refused with a `ValueError` on the next training run, because it would not
   behave as trained and its best reward could no longer be reproduced. Use a new
-  experiment name or `--re-initialize`. Other games are unaffected. New optional
+  experiment name or `--re-initialize`. Such a run is also refused as a
+  `warm_start_from` source. Other games are unaffected. New optional
   `GameSpec.io_encoding` field.
 - Rocket League's `lstm` rejection now gives the real reason (three outputs).
 - Doc fixes: SC2 master-config policy comment, Assetto Corsa action docstring,

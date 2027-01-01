@@ -183,6 +183,32 @@ def test_conflicting_arguments_are_refused_before_anything_is_written(tmp_path, 
     assert _status(remote)["updated_at"] == tip
 
 
+NESTED = "experiments/gym_classic/genetic/CartPole-v1/foo/x"
+
+
+@pytest.mark.parametrize("name", ["x", "foo", "bar/foo/x"])
+def test_part_of_a_nested_name_is_refused(tmp_path, remote, name):
+    first = _machine(tmp_path / "first")
+    _chunk(first, remote, "foo/x", "--game", "gym_classic")
+    fresh = _machine(tmp_path / "fresh")
+    proc = _long_run(fresh, remote, name, "--game", "gym_classic", "--max-iterations", "1", "--takeover")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert f"not one named {name!r}" in proc.stderr
+    assert not (fresh / "experiments").exists()
+    assert _status(remote)["iterations_done"] == 1
+
+
+@pytest.mark.parametrize("spelling", ["foo/x", "foo/x/", "foo//x", NESTED, f"./{NESTED}", "{machine}/" + NESTED])
+def test_every_spelling_of_the_name_trains_in_the_recorded_folder(tmp_path, remote, spelling):
+    first = _machine(tmp_path / "first")
+    _chunk(first, remote, "foo/x", "--game", "gym_classic")
+    fresh = _machine(tmp_path / "fresh", policy_type="hill_climbing")
+    _chunk(fresh, remote, spelling.format(machine=fresh), "--game", "gym_classic")
+    assert _folders(fresh) == {NESTED}
+    assert len(list((fresh / NESTED / "chunks").glob("chunk_*.json.gz"))) == 2
+    assert (_status(remote)["experiment_path"], _status(remote)["iterations_done"]) == (NESTED, 2)
+
+
 def test_grid_config_that_means_another_folder_is_refused(tmp_path, remote):
     first = _machine(tmp_path / "first")
     _chunk(first, remote, *_form("grid", first), "--game", "gym_classic")
@@ -207,6 +233,15 @@ def test_another_run_in_the_destination_is_not_overwritten(tmp_path, remote, for
     assert "already holds a run" in proc.stderr and "Move the folder away" in proc.stderr
     assert _files(fresh) == before
     assert list((fresh / FOLDER).parent.iterdir()) == [fresh / FOLDER]
+
+    # The folder of runs/x is not replaced by what another branch holds.
+    subprocess.run(["git", "-C", str(remote), "update-ref", "refs/heads/runs/y", BRANCH], check=True)
+    before = _files(first)
+    args = [*_form(form, first), "--game", "gym_classic", "--branch", "runs/y"]
+    proc = _long_run(first, remote, *args, "--max-iterations", "1", "--takeover")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "belongs to runs/x" in proc.stderr
+    assert _files(first) == before
 
 
 def test_another_run_of_the_same_name_elsewhere_is_refused(tmp_path, remote):

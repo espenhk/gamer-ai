@@ -21,13 +21,13 @@
 # --------------------------------------
 # The tabular state key is a discretised bin-tuple of the full observation.
 # Theoretical max states with n_bins=3:
-#   minigame (13 dims):  3^13  ≈  1.6 M   — manageable
-#   ladder   (43 dims):  3^43  ≈  10^20   — intractable; Q-table rarely revisits states
-#   rich     (95 dims):  3^95  ≈  10^45   — deeply intractable
+#   minigame (15 dims):  3^15  ≈  14 M    — manageable
+#   ladder   (46 dims):  3^46  ≈  10^22   — intractable; Q-table rarely revisits states
+#   rich     (323 dims): 3^323 ≈  10^154  — deeply intractable
 # In practice only visited states are stored, so the Q-table stays small.
 # But generalisation degrades sharply as obs_dim grows: with 300 episodes the
 # agent sees ~72 000 unique states at most, giving almost no revisits under
-# a 43-dim or 95-dim obs.  Expect ladder/rich runs to converge more slowly
+# a 46-dim or 323-dim obs.  Expect ladder/rich runs to converge more slowly
 # than the minigame default; this sweep is primarily diagnostic.
 #
 # Belief system: NOT compatible with tabular policies

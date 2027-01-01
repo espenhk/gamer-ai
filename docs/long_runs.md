@@ -11,6 +11,9 @@ game that can run on the machine: in a headless Linux cloud session that should 
 Wine: see [TMNF on headless Linux](#tmnf-on-headless-linux). The same command works
 on a Windows box.
 
+What a run's report must show, and the operating rules (how many runs, thread settings), are in
+["Status board and long-run reports" in CLAUDE.md](../CLAUDE.md#status-board-and-long-run-reports).
+
 ## Not yet verified
 
 The harness has been exercised in short chunks, mostly against local bare repositories, on
@@ -200,7 +203,8 @@ no branch, starts a new one. `--track` may be left out: the recorded one is used
 - a folder at that path which was never restored from or pushed to this branch (for example made
   by `main.py` on the new machine), or, for a name, another folder of the same name that the
   lookup would pick. Move the folder away to restore the snapshot. To train the local folder
-  instead, delete the branch or pass another `--run-name`.
+  instead, pass another `--run-name`. (Do not delete the branch for this: it may hold the only
+  copy of the other run.)
 
 **Snapshots made before the folder and `--track` were recorded** restore from what their last
 finished chunk recorded. Before the first finished chunk there is no record of `--track`: the

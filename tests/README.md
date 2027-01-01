@@ -114,6 +114,7 @@
   - [test\_sc2\_reinforce\_policy.py — `SC2REINFORCEPolicy` (thin subclass of `TwoHeadREINFORCEPolicy`)](#test_sc2_reinforce_policypy--sc2reinforcepolicy-thin-subclass-of-twoheadreinforce)
   - [test\_sc2\_eval.py — `--eval` evaluation mode](#test_sc2_evalpy----eval-evaluation-mode)
   - [test\_sc2\_play.py — `play_sc2.py` script](#test_sc2_playpy--play_sc2py-script)
+  - [test\_sc2\_loading\_gaps.py — SC2 `--play` and behaviour-cloning gaps (issue #694)](#test_sc2_loading_gapspy--sc2---play-and-behaviour-cloning-gaps-issue-694)
   - [test\_sc2\_champion\_reload.py — reloaded champions play as trained (issue #684)](#test_sc2_champion_reloadpy--reloaded-champions-play-as-trained-issue-684)
   - [test\_sc2\_simple64\_training.py — Simple64 ladder integration](#test_sc2_simple64_trainingpy--simple64-ladder-integration)
   - [test\_sc2\_self\_play.py — `SelfPlayManager` (three self-play opponent modes)](#test_sc2_self_playpy--selfplaymanager-three-self-play-opponent-modes)
@@ -343,6 +344,19 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_sc2_readme_cmaes_table.py — SC2 weight-count / CMA-ES memory table (issue #695)
 - the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate
+- issue #692: the table of the other policies, the weight and memory figures in the text, the preset dims and the `minigame` / `ladder` / `rich` index tables equal the code; the diagonal CMA-ES figure against a measured peak
+- every shipped SC2 grid config needs under 4 GiB for its policies at its real population size (arithmetic; `test_grid_configs.py` builds them at a capped one); the genetic template uses the README's recommended action set and states its own size
+- not tested: run times, and the memory of the SC2 binaries
+
+### test_sc2_loading_gaps.py — SC2 `--play` and behaviour-cloning gaps (issue #694)
+- `--play` uses each step's available functions and keeps the LSTM state between steps
+- the grid's inline clone gets the grid's settings; a grid or saved clone it cannot serve is refused with nothing written
+- `sc2_cnn` clone has one channel per spatial layer; a champion that does not fit is refused, not replaced; one with the old 3,455-output head loads and resumes
+- clones record `agent_race`; a resumed `sc2_lstm` champion keeps the race mask
+- a BC warm start of `sc2_neural_dqn` / `sc2_reinforce` gets the run's hyperparameters and the clone's network, also for a clone saved without the mark, as `--bc` writes it and through the grid's warm start; a trained folder is neither copied over nor marked, and keeps its learning rate and epsilon
+- a saved clone of another `covariance` mode is refused; a grid folder with an unfitting `sc2_cnn` champion is refused with every file unchanged
+- the 65 screen points keep their order, and a champion with the old head keeps its race
+- no game binary and no PySC2: the client and the replay pipeline are stand-ins
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing
 - framework analytics import works without matplotlib
@@ -1149,7 +1163,7 @@ about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when ch
   core and `sc2` Poetry dependencies.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
-- minigame dim (15); ladder dim (46); rich dim (103 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
+- minigame dim (15); ladder dim (46); rich dim (323 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
 - minimap_enemy_cx/cy present in all presets (minigame, ladder, rich)
 - rich spec contains new rich-only feature names (selected_avg_shields/energy, screen_visibility_frac, screen_unit_density_aa_mean, self_weapon_cooldown_mean); not present in ladder
 - alert_count present in ladder and rich; absent from minigame

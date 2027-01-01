@@ -395,6 +395,62 @@ further episodes before it replaces the champion. See [`docs/policies/README.md`
 
 ---
 
+## Status board and long-run reports
+
+The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. No tool
+in the repository yet does these, so write them for the report: a seeded StarCraft II scorer; the paired difference,
+standard error and higher / same / lower count; the StarCraft II episode recorder and replay viewer (SC2 saves no replay
+of `set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's animated race trace
+with controls (`trajectory_overlay.png` is not it); recording a TMNF lap with a saved model.
+
+**Every long run's report**
+- What ran and why, parameters that differ from the master config, start and finish (UTC).
+- One headline figure in the game's own score, never the shaped training reward; from the evaluation command where one
+  exists (`--eval`). StarCraft II minigames use the seeded evaluation below; `games.sc2.benchmark score` gives only an
+  unpaired score until a seeded scorer exists.
+- Against a baseline (untrained, random play or an earlier run) and a level that counts as good (solved threshold or
+  reference score). Label which is which; never present a baseline as a target.
+- One small chart per question, a curve over training, caveats (what was not verified, what flatters the number).
+- Policies are compared on the same episodes: paired difference, standard error, count scored higher, same and lower.
+
+**Trackmania (TMNF)**
+- Best lap time is mandatory, against the track's bronze, silver, gold and author times
+  ([table](games/tmnf/README.md#medal-times)). Also laps finished, and median lap time over training.
+- Lap times here are taken at 98% centre-line progress, not at the line (about 0.36 s late on A05, track-dependent), and
+  a medal comparison must say so (Refs #599, #632; PR #628 would change this and is not merged).
+- Throttle and brake application, and an ANIMATED race trace of the best lap: XY (world x/z) from above against the
+  centre line (`games/tmnf/tracks/aNN.npy` for track `aNN_centerline`), a car moving along it coloured by speed, with
+  steering, throttle and brake as they were at each point, sideways distance along the lap and the first finished lap.
+- Per-lap timed inputs need `record_episodes: true` (off by default); SB3 runs need it, as their `trace.throttle_state`
+  is empty and `throttle_counts` zero. Without recorded controls show only values derived from the motion (speeding up
+  or slowing, turning), labelled as derived.
+- After a finish the car respawns and the episode runs on (unless it crashes or stalls) to its time limit, one race per
+  lap: cut each trace at the race's `finish_time_ms`.
+
+**CarRacing**
+- From `--eval` (100 held-out tracks, default 20 s episode): mean score against 900 (solved), share of laps completed,
+  median lap time against the run's target. Compare runs on these three and over training. `--eval` takes the SB3
+  policies, `hill_climbing`, `genetic`, `neural_net` and `cmaes` only.
+
+**StarCraft II minigames**
+- Mean game score over 100 episodes on a fixed seed set (`SC2Env.set_episode_seed`; `benchmark score` does not fix
+  seeds), against the start policy or random play, and a reference for the map (a hand-written script, or a figure from
+  `games/sc2/config/benchmark_references.yaml`, named as such).
+- A replay viewer of four episodes (best, worst, median, typical), trained policy and baseline from the same seed: unit
+  positions, the order at each step, one scrubber. Both playfields, their captions and order strips and the Play control
+  fit on one phone screen; keep the episode picker, captions and legend compact or folded. Show a recording only if it
+  reproduces the scored episode exactly.
+
+**Other games**
+- Its standard score, plus any threshold or reference in its README. Add a subsection at its first long run.
+
+**Operating rules for long runs**
+- At most three training runs at a time, across all games.
+- Runs sharing a machine get `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1`.
+- Start them through `scripts/long_run.py` ([runbook](docs/long_runs.md)); status pages read its `runs/<run-name>`.
+
+---
+
 ## Configuration and per-game reference
 
 Each game keeps its own master configs under `games/<game>/config/`; keys are documented in the

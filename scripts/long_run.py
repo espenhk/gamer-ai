@@ -265,7 +265,7 @@ def locate_experiment(args, store: GitSnapshotStore, tip: str | None, previous: 
     target = (REPO_ROOT / recorded).resolve() if recorded else None
     elsewhere = f"Give this run another --run-name, or use the arguments {store.branch} was made with."
     if target is not None and by_name:
-        if not recorded.endswith(f"/{args.experiment}"):
+        if recorded.split("/", 4)[4] != os.path.normpath(args.experiment).replace(os.sep, "/"):
             raise Refusal(f"{store.branch} holds the run in {recorded}, not one named {args.experiment!r}. {elsewhere}")
         try:  # main.py gets the name, so no other folder may answer to it
             found = find_experiment(adapter, args.experiment, args.track, read_settings=False, base=str(REPO_ROOT))
@@ -290,6 +290,30 @@ def locate_experiment(args, store: GitSnapshotStore, tip: str | None, previous: 
     return exp_dir
 
 
+def trainer_argument(args, exp_dir: Path) -> str | None:
+    """What ``main.py`` is given to train exactly *exp_dir*; None for a grid config.
+
+    A directory is passed on resolved: the trainer runs in the repository root.
+    Raises Refusal unless ``main.py`` opens *exp_dir* for it, as a chunk trained
+    anywhere else would never be stored.
+    """
+    if args.experiment is None:
+        return None
+    if is_directory(args.experiment):
+        experiment, argument = str(exp_dir), trainer_path(exp_dir, args.runner)
+    else:
+        experiment = argument = os.path.normpath(args.experiment)
+    try:
+        opened = rs.resolve_experiment_dir(
+            game=args.game, experiment=experiment, grid_config=None, track=args.track, missing_ok=False
+        )
+    except SystemExit as exc:
+        raise Refusal(str(exc)) from exc
+    if opened != exp_dir:
+        raise Refusal(f"main.py would train {opened} for {argument!r}, not {exp_dir}")
+    return argument
+
+
 def other_run_in(exp_dir: Path, branch: str) -> str | None:
     """Why *exp_dir* must not be replaced by the snapshot on *branch*, or None."""
     if not exp_dir.is_dir() or not any(exp_dir.iterdir()):
@@ -303,7 +327,7 @@ def other_run_in(exp_dir: Path, branch: str) -> str | None:
         return None
     return (
         f"{exp_dir} already holds a run that {owner}. Move the folder away to restore the snapshot, "
-        "or delete the branch (or pass another --run-name) to keep training the folder."
+        "or pass another --run-name to keep training the folder under a branch of its own."
     )
 
 
@@ -874,6 +898,11 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     except (SnapshotError, subprocess.TimeoutExpired) as exc:
         logger.error("restore failed, not starting: %s", exc)
         return 2
+    try:
+        argument = trainer_argument(args, exp_dir)
+    except Refusal as exc:
+        logger.error("not starting: %s", exc)
+        return 2
     marker = exp_dir / rs.MARKER_NAME
     unsent = False  # complete here, but the branch never heard of it
     if marker.exists():
@@ -983,8 +1012,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     if args.grid_config is not None:
         cmd += ["grid_search.py", trainer_path(args.grid_config.resolve(), args.runner)]
     else:
-        # A directory is passed on resolved: the trainer runs in the repository root.
-        cmd += ["main.py", trainer_path(exp_dir, args.runner) if is_directory(args.experiment) else args.experiment]
+        cmd += ["main.py", argument]
     cmd += ["--game", args.game, "--no-interrupt"]
     if args.track:
         cmd += ["--track", args.track]

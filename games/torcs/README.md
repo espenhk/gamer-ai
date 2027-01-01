@@ -25,25 +25,27 @@ TORCS (The Open Racing Car Simulator) integration for the tmnf-ai reinforcement 
 - Linux (preferred) or Windows with MSYS2
 - Python 3.11+, Poetry
 
+**Not verified against TORCS.** The integration has only been read against the
+published [`gym_torcs`](https://github.com/ugo-nama-kun/gym_torcs) source and
+tested on a fake of it; the install steps below are taken from that source.
+
 ### TORCS binary
 
-Install TORCS from your distro's package manager or build from source:
-
-```bash
-# Ubuntu / Debian
-sudo apt install torcs
-```
-
-Windows users: follow the MSYS2 build guide in the TORCS documentation.
+`gym_torcs` needs a TORCS with the SCR server; its README asks for the patched
+`vtorcs-RL-color` build that ships in its repository.
 
 ### Python dependencies
 
-Install `gym_torcs` from source (not on PyPI):
+`gym_torcs` is not on PyPI and has no `setup.py`, so put a clone on
+`PYTHONPATH`. It also imports the old `gym` package, and presses through the
+TORCS menus with `xte` (package `xautomation`, needs an X display):
 
 ```bash
 git clone https://github.com/ugo-nama-kun/gym_torcs
-cd gym_torcs
-pip install -e .
+pip install gym
+sudo apt install xautomation
+export PYTHONPATH="$PWD/gym_torcs:$PYTHONPATH"
+cp gym_torcs/autostart.sh /path/to/gamer-ai/   # run as `sh autostart.sh` from the working directory
 ```
 
 Then install the rest of the project dependencies from the repo root:
@@ -52,23 +54,14 @@ Then install the rest of the project dependencies from the repo root:
 poetry install
 ```
 
-No extra dependency group is needed — TORCS deps are all standard.
-
 ---
 
 ## Running TORCS
 
-TORCS must be running as a separate process before training starts. The `gym_torcs` client connects automatically when the environment is reset.
-
-1. Start the TORCS server (SCR server mode, default port 3001):
-
-   ```bash
-   torcs -nofuel -nodamage -nolaptime &
-   ```
-
-2. In the TORCS menu, start a race in **Practice** mode with the SCR server robot.
-
-3. Leave TORCS running and proceed to the training commands below.
+`gym_torcs` starts `torcs` itself (and kills any running one) when the
+environment is created and again at every reset. Set the race up once in the
+TORCS GUI first (*Race -> Practice -> Configure Race*), then train from the
+directory that holds `autostart.sh`.
 
 ---
 
@@ -84,18 +77,32 @@ TORCS must be running as a separate process before training starts. The `gym_tor
 
 ## Observation space
 
-19 features (all normalised by the scale values listed below before being fed to the policy):
+19 features. The env returns them in raw units, read from the SCR sensor message
+(`gym_torcs`' `client.S.d`); the policy divides each by its scale, once.
 
 | Feature | Scale | Description |
 |---|---|---|
 | `speed_ms` | 50.0 | Vehicle speed in m/s (longitudinal) |
-| `lateral_offset_m` | 5.0 | Metres from track centre |
+| `lateral_offset_m` | 5.0 | Metres from track centre (positive is left) |
 | `yaw_error_rad` | π | Track heading minus car heading |
 | `track_progress` | 1.0 | Fraction of lap completed [0, 1] |
 | `rpm` | 10000.0 | Engine RPM |
-| `wheel_0_spin`–`wheel_3_spin` | 200.0 | Wheel spin velocities (rad/s) |
-| `track_edge_0`–`track_edge_8` | 200.0 | Track edge distances at angles −90°..+90° |
+| `wheel_0_spin`–`wheel_3_spin` | 200.0 | Wheel spin velocities (rad/s): front right, front left, rear right, rear left |
+| `track_edge_0`–`track_edge_8` | 200.0 | Track edge distances (m) at −45, −7, −1.7, −0.5, 0, 0.5, 1.7, 7, 45 degrees |
 | `track_position` | 1.0 | Normalised track position [−1, 1] |
+
+`track_progress` is always 0: the SCR protocol has no track-length sensor. So
+`progress_weight`, `finish_bonus` and `finish_time_weight` never apply, and an
+episode ends by leaving the track, by `gym_torcs`' own checks (running backwards,
+or too slow after 500 steps) or by the time limit. `gym_torcs` also keeps the car
+in first gear.
+
+**Saved models from before issue #689 are refused.** The policy then saw
+`speed_ms` and the track edges scaled twice and `lateral_offset_m`,
+`yaw_error_rad` and `track_position` stuck at 0, so training an old experiment
+again raises a `ValueError`; use a new experiment name or `--re-initialize`,
+which moves the old policy to `discarded/`
+([details](../../README.md#starting-over---re-initialize)).
 
 ---
 
@@ -105,11 +112,11 @@ Continuous: `Box([-1, 0, 0], [1, 1, 1], shape=(3,))`
 
 | Output | Range | Effect |
 |---|---|---|
-| `steer` | [−1, 1] | Full left to full right |
+| `steer` | [−1, 1] | Full right (−1) to full left (+1) |
 | `accel` | [0, 1] | Throttle |
-| `brake` | [0, 1] | Braking force |
+| `brake` | [0, 1] | Braking force; `accel` and `brake` are netted, and one of the two is sent |
 
-Discrete policies use a 25-cell grid: {full brake, half brake, coast, half accel, full accel} × {full left, half left, straight, half right, full right}.
+Discrete policies use a 25-cell grid: {full brake, half brake, coast, half accel, full accel} × {full right, half right, straight, half left, full left}.
 
 ---
 

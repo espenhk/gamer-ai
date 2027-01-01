@@ -17,6 +17,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed (long_run.py old snapshots without a recorded track, #738)
+- A snapshot made before `long_run.py` recorded the folder and `--track`, holding no finished chunk, is now
+  refused (exit 2, nothing written or pushed) unless `--track` is given, instead of training the config's
+  default track after a warning. This includes calls on the machine that made it, so add `--track` to a
+  scheduled command that hits this. Snapshots with a finished chunk, and runs started now, are not affected.
+- `docs/long_runs.md`: machines sharing the branch of a run started by name should be on the same code version.
+
 ### Fixed (TMNF top-down plots, #739)
 - `probe_paths.png`, `cold_start_best_run.png`, `greedy_best_run.png`, `comparison_paths.png`,
   `trajectory_overlay.png`, `speed_map.png` and the dashboard's path panel were mirror images of the

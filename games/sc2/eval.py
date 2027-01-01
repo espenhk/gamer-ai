@@ -152,12 +152,7 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
 
     num_episodes: int = getattr(args, "num_episodes", 1)
 
-    policy = _load_champion_policy(
-        weights_file,
-        map_name,
-        obs_spec_preset=obs_spec_preset,
-        enable_belief=enable_belief,
-    )
+    policy = _load_champion_policy(weights_file, map_name, p)
     action_note = start_evaluation(policy)
 
     speed_note = f"{step_mul}  (overriding config={config_step_mul})" if eval_speed is not None else f"{step_mul}"

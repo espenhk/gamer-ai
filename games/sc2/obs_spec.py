@@ -360,7 +360,7 @@ _RICH_DIMS: list[ObsDim] = (
     + _WEAPON_COOLDOWN_DIMS
 )
 
-#: ~103-dim research preset.
+#: ~323-dim research preset.
 SC2_RICH_OBS_SPEC: ObsSpec = ObsSpec(_RICH_DIMS)
 
 # Move-and-attack preset.  Only the availability bits of the ``minigame_move``

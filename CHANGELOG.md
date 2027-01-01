@@ -33,6 +33,34 @@ formatting, internal refactors with no behaviour change — can be skipped.
   same as the spread script; with `hold: false` 81.0 ± 19.7 over 10 episodes
   (138.9 with `hold` on the same seeds).
 
+### Fixed — SC2: one champion loader for `--eval`, `--play` and the benchmark (issue #684)
+
+- All three now build the champion from the experiment's `training_params.yaml`
+  (`agent_race`, `obs_spec_preset`, `enable_belief`, and `policy_params` keys
+  the weights file does not record). Before, the reloaded policy could lack the
+  race mask (`--eval` and `--play`; the benchmark for `sc2_hierarchical`,
+  `sc2_lstm` and belief champions).
+- **Existing scores stand**: in a game `SC2Client` masks the same functions for
+  the configured `agent_race` and passes that to the policy, so the champion
+  played the same. The difference showed only when the policy was called without
+  that information. Training is unchanged.
+- `--eval` and `--play` take `fn_subset` from the experiment's
+  `training_params.yaml`, as the benchmark and training do, and refuse a weights
+  file that does not match it (before, they followed the file).
+- `--play` refuses a champion trained with `enable_belief: true`: the play
+  session has no belief observations.
+
+### Fixed — SC2: `--bc` ignored settings under `policy_params` (issue #677)
+
+- `--bc` reads `hidden_sizes`, `n_bins` and (for `sc2_lstm`) `hidden_size` from
+  `policy_params`, which wins over the top level of `training_params`. Before,
+  they were read from the top level only, so the clone could have another
+  network shape than the training run that follows.
+- Docs: corrected the `sc2_cnn` parameter counts (about 1.28M with the
+  template's `rich` preset, not 290K), the `rich` preset's size (323
+  observations, not 103) and moved a paragraph in `docs/grid_search.md`.
+- `--bc` now uses `hidden_sizes` for the `sc2_neural_dqn` target too.
+
 ### Fixed — MineRL and Rocket League: policies could not use the controls (issue #682)
 
 - **MineRL:** the linear, MLP and LSTM policies could only reach "noop" and

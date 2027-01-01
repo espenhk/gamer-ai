@@ -1846,6 +1846,17 @@ class TestFitBCDQN(unittest.TestCase):
         self.assertIsInstance(loss, float)
         self.assertGreaterEqual(loss, 0.0)
 
+    def test_hidden_sizes_shape_the_network(self):
+        policy, _ = fit_bc(
+            self._make_dataset(n=10),
+            SC2_MINIGAME_OBS_SPEC,
+            target="sc2_neural_dqn",
+            hidden_sizes=[24, 12],
+            bc_ignore_noop=False,
+            seed=0,
+        )
+        self.assertEqual(policy.to_cfg()["hidden_sizes"], [24, 12])
+
     def test_replay_buffer_filled(self):
         """Replay buffer should have transitions after BC fill."""
         dataset = self._make_dataset(n=40)

@@ -50,7 +50,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
         from games.sc2.play import _load_champion_policy
 
         with self.assertRaises(SystemExit):
-            _load_champion_policy("/nonexistent/path/policy_weights.yaml", "MoveToBeacon")
+            _load_champion_policy("/nonexistent/path/policy_weights.yaml", "MoveToBeacon", {})
 
     def test_loads_sc2_multi_head_policy_for_sc2_genetic(self):
         """sc2_genetic champion is saved in SC2MultiHeadLinearPolicy format."""
@@ -64,7 +64,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
             tmp = f.name
 
         try:
-            policy = _load_champion_policy(tmp, "MoveToBeacon")
+            policy = _load_champion_policy(tmp, "MoveToBeacon", {})
             self.assertIsInstance(policy, SC2MultiHeadLinearPolicy)
         finally:
             os.unlink(tmp)
@@ -83,7 +83,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
 
         try:
             original.save(tmp)
-            loaded = _load_champion_policy(tmp, "MoveToBeacon")
+            loaded = _load_champion_policy(tmp, "MoveToBeacon", {})
             self.assertIsInstance(loaded, SC2MultiHeadLinearPolicy)
             np.testing.assert_array_almost_equal(original._fn_weights, loaded._fn_weights)
             np.testing.assert_array_almost_equal(original._sp_weights, loaded._sp_weights)
@@ -100,7 +100,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
             tmp = f.name
 
         try:
-            policy = _load_champion_policy(tmp, "MoveToBeacon")
+            policy = _load_champion_policy(tmp, "MoveToBeacon", {})
             self.assertIsInstance(policy, SC2NeuralDQNPolicy)
         finally:
             os.unlink(tmp)
@@ -115,7 +115,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
             tmp = f.name
 
         try:
-            policy = _load_champion_policy(tmp, "MoveToBeacon")
+            policy = _load_champion_policy(tmp, "MoveToBeacon", {})
             self.assertIsInstance(policy, SC2REINFORCEPolicy)
             # Play and eval click at the mean.
             self.assertFalse(policy.spatial_sampling)
@@ -136,7 +136,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
             tmp = f.name
 
         try:
-            policy = _load_champion_policy(tmp, "MoveToBeacon")
+            policy = _load_champion_policy(tmp, "MoveToBeacon", {})
             self.assertIsInstance(policy, SC2LSTMPolicy)
         finally:
             os.unlink(tmp)
@@ -156,7 +156,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
 
         try:
             with self.assertRaises(SystemExit):
-                _load_champion_policy(tmp, "MoveToBeacon")
+                _load_champion_policy(tmp, "MoveToBeacon", {})
         finally:
             os.unlink(tmp)
 
@@ -177,7 +177,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
 
         try:
             with self.assertRaises(SystemExit):
-                _load_champion_policy(tmp, "MoveToBeacon")
+                _load_champion_policy(tmp, "MoveToBeacon", {})
         finally:
             os.unlink(tmp)
 
@@ -196,7 +196,7 @@ class TestLoadChampionPolicy(unittest.TestCase):
 
         try:
             original.save(tmp)
-            policy = _load_champion_policy(tmp, "MoveToBeacon")
+            policy = _load_champion_policy(tmp, "MoveToBeacon", {})
             self.assertIsInstance(policy, SC2LinearPolicy)
             np.testing.assert_array_almost_equal(original.to_flat(), policy.to_flat())
         finally:
@@ -217,10 +217,12 @@ class TestLoadChampionPolicy(unittest.TestCase):
                 with open(path, "w") as f:
                     yaml.dump(cfg, f)
                 with self.assertRaisesRegex(SystemExit, "Cannot load"):
-                    _load_champion_policy(path, "MoveToBeacon")
+                    _load_champion_policy(path, "MoveToBeacon", {})
 
     def test_every_sc2_policy_type_loads_as_itself_or_is_refused(self):
-        import games.sc2.cnn_policy  # noqa: F401 — registers sc2_cnn
+        import games.sc2.adapter
+        import games.sc2.cnn_policy
+        import games.sc2.sc2_policies  # noqa: F401 — registers the other sc2_* policy types
         from framework.policies import POLICY_REGISTRY
         from games.sc2.actions import DISCRETE_ACTIONS
         from games.sc2.obs_spec import get_spec
@@ -259,9 +261,9 @@ class TestLoadChampionPolicy(unittest.TestCase):
                 policy.save(path)
                 if class_name is None:
                     with self.assertRaisesRegex(SystemExit, "cannot load"):
-                        _load_champion_policy(path, "MoveToBeacon")
+                        _load_champion_policy(path, "MoveToBeacon", {})
                 else:
-                    self.assertEqual(type(_load_champion_policy(path, "MoveToBeacon")).__name__, class_name)
+                    self.assertEqual(type(_load_champion_policy(path, "MoveToBeacon", {})).__name__, class_name)
 
     def test_q_table_champion_plays_its_table_greedily(self):
         from framework.policies import EpsilonGreedyPolicy, UCBQPolicy
@@ -277,13 +279,13 @@ class TestLoadChampionPolicy(unittest.TestCase):
                 saved = cls(spec, DISCRETE_ACTIONS, n_bins=5)
                 saved.update(obs, DISCRETE_ACTIONS[7], 1.0, obs, True)
                 saved.save(path)
-                policy = _load_champion_policy(path, "MoveToBeacon")
+                policy = _load_champion_policy(path, "MoveToBeacon", {})
                 np.testing.assert_array_equal(policy(obs), DISCRETE_ACTIONS[7])
                 self.assertEqual(policy.eval_unseen_counts, (0, 1))
 
                 os.remove(os.path.join(d, "policy_weights_qtable.npz"))
                 with self.assertRaisesRegex(SystemExit, "No Q-table"):
-                    _load_champion_policy(path, "MoveToBeacon")
+                    _load_champion_policy(path, "MoveToBeacon", {})
 
     def test_play_states_the_action_selection(self):
         from games.sc2.adapter import SC2Adapter

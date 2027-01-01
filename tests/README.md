@@ -1796,7 +1796,7 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 - for each policy in the README table, randomly weighted individuals on random observations make the env send all nine actions (`lstm` with `initial_sigma: 0.3`); the SB3 rows skip without SB3 and run in `test-sb3`
 - table rows and integer `Discrete(9)` actions decode to their own row; the master config acts on all-zero observations
 - weights saved under the old encoding are refused, and `--re-initialize` moves them aside
-- a `warm_start_from` source without the tag is refused (PPO through `train_rl`), as is `--eval` loading; an untagged game (CarRacing spec, stub env) warm-starts from a record without a tag, or with none, as before
+- a `warm_start_from` source without the tag is refused (PPO through `train_rl`), as is `--eval` loading; an untagged game (TORCS spec, stub env) warm-starts from a record without a tag, or with none, as before
 - not covered: the real MineRL env, learning
 
 ## Gymnasium classic control

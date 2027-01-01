@@ -49,6 +49,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
   other policies, and are checked against the code. Out-of-date figures are gone from the SC2
   config comments.
 
+### Added — one-script headless StarCraft II install for Linux (issue #711)
+
+- `scripts/sc2_headless/install.sh --accept-eula` installs SC2 4.10, the minigame maps and a
+  Python 3.11 environment with pinned packages, ends with a short MoveToBeacon smoke test and
+  writes an `env.sh` to source. Re-running it skips finished steps.
+
 ### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
 
 - A policy setting written at the top level of a grid config (`population_size`, `eval_episodes`,

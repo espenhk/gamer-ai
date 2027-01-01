@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -31,6 +32,7 @@ from grid_search import (
     _run_inline_bc,
     _setup_experiment_dir,
     _validate_bc_warmstart_combos,
+    _warm_started,
 )
 
 _HEADS = ["fn_idx", "x", "y", "queue"]
@@ -294,46 +296,114 @@ _RUNS = {
 }
 
 
-@pytest.mark.parametrize("target", sorted(_RUNS))
-@pytest.mark.parametrize("marked", [True, False], ids=["new clone", "clone without the mark"])
-def test_a_warm_started_run_has_its_own_hyperparameters(tmp_path, target, marked):
-    cls, wanted = _RUNS[target]
+@dataclasses.dataclass(frozen=True)
+class _Spec:
+    """What ``_warm_started`` reads and sets of a ``GameSpec``."""
+
+    weights_file: str
+    warm_start: object = None
+
+
+def _resume(target: str, weights: str, wanted: dict):
+    return _RUNS[target][0]._construct_or_resume(
+        obs_spec=SPEC,
+        head_names=_HEADS,
+        discrete_actions=DISCRETE_ACTIONS,
+        weights_file=weights,
+        policy_params={**wanted, "hidden_sizes": [64], "_agent_race": "terran"},
+        re_initialize=False,
+    )
+
+
+def _saved_clone(folder: Path, target: str, *, marked: bool = True):
+    """A clone as ``--bc`` writes it; ``marked=False``: as it was written before the mark."""
     params = {"hidden_sizes": [4], "bc_epochs": 1, "seed": 0}
     clone, _ = SC2BCAdapter().fit_bc(_demos(), SPEC, target=target, training_params=params)
     if not marked:
         clone.bc_clone = False
-    bc_dir, run_dir = tmp_path / "bc", tmp_path / "run"
-    bc_dir.mkdir()
-    run_dir.mkdir()
-    clone.save(str(bc_dir / "policy_weights.yaml"))
-    clone.save_trainer_state(str(bc_dir / "trainer_state.npz"))
-    (bc_dir / "bc_summary.json").write_text(f'{{"bc_target": "{target}"}}')
-    _copy_bc_weights(str(bc_dir), str(run_dir))
+    folder.mkdir()
+    clone.save(str(folder / "policy_weights.yaml"))
+    clone.save_trainer_state(str(folder / "trainer_state.npz"))
+    (folder / "bc_summary.json").write_text(f'{{"bc_target": "{target}"}}')
+    return clone
 
-    def resume() -> object:
-        return cls._construct_or_resume(
-            obs_spec=SPEC,
-            head_names=_HEADS,
-            discrete_actions=DISCRETE_ACTIONS,
-            weights_file=str(run_dir / "policy_weights.yaml"),
-            policy_params={**wanted, "hidden_sizes": [64], "_agent_race": "terran"},
-            re_initialize=False,
-        )
 
-    policy = resume()
+@pytest.mark.parametrize("target", sorted(_RUNS))
+@pytest.mark.parametrize("marked", [True, False], ids=["new clone", "clone without the mark"])
+def test_a_warm_started_run_has_its_own_hyperparameters(tmp_path, target, marked):
+    wanted = _RUNS[target][1]
+    clone = _saved_clone(tmp_path / "bc", target, marked=marked)
+    (tmp_path / "run").mkdir()
+    weights = str(tmp_path / "run" / "policy_weights.yaml")
+    with _warm_started(_Spec(weights), str(tmp_path / "bc"), False) as spec:
+        policy = _resume(target, spec.warm_start.weights_file, wanted)
+        spec.warm_start.install()
     cfg, cloned = policy.to_cfg(), clone.to_cfg()
     assert {key: cfg[key] for key in wanted} == wanted
     assert cfg["race"] == "terran"
     assert "bc_clone" not in cfg
-    weights = "online_weights" if target == "sc2_neural_dqn" else "trunk_weights"
+    network = "online_weights" if target == "sc2_neural_dqn" else "trunk_weights"
     assert cfg["hidden_sizes"] == [4]
-    assert cfg[weights] == cloned[weights]
+    assert cfg[network] == cloned[network]
     if target == "sc2_neural_dqn":
         assert cfg["epsilon"] == pytest.approx(0.7)
         assert len(policy._replay) == 7  # the newest demonstrations that fit
-    # Once the run has saved its own file, that file is resumed as before.
-    policy.save(str(run_dir / "policy_weights.yaml"))
-    assert resume().to_cfg()["learning_rate"] == 0.05
+    # The installed copy, not yet trained, is warm-started again.
+    with _warm_started(_Spec(weights), str(tmp_path / "bc"), False) as spec:
+        assert spec.warm_start is not None
+
+
+def test_an_untrained_folder_with_an_unmarked_clone_is_warm_started_again(tmp_path):
+    """As code before the mark left it: a plain copy of the clone, never trained."""
+    _saved_clone(tmp_path / "bc", "sc2_neural_dqn", marked=False)
+    (tmp_path / "run").mkdir()
+    _copy_bc_weights(str(tmp_path / "bc"), str(tmp_path / "run"))
+    weights = str(tmp_path / "run" / "policy_weights.yaml")
+    with _warm_started(_Spec(weights), str(tmp_path / "bc"), False) as spec:
+        wanted = _RUNS["sc2_neural_dqn"][1]
+        cfg = _resume("sc2_neural_dqn", spec.warm_start.weights_file, wanted).to_cfg()
+    assert cfg["learning_rate"] == wanted["learning_rate"]
+
+
+def test_a_clone_from_main_py_bc_takes_the_runs_hyperparameters(tmp_path):
+    """``--bc`` writes into the experiment itself: no grid copy marks the file."""
+    for target, (_, wanted) in _RUNS.items():
+        _saved_clone(tmp_path / target, target)
+        cfg = _resume(target, str(tmp_path / target / "policy_weights.yaml"), wanted).to_cfg()
+        assert {key: cfg[key] for key in wanted} == wanted, target
+
+
+@pytest.mark.parametrize("target", sorted(_RUNS))
+def test_a_trained_folder_is_resumed_as_it_is(tmp_path, target):
+    wanted = {**_RUNS[target][1], "learning_rate": 0.05}
+    if target == "sc2_neural_dqn":
+        wanted.update(epsilon_decay_steps=10, batch_size=4)
+    _saved_clone(tmp_path / "bc", target)
+    (tmp_path / "run").mkdir()
+    weights = str(tmp_path / "run" / "policy_weights.yaml")
+    with _warm_started(_Spec(weights), str(tmp_path / "bc"), False) as spec:
+        policy = _resume(target, spec.warm_start.weights_file, wanted)
+        spec.warm_start.install()
+    rng = np.random.default_rng(0)
+    for step in range(4):
+        obs = rng.random(SPEC.dim).astype(np.float32)
+        action = policy(obs)
+        policy.update(obs, action, 1.0, obs, step == 3, info={})
+    policy.on_episode_end()
+    policy.save(weights)
+    policy.save_trainer_state(str(tmp_path / "run" / "trainer_state.npz"))
+    trained = policy.to_cfg()
+    assert "bc_clone" not in (tmp_path / "run" / "policy_weights.yaml").read_text()
+
+    before = {path.name: path.read_bytes() for path in (tmp_path / "run").iterdir()}
+    with _warm_started(_Spec(weights), str(tmp_path / "bc"), False) as spec:
+        assert spec.warm_start is None  # neither copied over nor marked
+    assert {path.name: path.read_bytes() for path in (tmp_path / "run").iterdir()} == before
+    resumed = _resume(target, weights, {**wanted, "learning_rate": 0.001}).to_cfg()
+    assert resumed["learning_rate"] == 0.05
+    if target == "sc2_neural_dqn":
+        assert resumed["epsilon"] == pytest.approx(trained["epsilon"])
+        assert trained["epsilon"] < 0.7
 
 
 def test_the_dqn_clone_fills_the_runs_replay_buffer():

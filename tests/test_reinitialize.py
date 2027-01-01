@@ -24,6 +24,9 @@ from test_readme_policies import _GAME_DIRS, build_game_spec, listed_policies
 
 import grid_search
 import main
+from distributed.coordinator import Coordinator
+from distributed.protocol import ComboSpec
+from distributed.worker import run_worker
 from framework import bc, cmaes, discard, training
 from framework.base_env import BaseGameEnv
 from framework.discard import DiscardError, discard_saved_policy, restore_discarded, saved_policy_paths
@@ -169,9 +172,11 @@ def test_failed_move_stops_the_run_and_leaves_everything(monkeypatch):
 
     monkeypatch.setattr(discard, "replace", fail_on_state)
     built = _spy_first_episode(monkeypatch, directory)
-    with pytest.raises(DiscardError, match="locked.*Nothing moved"):
+    # The message alone, as --bc and --restore-discarded exit: a non-zero status, no traceback.
+    with pytest.raises(SystemExit, match="locked.*Nothing moved") as stopped:
         _run(monkeypatch, "--re-initialize")
 
+    assert isinstance(stopped.value.code, str)
     assert built == []
     assert _hashes(directory, champion) == before
     assert not (directory / "discarded").exists()
@@ -189,27 +194,314 @@ def test_invalid_params_leave_the_champion_in_place(monkeypatch):
     assert _hashes(directory, files) == before
 
 
-def test_grid_search_run_keeps_champion_even_with_bc_warmstart(monkeypatch, tmp_path):
-    """The BC copy used to land on top of the champion before it was moved."""
-    monkeypatch.setattr(grid_search, "sleep", lambda _s: None)
-    params = _params("genetic", {})
-    params.update(population_size=4, elite_k=2)
-    combo = [{"training_params": params, "reward_params": {}}]
+GRID_POLICIES = {"genetic": {"population_size": 4, "elite_k": 2}, "cmaes": {"population_size": 4}}
+CONFIGS = ("training_params.yaml", "reward_config.yaml")  # grid_search rewrites them on every run
 
-    def run(**kwargs):
+
+class _Grid:
+    """One grid combination on gym_classic, and a BC warm-start directory made from another one."""
+
+    def __init__(self, monkeypatch, tmp_path, policy_type="genetic") -> None:
+        monkeypatch.setattr(grid_search, "sleep", lambda _s: None)
+        self.params = _params(policy_type, dict(GRID_POLICIES[policy_type]))
+        if policy_type == "cmaes":  # a grid hands top-level settings to the policy
+            del self.params["mutation_scale"]
+        self.root = Path("experiments/gym_classic") / policy_type / "CartPole-v1"
+        self.directory = self.root / "g"
+        self.bc = tmp_path / "bc"
+        self.bc.mkdir()
+        self.run(name="source")
+        for name in (WEIGHTS, SIDECAR):
+            shutil.copy(self.root / "source" / name, self.bc / name)
+        with open(self.bc / WEIGHTS, "a") as f:
+            f.write("# from BC\n")  # recognisably not any run's own file
+
+    def run(self, *, name="g", params=None, warm=False, **kwargs):
         grid_search._run_local(
-            GymClassicAdapter(), combo, ["g"], None, no_interrupt=True, **{"re_initialize": False, **kwargs}
+            GymClassicAdapter(),
+            [{"training_params": dict(params or self.params), "reward_params": {}}],
+            [name],
+            None,
+            no_interrupt=True,
+            bc_warmstart_dir=str(self.bc) if warm else None,
+            **{"re_initialize": False, **kwargs},
         )
 
-    run()
-    directory = EXPERIMENT / "g"
-    before = _hashes(directory, [WEIGHTS])
-    (tmp_path / "bc").mkdir()
-    (tmp_path / "bc" / WEIGHTS).write_text("bc: weights\n")
-    run(re_initialize=True, bc_warmstart_dir=str(tmp_path / "bc"))
+    def policy_files(self) -> dict:
+        """Every file of the combination but its configs."""
+        files = (p for p in sorted(self.directory.rglob("*")) if p.is_file() and p.name not in CONFIGS)
+        return {str(p.relative_to(self.directory)): p.read_bytes() for p in files if p.parent.name != "results"}
 
-    [made] = _sets(directory)
-    assert _hashes(made, [WEIGHTS]) == before
+
+def _spy_policy_source(monkeypatch) -> list[tuple[str, bytes, bool]]:
+    """Per policy built: (file it is built from, that file's bytes, re_initialize)."""
+    built = []
+    real = training._make_policy
+
+    def spy(**kwargs):
+        path = Path(kwargs["weights_file"])
+        built.append((str(path), path.read_bytes() if path.exists() else b"", kwargs["re_initialize"]))
+        return real(**kwargs)
+
+    monkeypatch.setattr(training, "_make_policy", spy)
+    return built
+
+
+@pytest.mark.parametrize("re_initialize", [False, True])
+def test_grid_bc_warm_start_into_a_new_folder(re_initialize, monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    built = _spy_policy_source(monkeypatch)
+
+    grid.run(warm=True, re_initialize=re_initialize)
+
+    [(source, loaded, flag)] = built
+    assert grid.directory.name not in Path(source).parts  # built from a staged copy
+    assert not Path(source).parent.exists()  # which is removed with the run
+    assert loaded == (grid.bc / WEIGHTS).read_bytes() and flag is False
+    assert not (grid.directory / "discarded").exists()
+
+
+def test_grid_bc_warm_start_resumes_a_folder_with_progress_of_its_own(monkeypatch, tmp_path, caplog):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()  # a champion, no BC
+    champion = (grid.directory / WEIGHTS).read_bytes()
+    built = _spy_policy_source(monkeypatch)
+    caplog.set_level(logging.INFO)
+
+    grid.run(warm=True)
+
+    [(source, loaded, _)] = built
+    assert source == str(grid.directory / WEIGHTS) and loaded == champion
+    [record] = [r for r in caplog.records if "BC warm start skipped" in r.getMessage()]
+    assert record.levelno == logging.WARNING
+    assert not (grid.directory / "discarded").exists()
+
+
+def test_grid_bc_warm_start_with_re_initialize_moves_the_champion_and_starts_from_bc(monkeypatch, tmp_path, caplog):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()
+    before = _hashes(grid.directory, [WEIGHTS, SIDECAR])
+    built = _spy_policy_source(monkeypatch)
+    seen = _spy_first_episode(monkeypatch, grid.directory)
+
+    grid.run(warm=True, re_initialize=True)
+
+    [made] = _sets(grid.directory)
+    assert _hashes(made, [WEIGHTS, SIDECAR]) == before
+    assert built[0][1:] == ((grid.bc / WEIGHTS).read_bytes(), False)
+    assert sorted(seen[0]) == sorted([WEIGHTS, SIDECAR])  # the BC files are installed before the first episode
+    [warning] = [r for r in caplog.records if r.levelno == logging.WARNING and "was moved to" in r.getMessage()]
+    assert str(made) in warning.getMessage()
+
+
+def test_grid_bc_warm_start_from_a_set_of_the_same_folder(monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()
+    chosen = grid.directory / "discarded" / "20000101T000000.000000Z"  # the oldest: the move prunes it
+    chosen.mkdir(parents=True)
+    shutil.copy(grid.bc / WEIGHTS, chosen / WEIGHTS)
+    for i in range(1, discard.DEFAULT_KEEP):
+        (grid.directory / "discarded" / f"2000010{i + 1}T000000.000000Z").mkdir()
+    grid.bc = chosen
+    built = _spy_policy_source(monkeypatch)
+
+    grid.run(warm=True, re_initialize=True)
+
+    assert not chosen.exists()
+    assert built[0][1].endswith(b"# from BC\n")
+
+
+def test_grid_bc_warm_start_without_weights_moves_nothing(monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()
+    before = grid.policy_files()
+    (grid.bc / WEIGHTS).unlink()
+
+    with pytest.raises(FileNotFoundError, match="No BC weight files"):
+        grid.run(warm=True, re_initialize=True)
+
+    assert grid.policy_files() == before
+
+
+def _grid_refusals(monkeypatch, grid):
+    """name -> (expected error, the refused run's params, what else makes it refuse)."""
+    bad_env = _refusals(monkeypatch, grid.directory)["env construction"][1]
+    confirm = {**grid.params, "champion_confirm_episodes": -1}
+    return {
+        "unknown policy_params key": (ValueError, {**grid.params, "policy_params": {"no_such_key": 1}}, None),
+        "game compatibility": (
+            ValueError,
+            {**grid.params, "policy_type": "sc2_genetic", "policy_params": {}, "mutation_scale": 0.05},
+            None,
+        ),
+        "env construction": (ImportError, grid.params, bad_env),
+        "champion_confirm_episodes": (ValueError, confirm, None),
+        "memory": (
+            ValueError,
+            grid.params,
+            lambda: monkeypatch.setattr(cmaes, "_memory_limit_bytes", lambda: 1),
+        ),
+    }
+
+
+@pytest.mark.parametrize("trained, re_initialize", [(True, True), (True, False), (False, False), (False, True)])
+@pytest.mark.parametrize(
+    "case",
+    ["unknown policy_params key", "game compatibility", "env construction", "champion_confirm_episodes", "memory"],
+)
+def test_a_refused_grid_warm_start_leaves_the_folder_as_it_was(case, trained, re_initialize, monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path, "cmaes")
+    error, params, arrange = _grid_refusals(monkeypatch, grid)[case]
+    if trained:
+        grid.run()
+    if params["policy_type"] != "cmaes":  # its folder is another policy type's: give it the champion
+        other = grid.root.parents[1] / params["policy_type"] / "CartPole-v1" / "g"
+        if trained:
+            shutil.copytree(grid.directory, other)
+        grid.directory = other
+    before = grid.policy_files() if grid.directory.exists() else {}
+    if arrange:
+        arrange()
+
+    with pytest.raises(error):
+        grid.run(params=params, warm=True, re_initialize=re_initialize)
+
+    assert grid.policy_files() == before
+    assert not (grid.directory / "discarded").exists()
+
+
+def test_budgeted_grid_chunks_with_a_warm_start_reach_the_target(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.params["n_sims"] = 6
+    record = (grid.directory / "run_progress.json").resolve()
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(record))
+    built = _spy_policy_source(monkeypatch)
+
+    for stop_at in (2, 4, 6):
+        monkeypatch.setenv("GAMER_AI_STOP_AT", str(stop_at))
+        grid.run(warm=True)
+        assert json.loads(record.read_text())["iterations_done"] == stop_at
+
+    assert json.loads(record.read_text())["complete"] is True
+    staged, *resumed = [source for source, _, _ in built]
+    assert grid.directory.name not in Path(staged).parts
+    assert resumed == [str(grid.directory / WEIGHTS)] * 2
+    skipped = [r.levelno for r in caplog.records if "BC warm start skipped" in r.getMessage()]
+    assert skipped == [logging.INFO] * 2  # expected of a continuation
+    assert not (grid.directory / "discarded").exists()
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_a_relaunch_after_a_crash_resumes_the_warm_started_run(budgeted, monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.params["n_sims"] = 3
+    if budgeted:
+        monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str((grid.directory / "run_progress.json").resolve()))
+    real = GymnasiumEnv.reset
+    episodes = itertools.count()
+
+    def crash_in_the_second_generation(self, *args, **kwargs):
+        if next(episodes) == 5:
+            raise OSError("crashed")
+        return real(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(GymnasiumEnv, "reset", crash_in_the_second_generation)
+        with pytest.raises(OSError, match="crashed"):
+            grid.run(warm=True)
+    trained = (grid.directory / WEIGHTS).read_bytes()
+    assert trained != (grid.bc / WEIGHTS).read_bytes()
+    built = _spy_policy_source(monkeypatch)
+
+    grid.run(warm=True)
+
+    assert built[0][:2] == (str(grid.directory / WEIGHTS), trained)
+    assert not (grid.directory / "discarded").exists()
+
+
+@pytest.mark.parametrize("linked", [WEIGHTS, "resume", "dangling"])
+def test_grid_bc_warm_start_refuses_to_move_a_linked_policy(linked, monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()
+    if linked == "resume":
+        (grid.directory / "resume").mkdir()
+        (grid.directory / "resume" / WEIGHTS).write_text("resume: state\n")
+    if linked == "dangling":
+        (grid.directory / "trainer_state.npz").symlink_to(Path("elsewhere/gone").resolve())
+    else:
+        _link(grid.directory, linked)
+    before = _tree(grid.directory)
+
+    with pytest.raises(DiscardError, match="nothing was moved.*is a symbolic link"):
+        grid.run(warm=True, re_initialize=True)
+    after = _tree(grid.directory)
+    assert {k: v for k, v in after.items() if not k.endswith(CONFIGS)} == {
+        k: v for k, v in before.items() if not k.endswith(CONFIGS)
+    }
+    assert not (grid.directory / "discarded").exists()
+
+
+def test_distributed_warm_start_is_left_to_the_workers(monkeypatch, tmp_path, caplog):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()
+    before = grid.policy_files()
+    launched = {}
+    combos = []
+
+    class _NoCoordinator:
+        port = 1
+
+        def __init__(self, specs, **_k):
+            combos.extend(specs)
+
+        start = stop = lambda self: None
+        wait_for_all = failed_runs = lambda self: {}
+
+    monkeypatch.setattr(grid_search, "Coordinator", _NoCoordinator)
+    monkeypatch.setattr(grid_search, "_launch_local_workers", lambda **k: launched.update(k) or [])
+    caplog.set_level(logging.INFO)
+    grid_search._run_distributed(
+        GymClassicAdapter(),
+        [{"training_params": grid.params, "reward_params": {}}],
+        ["g"],
+        None,
+        token="t",
+        port=0,
+        heartbeat_timeout=1.0,
+        bind_host="127.0.0.1",
+        allow_non_lan=False,
+        game_name="gym_classic",
+        monitor_username="u",
+        monitor_password="p",
+        re_initialize=True,
+        bc_warmstart_dir=str(grid.bc),
+    )
+
+    assert grid.policy_files() == before
+    assert (launched["bc_warmstart_dir"], launched["re_initialize"]) == (str(grid.bc), True)
+    [combo] = combos
+    assert sorted(combo.bc_files) == sorted([WEIGHTS, SIDECAR])
+    assert f"--bc-warmstart-dir <copy of {grid.bc}>" in caplog.text  # in the command to start a worker
+
+
+def test_the_score_record_moves_with_the_model(tmp_path):
+    record = "policy_weights_sb3_best.json"
+    _write(tmp_path, {WEIGHTS: "w", "policy_weights_sb3_model.zip": "m", record: "r"})
+
+    made = Path(discard_saved_policy(str(tmp_path / WEIGHTS)))
+
+    assert (made / record).read_text() == "r" and not (tmp_path / record).exists()
+
+
+@pytest.mark.parametrize("linked", [WEIGHTS, "policy_weights_sb3_replay_buffer.pkl"])
+def test_discard_itself_refuses_a_link(linked, tmp_path):
+    (tmp_path / linked).symlink_to(tmp_path / "gone")
+
+    with pytest.raises(DiscardError, match="symbolic link"):
+        discard_saved_policy(str(tmp_path / WEIGHTS))
+
+    assert (tmp_path / linked).is_symlink() and not (tmp_path / "discarded").exists()
 
 
 def test_progress_record_and_resume_dir_move_with_the_policy(tmp_path):
@@ -472,7 +764,7 @@ def test_current_sb3_folder_still_resumes_its_checkpoint(game, tmp_path, caplog)
 
 
 # ---------------------------------------------------------------------------
-# --bc --re-initialize
+# --bc, with and without --re-initialize
 # ---------------------------------------------------------------------------
 
 
@@ -516,26 +808,33 @@ def _run_bc(monkeypatch, fail_at=None, *flags, target="stub"):
     _run(monkeypatch, "--bc", "--bc-target", target, *flags)
 
 
-def test_bc_re_initialize_keeps_the_old_champion(monkeypatch):
+@pytest.mark.parametrize("flags", [(), ("--re-initialize",)])
+def test_bc_keeps_the_old_champion(flags, monkeypatch, caplog):
     directory, champion = _champion()
     _run(monkeypatch)
+    champion.append("trainer_state.npz")  # of another policy type's run: BC writes none
+    (directory / "trainer_state.npz").write_bytes(b"state")
     before = _hashes(directory, champion)
 
-    _run_bc(monkeypatch, None, "--re-initialize")
+    _run_bc(monkeypatch, None, *flags)
 
     [made] = _sets(directory)
     assert _hashes(made, champion) == before
     assert (directory / WEIGHTS).read_text() == "bc: champion\n"
+    assert not (directory / "trainer_state.npz").exists()
+    [warning] = [r for r in caplog.records if r.levelno == logging.WARNING and "was moved to" in r.getMessage()]
+    assert str(made) in warning.getMessage()
 
 
+@pytest.mark.parametrize("flags", [(), ("--re-initialize",)])
 @pytest.mark.parametrize("fail_at", ["validate", "import", "fit", "target"])
-def test_failed_bc_re_initialize_moves_nothing(fail_at, monkeypatch):
+def test_failed_bc_moves_nothing(fail_at, flags, monkeypatch):
     directory, champion = _champion()
     _run(monkeypatch)
     before = _hashes(directory, champion)
 
     with pytest.raises(SystemExit):
-        _run_bc(monkeypatch, fail_at, "--re-initialize", target="nope" if fail_at == "target" else "stub")
+        _run_bc(monkeypatch, fail_at, *flags, target="nope" if fail_at == "target" else "stub")
 
     assert _hashes(directory, champion) == before
     assert not (directory / "discarded").exists()
@@ -986,3 +1285,138 @@ def test_starting_over_from_a_refused_checkpoint_does_not_load_it(policy_type, t
 
     saved, _, _ = load_from_zip_file(old / "policy_weights_sb3_checkpoint.zip", device="cpu")
     assert saved["num_timesteps"] == len(flagged) == 24  # counted from 0: a resume would run 16 more
+
+
+# ---------------------------------------------------------------------------
+# Symbolic links and a missing training_params.yaml (issue #705)
+# ---------------------------------------------------------------------------
+
+
+def _tree(directory: Path) -> dict:
+    """Every path under *directory* and beside it in ``elsewhere/``: link target or bytes."""
+    found = {}
+    for root in (directory, Path("elsewhere")):
+        for path in sorted(root.rglob("*")):
+            if path.is_symlink():
+                found[str(path)] = f"-> {os.readlink(path)}"
+            elif path.is_file():
+                found[str(path)] = path.read_bytes()
+    return found
+
+
+def _link(directory: Path, name: str) -> None:
+    """Move *name* out of the experiment and leave a link to it."""
+    Path("elsewhere").mkdir()
+    target = Path("elsewhere", Path(name).name).resolve()
+    shutil.move(directory / name, target)
+    (directory / name).symlink_to(target)
+
+
+def _linked_champion(monkeypatch, linked: str) -> Path:
+    directory, _ = _champion("cmaes")
+    _run(monkeypatch)
+    if linked.startswith("resume"):
+        (directory / "resume").mkdir()
+        (directory / "resume" / WEIGHTS).write_text("resume: state\n")
+    _link(directory, linked)
+    return directory
+
+
+def _stub_bc(monkeypatch, *flags):
+    _run_bc(monkeypatch, "fit", *flags)  # a fit that would fail: the refusal comes first
+
+
+@pytest.mark.parametrize("command", [_run, _stub_bc], ids=["re-initialize", "bc"])
+@pytest.mark.parametrize("linked", [WEIGHTS, "trainer_state.npz", "resume", f"resume/{WEIGHTS}"])
+def test_a_linked_policy_file_is_refused_before_anything_moves(linked, command, monkeypatch):
+    directory = _linked_champion(monkeypatch, linked)
+    before = _tree(directory)
+    seen = _spy_first_episode(monkeypatch, directory)
+
+    flags = ("--re-initialize",) if command is _run else ()
+    with pytest.raises((DiscardError, SystemExit), match=f"nothing was moved.*{linked} is a symbolic link"):
+        command(monkeypatch, *flags)
+
+    assert seen == []
+    assert _tree(directory) == before
+    assert not (directory / "discarded").exists()
+
+
+def test_a_linked_policy_file_is_resumed_without_the_flag(monkeypatch):
+    _linked_champion(monkeypatch, "trainer_state.npz")
+    _run(monkeypatch)
+
+
+def test_an_empty_linked_resume_folder_is_no_obstacle(monkeypatch):
+    directory, _ = _champion()
+    _run(monkeypatch)
+    Path("elsewhere").mkdir()
+    (directory / "resume").symlink_to(Path("elsewhere").resolve())
+
+    _run(monkeypatch, "--re-initialize")
+
+    assert len(_sets(directory)) == 1
+
+
+@pytest.mark.parametrize("linked", [WEIGHTS, "resume"])
+def test_restore_refuses_to_move_a_linked_current_policy(linked, monkeypatch):
+    directory = _linked_champion(monkeypatch, linked)
+    chosen = directory / "discarded" / "20260101T000000.000000Z"
+    chosen.mkdir(parents=True)
+    (chosen / WEIGHTS).write_text("older: champion\n")
+    before = _tree(directory)
+
+    with pytest.raises(SystemExit, match="symbolic link"):
+        _run(monkeypatch, "--restore-discarded", chosen.name)
+
+    assert _tree(directory) == before
+
+
+def test_restore_without_training_params_names_the_missing_file(monkeypatch):
+    directory, _ = _champion()
+    _run(monkeypatch)
+    _run(monkeypatch, "--re-initialize")
+    [made] = _sets(directory)
+    (directory / "training_params.yaml").unlink()
+    before = _tree(directory)
+    argv = ["main.py", str(directory), "--game", "gym_classic", "--restore-discarded", made.name]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit, match="has no training_params.yaml.*Put that file back"):
+        main.main()
+
+    assert _tree(directory) == before
+
+
+# Last in the file: its server and heartbeat threads reserve address space that
+# the sc2_cnn case above needs when the file is run under a memory cap.
+def test_a_worker_with_the_bc_directory_builds_the_bc_policy(monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    combo = ComboSpec(
+        name="g",
+        track="CartPole-v1",
+        training_params=grid.params,
+        reward_params={},
+        game="gym_classic",
+        bc_files=grid_search._bc_file_hashes(str(grid.bc)),
+    )
+    built = _spy_policy_source(monkeypatch)
+    coord = Coordinator([combo], token="t", port=0)
+    coord.start()
+    try:
+        run_worker(
+            f"http://127.0.0.1:{coord.port}",
+            "t",
+            "w",
+            heartbeat_interval=60.0,
+            no_interrupt=True,
+            re_initialize=False,
+            pending_dir=str(tmp_path / "pending"),
+            bc_warmstart_dir=str(grid.bc),
+        )
+    finally:
+        coord.stop()
+
+    assert coord.failed_runs() == {}
+    [(_, loaded, _)] = built
+    assert loaded == (grid.bc / WEIGHTS).read_bytes()

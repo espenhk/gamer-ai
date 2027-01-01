@@ -89,6 +89,16 @@ after each BC run:
 `grid_search.py` reads `bc_target` from `bc_summary.json` when validating
 warm-start compatibility — keep the key name stable.
 
+## A saved policy in the experiment
+
+An adapter does not have to care about it. Once `fit_bc` has returned,
+`framework.bc.run` calls `before_save`, where `main.py --bc` moves whatever
+policy the experiment holds into `discarded/<timestamp>/` and logs a warning
+naming the set, with or without `--re-initialize`; only then is anything
+written. A grid search's BC warm start never moves a policy without
+`--re-initialize`: a combination with progress of its own is resumed instead. See
+[Behaviour cloning over a saved policy](../../README.md#behaviour-cloning-over-a-saved-policy).
+
 ## Wiring the adapter
 
 Expose your adapter on the game's `GameAdapter` via the `bc` attribute:

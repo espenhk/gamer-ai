@@ -1128,6 +1128,108 @@ class TestWorkerRobustness:
             **kw,
         )
 
+    @staticmethod
+    def _bc_combo(tmp_path):
+        """A combo of a grid with a BC warm start, and the coordinator's BC directory."""
+        import dataclasses
+
+        from grid_search import _bc_file_hashes
+
+        bc = tmp_path / "bc"
+        bc.mkdir()
+        (bc / "policy_weights.yaml").write_text("bc: weights\n")
+        return dataclasses.replace(_make_combo("a"), bc_files=_bc_file_hashes(str(bc))), bc
+
+    @staticmethod
+    def _spy_warm_start(monkeypatch) -> list:
+        import contextlib
+
+        import grid_search
+
+        applied = []
+
+        @contextlib.contextmanager
+        def _spy(game_spec, bc_warmstart_dir, re_initialize):
+            applied.append(bc_warmstart_dir)
+            yield game_spec
+
+        monkeypatch.setattr(grid_search, "_warm_started", _spy)
+        return applied
+
+    @pytest.mark.parametrize(
+        "directory, match",
+        [
+            (None, "restart the worker with --bc-warmstart-dir"),
+            ("missing", "No BC weight files"),
+            ("other", "these files differ: policy_weights.yaml"),
+        ],
+    )
+    def test_worker_without_the_bc_weights_refuses_the_combo(
+        self, directory, match, coord_factory, fake_training, tmp_path
+    ):
+        from distributed.worker import BCWarmStartError
+
+        combo, _ = self._bc_combo(tmp_path)
+        (tmp_path / "other").mkdir()
+        (tmp_path / "other" / "policy_weights.yaml").write_text("other: weights\n")
+        coord = coord_factory([combo], max_attempts=1)
+
+        with pytest.raises(BCWarmStartError, match=match):
+            self._run(coord, tmp_path, bc_warmstart_dir=str(tmp_path / directory) if directory else None)
+
+        assert fake_training["calls"] == 0
+        assert "--bc-warmstart-dir" in coord.failed_runs()["a"]
+        assert coord.wait_for_all() == []
+
+    def test_a_refusing_worker_uses_one_attempt_and_leaves_the_combo_for_another(
+        self, coord_factory, fake_training, tmp_path, monkeypatch
+    ):
+        from distributed.worker import BCWarmStartError
+
+        combo, bc = self._bc_combo(tmp_path)
+        coord = coord_factory([combo])
+        applied = self._spy_warm_start(monkeypatch)
+
+        with pytest.raises(BCWarmStartError):
+            self._run(coord, tmp_path)
+        assert coord.failed_runs() == {}
+        self._run(coord, tmp_path, bc_warmstart_dir=str(bc))
+
+        assert applied == [str(bc)] and fake_training["calls"] == 1
+        assert len(coord.wait_for_all()) == 1
+
+    def test_a_grid_without_bc_ignores_the_flag(self, coord_factory, fake_training, tmp_path, monkeypatch):
+        applied = self._spy_warm_start(monkeypatch)
+
+        self._run(coord_factory([_make_combo("a")]), tmp_path, bc_warmstart_dir="bc")
+
+        assert applied == [None] and fake_training["calls"] == 1
+
+    def test_the_bc_field_is_left_out_of_other_grids(self, tmp_path):
+        combo, _ = self._bc_combo(tmp_path)
+        assert "bc_files" not in combo_to_dict(_make_combo("a"))
+        assert combo_from_dict(combo_to_dict(combo)) == combo
+
+    def test_cli_hands_the_bc_directory_to_the_worker(self, monkeypatch):
+        import distributed.worker as worker
+
+        seen = {}
+        argv = ["worker", "--coordinator", "http://x", "--token", "t", "--bc-warmstart-dir", "the-dir"]
+        monkeypatch.setattr("sys.argv", argv)
+        monkeypatch.setattr(worker, "run_worker", lambda **kwargs: seen.update(kwargs))
+
+        worker.main()
+
+        assert seen["bc_warmstart_dir"] == "the-dir"
+
+        def refuse(**_kwargs):
+            raise worker.BCWarmStartError("no weights")
+
+        monkeypatch.setattr(worker, "run_worker", refuse)
+        with pytest.raises(SystemExit) as stopped:
+            worker.main()
+        assert stopped.value.code == 1
+
     def test_wrong_token_stops_worker(self, coord_factory, fake_training, tmp_path):
         coord = coord_factory([_make_combo("a")])
         with pytest.raises(PermissionError):

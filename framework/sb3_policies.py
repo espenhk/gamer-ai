@@ -42,6 +42,12 @@ _SC2_GAME_NAME = "sc2"
 logger = logging.getLogger(__name__)
 
 
+def _best_record_path(weights_file: str) -> str:
+    """Score of the best-reward model, written by runs without a run budget (see ``sb3_support``)."""
+    base, _ = os.path.splitext(os.path.abspath(weights_file))
+    return base + "_sb3_best.json"
+
+
 def _model_zip_path(weights_file: str) -> str:
     """Canonical path for an SB3 policy's saved ``.zip`` model (best-reward snapshot)."""
     base, _ = os.path.splitext(os.path.abspath(weights_file))

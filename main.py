@@ -35,8 +35,8 @@ from framework.env_loader import load_dotenv
 
 load_dotenv()
 
-from framework.discard import DiscardError, discard_saved_policy, restore_discarded
-from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy
+from framework.discard import DiscardError, discard_saved_policy, discarded_sets, restore_discarded
+from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy, resolve_experiment_dir
 from framework.game_adapter import GAME_ADAPTERS
 from framework.run_config import RunConfig
 from framework.training import train_rl
@@ -83,11 +83,14 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--restore-discarded",
+        nargs="?",
+        const="",
         default=None,
         metavar="SET",
         help=(
             "Put the saved policy in discarded/SET/ of the experiment back, moving the current one "
-            "into a new set, then exit.  Stop any run of the experiment first."
+            "into a new set, then exit.  Without SET, list the sets.  The experiment may be a name or "
+            "its directory.  Stop any run of the experiment first."
         ),
     )
     parser.add_argument(
@@ -437,11 +440,19 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
 
 def _restore_discarded(adapter, args: argparse.Namespace) -> None:
     """``--restore-discarded``: swap a discarded set back into the experiment."""
-    with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
-        master_p = yaml.safe_load(f)
-    experiment_dir = adapter.experiment_dir(args.experiment, master_p, args.track)
+    experiment_dir = resolve_experiment_dir(adapter, args.experiment, args.track)
+    weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
+    sets = discarded_sets(weights_file)
+    if not sets:
+        raise SystemExit(
+            f"No discarded/ sets in {experiment_dir}. A name is looked up under the game's master policy_type "
+            "and map; for a grid-search combination or another policy_type, pass the experiment directory "
+            "instead of the name."
+        )
+    if not args.restore_discarded:
+        raise SystemExit(f"Sets in {os.path.join(experiment_dir, 'discarded')}: {', '.join(sets)}")
     try:
-        previous = restore_discarded(f"{experiment_dir}/policy_weights.yaml", args.restore_discarded)
+        previous = restore_discarded(weights_file, args.restore_discarded)
     except DiscardError as exc:
         raise SystemExit(str(exc)) from exc
     logger.info("Restored %s into %s", args.restore_discarded, experiment_dir)

@@ -30,8 +30,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - Nothing is moved until the run is about to write: a refused run (bad config, missing dependency,
   env that will not start, CMA-ES memory refusal, bad `--bc` input or a failed BC fit) leaves the
   old policy in place.
-- New `python main.py <name> --restore-discarded <set>`: swaps a discarded set back, moving the
-  current policy into a new set.
+- New `python main.py <name or experiment directory> --restore-discarded <set>`: swaps a discarded
+  set back, moving the current policy into a new set. Without `<set>` it lists the sets. It never
+  deletes a set.
 - `grid_search.py --re-initialize` with a BC warm-start no longer copies the BC weights (a
   re-initialized run never loads them) over the champion. `main.py --bc --re-initialize` moves
   the saved policy aside once the BC policy is fitted.

@@ -239,7 +239,7 @@ def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int]) -> list[dict]
         env.close()
 
 
-def _resolve_experiment_dir(adapter: Any, experiment: str, track: str | None) -> str:
+def resolve_experiment_dir(adapter: Any, experiment: str, track: str | None) -> str:
     """*experiment* is an experiment name, or the path of an experiment directory."""
     if os.path.isfile(os.path.join(experiment, "training_params.yaml")):
         return os.path.normpath(experiment)
@@ -252,7 +252,7 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
     """``main.py --eval`` for :data:`SEEDED_EVAL_GAMES`; returns what it wrote."""
     from framework.version import code_version
 
-    experiment_dir = _resolve_experiment_dir(adapter, args.experiment, args.track)
+    experiment_dir = resolve_experiment_dir(adapter, args.experiment, args.track)
     params_file = os.path.join(experiment_dir, "training_params.yaml")
     if not os.path.isfile(params_file):
         raise SystemExit(f"No experiment at {experiment_dir} (pass an experiment name or its directory).")

@@ -135,22 +135,31 @@ file stays where it was.
   checkpoint and replay buffer away by hand first. The exception is a folder that is refused for its
   observation/action encoding (Atari, MineRL, Rocket League): it cannot be resumed, so the flag
   moves all of it, checkpoint included.
-- **The newest 5 sets are kept**; older ones are deleted, never the one just written. A set can be
-  as large as the replay buffer (hundreds of MB). To keep one for good, rename its directory (for
-  example to `discarded/champion-v1`): only timestamp-named directories are deleted.
+- **`--re-initialize` keeps the newest 5 sets** and deletes older ones, never the one just written.
+  A set can be as large as the replay buffer (hundreds of MB). Only timestamp-named directories are
+  deleted, so renaming one (for example to `discarded/champion-v1`) protects it for as long as it
+  keeps that name. Restoring a set ends that: its files move back into the experiment, and the next
+  time they are moved aside they get a timestamp name again.
 - Do not leave `--re-initialize` in a command that is relaunched automatically: each launch that
   saves something makes a new set and pushes an older one out.
 
 **To restore a set**, stop any run of the experiment, then:
 
 ```bash
-python main.py <experiment_name> --game <game> --restore-discarded <set>
+python main.py <experiment> --game <game> --restore-discarded <set>
 ```
 
-`<set>` is a directory name under `discarded/`; a wrong name lists the ones there are. The current
-policy moves into a new set and the chosen set's files move back, so you can switch between sets
-without losing either. Either everything moves or nothing does. For a grid-search combination, pass
-`<base_name>/<params>` as the experiment name (add `--track` if the run used it).
+`<experiment>` is the experiment name or its directory. A name is looked up under the `policy_type`
+and map of the game's master `training_params.yaml`, so for a grid-search combination, or an
+experiment with another `policy_type`, pass the directory (the one that holds `discarded/`):
+
+```bash
+python main.py experiments/gym_classic/cmaes/CartPole-v1/<base_name>/<params> --game gym_classic --restore-discarded <set>
+```
+
+Leave out `<set>` to list the sets. The current policy moves into a new set and the chosen set's
+files move back, so you can switch between sets without losing either. Either everything moves or
+nothing does, and a restore deletes nothing.
 
 By hand, if the command cannot be used (the subshell stops at the first error, and each use puts the
 current policy in a new `replaced-*` directory):

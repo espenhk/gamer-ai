@@ -7,9 +7,11 @@ under test is what ``python main.py <name> --re-initialize`` executes.
 import dataclasses
 import datetime
 import hashlib
+import itertools
 import json
 import logging
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -18,7 +20,7 @@ import numpy as np
 import pytest
 import yaml
 from gymnasium import spaces
-from test_readme_policies import build_game_spec
+from test_readme_policies import _GAME_DIRS, build_game_spec, listed_policies
 
 import grid_search
 import main
@@ -35,6 +37,7 @@ REPO = Path(__file__).resolve().parents[1]
 EXPERIMENT = Path("experiments/gym_classic/genetic/CartPole-v1")
 WEIGHTS = "policy_weights.yaml"
 SIDECAR = "policy_weights_obs_scales.json"
+_REAL_RNG = np.random.default_rng
 
 # policy_type -> (policy_params, files its champion consists of)
 FRAMEWORK_POLICIES = {
@@ -719,3 +722,263 @@ def test_checkpoint_left_by_another_policy_type_is_moved(monkeypatch):
     [made] = _sets(directory)
     assert (made / "policy_weights_sb3_checkpoint.zip").read_bytes() == b"from an earlier ppo run"
     assert (directory / SIDECAR).exists()
+
+
+# ---------------------------------------------------------------------------
+# A run that starts over must not read the old policy
+# ---------------------------------------------------------------------------
+
+
+def test_five_re_initializes_keep_five_sets_and_the_sixth_removes_the_oldest(monkeypatch):
+    directory, _ = _champion()
+    _run(monkeypatch)
+    for _ in range(5):
+        _run(monkeypatch, "--re-initialize")
+    first_five = _sets(directory)
+    assert len(first_five) == 5
+
+    _run(monkeypatch, "--re-initialize")
+
+    assert _sets(directory)[:4] == first_five[1:]
+    assert len(_sets(directory)) == 5
+
+
+def test_a_run_started_over_under_a_run_budget_counts_from_zero(monkeypatch):
+    directory, _ = _champion()
+    record = directory / "run_progress.json"
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(record.resolve()))
+    params = _params("genetic", FRAMEWORK_POLICIES["genetic"][0])
+    (directory / "training_params.yaml").write_text(yaml.dump({**params, "n_sims": 3}))
+    _run(monkeypatch)
+    assert json.loads(record.read_text())["iterations_done"] == 3
+    (directory / "training_params.yaml").write_text(yaml.dump(params))  # n_sims: 2
+
+    _run(monkeypatch, "--re-initialize")
+
+    progress = json.loads(record.read_text())
+    assert (progress["iterations_done"], progress["episodes"]) == (2, 2)
+
+
+def test_restore_by_directory_of_a_grid_combination(monkeypatch, caplog):
+    """A grid folder of a policy type that is not in the master config."""
+    monkeypatch.setattr(grid_search, "sleep", lambda _s: None)
+    params = {**_params("cmaes", {}), "population_size": 4}
+    del params["mutation_scale"]
+    combo = [{"training_params": params, "reward_params": {}}]
+    for re_initialize in (False, True):
+        grid_search._run_local(
+            GymClassicAdapter(), combo, ["gs__n2"], None, no_interrupt=True, re_initialize=re_initialize
+        )
+    directory = Path("experiments/gym_classic/cmaes/CartPole-v1/gs/n2")
+    [made] = _sets(directory)
+    before = _hashes(made, [WEIGHTS, "trainer_state.npz"])
+
+    def restore(*args):
+        monkeypatch.setattr(sys, "argv", ["main.py", *args, "--game", "gym_classic", "--restore-discarded"])
+        main.main()
+
+    with pytest.raises(SystemExit, match="pass the experiment directory"):
+        restore("gs/n2")  # the name resolves under the master config's policy_type
+    with pytest.raises(SystemExit, match=f"Sets in .*{made.name}"):
+        restore(str(directory))
+    _run_args = ["main.py", str(directory), "--game", "gym_classic", "--restore-discarded", made.name]
+    monkeypatch.setattr(sys, "argv", _run_args)
+    main.main()
+
+    assert _hashes(directory, [WEIGHTS, "trainer_state.npz"]) == before
+
+
+def test_restore_deletes_no_set(tmp_path):
+    weights, a, b = _sets_a_b_current_c(tmp_path)
+    for i in range(1, 4):
+        _write(tmp_path / "discarded" / f"2000010{i}T000000.000000Z", {WEIGHTS: str(i)})
+    keeper = tmp_path / "discarded" / "champ"
+    _write(keeper, {WEIGHTS: "champ"})
+    before = _sets(tmp_path)
+
+    new = Path(restore_discarded(str(tmp_path / WEIGHTS), "champ"))
+
+    assert _sets(tmp_path) == sorted([*(s for s in before if s != keeper), new])
+
+
+@pytest.mark.parametrize("linked", ["set", "file", "resume directory"])
+def test_restore_takes_nothing_from_outside_the_set(linked, tmp_path):
+    weights, a, b = _sets_a_b_current_c(tmp_path)
+    outside = tmp_path / "other_experiment"
+    theirs = {WEIGHTS: "theirs", "resume/policy_weights.yaml": "their resume"}
+    _write(outside, theirs)
+    chosen = tmp_path / "discarded" / "link"
+    if linked == "set":
+        chosen.symlink_to(outside)
+    elif linked == "file":
+        chosen.mkdir()
+        (chosen / WEIGHTS).symlink_to(outside / WEIGHTS)
+    else:
+        chosen.mkdir()
+        (chosen / "resume").symlink_to(outside / "resume")
+
+    with pytest.raises(DiscardError) as refusal:
+        restore_discarded(weights, "link")
+
+    assert _policy(tmp_path) == C
+    assert _policy_in(outside) == theirs
+    if linked == "set":
+        assert "link" not in str(refusal.value).split("Sets in")[1].split(": ", 1)[1]
+
+
+# ---------------------------------------------------------------------------
+# ... for every policy type: it acts exactly like a run in an empty folder
+# ---------------------------------------------------------------------------
+
+# Every type some game's README lists (test_readme_policies keeps those tables true).
+# alphazero_mcts and cnn are registered but no game can run them.
+_ALL_POLICIES = sorted({p for g in _GAME_DIRS for p in listed_policies(g)})
+_SB3_TYPES = {"ppo", "a2c", "sac", "td3", "qr_dqn", "recurrent_ppo"}
+_GREEDY = {"epsilon": 0.0, "epsilon_min": 0.0}
+_TINY = {
+    "genetic": {"population_size": 3, "elite_k": 1},
+    "cmaes": {"population_size": 4},
+    "sc2_genetic": {"population_size": 3, "elite_k": 1},
+    "sc2_cmaes": {"population_size": 4, "covariance": "diagonal"},
+    "sc2_lstm": {"population_size": 4, "hidden_size": 4},
+    "lstm": {"population_size": 4, "hidden_size": 4},
+    "cnn": {"population_size": 4},
+    "sc2_cnn": {"population_size": 4},
+    "cnn_discrete": {"population_size": 4},
+    # No exploration, so that what a resumed run does comes from what it loaded.
+    "epsilon_greedy": _GREEDY,
+    "neural_dqn": {"epsilon_start": 0.0, "epsilon_end": 0.0, "hidden_sizes": [4]},
+    "sc2_neural_dqn": {"epsilon_start": 0.0, "epsilon_end": 0.0, "hidden_sizes": [4]},
+}
+_SB3_TINY = {"seed": 0, "hidden_sizes": [8]}
+_SB3_EXTRA = {
+    "ppo": {"n_steps": 8, "batch_size": 8},
+    "recurrent_ppo": {"n_steps": 8, "batch_size": 8},
+    "a2c": {"n_steps": 8},
+    "sac": {"buffer_size": 100, "batch_size": 8, "learning_starts": 4},
+    "td3": {"buffer_size": 100, "batch_size": 8, "learning_starts": 4},
+    "qr_dqn": {"buffer_size": 100, "batch_size": 8, "learning_starts": 4, "exploration_final_eps": 0.0},
+}
+
+
+def _game_for(policy_type: str) -> str:
+    preferred = ["car_racing", *[d for d in _GAME_DIRS if d != "car_racing"]]
+    return next(g for g in preferred if policy_type in listed_policies(g))
+
+
+class _RecordingEnv(_StubEnv):
+    """Same observations in every run; keeps the actions, so two runs can be compared."""
+
+    def __init__(self, spec, params) -> None:
+        super().__init__(spec.obs_spec.dim, len(spec.head_names))
+        self.channels = params["policy_params"].get("_n_channels")
+        self.actions: list[np.ndarray] = []
+
+    def _build_obs(self, step=None):
+        rng = np.random.Generator(np.random.PCG64(self._steps))
+        flat = rng.uniform(-1.0, 1.0, self.observation_space.shape).astype(np.float32)
+        if self.channels is None:
+            return flat
+        return {"flat": flat, "spatial": rng.random((self.channels, 64, 64), dtype=np.float32)}
+
+    def reset(self, **_):
+        self._steps = 0
+        return self._build_obs(), {}
+
+    def step(self, action):
+        self._steps += 1
+        self.actions.append(np.asarray(action, np.float64).ravel().copy())
+        return self._build_obs(), float(np.sum(self.actions[-1])), False, self._steps >= 8, {}
+
+
+def _train(monkeypatch, directory, game, policy_type, *, seed=0, timesteps=24, **kwargs) -> list[np.ndarray]:
+    """One short seeded run; returns every action it sent to the env."""
+    directory.mkdir(exist_ok=True)
+    spec, params = build_game_spec(game, directory, policy_type)
+    policy_params = {**_TINY.get(policy_type, {})}
+    if policy_type in _SB3_TYPES:
+        # More than the old run trained for, so that a resume would have steps left to run.
+        policy_params = {**_SB3_TINY, **_SB3_EXTRA[policy_type], "total_timesteps": timesteps}
+        torch = pytest.importorskip("torch")
+        torch.manual_seed(seed)
+    channels = params["policy_params"].get("_n_channels")
+    params.update(n_sims=1, policy_params=policy_params)
+    if channels is not None:
+        params["policy_params"]["_n_channels"] = channels
+    real, seeds = _REAL_RNG, itertools.count(seed)
+    monkeypatch.setattr(np.random, "default_rng", lambda s=None: real(next(seeds) if s is None else s))
+    np.random.seed(seed)
+    env = _RecordingEnv(spec, params)
+    spec = dataclasses.replace(spec, make_env_fn=lambda: env, save_results_fn=None)
+    training.train_rl(spec, RunConfig.from_training_params(params), no_interrupt=True, **kwargs)
+    assert env.actions
+    return env.actions
+
+
+def _same(a, b) -> bool:
+    return len(a) == len(b) and all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))
+
+
+def _make_recognisable(directory):
+    """Tabular champions: a table that picks the last action wherever it has been."""
+    table = directory / "policy_weights_qtable.npz"
+    if not table.exists():
+        return
+    with np.load(table) as data:
+        arrays = {k: data[k] for k in data.files}
+    arrays["q_vals"][:, -1] = 100.0
+    arrays["n_sa_vals"][:] = 1000
+    np.savez(table, **arrays)
+
+
+@pytest.mark.parametrize("policy_type", _ALL_POLICIES)
+def test_starting_over_acts_like_an_empty_folder(policy_type, tmp_path, monkeypatch, caplog):
+    if policy_type in _SB3_TYPES:
+        pytest.importorskip("stable_baselines3")
+        pytest.importorskip("sb3_contrib")
+    game = _game_for(policy_type)
+    old = tmp_path / "old"
+    _train(monkeypatch, old, game, policy_type, seed=500, timesteps=8)
+    if policy_type in _SB3_TYPES:  # a run cut short before its first checkpoint
+        (old / "policy_weights_sb3_checkpoint.zip").unlink()
+    _make_recognisable(old)
+    for copy in ("resumed", "flagged"):
+        shutil.copytree(old, tmp_path / copy)
+
+    fresh = _train(monkeypatch, tmp_path / "empty", game, policy_type)
+    resumed = _train(monkeypatch, tmp_path / "resumed", game, policy_type)
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+    flagged = _train(monkeypatch, tmp_path / "flagged", game, policy_type, re_initialize=True)
+
+    assert not _same(resumed, fresh), "the old policy is not recognisable: the comparison below proves nothing"
+    assert _same(flagged, fresh)
+    if policy_type in _SB3_TYPES:
+        assert len(flagged) == 24  # counted from 0: every step of the run was taken and recorded
+    assert "resume" not in caplog.text and "loaded weights from" not in caplog.text
+
+
+@pytest.mark.parametrize("policy_type", sorted(_SB3_TYPES & set(listed_policies("atari"))))
+def test_starting_over_from_a_refused_checkpoint_does_not_load_it(policy_type, tmp_path, monkeypatch, caplog):
+    pytest.importorskip("stable_baselines3")
+    pytest.importorskip("sb3_contrib")
+    old = tmp_path / "old"
+    _train(monkeypatch, old, "atari", policy_type, seed=500, timesteps=8)
+    record = old / SIDECAR
+    data = json.loads(record.read_text())
+    if "io_encoding" not in data:
+        pytest.skip(f"{policy_type} is not refused: its encoding did not change")
+    del data["io_encoding"]
+    record.write_text(json.dumps(data))
+    fresh = _train(monkeypatch, tmp_path / "empty", "atari", policy_type)
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+
+    flagged = _train(monkeypatch, old, "atari", policy_type, re_initialize=True)
+
+    assert "will resume" not in caplog.text and "loaded SB3 model" not in caplog.text
+    assert _same(flagged, fresh)
+    from stable_baselines3.common.save_util import load_from_zip_file
+
+    saved, _, _ = load_from_zip_file(old / "policy_weights_sb3_checkpoint.zip", device="cpu")
+    assert saved["num_timesteps"] == len(flagged) == 24  # counted from 0: a resume would run 16 more

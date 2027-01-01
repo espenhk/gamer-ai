@@ -95,23 +95,40 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
     return set_dir
 
 
-def restore_discarded(weights_file: str, name: str, *, keep: int = DEFAULT_KEEP) -> str | None:
+def discarded_sets(weights_file: str) -> list[str]:
+    """Names of the sets that can be restored (a symlink is not one)."""
+    parent = os.path.join(os.path.dirname(weights_file) or ".", DISCARD_DIR)
+    if not os.path.isdir(parent):
+        return []
+    with os.scandir(parent) as entries:
+        return sorted(entry.name for entry in entries if entry.is_dir(follow_symlinks=False))
+
+
+def restore_discarded(weights_file: str, name: str) -> str | None:
     """Swap the set ``discarded/<name>/`` with the current saved policy.
 
     The current policy is moved into a new set (its directory is returned, None
     if there was no file to move), then the files of *name* are moved back.  A
     file the chosen set lacks is therefore absent afterwards, never mixed in
-    from the current policy.  Either everything moves or nothing does.
+    from the current policy.  Either everything moves or nothing does, and
+    nothing is ever deleted: only :func:`discard_saved_policy` prunes.
+
+    Only regular files inside a set directory are taken; a symlinked set or
+    file is refused.
     """
     root = os.path.dirname(weights_file) or "."
     parent = os.path.join(root, DISCARD_DIR)
     chosen = os.path.join(parent, name)
+    sets = discarded_sets(weights_file)
     relative = [os.path.relpath(p, root) for p in saved_policy_paths(weights_file)]
-    wanted = [os.path.join(chosen, r) for r in relative if os.path.lexists(os.path.join(chosen, r))]
-    if name in ("", ".", "..") or os.path.basename(name) != name or not wanted:
-        found = sorted(os.listdir(parent)) if os.path.isdir(parent) else []
-        sets = [n for n in found if os.path.isdir(os.path.join(parent, n))]
+    wanted = [os.path.join(chosen, r) for r in relative if name in sets and os.path.lexists(os.path.join(chosen, r))]
+    if not wanted:
         raise DiscardError(f"No saved policy in {chosen!r}. Sets in {parent}: {', '.join(sets) or 'none'}.")
+    foreign = [p for p in wanted if not _is_own_file(p, chosen)]
+    if foreign:
+        raise DiscardError(
+            f"Not restoring {chosen}: not a regular file inside the set: {', '.join(foreign)}. Nothing moved."
+        )
 
     present = [p for p in saved_policy_paths(weights_file) if os.path.lexists(p)]
     set_dir = None
@@ -134,9 +151,13 @@ def restore_discarded(weights_file: str, name: str, *, keep: int = DEFAULT_KEEP)
     for path, target in aside + back:
         logger.info("Restoring: moved %s to %s", path, target)
     _remove_empty_set(chosen)
-    if set_dir is not None:
-        _prune(parent, set_dir, keep)
     return set_dir
+
+
+def _is_own_file(path: str, set_dir: str) -> bool:
+    """True for a regular file that no symlink leads out of *set_dir* to."""
+    inside = os.path.join(os.path.realpath(set_dir), os.path.relpath(path, set_dir))
+    return os.path.isfile(path) and os.path.realpath(path) == inside
 
 
 def _move(paths: list[str], source: str, destination: str, moved: list[tuple[str, str]]) -> None:

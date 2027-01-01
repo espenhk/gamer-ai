@@ -2,19 +2,20 @@
 
 | | |
 |---|---|
-| State | running |
+| State | complete |
 | Game / experiment | car_racing / gs_cmaes |
 | Policy | cmaes |
-| Progress | 997 of 1000 iterations |
+| Progress | 1000 of 1000 iterations |
 | Best reward | 941.3249999999754 |
-| Last checkpoint | 2027-01-01 12:33:05 UTC |
+| Last checkpoint | 2027-01-01 12:35:23 UTC |
 | Code version | 0.10.12+g906d90a |
-| Updated | 2027-01-01 12:34:44 UTC |
+| Updated | 2027-01-01 12:35:36 UTC |
 
 ## Recent chunks
 
 | Ended | Done | Best reward | Relaunches |
 |---|---|---|---|
+| 2027-01-01 12:35:36 UTC | 1000 | 941.3249999999754 | 0 |
 | 2027-01-01 11:34:16 UTC | 922 | 941.1999999999766 | 0 |
 | 2027-01-01 09:43:16 UTC | 785 | 941.1999999999766 | 0 |
 | 2027-01-01 07:52:04 UTC | 652 | 935.1249999999778 | 0 |

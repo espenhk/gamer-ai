@@ -2,19 +2,24 @@
  "format": 1,
  "files": [
   {
-   "path": "policy_weights_mean.yaml",
+   "path": "RUN_COMPLETE",
    "gzip": false,
-   "size": 2097
+   "size": 57
   },
   {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 207
+   "size": 208
   },
   {
    "path": "trainer_state.npz",
    "gzip": false,
-   "size": 15421
+   "size": 15429
+  },
+  {
+   "path": "policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 2103
   },
   {
    "path": "policy_weights.yaml",
@@ -35,6 +40,11 @@
    "path": "policy_weights_obs_scales.json",
    "gzip": false,
    "size": 465
+  },
+  {
+   "path": "chunks/chunk_00008.json.gz",
+   "gzip": false,
+   "size": 1110077
   },
   {
    "path": "chunks/chunk_00007.json.gz",
@@ -74,59 +84,59 @@
   {
    "path": "results/experiment_data.json",
    "gzip": false,
-   "size": 96803
+   "size": 55664
   },
   {
    "path": "results/results.md",
    "gzip": false,
-   "size": 14290
+   "size": 9349
   },
   {
    "path": "results/reward_trajectory.png",
    "gzip": false,
-   "size": 105059
+   "size": 82792
   },
   {
    "path": "results/reward_moving_average.png",
    "gzip": false,
-   "size": 98824
+   "size": 80961
   },
   {
    "path": "results/standard_score.png",
    "gzip": false,
-   "size": 72984
+   "size": 71699
   },
   {
    "path": "results/speed_trace.png",
    "gzip": false,
-   "size": 58748
+   "size": 59052
   },
   {
    "path": "results/action_histograms.png",
    "gzip": false,
-   "size": 79002
+   "size": 76084
   },
   {
    "path": "results/termination_reasons.png",
    "gzip": false,
-   "size": 40668
+   "size": 41823
   },
   {
    "path": "results/greedy_best_run.png",
    "gzip": false,
-   "size": 65120
+   "size": 62302
   },
   {
    "path": "results/greedy_action_dist.png",
    "gzip": false,
-   "size": 58947
+   "size": 54313
   },
   {
    "path": "results/greedy_rewards.png",
    "gzip": false,
-   "size": 99416
+   "size": 81996
   }
  ],
  "excluded": [],
- "created_at": 1798806885.3453562
+ "created_at": 1798806936.4417524
 }

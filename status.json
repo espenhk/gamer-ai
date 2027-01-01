@@ -3,17 +3,17 @@
  "game": "car_racing",
  "experiment": "gs_cmaes",
  "branch": "runs/car-racing-cmaes",
- "state": "running",
+ "state": "complete",
  "note": "",
  "policy_type": "cmaes",
  "unit": "iterations",
- "iterations_done": 997,
+ "iterations_done": 1000,
  "target": 1000,
  "best_reward": 941.3249999999754,
- "last_checkpoint": "2027-01-01 12:33:05 UTC",
+ "last_checkpoint": "2027-01-01 12:35:23 UTC",
  "code_version": "0.10.12+g906d90a",
- "updated_at": 1798806884.8750296,
- "updated": "2027-01-01 12:34:44 UTC",
+ "updated_at": 1798806936.0388331,
+ "updated": "2027-01-01 12:35:36 UTC",
  "history": [
   {
    "ended": "2027-01-01 00:27:55 UTC",
@@ -55,6 +55,12 @@
    "ended": "2027-01-01 11:34:16 UTC",
    "iterations_done": 922,
    "best_reward": 941.1999999999766,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 12:35:36 UTC",
+   "iterations_done": 1000,
+   "best_reward": 941.3249999999754,
    "relaunches": 0
   }
  ],

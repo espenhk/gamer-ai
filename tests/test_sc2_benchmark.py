@@ -323,6 +323,21 @@ def test_sampling_champion_replays_because_its_rng_is_seeded(experiment, tmp_pat
     assert "sampled" in rows[0]["action_selection"]
 
 
+def test_q_table_champion_is_scored_with_its_table(experiment, tmp_path):
+    from framework.policies import EpsilonGreedyPolicy
+    from games.sc2.actions import DISCRETE_ACTIONS
+
+    weights = experiment / "policy_weights.yaml"
+    EpsilonGreedyPolicy(get_spec("MoveToBeacon", preset="minigame"), DISCRETE_ACTIONS).save(str(weights))
+    params = yaml.safe_load((experiment / "training_params.yaml").read_text())
+    (experiment / "training_params.yaml").write_text(yaml.safe_dump({**params, "policy_type": "epsilon_greedy"}))
+
+    # Fails to load if the .npz table is not copied with the weights; unseen states are random but seeded.
+    rows = _score(experiment, tmp_path / "a.jsonl", "--verify", "4")
+    assert rows[0]["policy_type"] == "epsilon_greedy"
+    assert rows[0]["policy_sha256"] != hashlib.sha256(weights.read_bytes()).hexdigest()
+
+
 def test_eval_model_mean_plays_the_search_mean(experiment, tmp_path):
     from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
 

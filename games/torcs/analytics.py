@@ -251,6 +251,8 @@ def plot_weight_heatmap(data: ExperimentData, results_dir: str) -> None:
 def plot_weight_evolution(data: ExperimentData, results_dir: str) -> None:
     sims = [s for s in data.greedy_sims if s.weights is not None and "steer_weights" in s.weights]
     if len(sims) < 2:
+        if any(s.weights is None for s in data.greedy_sims):
+            logger.info("Weight-evolution plot skipped: per-episode weights were not kept for this run.")
         return
 
     obs_names = OBS_NAMES

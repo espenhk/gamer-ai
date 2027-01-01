@@ -1,0 +1,71 @@
+# One long sc2_neural_dqn run on MoveToBeacon for scripts/long_run.py (issue #712).
+# n_sims counts episodes (about 240 steps each at step_mul 8), for the whole run, not per chunk.
+# Exploration: epsilon 1.0 to 0.05 over the first 300,000 steps (about 1,250 episodes), untested.
+# Same map, observation and reward as long_cmaes_mtb.yaml. See games/sc2/README.md.
+
+base_name: "long_dqn_mtb"
+game: sc2
+
+training_params:
+  map_name: MoveToBeacon
+  policy_type: sc2_neural_dqn
+  obs_spec_preset: minigame
+  n_sims: 20000
+  patience: 0
+  policy_params:
+    hidden_sizes: [32, 32]
+    epsilon_decay_steps: 300000
+    epsilon_start: 1.0
+    epsilon_end: 0.05
+    replay_buffer_size: 50000
+    min_replay_size: 2000
+    batch_size: 64
+    target_update_freq: 200
+    learning_rate: 0.001
+    gamma: 0.99
+  agent_race: terran
+  step_mul: 8
+  in_game_episode_s: 600.0      # wall-clock safety cap, not game time
+  screen_size: 64
+  minimap_size: 64
+  enable_belief: false
+  self_play: false
+  initial_extreme_random_fraction: 0.0
+  log_stats_every_n_sims: 50
+
+# Raw score plus the distance term, as in long_cmaes_mtb.yaml: every other non-zero
+# key of the master reward_config.yaml is zeroed here.
+reward_params:
+  score_weight: 1.0
+  beacon_distance_weight: 1.0   # training-only; the benchmark scores the native minigame score
+  win_bonus: 0.0
+  loss_penalty: 0.0
+  step_penalty: 0.0
+  economy_weight: 0.0
+  resource_banking_penalty: 0.0
+  idle_worker_penalty: 0.0
+  new_action_unlock_bonus: 0.0
+  new_action_usage_bonus: 0.0
+  attack_bonus: 0.0
+  attack_move_bonus: 0.0
+  click_attack_bonus: 0.0
+  attack_friendly_penalty: 0.0
+  unit_loss_penalty: 0.0
+  damage_taken_penalty: 0.0
+  move_exploration_bonus: 0.0
+  move_repeat_penalty: 0.0
+  move_self_penalty: 0.0
+  idle_bonus: 0.0
+  idle_penalty: 0.0
+  small_selection_bonus: 0.0
+  supply_block_penalty: 0.0
+  supply_growth_bonus: 0.0
+  worker_growth_bonus: 0.0
+  army_growth_bonus: 0.0
+  tech_building_bonus: 0.0
+  expansion_bonus: 0.0
+  scout_bonus: 0.0
+  build_bonus: 0.0
+  build_repeat_penalty: 0.0
+  train_bonus: 0.0
+  train_repeat_penalty: 0.0

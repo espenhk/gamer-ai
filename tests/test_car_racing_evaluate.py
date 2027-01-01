@@ -302,6 +302,7 @@ class TestEvalCommand(unittest.TestCase):
         self.assertEqual(first, self._eval("b.json"))
         result = json.loads(first)
         self.assertEqual(result["model"], "champion")
+        self.assertEqual(result["settings"], {"track": "car_racing", "max_episode_steps": 50})
         self.assertEqual([r["seed"] for r in result["episodes"]], held_out_seeds(2))
         self.assertEqual(result["summary"]["episodes"], 2)
         for key in ("standard_score", "share_at_solved_score", "lap_completion_rate", "lap_time_s"):

@@ -6,7 +6,7 @@
 # SC2CNNEvolutionPolicy processes a (C, 64, 64) spatial feature stack through
 # two convolutional layers, average-pools to a 4×4 grid, concatenates the
 # resulting 1024-dim vector with the flat observation, and routes through a
-# 256-unit FC layer into separate fn_idx (116) and spatial (3455) heads.
+# 256-unit FC layer into separate fn_idx (116) and spatial (65, one per screen point) heads.
 #
 # Architecture
 # ------------
@@ -22,7 +22,7 @@
 #       │
 #     ┌───┴────┐
 #   fn_head   spatial_head
-#    (116,)     (3455,)
+#    (116,)      (65,)
 #
 # All weights are evolved by an isotropic Gaussian ES with the 1/5 success
 # rule (same as sc2_lstm); NO backpropagation is used.
@@ -33,15 +33,10 @@
 #   CONV2 weights+biases : 64 × 32 × 9 + 64
 #   FC weights+biases    : 256 × (1024 + obs_dim) + 256
 #   fn_head              : 116 × 256 + 116     (one per function)
-#   spatial_head         : 3455 × 256 + 3455   (one per DISCRETE_ACTIONS row)
+#   spatial_head         : 65 × 256 + 65       (one per screen point)
 #
-# The layers below give C=11 (9 screen + 2 minimap), and the rich preset has
-# 323 flat obs dims:
-#   = 3200 + 18496 + 345088 + 29812 + 887935 = 1,284,531 params  (~1.28M)
-#
-# This is ~34× the sc2_cmaes linear space (38,114 params for rich obs) and ~26×
-# the LSTM search space (h=32, rich obs: 49,693 params).  Every parameter is
-# perturbed additively with N(0, σ²) each generation.
+# Every parameter is perturbed additively with N(0, σ²) each generation.  Totals per
+# preset are in games/sc2/README.md, "sc2_cnn".
 #
 # The two most informative channels
 # --------------------------------
@@ -54,17 +49,15 @@
 #
 # σ (initial_sigma) guidance
 # --------------------------
-# The search space is ~1.28M parameters.  Even a σ of 0.01 corresponds to a
-# per-dimension perturbation standard deviation far larger than a single weight
-# contributes to the network output (because the FC layer alone has 345K
-# weights summed over a 256-dim hidden layer).  The 1/5 success rule will
-# raise σ if it is too conservative and shrink it if improvements are rare.
+# The search space is hundreds of thousands of parameters, most of them in the FC layer.
+# A weight contributes little to the output, so even σ = 0.01 is a large step.  The 1/5
+# success rule raises σ if it is too conservative and shrinks it if improvements are rare.
 # Recommended sweep: [0.005, 0.01].  Using σ > 0.05 typically collapses all
 # weights before the distribution can converge.
 #
 # population_size guidance
 # ------------------------
-# For a ~1.28M-dim isotropic ES there is no theoretical lower bound on λ (it
+# For an isotropic ES of this size there is no theoretical lower bound on λ (it
 # is not full-covariance CMA-ES), but a larger population samples the fitness
 # landscape more broadly and reduces noise in the weighted-recombination step.
 # λ=10 is fast (10 episodes per generation) but high-variance; λ=20 halves

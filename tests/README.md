@@ -114,6 +114,7 @@
   - [test\_sc2\_reinforce\_policy.py — `SC2REINFORCEPolicy` (thin subclass of `TwoHeadREINFORCEPolicy`)](#test_sc2_reinforce_policypy--sc2reinforcepolicy-thin-subclass-of-twoheadreinforce)
   - [test\_sc2\_eval.py — `--eval` evaluation mode](#test_sc2_evalpy----eval-evaluation-mode)
   - [test\_sc2\_play.py — `play_sc2.py` script](#test_sc2_playpy--play_sc2py-script)
+  - [test\_sc2\_loading\_gaps.py — SC2 `--play` and behaviour-cloning gaps (issue #694)](#test_sc2_loading_gapspy--sc2---play-and-behaviour-cloning-gaps-issue-694)
   - [test\_sc2\_champion\_reload.py — reloaded champions play as trained (issue #684)](#test_sc2_champion_reloadpy--reloaded-champions-play-as-trained-issue-684)
   - [test\_sc2\_simple64\_training.py — Simple64 ladder integration](#test_sc2_simple64_trainingpy--simple64-ladder-integration)
   - [test\_sc2\_self\_play.py — `SelfPlayManager` (three self-play opponent modes)](#test_sc2_self_playpy--selfplaymanager-three-self-play-opponent-modes)
@@ -343,6 +344,19 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_sc2_readme_cmaes_table.py — SC2 weight-count / CMA-ES memory table (issue #695)
 - the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate
+- issue #692: the table of the other policies, the weight and memory figures in the text, the preset dims and the `minigame` / `ladder` / `rich` index tables equal the code; the diagonal CMA-ES figure against a measured peak
+- every shipped SC2 grid config needs under 4 GiB for its policies at its real population size (arithmetic; `test_grid_configs.py` builds them at a capped one); the genetic template uses the README's recommended action set and states its own size
+- not tested: run times, and the memory of the SC2 binaries
+
+### test_sc2_loading_gaps.py — SC2 `--play` and behaviour-cloning gaps (issue #694)
+- `--play` uses each step's available functions and keeps the LSTM state between steps
+- the grid's inline clone gets the grid's settings; a grid or saved clone it cannot serve is refused with nothing written
+- `sc2_cnn` clone has one channel per spatial layer; a champion that does not fit is refused, not replaced; one with the old 3,455-output head loads and resumes
+- clones record `agent_race`; a resumed `sc2_lstm` champion keeps the race mask
+- a BC warm start of `sc2_neural_dqn` / `sc2_reinforce` gets the run's hyperparameters and the clone's network, also for a clone saved without the mark, as `--bc` writes it and through the grid's warm start; a trained folder is neither copied over nor marked, and keeps its learning rate and epsilon
+- a saved clone of another `covariance` mode is refused; a grid folder with an unfitting `sc2_cnn` champion is refused with every file unchanged
+- the 65 screen points keep their order, and a champion with the old head keeps its race
+- no game binary and no PySC2: the client and the replay pipeline are stand-ins
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing
 - framework analytics import works without matplotlib
@@ -391,7 +405,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - means, sample standard deviations, paired difference, standard error and higher / same / lower against a hand-computed case with ties
 - rows are matched by seed, not order; identical files give a standard error of 0 and no SE-unit value
 - `--threshold-se` gives PASS or FAIL; there is no verdict without it
-- different seed sets, repeated seeds and mixed settings within a file are refused
+- different seed sets (extra seeds on either side), repeated seeds and mixed settings within a file are refused
 - differing settings are refused and named; `--allow-different` allows each by name
 - the CarRacing `--eval` shape compares `standard_score`; files without recorded settings warn
 - different games are refused; shaped `reward` only with `--score-key`
@@ -437,6 +451,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - analytics loader: tmnf returns callables; unknown game falls back gracefully; `assetto` alias resolves to `games.assetto_corsa.analytics`
 - single experiment: regenerates results.md / greedy_rewards.png; no summary without `--summary-name`; summary produced when `--summary-name` given; missing dir skipped without crash; `--no-individual` without summary raises ValueError
 - multiple experiments: summary.md written; contains experiment names; individual results regenerated; `--no-individual` skips results.md but writes summary; summary dir inferred from common parent; default summary name is 'combined'; missing experiment skipped; SC2 auto-detected and run without crash; summary varied-params include reward-config differences; duplicate experiment names no longer collide in varied-key detection; malformed/unreadable reward configs are tolerated
+
+### test_sim_weights_memory.py — per-episode weights and resume of the online learners (issue #714)
+- `_sim_weights`: small snapshots are returned unchanged; the 2,000-number limit; large lists and arrays are dropped
+- 500 q-learning episodes each of a MoveToBeacon-sized `sc2_neural_dqn` and `sc2_reinforce`: no record keeps weights, the chunk data is under 1 MB; SC2 analytics run and the data loads back; `sc2_lstm`'s record holds no network
+- TMNF / TORCS weight-evolution plots skip with one log line; old data with large weights still loads
+- `sc2_neural_dqn` and `sc2_reinforce` saved and rebuilt mid-run train to the same weights as an uninterrupted run (random stream handed over); each replay array is read once and the buffer loads unchanged
+- Fake environment; no run of StarCraft II or of `scripts/long_run.py`
 
 ### test_curiosity.py — ICM/RND curiosity bonuses
 - ICM: reward decreases on repeat / non-negative / dim mismatch raises / β raises / η scales
@@ -1162,7 +1183,7 @@ about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when ch
   core and `sc2` Poetry dependencies.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
-- minigame dim (15); ladder dim (46); rich dim (103 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
+- minigame dim (15); ladder dim (46); rich dim (323 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
 - minimap_enemy_cx/cy present in all presets (minigame, ladder, rich)
 - rich spec contains new rich-only feature names (selected_avg_shields/energy, screen_visibility_frac, screen_unit_density_aa_mean, self_weapon_cooldown_mean); not present in ladder
 - alert_count present in ladder and rich; absent from minigame
@@ -1710,6 +1731,12 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 
 ## Gymnasium classic control
 
+### test_gym_classic_evaluate.py — `--eval` settings (issue #724)
+
+Real CartPole with a random linear champion.
+
+- `--eval` records the track and the resolved step cap; two spellings of the same cap compare, different caps are refused by `compare_eval`
+
 `games/gym_classic/` (issue #216) plus the shared `framework/gym_support.py`
 it is built on.
 
@@ -2014,6 +2041,7 @@ Fake env and policy, or the real `SC2Env` around a fake client; no SC2 binary or
 - `--verify` fails on a policy that does not replay and leaves only the `.partial` file
 - a sampling champion (`sc2_lstm`) replays because its generator is seeded from the episode seed
 - `--eval-model mean` plays and hashes `policy_weights_mean.yaml`; unseeded, it writes a file `report` ignores
+- an `epsilon_greedy` champion is loaded with its `.npz` table, which the hash covers, and replays
 - without `--seeds`, no seed is set and the score file is as before
 - bad argument combinations exit with a usage error
 

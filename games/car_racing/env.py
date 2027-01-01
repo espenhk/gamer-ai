@@ -194,6 +194,11 @@ class CarRacingEnv(BaseGameEnv):
 
         return self._build_obs(), info
 
+    @property
+    def max_episode_steps(self) -> int:
+        """The step cap of an episode, recorded by ``--eval``."""
+        return self._max_episode_steps
+
     def play_out_episodes(self) -> None:
         """Do not end episodes at the off-track cut-off (used by ``--eval``).
 

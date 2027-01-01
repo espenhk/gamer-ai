@@ -143,7 +143,9 @@ def compare(
     se = float(d.std(ddof=1) / np.sqrt(len(d)))
     warnings = []
     if not (a["settings_recorded"] and b["settings_recorded"]):
-        warnings.append("a file records no settings: only the game and episode-length note could be checked")
+        warnings.append(
+            "a file records no settings: only the game and CarRacing's episode-length note could be checked"
+        )
     for name, side in (("A", a), ("B", b)):
         if side["estimated"]:
             warnings.append(f"{side['estimated']} standard scores in {name} are estimates")

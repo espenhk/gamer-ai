@@ -87,11 +87,13 @@ def test_threshold_is_in_standard_errors(tmp_path):
     assert _compare(a, b, threshold_se=2.0)["verdict"] == "FAIL"
 
 
-def test_mismatched_seed_sets_are_refused(tmp_path):
-    a = _jsonl(tmp_path / "a", [1, 2, 3])
-    b = _jsonl(tmp_path / "b", [1, 2])
+def test_mismatched_seed_sets_are_refused_whichever_side_has_more(tmp_path):
+    three = _jsonl(tmp_path / "three", [1, 2, 3])
+    two = _jsonl(tmp_path / "two", [1, 2])
     with pytest.raises(CompareError, match="only in A: 102"):
-        _compare(a, b)
+        _compare(three, two)
+    with pytest.raises(CompareError, match="only in B: 102"):
+        _compare(two, three)
 
 
 def test_repeated_seed_and_mixed_settings_are_refused(tmp_path):

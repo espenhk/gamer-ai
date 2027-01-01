@@ -25,8 +25,63 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `score --eval-model mean` scores the search mean (`policy_weights_mean.yaml`).
 - `python -m framework.compare_eval <a> <b>` compares two per-episode files (these, or `--eval` results) on the
   same seeds: means, standard deviations, paired difference, standard error and higher / same / lower counts.
-- `--eval` results now record `settings` (the track or map).
-- Not yet checked on the real game: whether seeded episodes score like unseeded ones.
+- `--eval` results now record `settings` (the track or map, and the episode step cap).
+- On the real game seeded StarCraft II episodes scored lower than unseeded ones (MoveToBeacon, one `sc2_cmaes`
+  search centre, 240 each: 13.84 against 16.08, difference -2.23, SE 0.68; cause unknown). Compare a seeded score
+  only with another seeded score on the same seeds.
+
+### Added — long-run config for `sc2_neural_dqn` on MoveToBeacon (issue #712)
+
+- `games/sc2/config/long_dqn_mtb.yaml`: one `sc2_neural_dqn` run for `scripts/long_run.py` (`hidden_sizes: [32, 32]`,
+  20,000 episodes, `epsilon_decay_steps: 300000`), with the map, observation and reward of `long_cmaes_mtb.yaml`.
+  Described under "Long single runs" in `games/sc2/README.md`.
+
+### Fixed — memory and resume time of long runs with large networks (issue #714)
+
+- `GreedySimResult.weights` is kept only for a weight snapshot of at most 2,000 numbers
+  (`framework.training.MAX_SIM_WEIGHT_VALUES`), in every training loop; above that it is `null`.
+  Before, each episode held a full copy of the network: about 8 MB per episode and a 50 MB
+  per-chunk data file after 24 episodes for `sc2_neural_dqn` on MoveToBeacon (`sc2_reinforce`:
+  0.2 MB and 55 KB per episode). Linear policies
+  below the limit, and the TMNF / TORCS weight-evolution plots, are unchanged; a run without the
+  snapshots logs that the plot is skipped. Default-size `neural_dqn` networks, and `sc2_reinforce`
+  and `sc2_neural_dqn` on MoveToBeacon, are above the limit.
+  Old `experiment_data.json` files load as before.
+- Loading DQN trainer state (`neural_dqn`, `sc2_neural_dqn`) read each whole replay array once per
+  stored transition, so resume time grew with the square of the buffer (78 s at 5,760
+  transitions). Each array is now read once.
+
+### Fixed — StarCraft II `--play` and behaviour-cloning gaps (issue #694)
+
+- `--play` now gives the champion each step's available functions. Before, action sets without
+  slot or target actions were limited to what was available at the start of the game.
+- The inline `bc:` clone of `grid_search.py` is built with the grid's `hidden_sizes`, `n_bins`,
+  `hidden_size`, `covariance`, `agent_race` and spatial layer count. A grid that varies one of
+  these, or a saved clone of another size (also with `--bc-warmstart-dir`), is refused.
+  `gs_neural_dqn_bc_template.yaml` swept `hidden_sizes` and now uses one size.
+- A BC warm start of `sc2_reinforce` or `sc2_neural_dqn` takes only the network from the clone.
+  Before, the clone's file supplied every hyperparameter, so swept or configured values
+  (`learning_rate`, `epsilon_*`, `gamma`, `replay_buffer_size`, ...) had no effect. The DQN clone
+  honours `replay_buffer_size` and `dueling`.
+- A saved CMA-ES clone of another `covariance` mode, and a grid-search folder whose `sc2_cnn`
+  champion does not fit the combination's layers, are refused before any file is written.
+- `--bc --bc-target sc2_cnn` builds one input channel per spatial layer, not always one. An
+  `sc2_cnn` champion that does not fit the run is now refused; before, the run warned, started
+  from random weights and saved over it.
+- `--bc` champions of `sc2_reinforce`, `sc2_neural_net` and `sc2_neural_dqn` record `agent_race`,
+  and a resumed `sc2_lstm` champion keeps the race mask.
+- `sc2_cnn`: the spatial head has one output per screen point (65) instead of one per action row
+  (3,455), 871,230 weights fewer. Saved champions keep their own head and load unchanged.
+
+### Fixed — SC2 genetic grid template and quoted weight / memory sizes (issue #692)
+
+- `gs_genetic_template.yaml` is now a run that can be made: `DefeatZerglingsAndBanelings` with
+  `move_attack_spread` / `minigame_spread` (480 weights), 6 combinations of 3,000 episodes
+  (was `Simple64` with 400,610 weights, 18 combinations and up to 20,000 episodes each).
+- The SC2 README's weight counts and memory figures are corrected (the `rich` index table, the
+  `sc2_cnn` totals, the diagonal CMA-ES figure: under 0.4 GiB, not 0.3), gained a table for the
+  other policies, and are checked against the code. Out-of-date figures are gone from the SC2
+  config comments.
 
 ### Added — what a long run's report must show (issue #718)
 

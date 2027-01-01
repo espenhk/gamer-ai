@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | running |
 | Game / experiment | tmnf / gs_sac_long_horizon_headless |
 | Policy | sac |
 | Progress | 2951796 of 3000000 timesteps |
 | Best reward | 10965.385433 |
 | Last checkpoint | 2027-01-01 17:07:28 UTC |
 | Code version | 0.10.12+gcc0630d |
-| Updated | 2027-01-01 17:08:00 UTC |
+| Updated | 2027-01-01 17:09:11 UTC |
 
 ## Recent chunks
 

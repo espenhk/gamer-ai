@@ -341,7 +341,7 @@ class TestLocalDistributedWorkers:
             def __init__(self, cmd):
                 self.cmd = cmd
 
-        def _fake_popen(cmd):
+        def _fake_popen(cmd, **_kwargs):
             calls.append(cmd)
             return _DummyProc(cmd)
 
@@ -366,7 +366,7 @@ class TestLocalDistributedWorkers:
             def __init__(self, cmd):
                 self.cmd = cmd
 
-        def _fake_popen(cmd):
+        def _fake_popen(cmd, **_kwargs):
             calls.append(cmd)
             return _DummyProc(cmd)
 
@@ -397,7 +397,7 @@ class TestLocalDistributedWorkers:
 
     def test_local_workers_are_given_the_bc_warmstart_dir(self, monkeypatch):
         calls = []
-        monkeypatch.setattr("grid_search.subprocess.Popen", calls.append)
+        monkeypatch.setattr("grid_search.subprocess.Popen", lambda cmd, **_kwargs: calls.append(cmd))
 
         _launch_local_workers(
             coordinator_host="127.0.0.1",
@@ -424,7 +424,7 @@ class TestLocalDistributedWorkers:
             def __init__(self, cmd):
                 self.cmd = cmd
 
-        def _fake_popen(cmd):
+        def _fake_popen(cmd, **_kwargs):
             spawn_order.append(("popen", cmd[cmd.index("--worker-id") + 1]))
             return _DummyProc(cmd)
 
@@ -460,7 +460,7 @@ class TestLocalDistributedWorkers:
         ]
 
     def test_launch_local_workers_no_sleep_when_stagger_zero(self, monkeypatch):
-        monkeypatch.setattr("grid_search.subprocess.Popen", lambda cmd: type("P", (), {"cmd": cmd})())
+        monkeypatch.setattr("grid_search.subprocess.Popen", lambda cmd, **_kwargs: type("P", (), {"cmd": cmd})())
 
         sleep_calls: list[float] = []
         monkeypatch.setattr("grid_search.sleep", lambda s: sleep_calls.append(s))
@@ -499,7 +499,7 @@ class TestLocalDistributedWorkers:
 
         calls = {"n": 0}
 
-        def _fake_popen(cmd):
+        def _fake_popen(cmd, **_kwargs):
             calls["n"] += 1
             if calls["n"] == 1:
                 p = _FakeProc()

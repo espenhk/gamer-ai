@@ -6,10 +6,12 @@ These tests do NOT require a live TMInterface session; they use synthetic data.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import threading
 import time
+import urllib.request
 
 import pytest
 
@@ -1172,22 +1174,122 @@ class TestWorkerRobustness:
         combo, _ = self._bc_combo(tmp_path)
         (tmp_path / "other").mkdir()
         (tmp_path / "other" / "policy_weights.yaml").write_text("other: weights\n")
-        coord = coord_factory([combo], max_attempts=1)
+        coord = coord_factory([combo], max_attempts=1, refusal_timeout=1.0)
 
         with pytest.raises(BCWarmStartError, match=match):
             self._run(coord, tmp_path, bc_warmstart_dir=str(tmp_path / directory) if directory else None)
 
         assert fake_training["calls"] == 0
-        assert "--bc-warmstart-dir" in coord.failed_runs()["a"]
-        assert coord.wait_for_all() == []
+        assert coord.failed_runs() == {}  # not an attempt (#747)
+        assert self._wait(coord) == []  # no other worker comes
+        assert "w1: " in coord.failed_runs()["a"] and "--bc-warmstart-dir" in coord.failed_runs()["a"]
 
-    def test_a_refusing_worker_uses_one_attempt_and_leaves_the_combo_for_another(
+    @staticmethod
+    def _wait(coord) -> list:
+        """``wait_for_all`` with a limit."""
+        done: list = []
+        thread = threading.Thread(target=lambda: done.append(coord.wait_for_all()), daemon=True)
+        thread.start()
+        thread.join(20.0)
+        assert done, "the grid did not finish"
+        return done[0]
+
+    def test_three_refusals_then_a_good_worker_succeeds(self, coord_factory, fake_training, tmp_path, monkeypatch):
+        from distributed.worker import BCWarmStartError
+
+        combo, bc = self._bc_combo(tmp_path)
+        coord = coord_factory([combo], max_attempts=3)
+        self._spy_warm_start(monkeypatch)
+
+        for _ in range(3):
+            with pytest.raises(BCWarmStartError):
+                self._run(coord, tmp_path)
+        self._run(coord, tmp_path, bc_warmstart_dir=str(bc))
+
+        assert coord.failed_runs() == {} and fake_training["calls"] == 1
+        assert [name for name, _ in self._wait(coord)] == ["a"]
+
+    def test_only_refusing_workers_end_the_grid_naming_them(self, coord_factory, fake_training, tmp_path):
+        from distributed.worker import BCWarmStartError, run_worker
+
+        combo, _ = self._bc_combo(tmp_path)
+        coord = coord_factory([combo, dataclasses.replace(combo, name="b")], refusal_timeout=1.0)
+
+        for worker_id in ("vm-1", "vm-2", "vm-3", "vm-1"):  # one restarts
+            with pytest.raises(BCWarmStartError):
+                run_worker(
+                    f"http://localhost:{coord.port}",
+                    _TEST_TOKEN,
+                    worker_id,
+                    heartbeat_interval=60.0,
+                    no_interrupt=True,
+                    re_initialize=False,
+                    pending_dir=str(tmp_path / "pending"),
+                )
+
+        assert self._wait(coord) == []
+        failed = coord.failed_runs()
+        assert set(failed) == {"a", "b"}
+        assert all(f"vm-{i}: this grid starts from BC weights" in failed["a"] for i in (1, 2, 3))
+
+    def test_a_worker_of_an_earlier_version_refusing_uses_no_attempt(self, coord_factory, tmp_path):
+        """It sends no ``refused`` field, only the exception's name."""
+        combo, _ = self._bc_combo(tmp_path)
+        coord = coord_factory([combo], max_attempts=1)
+        self._fail_once(coord, {"name": "a", "error": "BCWarmStartError: no weights here"})
+        assert coord.failed_runs() == {}
+        assert coord._build_status_payload()["queued"] == 1
+
+    def test_a_refusal_does_not_reuse_the_attempt_number(self, coord_factory, tmp_path):
+        """A repeated /fail of the refused dispatch must not evict the next one."""
+        combo, _ = self._bc_combo(tmp_path)
+        coord = coord_factory([combo], max_attempts=1)
+        body = {"name": "a", "error": "no weights", "refused": True, "attempt": 1}
+        self._fail_once(coord, body)
+        assert self._take(coord)["attempt"] == 2
+        assert self._post(coord, "/fail", body)["note"] == "stale attempt"
+        outcome = self._post(coord, "/fail", {"name": "a", "error": "crashed", "attempt": 2})
+        assert outcome["outcome"] == "failed after 1 attempts"
+
+    def test_a_refusal_of_a_grid_without_bc_is_counted(self, coord_factory):
+        coord = coord_factory([_make_combo("a")], max_attempts=1)
+        self._fail_once(coord, {"name": "a", "error": "x", "refused": True})
+        assert coord.failed_runs() == {"a": "x"}
+
+    def test_a_heartbeat_stops_the_refusal_timeout(self, coord_factory, tmp_path):
+        combo, _ = self._bc_combo(tmp_path)
+        coord = coord_factory([combo, dataclasses.replace(combo, name="b")], refusal_timeout=1.0)
+        self._fail_once(coord, {"name": "a", "error": "no weights", "refused": True})
+        assert coord._refusing_since is not None
+        self._take(coord)
+        self._post(coord, "/heartbeat", {"name": "a", "worker_id": "good"})
+        assert coord._refusing_since is None
+
+    @staticmethod
+    def _request(coord, path, body=None) -> dict:
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"Authorization": f"Bearer {_TEST_TOKEN}", "X-Worker-Id": "w1"}
+        request = urllib.request.Request(f"http://localhost:{coord.port}{path}", data=data, headers=headers)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read())
+
+    def _take(self, coord) -> dict:
+        return self._request(coord, "/work")
+
+    def _post(self, coord, path, body) -> dict:
+        return self._request(coord, path, body)
+
+    def _fail_once(self, coord, body) -> None:
+        self._take(coord)
+        self._post(coord, "/fail", body)
+
+    def test_a_refusing_worker_uses_no_attempt_and_leaves_the_combo_for_another(
         self, coord_factory, fake_training, tmp_path, monkeypatch
     ):
         from distributed.worker import BCWarmStartError
 
         combo, bc = self._bc_combo(tmp_path)
-        coord = coord_factory([combo])
+        coord = coord_factory([combo], max_attempts=1)
         applied = self._spy_warm_start(monkeypatch)
 
         with pytest.raises(BCWarmStartError):

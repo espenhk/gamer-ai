@@ -138,10 +138,33 @@ Implements `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over the concatenated
 | `proportional_pedals` | `False` | Accel / brake clipped to [0, 1] instead of on/off |
 | `initial_accel_bias` | `0.0` | Accel bias of the initial search mean (needs `bias_term`) |
 | `initial_brake_bias` | `0.0` | Brake bias of the initial search mean (needs `bias_term`) |
+| `covariance` | `"full"` | `"full"`: a weights × weights covariance matrix. `"diagonal"`: one variance per weight (sep-CMA-ES, below) |
 
 `n_sims` controls generations; total episodes = `n_sims × population_size × eval_episodes`. No `mutation_scale` tuning is needed — σ adapts automatically.
 
 > **Budget note**: `eval_episodes > 1` multiplies total episode count by that factor. For `GeneticPolicy` the same formula applies: `n_sims × population_size × eval_episodes`. Keep `eval_episodes: 1` in grid-search templates unless you are explicitly studying variance reduction vs. episode budget.
+
+#### Diagonal covariance (sep-CMA-ES)
+
+`covariance: diagonal` (for `cmaes` and `sc2_cmaes`) is the separable CMA-ES of R. Ros and
+N. Hansen, "A Simple Modification in CMA-ES Achieving Linear Time and Space Complexity", PPSN X,
+2008 (INRIA RR-6498). The covariance is held as its diagonal, and its learning rate is
+`(n + 2) / 3` times the paper's default (capped at 1); mean and step-size control are unchanged.
+Memory and time per update are linear in the weight count `n`, but it cannot learn that two
+weights should move together.
+
+The full mode needs about `9 × 8 × n²` bytes at its peak (23 MiB at 576 weights, 5 GiB at 8,732)
+and refuses to start when that exceeds the installed memory or the process's cgroup limit (neither
+is read on Windows). Use `diagonal` above a few thousand weights, where the full covariance barely
+adapts at these population sizes anyway, and wherever the full one does not fit (above roughly ten
+to twenty thousand weights). The
+[SC2 README](../../games/sc2/README.md#covariance-full-or-diagonal) lists the weight counts.
+
+The saved `trainer_state.npz` belongs to one mode: resuming it with the other is an error, so keep
+`covariance` as it was. Deleting that file is the only way to switch an experiment; it discards the
+trained distribution and keeps the champion as the starting mean of a fresh one. In a grid config,
+`covariance` can also be a top-level `training_params` key (`covariance: [full, diagonal]` sweeps
+it); the experiment's saved `training_params.yaml` holds it under `policy_params`.
 
 `save()` writes the champion in `WeightedLinearPolicy` YAML format so analytics,
 weight heatmaps, and inference work unchanged.
@@ -472,7 +495,7 @@ ranges.
 These take the parameters of `GeneticPolicy` / `CMAESPolicy` above (with their own defaults, see the
 [SC2 README](../../games/sc2/README.md#supported-policies)) plus `fn_subset`, which limits the
 function-id head to a named preset (`minigame_move`) or an explicit list of ids / names; unset means
-all functions. Details and the matching rules for saved weights:
+all functions. `sc2_cmaes` also takes `covariance`. Details and the matching rules for saved weights:
 [Function subset](../../games/sc2/README.md#function-subset-fn_subset). They also take `initial_fn_bias`
 (function name to starting weight on the constant input, unset by default); see
 [Starting prior](../../games/sc2/README.md#starting-prior-initial_fn_bias).

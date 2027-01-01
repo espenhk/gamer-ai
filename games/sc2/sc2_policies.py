@@ -37,6 +37,7 @@ import numpy as np
 import yaml
 
 from framework.cmaes import CMAESPolicy as _FrameworkCMAES
+from framework.cmaes import CovarianceModeMismatch
 from framework.dqn import DQNPolicy as _FrameworkDQN
 from framework.fsio import atomic_path
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
@@ -1758,7 +1759,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
     POLICY_TYPE = "sc2_cmaes"
     LOOP_TYPE = "cmaes"
     VALID_POLICY_PARAMS = frozenset(
-        {"population_size", "initial_sigma", "eval_episodes", "fn_subset", "initial_fn_bias"}
+        {"population_size", "initial_sigma", "eval_episodes", "fn_subset", "initial_fn_bias", "covariance"}
     )
 
     @classmethod
@@ -1777,6 +1778,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         race: str = "random",
         fn_subset: Any = None,
         initial_fn_bias: dict | None = None,
+        covariance: str = "full",
     ) -> None:
         fn_ids = resolve_fn_subset(fn_subset)
         _check_race_subset(fn_ids, race)
@@ -1793,6 +1795,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             initial_sigma=initial_sigma,
             eval_episodes=eval_episodes,
             seed=seed,
+            covariance=covariance,
         )
         # Parallel evaluation (n_workers > 1) rebuilds candidates in the
         # workers via ``_template.with_flat``.
@@ -1850,6 +1853,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             "eval_episodes": self._eval_episodes,
             "champion_reward": float(self._champion_reward),
             **({"fn_subset": list(self._fn_ids)} if self._fn_ids != _BASE_FN_IDS else {}),
+            **self._covariance_cfg(),
         }
 
     @classmethod
@@ -1865,6 +1869,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             eval_episodes=pp.get("eval_episodes", 2),
             race=pp.get("_agent_race", "random"),
             initial_fn_bias=pp.get("initial_fn_bias"),
+            covariance=pp.get("covariance") or "full",
         )
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as _f:
@@ -1880,6 +1885,8 @@ class SC2CMAESPolicy(_FrameworkCMAES):
                 try:
                     policy.load_trainer_state(ts)
                     logger.info("[SC2CMAESPolicy] loaded trainer state from %s", ts)
+                except CovarianceModeMismatch:
+                    raise  # going on would overwrite the saved distribution
                 except (ValueError, KeyError) as exc:
                     if isinstance(exc, ValueError) and policy._fn_ids != _BASE_FN_IDS:
                         raise ValueError(

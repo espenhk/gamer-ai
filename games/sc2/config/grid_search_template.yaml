@@ -46,7 +46,7 @@ training_params:
   n_sims: 5
   policy_type: sc2_genetic
   obs_spec_preset: [ladder, rich]   # 43-dim ladder vs 95-dim rich; minigame (13-dim) excluded
-  enable_belief: [false, true]      # false: obs only; true: obs+192 belief dims + scout reward
+  enable_belief: [false, true]      # false: obs only; true: obs+3072 belief dims + scout reward
   policy_params:
     population_size: 5
     elite_k: 5

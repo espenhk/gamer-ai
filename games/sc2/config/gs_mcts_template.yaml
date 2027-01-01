@@ -32,8 +32,8 @@
 #
 # Belief system: NOT compatible with tabular policies
 # ---------------------------------------------------
-# enable_belief is fixed to false.  Adding 192 belief dims on top of 43–95
-# obs dims gives 3^235–3^287 ≈ 10^112–10^137 possible states — no state
+# enable_belief is fixed to false.  Adding 3,072 belief dims on top of 15–323
+# obs dims gives 3^3087–3^3395 ≈ 10^1473–10^1620 possible states — no state
 # would ever be revisited.  Use neural_dqn for belief + Q-learning.
 
 base_name: "gs_sc2_ucb_q_v1"

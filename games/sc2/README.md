@@ -94,7 +94,7 @@ Key config parameters:
 | `patience` | `0` | Stop early if no improvement for this many consecutive sims (`0` = run all). |
 | `max_apm` | *(null)* | Actions-per-minute cap via rolling token-bucket. Unset = no limit. |
 | `apm_burst_s` | `2.0` | Token-bucket burst window in seconds (default allows ~2 s of burst). |
-| `enable_belief` | `false` | Activate fog-of-war belief + info-gain observation extension. Adds ~192 dims for default 8×8 grid. |
+| `enable_belief` | `false` | Activate fog-of-war belief + info-gain observation extension. Adds 3,072 dims with the shipped 32×32 grid. |
 
 ---
 
@@ -161,7 +161,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Seven named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Seven named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (323 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)).
 
 ### How a step's observation is built
 
@@ -361,7 +361,7 @@ All other scales are 1.
 | `sc2_lstm`, `hidden_size: 64` (default) | 43,709 | 28,605 |
 | `sc2_lstm`, `hidden_size: 16` | 7,949 | 4,173 |
 
-Use `fn_subset: minigame_move` for the evolutionary policies: CMA-ES keeps a full covariance matrix, which is about 1.6 MB at 444 weights and 600 MB at 8,732. 444 is still five times the 15-dim search, so expect slower convergence. The tabular policies are not suited to 74 dims. No training run has used this preset yet.
+Use `fn_subset: minigame_move` for the evolutionary policies: CMA-ES keeps a full covariance matrix, which needs about 14 MiB at 444 weights and 5 GiB at 8,732 ([table](#covariance-full-or-diagonal)). 444 is still five times the 15-dim search, so expect slower convergence. The tabular policies are not suited to 74 dims. No training run has used this preset yet.
 
 **Actions.** `fn_subset: minigame_move` orders whatever is selected, which after `select_army` is everyone. To order single units or clusters, see [slot selection](#slot-selection-issue-641).
 
@@ -396,13 +396,13 @@ Set `enable_belief: true` in `training_params.yaml` to activate the belief + inf
 enable_belief: true
 ```
 
-This adds **~192 extra dims** to the chosen preset (value + confidence per 8×8 minimap cell + staleness per cell, by default). The belief module tracks last-known enemy supply per region and decays confidence exponentially over time. A small intrinsic scouting reward (`scout_drive_weight` in `belief_config.yaml`) incentivises the agent to visit stale regions.
+This adds **three extra dims per minimap cell** to the chosen preset (value, confidence and staleness): 3,072 with the shipped 32×32 `region_grid`. The belief module tracks last-known enemy supply per region and decays confidence exponentially over time. A small intrinsic scouting reward (`scout_drive_weight` in `belief_config.yaml`) incentivises the agent to visit stale regions.
 
 Belief parameters live in `games/sc2/config/belief_config.yaml`:
 
 | Key | Default | Description |
 |---|---|---|
-| `region_grid` | `[8, 8]` | Minimap partition (rows × cols); determines belief vector length |
+| `region_grid` | `[32, 32]` | Minimap partition (rows × cols); determines belief vector length |
 | `decay_tau` | `30.0` | Confidence half-life in seconds |
 | `scout_drive_weight` | `0.1` | Coefficient on intrinsic per-step scouting reward |
 | `scout_horizon_s` | `60.0` | Seconds until a region reaches full staleness |
@@ -460,7 +460,7 @@ policy_params:
 
 **Why ten functions rather than one with a slot argument.** The action stays `[fn_idx, x, y, queue]`, each empty slot can be masked on its own, and the existing argmax head needs no change. A single slot output would be a number cut into ten bins, which puts an order on the slots that means nothing and cannot skip empty ones. PySC2 raw actions (`Move_pt` with `unit_tags`) would need no selection step, but `use_raw_actions` replaces the whole screen interface, so it is not used.
 
-**Cost.** Every function row is one weight per input: `minigame_split` is (14 + 2) × 84 = 1,344 weights, against 444 for `move_attack` with `minigame_move`. CMA-ES keeps a 1,344² covariance matrix (about 14 MB) and adapts it slowly. A list with only the slots a map can fill is cheaper, e.g. two marines on `CollectMineralShards`: `[no_op, select_army, Move_screen, select_slot_0, select_slot_1]` = 588.
+**Cost.** Every function row is one weight per input: `minigame_split` is (14 + 2) × 84 = 1,344 weights, against 444 for `move_attack` with `minigame_move`. CMA-ES keeps a 1,344² covariance matrix (about 124 MiB at its peak) and adapts it slowly. A list with only the slots a map can fill is cheaper, e.g. two marines on `CollectMineralShards`: `[no_op, select_army, Move_screen, select_slot_0, select_slot_1]` = 588.
 
 **What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit"; [target orders](#target-orders-issue-649) add that. No training run has used these actions yet. The open work (in-game check, slot actions for other policies, an equal-budget comparison) is tracked in [#649](https://github.com/espenhk/gamer-ai/issues/649).
 
@@ -967,11 +967,50 @@ policy_params:
   population_size: 30   # λ
   initial_sigma: 0.5    # starting step size (adapts automatically)
   eval_episodes: 2
+  # covariance: diagonal  # one variance per weight, see below
 ```
 
 The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`: only the upper
 triangle of the covariance, compressed (about 12 MB on a minigame with all functions, far less with
-an `fn_subset`); the eigendecomposition is recomputed on load.
+an `fn_subset`); the eigendecomposition is recomputed on load. With `covariance: diagonal` the
+file holds one variance per weight instead.
+
+#### Covariance: full or diagonal
+
+CMA-ES keeps by default a full covariance matrix, weights × weights. `policy_params.covariance:
+diagonal` replaces it with one variance per weight
+([sep-CMA-ES](../../docs/policies/hyperparameters.md#diagonal-covariance-sep-cma-es), also for
+`cmaes` on other games). Use it
+
+- above a few thousand weights: at the population sizes used here the full covariance barely
+  changes over a whole run (at 5,000 weights and λ = 30 its learning rate is about 6e-7 per
+  generation, against 1e-3 for the diagonal);
+- whenever the full one does not fit, which is somewhere above ten to twenty thousand weights on
+  the machines used here. The run refuses to start and names this setting.
+
+Below that, keep `full`: it learns which weights move together, and the diagonal mode cannot.
+
+Weights per observation preset and action set (`fn_subset`), and the estimated peak memory of the
+full covariance (9 × 8 × weights² bytes). "—": the action set needs inputs the preset lacks.
+Belief "on" is `enable_belief: true` with the shipped `belief_config.yaml`. The diagonal mode needs
+memory linear in the weights: under 0.3 GiB at 400,610 weights and λ = 30.
+
+| `obs_spec_preset` | Belief | Inputs | `all` | `minigame_move` | `minigame_split` | `minigame_targets` | `minigame_spread` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `minigame` | off | 15 | 1,770 / 215 MiB | 90 / <1 MiB | — | — | — |
+| `ladder` | off | 46 | 5,428 / 2.0 GiB | 276 / 5.2 MiB | — | — | — |
+| `rich` | off | 323 | 38,114 / 97 GiB | 1,938 / 258 MiB | — | — | — |
+| `move_attack` | off | 74 | 8,732 / 5.1 GiB | 444 / 14 MiB | 1,184 / 96 MiB | — | — |
+| `move_attack_split` | off | 84 | 9,912 / 6.6 GiB | 504 / 17 MiB | 1,344 / 124 MiB | — | — |
+| `move_attack_targets` | off | 94 | 11,092 / 8.2 GiB | 564 / 22 MiB | 1,504 / 155 MiB | 2,444 / 410 MiB | — |
+| `move_attack_spread` | off | 96 | 11,328 / 8.6 GiB | 576 / 23 MiB | 1,536 / 162 MiB | 2,496 / 428 MiB | 480 / 16 MiB |
+| `minigame` | on | 3,087 | 364,266 / 8.7 TiB | 18,522 / 23 GiB | — | — | — |
+| `ladder` | on | 3,118 | 367,924 / 8.9 TiB | 18,708 / 23 GiB | — | — | — |
+| `rich` | on | 3,395 | 400,610 / 11 TiB | 20,370 / 28 GiB | — | — | — |
+| `move_attack` | on | 3,146 | 371,228 / 9.0 TiB | 18,876 / 24 GiB | 50,336 / 170 GiB | — | — |
+| `move_attack_split` | on | 3,156 | 372,408 / 9.1 TiB | 18,936 / 24 GiB | 50,496 / 171 GiB | — | — |
+| `move_attack_targets` | on | 3,166 | 373,588 / 9.1 TiB | 18,996 / 24 GiB | 50,656 / 172 GiB | 82,316 / 454 GiB | — |
+| `move_attack_spread` | on | 3,168 | 373,824 / 9.2 TiB | 19,008 / 24 GiB | 50,688 / 172 GiB | 82,368 / 455 GiB | 15,840 / 17 GiB |
 
 ### Function subset (`fn_subset`)
 
@@ -1529,7 +1568,7 @@ game-agnostic `--bc` section under **Running** above and in
 | `log_stats_every_n_sims` | `10` | Log reward-component totals and action-frequency ratios every N sims/generations across all SC2 greedy loops (`0` = disable). |
 | `max_apm` | *(null)* | APM cap using a rolling token-bucket limiter measured in **game time** (`game_loop / 22.4`). `max_apm=300` means exactly 300 in-game actions per in-game minute regardless of training speed. Leave unset for no limit. |
 | `apm_burst_s` | `2.0` | Token-bucket burst window in seconds. |
-| `enable_belief` | `false` | Activate the fog-of-war belief + info-gain observation extension (adds ~192 dims for an 8×8 grid). |
+| `enable_belief` | `false` | Activate the fog-of-war belief + info-gain observation extension (adds 3,072 dims for the shipped 32×32 grid). |
 | `bc_replay_dir` | *(null)* | Directory of `.SC2Replay` files for `--bc` mode. Also settable via `--replay-dir`. |
 | `bc_player_id` | `winner` | Which player to clone: `winner`, `1`, or `2`. |
 | `bc_race` | `any` | Race filter: `terran`, `zerg`, `protoss`, or `any`. |

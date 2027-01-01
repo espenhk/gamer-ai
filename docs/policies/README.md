@@ -13,7 +13,7 @@ Framework policies live in `framework/policies.py`, with additional game-specifi
 | `epsilon_greedy` | `EpsilonGreedyPolicy` | Tabular Q-learning, ε-greedy exploration, ε decays per episode. |
 | `ucb_q` | `UCBQPolicy` | Tabular UCB1 online Q-learner (renamed from `mcts`; **not** tree search — no env cloning, builds Q/count tables over real episodes). |
 | `genetic` | `GeneticPolicy` | Population of `WeightedLinearPolicy` instances. Evolutionary selection + crossover + mutation. |
-| `cmaes` | `LinearCMAESPolicy` | `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over flat `WeightedLinearPolicy` weights. Automatic step-size + covariance adaptation. |
+| `cmaes` | `LinearCMAESPolicy` | `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over flat `WeightedLinearPolicy` weights. Automatic step-size + covariance adaptation; `covariance: diagonal` for large weight counts. |
 | `neural_dqn` | `NeuralDQNPolicy` | Deep Q-learning with replay buffer + target network. Double-DQN target, Huber loss, and gradient clipping on by default; optional Dueling architecture (see DQN knobs below). |
 | `reinforce` | `DiscreteREINFORCEPolicy` | Monte Carlo policy gradient (optional running-mean baseline). |
 | `lstm` | `LSTMCoreEvolutionPolicy` | Recurrent (LSTM) policy, trained by evolutionary search over network weights. |

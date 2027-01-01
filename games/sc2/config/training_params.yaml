@@ -126,6 +126,7 @@ policy_params:
   eval_episodes: 2         # average fitness over 2 noisy episodes per individual
   mutation_scale: 0.1
   mutation_share: 0.3      # sparse mutation — mutate 30% of weights per individual
+  # covariance: diagonal     # sc2_cmaes only: one variance per weight, for large weight counts (see README)
   # fn_subset: minigame_move # sc2_genetic / sc2_cmaes only: limit the function head (see README)
   #                          # Attack orders are masked on CollectMineralShards.
   # initial_fn_bias: {move_target_0: 3.0} # sc2_genetic / sc2_cmaes only: start a new run from this (see README)

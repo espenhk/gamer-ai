@@ -132,6 +132,7 @@ _ABBREV = {
     "elite_k": "ek",
     # cmaes policy params
     "initial_sigma": "sigma",
+    "covariance": "cov",
     # shared genetic/cmaes policy params
     "eval_episodes": "evep",
     "common_episode_seeds": "ces",
@@ -276,6 +277,7 @@ _POLICY_PARAM_MAP = {
     "mutation_scale": "mutation_scale",  # genetic (sc2_genetic / genetic)
     "mutation_share": "mutation_share",  # genetic (sc2_genetic / genetic)
     "initial_sigma": "initial_sigma",  # cmaes
+    "covariance": "covariance",  # cmaes
     "eval_episodes": "eval_episodes",  # genetic / cmaes
 }
 
@@ -303,6 +305,7 @@ _EXPECTED_POLICY_PARAM_MAP = {
     "mutation_scale": "mutation_scale",
     "mutation_share": "mutation_share",
     "initial_sigma": "initial_sigma",
+    "covariance": "covariance",
     "eval_episodes": "eval_episodes",
     "double_dqn": "double_dqn",
     "dueling": "dueling",
@@ -761,6 +764,20 @@ def _check_saved_linear_weights(weights_file: str, t: dict[str, Any]) -> None:
         check_linear_output(cfg, **asked, source=weights_file)
 
 
+def _saved_training_params(t: dict[str, Any]) -> dict[str, Any]:
+    """*t* as written to an experiment's ``training_params.yaml``.
+
+    ``main.py`` (resume, ``--eval``) reads ``policy_params`` only, and a CMA-ES
+    trainer state does not load under the other ``covariance``, so a top-level
+    ``covariance`` (a grid axis) is saved under ``policy_params``.
+    """
+    if "covariance" not in t:
+        return t
+    saved = {k: v for k, v in t.items() if k != "covariance"}
+    saved["policy_params"] = {**(t.get("policy_params") or {}), "covariance": t["covariance"]}
+    return saved
+
+
 def _setup_experiment_dir(
     adapter,
     name: str,
@@ -791,7 +808,7 @@ def _setup_experiment_dir(
     with open(reward_cfg_file, "w") as f:
         yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
     with open(training_params_file, "w") as f:
-        yaml.dump(t, f, default_flow_style=False, sort_keys=False)
+        yaml.dump(_saved_training_params(t), f, default_flow_style=False, sort_keys=False)
 
     return experiment_dir, weights_file, reward_cfg_file
 

@@ -1,7 +1,11 @@
 # Rocket League — gamer-ai integration
 
 Single-agent reinforcement learning for Rocket League via
-[RLGym](https://rlgym.org/).
+[RLGym](https://rlgym.org/) **1.2.0**.
+
+**This integration has not been run against the game.** It follows the RLGym
+1.2.0 source and is tested on a fake of it; see
+[Not verified against the game](#not-verified-against-the-game).
 
 ---
 
@@ -11,8 +15,8 @@ Single-agent reinforcement learning for Rocket League via
 |---|---|
 | **Rocket League** | Paid commercial game — must own on Steam or Epic Games. Windows only. |
 | **Bakkesmod** | Free mod for Rocket League — required for RLGym. Download from [bakkesmod.com](https://www.bakkesmod.com/). |
-| **RLGym plugin** | `rlgym_plugin` — install in Bakkesmod's plugin manager. |
-| **Python package** | `pip install rlgym` |
+| **RLGym plugin** | Ships with the RLGym 1.2.0 package. |
+| **Python package** | `rlgym==1.2.0`. RLGym 2.x has no `rlgym.make` and does not work here. |
 
 > **Platform:** Windows only (Rocket League binary). RLGym can be coordinated
 > from any OS via the `distributed/` infra, but the game process must run on
@@ -24,14 +28,18 @@ Single-agent reinforcement learning for Rocket League via
 
 1. Own and install Rocket League on Steam or Epic Games.
 2. Install Bakkesmod ([bakkesmod.com](https://www.bakkesmod.com/)).
-3. In Bakkesmod, open *Plugin manager* and install the **RLGym** plugin.
-4. Install the Python package:
+3. Install RLGym. 1.2.0 pins `pywin32==228`, which has no build for Python 3.11
+   or newer (this project needs 3.11+), so install its dependencies yourself and
+   then RLGym without them:
    ```bash
-   pip install rlgym
+   pip install "gym>=0.17" pywin32 pywinauto psutil
+   pip install --no-deps rlgym==1.2.0
    ```
-5. Run a smoke test:
+   RLGym copies its Bakkesmod plugin in during installation. If Bakkesmod's
+   plugin manager does not list it, copy `RLGym.dll` from the package by hand.
+4. Run a short experiment:
    ```bash
-   python main.py smoke --game rocket_league --no-interrupt
+   python main.py myrun --game rocket_league --no-interrupt
    ```
 
 ---
@@ -62,6 +70,11 @@ without affecting other runs.
 
 ## Observation space (142 floats, float32)
 
+Built by `games/rocket_league/obs_builder.py`: raw values (Unreal units, UU/s,
+rad/s), which the policy divides by the spec's scales once. The match has one
+car and no opponents, so the **Friendly**, **Opponent** and **Relative opponent
+1** features are always 0.
+
 | Index range | Group | Description |
 |---|---|---|
 | 0–17  | **Self car** | pos x/y/z, vel x/y/z, ang\_vel x/y/z, forward x/y/z, up x/y/z, on\_ground, has\_flip, boost\_amount |
@@ -77,7 +90,7 @@ without affecting other runs.
 | 124    | `vel_towards_ball` | Signed velocity component towards ball |
 | 125–128 | **Goal distances** | Ball/car to opponent/own goal |
 | 129–131 | **Relative opponent 1 pos** | opp1\_pos − car\_pos |
-| 132–141 | **Boost pads** | Binary availability of 10 nearest pads |
+| 132–141 | **Boost pads** | Binary availability of the 10 pads nearest the car, nearest first |
 
 See `games/rocket_league/obs_spec.py` for the full spec with normalisation
 scales.
@@ -154,18 +167,35 @@ Configured in `games/rocket_league/config/reward_config.yaml`.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `in_game_episode_s` | `300.0` | 5 minutes per episode (RLGym default match length). |
+| `in_game_episode_s` | `300.0` | 5 minutes of game time per episode; a goal ends it sooner. |
 | `tick_skip` | `8` | Physics frames per `step()` call; 8 ≈ 15 Hz. |
 | `n_sims` | `100` | Greedy generations for genetic/CMA-ES. |
 | `policy_type` | `genetic` | See [Supported policies](#supported-policies). |
 
 ---
 
-## Multi-agent / self-play
+## One car
 
-This integration runs with `team_size=3` and controls all three friendly cars.
-The same policy is shared across the team (one forward pass per car, using that
-car's own observation), while opponents remain simulator-controlled.
+RLGym is started with `team_size=1, spawn_opponents=False`: the framework drives
+a single agent. In RLGym 1.x every car in the match is controlled through the
+API (there are no built-in bot opponents), so a match with more cars would need
+a policy for each of them. `goal_conceded` can therefore only be an own goal.
+
+---
+
+## Not verified against the game
+
+- Whether RLGym 1.2.0 installs and runs on Python 3.11+ with newer `pywin32` and
+  `gym`, and with the current Rocket League and Bakkesmod (Easy Anti-Cheat has
+  to be off for Bakkesmod).
+- **Pitch and yaw order.** The env sends `throttle, steer, pitch, yaw, roll`.
+  The docstring of RLGym 1.2.0's `ActionParser` says `throttle, steer, yaw,
+  pitch, roll`. Check in the game that action 2 pitches the car.
+- The launcher: `rlgym.make` defaults to the Epic Games version; a Steam install
+  may need its `launch_preference`.
+- Units and axes of the game state as sent by the plugin, and that goals show up
+  in `blue_score` / `orange_score`.
+- `game_speed` is left at RLGym's default of 100.
 
 ---
 
@@ -179,4 +209,4 @@ distribute any Rocket League assets.
 
 `ROCKET_LEAGUE_ANALYTICS` makes **win rate** the headline (an episode ends on the first goal, so `termination_reason` is the result) and turns the racing throttle/path/finish-time panels off. The report adds a goals scored / conceded / draw table and the plots `rl_match_results.png`, `rl_ball_touches.png`, `rl_boost_usage.png`, `rl_ball_pursuit.png` and `rl_position_heatmap.png`. The heatmap reads a fixed 10x8 per-episode car-position occupancy grid (`episode_xy_hist`, 80 ints, reset every episode, emitted only on the terminal step).
 
-Not verified against real game data: the heatmap (and the boost / distance averages) assume `obs_row[car_pos_x/y]` is raw UU in the 142-dim `OBS_NAMES` layout. `rlgym.make(...)` is called without an `obs_builder`; if the default builder is in use, positions may be normalised or laid out differently and the grid would fill only a few cells. Check one real episode's heatmap before trusting it.
+The heatmap and the boost / distance averages have not been checked on real game data.

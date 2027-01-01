@@ -17,6 +17,26 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed (TORCS observations, #689)
+- The TORCS env now reads the raw SCR sensors, so each feature is scaled once by the `ObsSpec`.
+  Before, `speed_ms` reached the policy 21.6 times too large, the track edges 200 times too small,
+  and `lateral_offset_m`, `yaw_error_rad` and `track_position` were always 0 with upstream
+  `gym_torcs` (so a lateral-offset crash never fired). The speed reward now uses true m/s.
+- **Saved TORCS models from before this are refused** (`ValueError`): use a new experiment name or
+  `--re-initialize`. Their inputs cannot be reproduced by changing scales.
+- The README's install steps and track-sensor angles now follow the `gym_torcs` source. Not run
+  against TORCS.
+
+### Fixed (Rocket League against RLGym 1.2.0, #690)
+- The supported version is `rlgym==1.2.0` (2.x has no `rlgym.make`); the README has new install steps.
+- One car and no opponents (`team_size=1`); the env returned three observations before, which no
+  policy accepted. The teammate and opponent features are now always 0.
+- A new observation builder gives the spec's 142 features raw and in order, instead of RLGym's
+  normalised `DefaultObs`; an observation of another shape raises.
+- Goals and ball touches are read from the game state (they were never detected), the episode no
+  longer ends after RLGym's 225-step default, and `in_game_episode_s` counts game time.
+- Not run against the game: see the README's "Not verified against the game".
+
 ### Changed (CarRacing lookahead scale, #716)
 - `lookahead_{step}_lat` is now scaled by the distance ahead along the road, `3.5 * step`
   (17.5, 52.5 and 105 for the default steps), instead of 5.0. The features reached about 20 times

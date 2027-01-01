@@ -353,9 +353,11 @@ def test_top_level_grid_key_loads_through_the_saved_training_params(mode, tmp_pa
 
     # main.py resume reads RunConfig; --eval and --eval-model mean read policy_params.
     resumed = _make("cmaes", weights, **RunConfig.from_training_params(saved).policy_params)
-    # The full mode stores one triangle of C and mirrors it: equal up to rounding.
-    np.testing.assert_allclose(resumed._C, trained._C, rtol=1e-12)
-    assert resumed._C.ndim == (1 if mode == "diagonal" else 2)
+    # The full mode stores the upper triangle of C and mirrors it on load. The trained C
+    # is symmetric only up to rounding (rank-mu term), so the mirrored triangle is what
+    # must come back, bit for bit; the diagonal mode stores C as it is.
+    stored = trained._C if mode == "diagonal" else np.triu(trained._C) + np.triu(trained._C, 1).T
+    np.testing.assert_array_equal(resumed._C, stored)
     spec = types.SimpleNamespace(
         weights_file=weights, obs_spec=TMNF_OBS_SPEC, head_names=_HEADS, discrete_actions=None, game_name="tmnf"
     )

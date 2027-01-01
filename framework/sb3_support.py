@@ -29,6 +29,7 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
+from framework.discard import discard_sb3_leftovers
 from framework.fsio import atomic_path, replace
 from framework.run_budget import RunBudget, read_progress
 
@@ -301,6 +302,25 @@ def _resume_best(model: Any, weights_file: str, budget: RunBudget) -> tuple[floa
     return -math.inf if reward is None else reward, keep
 
 
+def _leave_leftovers_behind(weights_file: str, budget: RunBudget) -> None:
+    """A run that starts without a model inherits nothing: see :func:`discard_sb3_leftovers`."""
+    progress_path = os.path.join(os.path.dirname(os.path.abspath(weights_file)), "run_progress.json")
+    # The budget may count from another file (a grid's): only its own record is forgotten.
+    own_record = budget.progress_file is not None and os.path.realpath(budget.progress_file) == os.path.realpath(
+        progress_path
+    )
+    moved = discard_sb3_leftovers(weights_file)
+    if moved is None:
+        return
+    if own_record and os.path.exists(os.path.join(moved, "run_progress.json")):
+        budget.forget()
+    logger.warning(
+        "[sb3] starting without a model: %s of an earlier run moved to %s",
+        ", ".join(sorted(os.listdir(moved))),
+        moved,
+    )
+
+
 # Cap on the per-episode trajectories an SB3 run keeps in memory.
 _MAX_SB3_TRACES = 400
 _SB3_TRACE_SAMPLE_EVERY = 2  # record position every N steps, as framework.training does
@@ -473,14 +493,20 @@ def _make_sim_recorder(
                     self.best_sim = sim_idx
                     self.sims_since_improve = 0
                     if not keep_best:
-                        if not chunk.active:
-                            # Before the model: cut short, the record can only ask for too much.
-                            _write_best_record(weights_file, reward)
-                        _atomic_save(self.model.save, best_path)
+
+                        def _model_then_score(tmp: str, score: float = reward) -> None:
+                            # Serialise, write the score, and only then is the model renamed into place:
+                            # cut short, the record can only ask for too much.
+                            self.model.save(tmp)
+                            if chunk.active:
+                                # Score only: iterations_done still names the last checkpoint.
+                                chunk.best_reward = score
+                                chunk.flush()
+                            else:
+                                _write_best_record(weights_file, score)
+
+                        _atomic_save(_model_then_score, best_path)
                         if chunk.active:
-                            # Score only: iterations_done still names the last checkpoint.
-                            chunk.best_reward = reward
-                            chunk.flush()
                             _drop_best_record(weights_file)
                 else:
                     self.sims_since_improve += 1
@@ -611,6 +637,11 @@ def run_sb3_loop(
             budget.done, budget.target = already_done, target_timesteps
             budget.flush()
 
+        if before_training is not None:
+            before_training()  # the model is built: nothing below can refuse the run
+        if not resumed and not stop.requested:
+            _leave_leftovers_behind(weights_file, budget)
+
         greedy_sims: list = []
         first_episode = budget.episodes
         checkpoint_freq = int(policy._params.get("checkpoint_freq", 10_000))
@@ -627,8 +658,6 @@ def run_sb3_loop(
             keep_best=keep_best,
         )
 
-        if before_training is not None:
-            before_training()  # the model is built: nothing below can refuse the run
         if remaining_timesteps > 0 and not budget.exhausted(already_done) and not stop.requested:
             model.learn(
                 total_timesteps=remaining_timesteps,

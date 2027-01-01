@@ -72,7 +72,9 @@ class RunBudget:
         self._clock = clock
         self._last_flush = clock()
         self._save: Callable[[], None] | None = None
-        data = read_progress(progress_file) if progress_file and not fresh else {}
+        self._restore(read_progress(progress_file) if progress_file and not fresh else {})
+
+    def _restore(self, data: dict) -> None:
         self.done = int(data.get("iterations_done") or 0)
         self.episodes = int(data.get("episodes") or 0)
         self.best_reward = float(data["best_reward"]) if data.get("best_reward") is not None else -math.inf
@@ -82,6 +84,10 @@ class RunBudget:
         self.baseline_s: float | None = data.get("baseline_s")
         #: Newest step this invocation logged (SB3 only); see :meth:`note_step`.
         self.last_step: int | None = None
+
+    def forget(self) -> None:
+        """Start counting from nothing: the record was an earlier run's."""
+        self._restore({})
 
     def note_step(self, step: int) -> None:
         """Record that training has logged *step*, without moving ``iterations_done``."""

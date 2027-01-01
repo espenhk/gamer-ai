@@ -21,7 +21,7 @@ from games.sc2.obs_spec import get_spec
 
 #: A coordinator whose worker has died waits forever, so no grid here is waited for without a limit.
 _TIMEOUT_S = 60.0  # the end-to-end grids, which train
-_SHORT_TIMEOUT_S = 15.0  # the per-game cases, under a second each; all must fit in the CI job
+_SHORT_TIMEOUT_S = 8.0  # the per-game cases, under a second each; all must fit in the CI job
 _WORKER_THREAD = "grid-worker"
 _REPO_GAMES = Path(__file__).resolve().parents[1] / "games"
 

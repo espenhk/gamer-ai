@@ -30,7 +30,13 @@ from distributed.protocol import ComboSpec
 from distributed.worker import run_worker
 from framework import bc, cmaes, discard, training
 from framework.base_env import BaseGameEnv
-from framework.discard import DiscardError, discard_saved_policy, restore_discarded, saved_policy_paths
+from framework.discard import (
+    DiscardError,
+    discard_saved_policy,
+    discard_sb3_leftovers,
+    restore_discarded,
+    saved_policy_paths,
+)
 from framework.gym_support import GymnasiumEnv
 from framework.obs_fingerprint import fingerprint_path
 from framework.policies import WeightedLinearPolicy
@@ -566,6 +572,42 @@ def test_the_score_record_moves_with_the_model(tmp_path):
     made = Path(discard_saved_policy(str(tmp_path / WEIGHTS)))
 
     assert (made / record).read_text() == "r" and not (tmp_path / record).exists()
+
+
+def test_leftover_sets_are_pruned_among_themselves_only(tmp_path):
+    weights = str(tmp_path / WEIGHTS)
+
+    def _leftovers(text):
+        _write(tmp_path, {"policy_weights_sb3_replay_buffer.pkl": text})
+        return Path(discard_sb3_leftovers(weights))
+
+    def _policy(text):
+        _write(tmp_path, {WEIGHTS: text})
+        return Path(discard_saved_policy(weights))
+
+    policies = [_policy(str(i)) for i in range(5)]
+    for i in range(4):
+        newest = _leftovers(str(i))
+
+    # Only the newest leftovers set stays, and no policy set was counted or removed.
+    assert sorted((tmp_path / "discarded").iterdir()) == sorted([*policies, newest])
+    assert (newest / "policy_weights_sb3_replay_buffer.pkl").read_text() == "3"
+
+    later = [_policy(str(i)) for i in range(5, 11)]
+
+    # Policy sets keep their own limit of 5 and never remove the leftovers set.
+    assert sorted((tmp_path / "discarded").iterdir()) == sorted([*later[-5:], newest])
+
+
+def test_a_renamed_leftover_set_is_kept(tmp_path):
+    weights = str(tmp_path / WEIGHTS)
+    _write(tmp_path, {"policy_weights_sb3_replay_buffer.pkl": "a"})
+    Path(discard_sb3_leftovers(weights)).rename(tmp_path / "discarded" / "my-buffer")
+    _write(tmp_path, {"policy_weights_sb3_replay_buffer.pkl": "b"})
+
+    newest = Path(discard_sb3_leftovers(weights))
+
+    assert sorted((tmp_path / "discarded").iterdir()) == sorted([newest, tmp_path / "discarded" / "my-buffer"])
 
 
 @pytest.mark.parametrize("linked", [WEIGHTS, "policy_weights_sb3_replay_buffer.pkl"])

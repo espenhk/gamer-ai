@@ -29,6 +29,25 @@ formatting, internal refactors with no behaviour change — can be skipped.
   with `--re-initialize` the grid is refused before any folder is written.
 - `docs/distributed.md` lists `bc_summary.json` among the files to copy to another machine.
 
+### Fixed — SB3 best-model records: leftover files and a kill window (issue #717)
+
+- An SB3 run that starts without a model (no checkpoint, no `*_sb3_model.zip`; also a
+  `warm_start_from` run) no longer inherits a leftover `run_progress.json`, `*_sb3_best.json`,
+  replay buffer or TMNF best lap: they are moved, untouched, into
+  `discarded/<timestamp>-leftovers/`. Only the newest such set is kept, counted apart from the
+  policy sets. Before, a leftover score could stop a better model from being saved, and a run
+  killed before its first checkpoint resumed with the leftover buffer. A budgeted such run counts
+  its episodes from 0.
+- The score of a new best SB3 model is now written after the model is serialised and just before it
+  is renamed into place. Under a run budget a kill could let a worse episode replace the new best.
+
+### Fixed (long_run.py old snapshots without a recorded track, #738)
+- A snapshot made before `long_run.py` recorded the folder and `--track`, holding no finished chunk, is now
+  refused (exit 2, nothing written or pushed) unless `--track` is given, instead of training the config's
+  default track after a warning. This includes calls on the machine that made it, so add `--track` to a
+  scheduled command that hits this. Snapshots with a finished chunk, and runs started now, are not affected.
+- `docs/long_runs.md`: machines sharing the branch of a run started by name should be on the same code version.
+
 ### Fixed (SC2 headless install disk check, #736)
 - `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
   Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`

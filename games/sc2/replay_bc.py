@@ -1051,6 +1051,7 @@ def _fit_bc_dqn(
     obs_spec: ObsSpec,
     *,
     episode_starts: np.ndarray | None,
+    hidden_sizes: list[int] | None = None,
     seed: int | None,
 ) -> tuple[Any, float]:
     """Pre-fill an SC2NeuralDQNPolicy replay buffer with demonstration transitions.
@@ -1064,7 +1065,7 @@ def _fit_bc_dqn(
     from games.sc2.actions import DISCRETE_ACTIONS
     from games.sc2.sc2_policies import SC2NeuralDQNPolicy
 
-    policy = SC2NeuralDQNPolicy(obs_spec=obs_spec, seed=seed)
+    policy = SC2NeuralDQNPolicy(obs_spec=obs_spec, hidden_sizes=hidden_sizes, seed=seed)
     n = len(obs_arr)
     da = DISCRETE_ACTIONS  # (M, 4)
 
@@ -1471,8 +1472,9 @@ def fit_bc(
         raise ``ValueError``.
 
     hidden_sizes :
-        MLP trunk hidden-layer widths (``"sc2_reinforce"`` and
-        ``"sc2_neural_net"`` only).  Defaults to ``[128, 64]``.
+        Hidden-layer widths of ``"sc2_reinforce"`` and ``"sc2_neural_net"``
+        (default ``[128, 64]``) and of ``"sc2_neural_dqn"`` (default: the
+        policy's own).
     bc_epochs :
         Full passes over the dataset (gradient targets only).
     bc_learning_rate :
@@ -1579,6 +1581,7 @@ def fit_bc(
             act_arr,
             obs_spec,
             episode_starts=dataset.get("episode_starts"),
+            hidden_sizes=hidden_sizes,
             seed=seed,
         )
 

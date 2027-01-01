@@ -104,27 +104,9 @@ def play_episode(env, policy) -> float:
 
 
 def _load_champion(weights_file: str, training_params: dict):
-    from framework.obs_fingerprint import check_obs_fingerprint
-    from games.sc2.obs_spec import get_spec
     from games.sc2.play import _load_champion_policy
 
-    map_name = training_params["map_name"]
-    preset = training_params.get("obs_spec_preset")
-    enable_belief = bool(training_params.get("enable_belief", False))
-    if training_params.get("policy_type") in ("sc2_genetic", "sc2_cmaes") and not enable_belief:
-        from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
-
-        # Loaded here rather than through _load_champion_policy to keep the
-        # race action mask the champion was trained with.
-        obs_spec = get_spec(map_name, preset=preset)
-        check_obs_fingerprint(weights_file, obs_spec)
-        return SC2MultiHeadLinearPolicy.load(
-            weights_file,
-            obs_spec,
-            race=training_params.get("agent_race", "random"),
-            fn_ids=(training_params.get("policy_params") or {}).get("fn_subset"),
-        )
-    return _load_champion_policy(weights_file, map_name, obs_spec_preset=preset, enable_belief=enable_belief)
+    return _load_champion_policy(weights_file, training_params["map_name"], training_params)
 
 
 def score_experiment(experiment_dir: str | Path, episodes: int) -> dict:

@@ -185,3 +185,40 @@ def test_supported_targets_covers_all_per_target_fitters():
         "ucb_q",
     }
     assert set(a.supported_targets) == expected
+
+
+def _fit_bc_kwargs(training_params: dict) -> dict:
+    """The arguments ``SC2BCAdapter.fit_bc`` passes to the fitter for *training_params*."""
+    with patch("games.sc2.replay_bc.fit_bc") as fit:
+        SC2BCAdapter().fit_bc({}, SC2_MINIGAME_OBS_SPEC, target="sc2_reinforce", training_params=training_params)
+    return fit.call_args.kwargs
+
+
+@pytest.mark.parametrize(
+    ("setting", "argument", "value"),
+    [
+        ("hidden_sizes", "hidden_sizes", [24, 12]),
+        ("n_bins", "n_bins", 5),
+        ("hidden_size", "bc_lstm_hidden_size", 16),
+    ],
+)
+def test_policy_setting_is_read_from_policy_params(setting, argument, value):
+    """Issue #677: the form the training run itself reads."""
+    assert _fit_bc_kwargs({"policy_params": {setting: value}})[argument] == value
+
+
+def test_policy_params_wins_over_the_top_level():
+    kwargs = _fit_bc_kwargs(
+        {"hidden_sizes": [8], "n_bins": 2, "policy_params": {"hidden_sizes": [24], "n_bins": 5, "hidden_size": 16}}
+    )
+    assert (kwargs["hidden_sizes"], kwargs["n_bins"], kwargs["bc_lstm_hidden_size"]) == ([24], 5, 16)
+
+
+def test_top_level_settings_still_work():
+    kwargs = _fit_bc_kwargs({"hidden_sizes": [8], "n_bins": 2, "bc_lstm_hidden_size": 8})
+    assert (kwargs["hidden_sizes"], kwargs["n_bins"], kwargs["bc_lstm_hidden_size"]) == ([8], 2, 8)
+
+
+def test_bc_lstm_hidden_size_wins_over_the_policy_size():
+    kwargs = _fit_bc_kwargs({"bc_lstm_hidden_size": 8, "policy_params": {"hidden_size": 16}})
+    assert kwargs["bc_lstm_hidden_size"] == 8

@@ -112,20 +112,26 @@ class SC2BCAdapter:
     ) -> tuple[Any, float]:
         from games.sc2.replay_bc import fit_bc as _fit
 
+        # Policy settings: policy_params (what the training run reads) wins
+        # over the top level of training_params.
+        pp = training_params.get("policy_params") or {}
+        settings = {**training_params, **pp}
+
         return _fit(
             dataset,
             obs_spec,
             target=target,
-            hidden_sizes=training_params.get("hidden_sizes"),
+            hidden_sizes=settings.get("hidden_sizes"),
             bc_epochs=training_params.get("bc_epochs", 10),
             bc_learning_rate=training_params.get("bc_learning_rate", 1e-3),
             bc_batch_size=training_params.get("bc_batch_size", 256),
             bc_ignore_noop=training_params.get("bc_ignore_noop", True),
             seed=training_params.get("seed"),
             n_channels=training_params.get("_n_channels", 1),
-            n_bins=training_params.get("n_bins", 3),
-            bc_lstm_hidden_size=training_params.get("bc_lstm_hidden_size", 64),
-            fn_subset=(training_params.get("policy_params") or {}).get("fn_subset"),
+            n_bins=settings.get("n_bins", 3),
+            # The BC-only key, else the sc2_lstm policy's own size.
+            bc_lstm_hidden_size=training_params.get("bc_lstm_hidden_size") or settings.get("hidden_size", 64),
+            fn_subset=pp.get("fn_subset"),
         )
 
 

@@ -23,9 +23,9 @@ reward_params:
   centerline_weight: [-0.1, -0.5]    # 2-way sweep
 ```
 
+Creates one experiment per Cartesian-product combination (3 × 2 = 6 here). Names encode only varied params: `gs_v1__ms0.05__cw_n0.1`.
+
 Two settings are lists themselves: for `screen_layers` / `minimap_layers` (`sc2_cnn`) a plain
 list is the value, and only a list of lists is a sweep. Other list settings, such as
 `hidden_sizes`, go as a plain list under `training_params.policy_params`; at the top level
 they are a sweep (`hidden_sizes: [[64, 64], [128, 128]]` compares two networks).
-
-Creates one experiment per Cartesian-product combination (3 × 2 = 6 here). Names encode only varied params: `gs_v1__ms0.05__cw_n0.1`.

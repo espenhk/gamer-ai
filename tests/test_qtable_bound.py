@@ -13,12 +13,12 @@ N_ACTIONS = 3
 
 def _build(cls, max_states):
     spec = ObsSpec([ObsDim("a", 1.0, ""), ObsDim("b", 1.0, "")])
-    # 1000 bins over [-3, 3] makes obs spaced 0.05 apart map to distinct states
+    # 1000 bins over [-1, 1] makes obs spaced 0.05 apart map to distinct states
     return cls(spec, np.eye(N_ACTIONS, dtype=np.float32), n_bins=1000, max_states=max_states)
 
 
 def _step(p, i):
-    obs = np.array([-2.9 + 0.05 * i, 0.0], dtype=np.float32)
+    obs = np.array([-0.99 + 0.05 * i, 0.0], dtype=np.float32)
     p.update(obs, 0, 1.0, obs, False)
 
 

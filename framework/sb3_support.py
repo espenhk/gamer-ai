@@ -15,6 +15,7 @@ cheap — it is only imported when a ``LOOP_TYPE == "sb3"`` policy actually runs
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import logging
 import math
@@ -305,54 +306,94 @@ _MAX_SB3_TRACES = 400
 _SB3_TRACE_SAMPLE_EVERY = 2  # record position every N steps, as framework.training does
 
 
+@dataclasses.dataclass
+class _Buffer:
+    """One env's samples of the episode in flight."""
+
+    steps: int = 0
+    xs: list = dataclasses.field(default_factory=list)
+    zs: list = dataclasses.field(default_factory=list)
+    speeds: list = dataclasses.field(default_factory=list)
+    times: list = dataclasses.field(default_factory=list)
+    inputs: list = dataclasses.field(default_factory=list)
+    throttle_counts: list = dataclasses.field(default_factory=lambda: [0, 0, 0])  # brake, coast, accel
+
+
 class _TraceSampler:
     """Keep an evenly thinned, bounded sample of episode trajectories.
 
-    Positions are buffered per env and cleared at each episode end.  Every
+    Samples are buffered per env and cleared at each episode end.  Every
     ``stride``-th episode (and every new best) keeps a ``RunTrace``; once more
     than ``_MAX_SB3_TRACES`` are held, the stride doubles and the others are
-    dropped, so memory does not grow with run length.
+    dropped, so memory does not grow with run length.  Where the env reports
+    race times (``info["race_time_ms"]``), the first finished and the fastest
+    lap also keep theirs.
     """
 
     def __init__(self) -> None:
-        self._buffers: dict[int, tuple[int, list, list, list]] = {}
+        self._buffers: dict[int, _Buffer] = {}
         self._kept: list[tuple[int, Any]] = []  # (index into greedy_sims, sim)
+        self._first_lap: Any = None
+        self._best_lap: Any = None
         self.stride = 1
 
     def step(self, env_idx: int, info: dict) -> None:
         if "pos_x" not in info:
             return
-        steps, xs, zs, speeds = self._buffers.get(env_idx, (0, [], [], []))
-        steps += 1
-        if steps % _SB3_TRACE_SAMPLE_EVERY == 0:
-            xs.append(float(info["pos_x"]))
-            zs.append(float(info.get("pos_z", 0.0)))
+        buf = self._buffers.setdefault(env_idx, _Buffer())
+        buf.steps += 1
+        inputs = info.get("applied_inputs")  # (accel, brake, steer) as the game got them
+        if inputs is not None:
+            buf.throttle_counts[2 if inputs[0] >= 0.5 else 0 if inputs[1] >= 0.5 else 1] += 1
+        if buf.steps % _SB3_TRACE_SAMPLE_EVERY == 0:
+            buf.xs.append(float(info["pos_x"]))
+            buf.zs.append(float(info.get("pos_z", 0.0)))
             if "speed_ms" in info:
-                speeds.append(float(info["speed_ms"]))
-        self._buffers[env_idx] = (steps, xs, zs, speeds)
+                buf.speeds.append(float(info["speed_ms"]))
+            if "race_time_ms" in info:
+                buf.times.append(int(info["race_time_ms"]))
+            if inputs is not None:
+                buf.inputs.append(tuple(inputs))
 
     def finish(self, env_idx: int, sim: Any, info: dict, best: Any) -> None:
         """Attach the buffered trajectory to *sim* if sampled; reset the buffer."""
         from framework.analytics import RunTrace
 
-        _, xs, zs, speeds = self._buffers.pop(env_idx, (0, [], [], []))
-        if not xs or not (sim.improved or sim.sim % self.stride == 0):
+        buf = self._buffers.pop(env_idx, None) or _Buffer()
+        sim.throttle_counts = buf.throttle_counts
+        new_lap = bool(buf.times) and sim.finish_time_s is not None
+        first_lap = new_lap and self._first_lap is None
+        best_lap = new_lap and (self._best_lap is None or sim.finish_time_s < self._best_lap.finish_time_s)
+        if not buf.xs or not (sim.improved or sim.sim % self.stride == 0 or first_lap or best_lap):
             return
         sim.trace = RunTrace(
-            pos_x=xs,
-            pos_z=zs,
-            throttle_state=[],
+            pos_x=buf.xs,
+            pos_z=buf.zs,
+            throttle_state=buf.inputs,
             total_reward=sim.reward,
             track_progress=sim.final_track_progress,
             finished=sim.finish_time_s is not None or sim.laps_completed > 0 or bool(info.get("finished")),
-            speed_trace=speeds,
+            speed_trace=buf.speeds,
+            time_ms=buf.times,
+            throttle_every=_SB3_TRACE_SAMPLE_EVERY if buf.inputs else 1,
         )
+        if first_lap:
+            self._first_lap = sim
+        if best_lap:
+            self._best_lap = sim
         self._kept.append((sim.sim, sim))
-        while len(self._kept) > _MAX_SB3_TRACES:
+        # The lap traces are held on top of the cap, so that thinning always ends.
+        while sum(s is not self._first_lap and s is not self._best_lap for _, s in self._kept) > _MAX_SB3_TRACES:
             self.stride *= 2
             kept = []
             for index, other in self._kept:
-                if index % self.stride == 0 or other is best or (other is sim and sim.improved):
+                if (
+                    index % self.stride == 0
+                    or other is best
+                    or other is self._first_lap
+                    or other is self._best_lap
+                    or (other is sim and sim.improved)
+                ):
                     kept.append((index, other))
                 else:
                     other.trace = None

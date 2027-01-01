@@ -101,6 +101,10 @@ the game's clock and `probe_s` is applied without dividing by `speed`.
 once at the start of each phase. `set_…` is called each simulation to
 apply the progressive schedule.
 
+`hold_saved_artifacts(held)` (default no-op) is for an env that writes files beside the saved
+policy (TMNF's best lap): with `--re-initialize` the framework holds it until the old policy has
+been moved to `discarded/`.
+
 ## Episode seeds (optional capability)
 
 An env that can replay an episode on request may define:

@@ -772,6 +772,11 @@ The `mtb` configs use [`fn_subset: minigame_move`](#function-subset-fn_subset) (
 - `long_cmaes_mtb`: `population_size: 32`, 625 generations, `initial_sigma: 1.0`. The standard default population for n = 90 is 4 + ⌊3 ln 90⌋ = 17; 32 is about double because a two-episode fitness is noisy and the larger rank-μ update averages that out. Over 625 generations the covariance learning rates (about 0.002 per generation) add up to roughly one time constant, so the covariance does adapt. σ₀ = 1.0 because the spatial head has no bias term (the near-constant `selected_avg_hp` stands in for one) and needs weights of a few units to follow the beacon.
 - `long_genetic_mtb`: population, elites and mutation settings are as before, but `adaptive_mutation` is
   [off under common episode seeds](#common-episode-seeds-minigames). Not yet shown to learn on real SC2.
+- `long_dqn_mtb` (issue #712): `sc2_neural_dqn`, `hidden_sizes: [32, 32]`, 20,000 episodes (about 240 steps each; roughly
+  16 hours of training on one 4-core machine, one game instance), epsilon from 1.0 to 0.05 over the first 300,000 steps.
+  Same map, observation and reward as `long_cmaes_mtb`; no `fn_subset` (the policy picks from `DISCRETE_ACTIONS`) and no
+  common episode seeds. Two short real-game chunks resumed with step count, epsilon and replay buffer intact, also
+  from the snapshot branch alone; the settings themselves are not yet shown to solve the map.
 
 For `long_cmaes_mtb`, check at about 200 generations before spending the rest: score both the champion and the
 distribution mean (they can differ widely, see Results), over 100 fresh episodes each. Continue if the mean is clearly

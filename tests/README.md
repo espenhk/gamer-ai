@@ -45,6 +45,7 @@
   - [test\_utils.py — math/state-extraction utils](#test_utilspy--mathstate-extraction-utils)
   - [test\_track.py — centreline geometry helpers](#test_trackpy--centreline-geometry-helpers)
   - [test\_tmnf\_steering\_sign.py — TMNF steering sign convention (issue #601)](#test_tmnf_steering_signpy--tmnf-steering-sign-convention-issue-601)
+  - [test\_tmnf\_simple\_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)](#test_tmnf_simple_policypy--tmnf-simplepolicy-response-and-model-car-laps-issue-609)
   - [test\_version.py — git-tag version + `code_version()` reporting](#test_versionpy--git-tag-version--code_version-reporting)
   - [test\_next\_version.py — release-tag selection](#test_next_versionpy--release-tag-selection-githubscriptsnext_versionpy)
   - [test\_release\_script.py — `scripts/release.py`](#test_release_scriptpy--scriptsreleasepy)
@@ -798,6 +799,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_tmnf_steering_sign.py — TMNF steering sign convention (issue #601)
 - synthetic poses on a straight centreline, through `StateData`, `RLClient._compute_yaw_error` and `TMNFEnv._build_obs`: signs of `yaw_error_rad` (car turned left / right) and `lateral_offset_m` (left / right of the line), and `SimplePolicy` / `PDHeadingController` steering back towards the track
 - lookahead signs on a bending centreline: `_yaw` positive for a left turn, `_lat` positive for a waypoint to the right
+
+### test_tmnf_simple_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)
+- heading and lateral response: sign, size and saturation at full steer (`PDHeadingController` too); constructor overrides; throttle / coast / brake around the speed cap
+- closed loop on the shipped A01, A02, A03 and A05 centrelines with a kinematic car (curvature estimated from the replays, delayed action): the defaults finish within 10 m of the line; the old gain at full throttle leaves it on A03. Not the game: no slip, slopes or walls
 
 ### test_version.py — git-tag version + `code_version()` reporting
 - `FALLBACK_VERSION` and `package_version()` are SemVer-shaped

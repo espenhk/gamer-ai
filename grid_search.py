@@ -55,7 +55,6 @@ from framework.policies import (
     DEFAULT_N_BINS,
     LINEAR_OUTPUT_KEYS,
     check_linear_output,
-    check_qtable_binning,
     check_saved_qtable,
 )
 
@@ -380,19 +379,85 @@ def _base_n_bins(training_spec: dict[str, Any]) -> int:
     return DEFAULT_N_BINS if isinstance(n_bins, list) else n_bins
 
 
-def _check_bc_qtable(bc_warmstart_dir: str, combos: list[dict[str, Any]]) -> None:
-    """Refuse a BC Q-table that a combo could not load, before any combo is written."""
-    table = os.path.join(bc_warmstart_dir, "policy_weights_qtable.npz")
-    if not os.path.exists(table):
+def _map_combos(base_name: str, map_specs: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """``(name, training_params)`` of every combo of every map's grid."""
+    out = []
+    for spec in map_specs:
+        combos, varied_keys = _expand_grid(spec, {})
+        for combo in combos:
+            name = _make_experiment_name(base_name, combo.get("_flat", {}), varied_keys)
+            out.append((name, combo["training_params"]))
+    return out
+
+
+def _check_bc_qtable(
+    bc_warmstart_dir: str,
+    adapter: Any,
+    combos: list[tuple[str, dict[str, Any]]],
+    track_override: str | None,
+) -> None:
+    """Refuse a BC Q-table that some combo could not load, before any combo is written.
+
+    Each combo is checked with its own observation spec, action count, ``n_bins``
+    and ``max_states``.  *combos* are ``(name, training_params)``.
+    """
+    weights_file = os.path.join(bc_warmstart_dir, "policy_weights.yaml")
+    if not os.path.exists(os.path.join(bc_warmstart_dir, "policy_weights_qtable.npz")):
         return
-    for n_bins in sorted({_combo_n_bins(c["training_params"]) for c in combos}):
+    refused: dict[str, list[str]] = {}
+    for name, t in combos:
+        if t.get("policy_type") not in _TABULAR_POLICY_TYPES:
+            continue
+        experiment_dir, combo_weights, reward_cfg_file = _experiment_paths(adapter, name, t, track_override)
+        params = _build_policy_params(t)
+        spec = adapter.build_game_spec(
+            name, experiment_dir, combo_weights, reward_cfg_file, {**t, "policy_params": dict(params)}, track_override
+        )
         try:
-            check_qtable_binning(table, n_bins)
+            check_saved_qtable(
+                weights_file,
+                spec.obs_spec,
+                len(spec.discrete_actions),
+                params.get("n_bins", DEFAULT_N_BINS),
+                params.get("max_states"),
+            )
         except ValueError as exc:
-            raise ValueError(
-                f"{exc}\nThis is a BC warm-start table: delete {bc_warmstart_dir} to run BC again, "
-                "and sweep n_bins only at the value the BC run used (bc.n_bins)."
-            ) from exc
+            # The advice for a run's own table (--re-initialize) does not apply to this one.
+            refused.setdefault(str(exc).split(" Train under a new")[0], []).append(f"{t.get('map_name', '')} {name}")
+    if refused:
+        listed = "\n".join(f"  {', '.join(names)}: {reason}" for reason, names in refused.items())
+        raise ValueError(
+            f"The BC warm-start table in {bc_warmstart_dir} cannot be used by these combo(s):\n{listed}\n"
+            f"To go on, delete {bc_warmstart_dir} to run BC again (inline 'bc:' section) or make another table "
+            "(--bc-warmstart-dir), with the combos' observations and settings."
+        )
+
+
+def _check_bc_observations(
+    bc_obs_spec: Any, bc_target: str, map_specs: list[dict[str, Any]], track_override: str | None
+) -> None:
+    """Refuse a tabular inline BC whose table some combo could not look states up in."""
+    from games.sc2.adapter import _get_obs_spec
+
+    def observation(spec: Any) -> tuple:
+        return tuple(zip(spec.names, spec.scales.tolist()))
+
+    wanted = observation(bc_obs_spec)
+    other: list[str] = []
+    for name, t in _map_combos("combo", map_specs):
+        map_name = track_override or t.get("map_name", "MoveToBeacon")
+        spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), bool(t.get("enable_belief", False)))
+        if observation(spec) != wanted:
+            other.append(
+                f"{map_name} (obs_spec_preset={t.get('obs_spec_preset')}, enable_belief="
+                f"{t.get('enable_belief', False)}: {spec.dim} features)"
+            )
+    if other:
+        raise ValueError(
+            f"BC would build its {bc_target} table over {bc_obs_spec.dim} features, but the grid has combos with "
+            f"another observation: {'; '.join(dict.fromkeys(other))}. A Q-table cannot be continued with another "
+            "observation. Run one grid per observation, each with its own base_name."
+        )
 
 
 def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
@@ -503,6 +568,7 @@ def _run_inline_bc(
     training_spec: dict[str, Any],
     track_override: str | None,
     game_name: str,
+    map_specs: list[dict[str, Any]] | None = None,
 ) -> str:
     """Run BC pre-training from the grid config ``bc:`` section.
 
@@ -588,6 +654,9 @@ def _run_inline_bc(
                 "a Q-table cannot be continued with another n_bins. Use one n_bins in the grid, and the same one "
                 "in bc.n_bins if set."
             )
+
+    if bc_target in _TABULAR_POLICY_TYPES:
+        _check_bc_observations(obs_spec, bc_target, map_specs or [training_spec], track_override)
 
     logger.info(
         "=== Inline BC pre-training (target=%s, replay_dir=%s) ===",
@@ -1176,8 +1245,6 @@ def _run_map_grid(
 
     if bc_warmstart_dir is not None:
         _validate_bc_warmstart_combos(bc_warmstart_dir, combos, names)
-        if not re_initialize:
-            _check_bc_qtable(bc_warmstart_dir, combos)
         logger.info("BC warm-start directory: %s", bc_warmstart_dir)
     if not re_initialize:
         # Every combo before any is written: --distribute sets all folders up in one go.
@@ -1504,6 +1571,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # BC warm-start: resolve warmstart dir once (before any map loop).
     # ------------------------------------------------------------------
+    map_specs = [{**training_spec, map_axis_key: v} for v in map_values] if map_axis_key else [training_spec]
     bc_warmstart_dir: str | None = None
     if args.bc_warmstart_dir and bc_cfg:
         logger.warning(
@@ -1517,7 +1585,12 @@ def main() -> None:
         bc_spec = dict(training_spec)
         if map_axis_key is not None:
             bc_spec[map_axis_key] = map_values[0]
-        bc_warmstart_dir = _run_inline_bc(bc_cfg, adapter, base_name, bc_spec, track_override, game_name)
+        bc_warmstart_dir = _run_inline_bc(
+            bc_cfg, adapter, base_name, bc_spec, track_override, game_name, map_specs=map_specs
+        )
+    # Every combo of every map, before any folder is written.
+    if bc_warmstart_dir is not None and not args.re_initialize:
+        _check_bc_qtable(bc_warmstart_dir, adapter, _map_combos(base_name, map_specs), track_override)
 
     # ------------------------------------------------------------------
     # Distributed mode: resolve all kwargs once before any map loop.

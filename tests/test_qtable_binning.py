@@ -7,6 +7,8 @@ CI job that has their dependency: ``test_gym_classic_qtable.py``,
 
 import collections
 import hashlib
+import json
+import shutil
 import sys
 import tracemalloc
 from pathlib import Path
@@ -148,15 +150,6 @@ def test_converted_pickle_table_is_refused(tmp_path):
     assert load_qtable_npz(path)[0]
     with pytest.raises(ValueError, match="state encoding 1"):
         check_qtable_binning(path, DEFAULT_N_BINS)
-
-
-def test_grid_refuses_an_unusable_bc_table_before_any_combo(tmp_path):
-    _spec, weights = _trained(tmp_path)
-    Path(weights).with_name("w_qtable.npz").rename(tmp_path / "policy_weights_qtable.npz")
-    good = {"training_params": {"policy_params": {}}}
-    grid_search._check_bc_qtable(str(tmp_path), [good])
-    with pytest.raises(ValueError, match="delete .* to run BC again"):
-        grid_search._check_bc_qtable(str(tmp_path), [good, {"training_params": {"n_bins": 3}}])
 
 
 # -- through main.main(), as `python main.py <name> --game gym_classic` runs -------------
@@ -461,6 +454,76 @@ def test_grid_with_a_bc_warm_start_checks_resumed_folders_first(in_tmp, monkeypa
     with pytest.raises(ValueError, match="state encoding 1"):
         _run_grid(monkeypatch, rerun, "--bc-warmstart-dir", str(bc_dir))
     assert _grid_tree(root) == before
+
+
+def _bc_dir(tmp_path, monkeypatch, **training_params):
+    """A BC warm-start directory: the champion of a one-combo grid run."""
+    _run_grid(monkeypatch, _grid(tmp_path, **training_params))
+    [table] = (tmp_path / "experiments").rglob("policy_weights_qtable.npz")
+    bc_dir = tmp_path / "bc"
+    shutil.copytree(table.parent, bc_dir)
+    shutil.rmtree(tmp_path / "experiments")
+    (bc_dir / "bc_summary.json").write_text('{"bc_target": "epsilon_greedy"}')
+    return bc_dir
+
+
+def _change_a_scale(bc_dir):
+    record = bc_dir / "policy_weights_obs_scales.json"
+    data = json.loads(record.read_text())
+    data["scales"][0] *= 10
+    record.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("distribute", [False, True])
+def test_bc_warm_start_table_of_other_scales_is_refused_before_any_write(distribute, in_tmp, monkeypatch):
+    bc_dir = _bc_dir(in_tmp, monkeypatch)
+    _change_a_scale(bc_dir)
+    config = _grid(in_tmp, alpha=[0.1, 0.2])
+    before = _grid_tree(in_tmp)
+    flags = ["--distribute", "--port", "0", "--local-workers", "1"] if distribute else []
+    with pytest.raises(ValueError) as refusal:
+        _run_grid(monkeypatch, config, "--bc-warmstart-dir", str(bc_dir), *flags)
+    message = str(refusal.value)
+    assert str(bc_dir) in message and "cart_position" in message and "g__alpha" in message
+    assert "gamer-ai-bc-" not in message
+    assert _grid_tree(in_tmp) == before
+    assert not list((in_tmp / "experiments").rglob("*.yaml"))
+
+
+def test_bc_warm_start_table_is_checked_against_every_map(in_tmp, monkeypatch):
+    bc_dir = _bc_dir(in_tmp, monkeypatch)
+    config = _grid(in_tmp, map_name=["CartPole-v1", "Acrobot-v1"])
+    before = _grid_tree(in_tmp)
+    with pytest.raises(ValueError, match="Acrobot-v1"):
+        _run_grid(monkeypatch, config, "--bc-warmstart-dir", str(bc_dir))
+    assert _grid_tree(in_tmp) == before
+
+
+def test_inline_bc_refuses_other_observations_before_it_starts(in_tmp, monkeypatch):
+    """``enable_belief`` is the sweep two shipped SC2 templates have."""
+    calls = []
+    monkeypatch.setattr("games.sc2.replay_bc.run", lambda *args, **kwargs: calls.append(kwargs))
+    config = {
+        "base_name": "g",
+        "game": "sc2",
+        "training_params": {
+            "map_name": "MoveToBeacon",
+            "in_game_episode_s": 1.0,
+            "n_sims": 1,
+            "policy_type": "epsilon_greedy",
+            "enable_belief": [False, True],
+        },
+        "reward_params": {},
+        "bc": {"bc_target": "epsilon_greedy", "replay_dir": str(in_tmp)},
+    }
+    path = in_tmp / "sc2.yaml"
+    path.write_text(yaml.dump(config))
+    before = _grid_tree(in_tmp)
+    with pytest.raises(ValueError, match="another observation.*enable_belief=False"):
+        _run_grid(monkeypatch, str(path))
+    assert calls == []
+    assert _grid_tree(in_tmp) == before
+    assert not list(in_tmp.glob("experiments/**/*.*"))
 
 
 @pytest.fixture

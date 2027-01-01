@@ -52,6 +52,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from framework import run_budget
+from framework.discard import orphaned_progress
 from framework.fsio import atomic_path
 from framework.snapshot import (
     MANIFEST,
@@ -368,16 +369,17 @@ def saved_policy_type(exp_dir: Path) -> str | None:
 def starting_iteration(exp_dir: Path, progress: dict) -> int:
     """The iteration the trainer will count on from in *exp_dir*, given its progress record.
 
-    The framework loops count on from the record.  SB3 counts the saved model's
-    timesteps: 0 without a checkpoint or best model, whatever an earlier run
-    recorded (the trainer moves that record aside, issue #717).
+    The framework loops count on from the record, unless they have no learner
+    state left.  SB3 counts the saved model's timesteps: 0 without a checkpoint
+    or best model.  In both "nothing saved" cases the trainer moves the record aside.
     """
     recorded = progress.get("iterations_done", 0)
+    weights = str(exp_dir / "policy_weights.yaml")
     if unit_for(saved_policy_type(exp_dir)) != "timesteps":
-        return recorded
+        return 0 if orphaned_progress(weights) else recorded
     from framework.sb3_policies import resume_model_path, saved_timesteps
 
-    model = resume_model_path(str(exp_dir / "policy_weights.yaml"))
+    model = resume_model_path(weights)
     if model is None:
         return 0
     steps = saved_timesteps(model)

@@ -26,8 +26,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
   counts from its checkpoint's (else best model's) timesteps, 0 without either, by the same rule
   the trainer uses. This also covers a record that is ahead of or behind the saved model.
 - A record the chunk never touched no longer counts as progress or as `complete` when the chunk
-  did not start from it. The framework policies are unaffected: they count on from the record,
-  weights or not.
+  did not start from it.
+- The same for the other policies: under a run budget, a run whose record counts something but that
+  has no learner state (weights, `_mean`, `_qtable`, `trainer_state.npz`, `es_theta.npy`, `resume/`)
+  now starts from 0 and moves the record into `discarded/<timestamp>-leftovers/`. Before, it took
+  over the old best score and could run for ever without saving a champion. A run with any learner
+  state counts on as before.
 
 ### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
 

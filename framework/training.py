@@ -36,7 +36,12 @@ from framework.analytics import (
     compute_canonical_score,
     save_experiment_data_json,
 )
-from framework.discard import check_movable, discard_saved_policy
+from framework.discard import (
+    check_movable,
+    discard_saved_policy,
+    discard_sb3_leftovers,
+    orphaned_progress,
+)
 from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
@@ -52,7 +57,7 @@ from framework.policies import (
 from framework.policies import (
     trainer_state_path as _trainer_state_path_canonical,
 )
-from framework.run_budget import CHUNK_DATA_NAME, RunBudget
+from framework.run_budget import CHUNK_DATA_NAME, PROGRESS_ENV, RunBudget
 from framework.run_config import GameSpec, ProbeAction, ProbeSpec, RunConfig, WarmupSpec
 from framework.sim_retention import MAX_BULK_SIMS, SimRetention
 from framework.version import code_version
@@ -2644,6 +2649,16 @@ def train_rl(
         check_or_record_obs_fingerprint(warm_start.weights_file, obs_spec, io_encoding=io_encoding)
     move_pending = starting_over
     install_pending = warm_start is not None
+    # Under a run budget, a framework run with nothing saved does not count on from a leftover
+    # record (SB3 sees to its own).  Decided here: the cold start below writes weights.
+    record_path = os.environ.get(PROGRESS_ENV)
+    leftover_pending = False
+    if record_path and weights_file and not starting_over and (cold_start or _preflight_cls.LOOP_TYPE != "sb3"):
+        own_record = os.path.join(os.path.dirname(weights_file), "run_progress.json")
+        leftover_pending = os.path.realpath(record_path) == os.path.realpath(own_record) and orphaned_progress(
+            weights_file
+        )
+    fresh_budget = starting_over or leftover_pending
 
     def _hold_env(held: bool) -> None:
         hold = getattr(env, "hold_saved_artifacts", None)  # a BaseGameEnv has it
@@ -2652,10 +2667,15 @@ def train_rl(
 
     def start_over(policy: Any = None) -> None:
         """The one place every entry point moves the old policy into ``discarded/``."""
-        nonlocal move_pending, install_pending, before_first_write
+        nonlocal move_pending, leftover_pending, install_pending, before_first_write
         if before_first_write is not None:  # everything that can refuse the run has passed
             commit, before_first_write = before_first_write, None
             commit()
+        if leftover_pending:
+            leftover_pending = False
+            moved = discard_sb3_leftovers(weights_file)
+            _hold_env(False)
+            logger.warning("Starting without a saved policy: the records of an earlier run moved to %s", moved)
         if install_pending and warm_start is not None:
             install_pending = False
             if move_pending:
@@ -2686,8 +2706,8 @@ def train_rl(
 
     logger.info("Connecting to game...")
     env = make_env_fn()
-    if move_pending:
-        _hold_env(True)  # until start_over() has moved the old policy
+    if move_pending or leftover_pending:
+        _hold_env(True)  # until start_over() has moved the old files
     live_monitor = make_live_monitor(training_params, obs_spec)
 
     probe_results: list[ProbeResult] = []
@@ -2784,7 +2804,7 @@ def train_rl(
     loop_type = best_policy.LOOP_TYPE
 
     # Starting over: the old progress record is about to be moved aside, so do not count on from it.
-    budget = RunBudget.from_env(fresh=starting_over)
+    budget = RunBudget.from_env(fresh=fresh_budget)
     if budget.active and budget.done:
         logger.info("Continuing from iteration %d (best reward %+.1f)", budget.done, budget.best_reward)
 

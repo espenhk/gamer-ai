@@ -11,9 +11,11 @@ import sys
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
+import main
 from framework.sb3_policies import resume_model_path, saved_timesteps
 
 _REPO = Path(__file__).resolve().parent.parent
@@ -25,6 +27,7 @@ _SPEC.loader.exec_module(lr)
 _FAKE_MAIN = """
 import json, os, sys, time, zipfile
 from pathlib import Path
+from framework.discard import orphaned_progress  # the rule train_rl applies
 path = Path(os.environ["GAMER_AI_PROGRESS_FILE"])
 exp = path.parent
 behaviour = os.environ.get("FAKE_BEHAVIOUR", "")
@@ -36,7 +39,7 @@ record = json.loads(path.read_text()) if path.exists() else {}
 if "policy_type: ppo" in (exp / "training_params.yaml").read_text():
     start = json.loads(zipfile.ZipFile(model).read("data"))["num_timesteps"] if model.exists() else 0
 else:
-    start = record.get("iterations_done", 0)
+    start = 0 if orphaned_progress(str(exp / "policy_weights.yaml")) else record.get("iterations_done", 0)
 done = int(os.environ["GAMER_AI_STOP_AT"])
 if behaviour.endswith("-late"):
     done = start + 100  # the deadline stopped it short of the stop step
@@ -59,6 +62,7 @@ def harness(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     (repo / "main.py").write_text(_FAKE_MAIN)
+    monkeypatch.setenv("PYTHONPATH", str(_REPO))
     exp = repo / "experiments" / "e"
     exp.mkdir(parents=True)
     monkeypatch.setattr(lr, "REPO_ROOT", repo)
@@ -99,9 +103,9 @@ def test_resume_model_is_the_checkpoint_else_the_best_model(tmp_path):
         ("ppo", None, 500),  # a leftover record and no model: a fresh run
         ("ppo", 2000, 2500),  # the model the record describes
         ("ppo", 1500, 2000),  # the record is ahead of the model
-        ("cmaes", None, 2500),  # the framework loops count on from the record
-        ("genetic", None, 2500),
-        ("hill_climbing", None, 2500),
+        ("cmaes", None, 500),  # a leftover record and no learner state: a fresh run
+        ("genetic", None, 500),
+        ("hill_climbing", None, 500),
     ],
 )
 def test_a_chunk_trains_the_asked_number_of_iterations(harness, policy_type, model_steps, done_after):
@@ -112,6 +116,59 @@ def test_a_chunk_trains_the_asked_number_of_iterations(harness, policy_type, mod
     assert run() == (0, "paused")
     assert _trained(exp) == 500
     assert json.loads((exp / "run_progress.json").read_text())["iterations_done"] == done_after
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "policy_weights.yaml",
+        "policy_weights_mean.yaml",
+        "trainer_state.npz",
+        "es_theta.npy",
+        "resume/policy_weights.yaml",
+    ],
+)
+def test_a_framework_run_with_any_learner_state_counts_on(harness, state):
+    setup, run, exp = harness
+    setup("cmaes", iterations_done=2000)
+    (exp / state).parent.mkdir(exist_ok=True)
+    with open(exp / state, "wb") as fh:  # must read back, or the harness refuses the folder
+        if state.endswith(".npz"):
+            np.savez(fh, a=np.zeros(1))
+        elif state.endswith(".npy"):
+            np.save(fh, np.zeros(1))
+        else:
+            fh.write(b"a: 1")
+    assert run() == (0, "paused")
+    assert json.loads((exp / "run_progress.json").read_text())["iterations_done"] == 2500
+
+
+@pytest.mark.parametrize("policy_type", ["genetic", "neural_net", "cmaes", "epsilon_greedy", "hill_climbing"])
+def test_a_framework_run_does_not_inherit_a_leftover_score(tmp_path, monkeypatch, policy_type):
+    """The real train_rl on CartPole: a leftover best of 900 no episode can beat, nothing saved."""
+    exp = tmp_path / "e"
+    exp.mkdir()
+    config = _REPO / "games" / "gym_classic" / "config"
+    params = yaml.safe_load((config / "training_params.yaml").read_text())
+    params.update(map_name="CartPole-v1", policy_type=policy_type, n_sims=100_000, policy_params={})
+    if policy_type in ("genetic", "cmaes"):
+        params["policy_params"] = {"population_size": 4}
+    (exp / "training_params.yaml").write_text(yaml.safe_dump(params))
+    shutil.copy(config / "reward_config.yaml", exp)
+    record = exp / "run_progress.json"
+    record.write_text(json.dumps({"iterations_done": 10, "episodes": 10, "best_reward": 900.0}))
+    monkeypatch.chdir(_REPO)
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(record))
+    for stop_at in (3, 5):  # the second chunk counts on from the first
+        monkeypatch.setenv("GAMER_AI_STOP_AT", str(stop_at))
+        monkeypatch.setattr(sys, "argv", ["main.py", str(exp), "--game", "gym_classic", "--no-interrupt"])
+        main.main()
+        progress = json.loads(record.read_text())
+        assert progress["iterations_done"] == stop_at
+        assert progress["best_reward"] < 900
+        assert (exp / "policy_weights.yaml").exists() or (exp / "resume" / "policy_weights.yaml").exists()
+    assert (exp / "policy_weights.yaml").exists()
+    assert len(list((exp / "discarded").glob("*-leftovers"))) == 1
 
 
 @pytest.mark.parametrize(("behaviour", "grace"), [("fail-late", "1"), ("overrun-late", "0")])

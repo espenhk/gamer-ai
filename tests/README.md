@@ -86,6 +86,7 @@
   - [test\_episode\_metrics\_records.py — evolutionary records with `episode_metrics` (issue #655)](#test_episode_metrics_recordspy--evolutionary-records-with-episode_metrics-issue-655)
   - [test\_car\_racing\_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)](#test_car_racing_analyticspy--carracing-specific-analytics-plots-and-report-issues-482-461)
 - [SC2](#sc2)
+  - [test\_sc2\_headless\_install.py — headless SC2 install script (issue #711)](#test_sc2_headless_installpy--headless-sc2-install-script-issue-711)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
@@ -1128,6 +1129,18 @@ fog-of-war belief machinery beyond the standalone `test_belief.py`
 encoder; long-horizon RL convergence on Simple64 (loops are run for a
 handful of iterations only); reading real `.SC2Replay` files end-to-end
 with the SC2 binary.
+
+### test_sc2_headless_install.py — headless SC2 install script (issue #711)
+
+Not tested: the download, unpack, virtual environment and smoke test themselves (they need
+about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
+
+- `test_script_parses` — `install.sh` and `env.sh` pass `bash -n`.
+- `test_refuses_without_licence_acceptance` — without `--accept-eula` / `SC2_ACCEPT_EULA=1`
+  the script exits non-zero, names the licence and creates nothing.
+- `test_env_sh_fails_without_an_install` — sourcing `env.sh` with no install says what to run.
+- `test_pins_satisfy_the_poetry_groups` — `requirements.txt` holds exact pins that satisfy the
+  core and `sc2` Poetry dependencies.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
 - minigame dim (15); ladder dim (46); rich dim (103 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims

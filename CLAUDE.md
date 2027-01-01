@@ -68,7 +68,7 @@ policy-gradient methods. The project began as a Trackmania Nations Forever
 **Runtime per game** (select with `--game`; default `tmnf`):
 - TMNF: Windows (`pywin32`, `mss` window grab, `tminterface` bind to live game process), or headless Linux under Wine via `scripts/tmnf_headless/`.
 - TORCS: Linux/Windows via `gym_torcs`.
-- SC2: Linux/Windows/Mac via PySC2; runs headless on Linux against the Blizzard SC2 binary.
+- SC2: Linux/Windows/Mac via PySC2; runs headless on Linux against the Blizzard SC2 binary (`scripts/sc2_headless/install.sh --accept-eula` installs it with its Python environment).
 - CarRacing: cross-platform; Gymnasium `CarRacing-v3`, pure-Python (needs `gymnasium[box2d]`, no separate game binary).
 - BeamNG: BeamNG.drive (commercial) via the `beamng_gym` TCP API.
 - Assetto Corsa: Assetto Corsa (commercial) via the `assetto-corsa-rl` shared-memory wrapper; launched through its own entry point (`--game assetto`).
@@ -120,7 +120,7 @@ gamer-ai/
 ├── param_explorer.py       # Interactive weight/param exploration tool
 ├── batch_run.sh            # Run multiple experiments back-to-back
 ├── setup_and_run.ps1       # Windows bootstrap script
-├── scripts/                # Dev scripts (release.py, long_run.py, run_supervised.py, launch_assetto.*, show_replay_maps.py)
+├── scripts/                # Dev scripts (release.py, long_run.py, run_supervised.py, launch_assetto.*, show_replay_maps.py, sc2_headless/, tmnf_headless/)
 ├── CHANGELOG.md            # Running log of user/developer-visible changes
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml

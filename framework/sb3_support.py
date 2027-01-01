@@ -494,16 +494,16 @@ def _make_sim_recorder(
                     self.sims_since_improve = 0
                     if not keep_best:
 
-                        def _model_then_score(tmp: str) -> None:
+                        def _model_then_score(tmp: str, score: float = reward) -> None:
                             # Serialise, write the score, and only then is the model renamed into place:
                             # cut short, the record can only ask for too much.
                             self.model.save(tmp)
                             if chunk.active:
                                 # Score only: iterations_done still names the last checkpoint.
-                                chunk.best_reward = reward
+                                chunk.best_reward = score
                                 chunk.flush()
                             else:
-                                _write_best_record(weights_file, reward)
+                                _write_best_record(weights_file, score)
 
                         _atomic_save(_model_then_score, best_path)
                         if chunk.active:

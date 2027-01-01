@@ -25,6 +25,22 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `python -m games.sc2.tools.build_viewer a.json.gz [b.json.gz] --out viewer.html [--fragment]` builds one HTML file with
   no network access: two policies side by side on the same seeds, a scrubber, play / pause, light and dark, phone width.
 
+### Changed (Atari action choice for linear and evolutionary policies, #699) — **breaking**
+- `hill_climbing`, `genetic`, `cmaes`, `neural_net` and `lstm` on Atari now have one output per
+  legal action of the game and send the highest one, instead of cutting one value into bins; the
+  weighted sums mostly sat at -1 or 1, so they used only the first and last action. They also
+  observe each RAM byte relative to its value at reset.
+- **Saved Atari runs of these five policy types are refused** (resume, `--eval`,
+  `warm_start_from`): use a new experiment name, or `--re-initialize`. `ppo` and the other SB3
+  policies, and the table-row policies, load as before.
+- The weights are 128 per action (`action_<i>_weights`), so `cmaes` is slower on games with many
+  actions.
+- New: `framework.action_head.ScoredActions`, with which a game asks for this output. Other games
+  are unchanged.
+- A grid search over folders whose saved model has an older encoding (here, and for any game that
+  sets `GameSpec.io_encoding`) is now refused before it rewrites their `training_params.yaml` or
+  `reward_config.yaml`.
+
 ### Changed (CarRacing lookahead scale, #716)
 - `lookahead_{step}_lat` is now scaled by the distance ahead along the road, `3.5 * step`
   (17.5, 52.5 and 105 for the default steps), instead of 5.0. The features reached about 20 times

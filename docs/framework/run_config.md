@@ -31,7 +31,7 @@ the object that hands the framework everything game-specific it needs.
 | `make_env_fn` | `Callable[[], BaseGameEnv]` | Zero-arg factory returning a fresh env. Called by the loop; keep game-SDK imports inside it. See [`base_env.md`](base_env.md). |
 | `obs_spec` | `ObsSpec` | The observation spec instance. See [`obs_spec.md`](obs_spec.md). |
 | `head_names` | `list[str]` | Output-head names, e.g. `["steer", "accel", "brake"]`. Drives `WeightedLinearPolicy` weight keys — see [`policies.md`](policies.md). |
-| `discrete_actions` | `np.ndarray` | Discrete action table for tabular policies. |
+| `discrete_actions` | `np.ndarray` | Discrete action table for tabular policies. Wrapped in `ScoredActions`, the linear, `neural_net` and `lstm` policies choose from it too, with [one output per row](policies.md#score-head-one-output-per-action). |
 | `weights_file` | `str` | Path the champion policy is saved to / loaded from. |
 | `reward_config_file` | `str` | Path to the (already decorated) `reward_config.yaml`. See [`reward.md`](reward.md). |
 | `save_results_fn` | `Callable \| None` | Optional `callable(data, results_dir)` for game-specific analytics. `None` skips it. |

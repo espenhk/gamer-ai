@@ -22,6 +22,7 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 import yaml
 
+from framework.action_head import pick_action, scored_table
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import (
@@ -74,6 +75,10 @@ class LSTMCore(BasePolicy):
       accel = sigmoid(W_accel · h) > 0.5  → {0, 1}
       brake = sigmoid(W_brake · h) > 0.5  → {0, 1}
 
+    With *actions* (a score head, :mod:`framework.action_head`) the three heads
+    are replaced by ``W_out`` (one row per action) and the output is the action
+    row with the highest ``W_out · h``.
+
     Parameters
     ----------
     obs_spec :
@@ -84,12 +89,17 @@ class LSTMCore(BasePolicy):
         Optional RNG seed for weight initialisation.
     """
 
+    _actions: np.ndarray | None = None  # the score head's table
+
     def __init__(
         self,
         obs_spec: ObsSpec,
         hidden_size: int = 32,
         seed: int | None = None,
+        *,
+        actions: np.ndarray | None = None,
     ) -> None:
+        self._actions = actions
         self._obs_spec = obs_spec
         self._obs_dim = obs_spec.dim
         self._scales = obs_spec.scales
@@ -109,9 +119,12 @@ class LSTMCore(BasePolicy):
         self._W_o = rng.standard_normal((h, c_in)).astype(np.float32) * gain
         self._b_o = np.zeros(h, dtype=np.float32)
 
-        self._W_steer = rng.standard_normal(h).astype(np.float32) * np.sqrt(2.0 / h)
-        self._W_accel = rng.standard_normal(h).astype(np.float32) * np.sqrt(2.0 / h)
-        self._W_brake = rng.standard_normal(h).astype(np.float32) * np.sqrt(2.0 / h)
+        if actions is None:
+            self._W_steer = rng.standard_normal(h).astype(np.float32) * np.sqrt(2.0 / h)
+            self._W_accel = rng.standard_normal(h).astype(np.float32) * np.sqrt(2.0 / h)
+            self._W_brake = rng.standard_normal(h).astype(np.float32) * np.sqrt(2.0 / h)
+        else:
+            self._W_out = rng.standard_normal((len(actions), h)).astype(np.float32) * np.sqrt(2.0 / h)
 
         self._h = np.zeros(h, dtype=np.float32)
         self._c = np.zeros(h, dtype=np.float32)
@@ -124,7 +137,7 @@ class LSTMCore(BasePolicy):
     def flat_dim(self) -> int:
         h = self._hidden_size
         c_in = h + self._obs_dim
-        return 4 * (h * c_in + h) + 3 * h
+        return 4 * (h * c_in + h) + (3 if self._actions is None else len(self._actions)) * h
 
     def to_flat(self) -> np.ndarray:
         return np.concatenate(
@@ -137,9 +150,7 @@ class LSTMCore(BasePolicy):
                 self._b_g,
                 self._W_o.ravel(),
                 self._b_o,
-                self._W_steer,
-                self._W_accel,
-                self._W_brake,
+                *([self._W_steer, self._W_accel, self._W_brake] if self._actions is None else [self._W_out.ravel()]),
             ]
         ).astype(np.float32)
 
@@ -150,6 +161,7 @@ class LSTMCore(BasePolicy):
             raise ValueError(f"LSTMCore.with_flat: expected flat vector of size {self.flat_dim}, got {flat.shape[0]}")
 
         obj = object.__new__(LSTMCore)
+        obj._actions = self._actions
         obj._obs_spec = self._obs_spec
         obj._obs_dim = self._obs_dim
         obj._scales = self._scales
@@ -175,9 +187,12 @@ class LSTMCore(BasePolicy):
         obj._b_g = _take((h,))
         obj._W_o = _take((h, c_in))
         obj._b_o = _take((h,))
-        obj._W_steer = _take((h,))
-        obj._W_accel = _take((h,))
-        obj._W_brake = _take((h,))
+        if self._actions is None:
+            obj._W_steer = _take((h,))
+            obj._W_accel = _take((h,))
+            obj._W_brake = _take((h,))
+        else:
+            obj._W_out = _take((len(self._actions), h))
         obj._h = np.zeros(h, dtype=np.float32)
         obj._c = np.zeros(h, dtype=np.float32)
         return obj
@@ -204,6 +219,8 @@ class LSTMCore(BasePolicy):
         self._c = f * self._c + i * g
         self._h = o * np.tanh(self._c)
 
+        if self._actions is not None:
+            return pick_action(self._actions, self._W_out @ self._h)
         steer = float(np.tanh(np.dot(self._W_steer, self._h)))
         accel = float(_sigmoid(np.dot(self._W_accel, self._h)) > 0.5)
         brake = float(_sigmoid(np.dot(self._W_brake, self._h)) > 0.5)
@@ -247,14 +264,30 @@ class LSTMCore(BasePolicy):
             "b_g": self._b_g.tolist(),
             "W_o": self._W_o.tolist(),
             "b_o": self._b_o.tolist(),
-            "W_steer": self._W_steer.tolist(),
-            "W_accel": self._W_accel.tolist(),
-            "W_brake": self._W_brake.tolist(),
+            **(
+                {
+                    "W_steer": self._W_steer.tolist(),
+                    "W_accel": self._W_accel.tolist(),
+                    "W_brake": self._W_brake.tolist(),
+                }
+                if self._actions is None
+                else {"W_out": self._W_out.tolist()}
+            ),
         }
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> LSTMCore:
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec, *, actions: np.ndarray | None = None) -> LSTMCore:
+        if actions is not None:
+            h, n = int(cfg["hidden_size"]), len(actions)
+            shape, w_f = np.shape(cfg.get("W_out", [])), np.shape(cfg["W_f"])
+            if shape != (n, h) or w_f != (h, h + obs_spec.dim):
+                raise ValueError(
+                    f"Saved lstm weights have output shape {shape} and gate shape {w_f}; this game needs "
+                    f"one output per action, {(n, h)} and {(h, h + obs_spec.dim)}. Train under a new "
+                    "experiment name, or pass --re-initialize."
+                )
         obj = object.__new__(cls)
+        obj._actions = actions
         obj._obs_spec = obs_spec
         obj._hidden_size = int(cfg["hidden_size"])
         obj._obs_dim = obs_spec.dim
@@ -267,9 +300,12 @@ class LSTMCore(BasePolicy):
         obj._b_g = np.array(cfg["b_g"], dtype=np.float32)
         obj._W_o = np.array(cfg["W_o"], dtype=np.float32)
         obj._b_o = np.array(cfg["b_o"], dtype=np.float32)
-        obj._W_steer = np.array(cfg["W_steer"], dtype=np.float32)
-        obj._W_accel = np.array(cfg["W_accel"], dtype=np.float32)
-        obj._W_brake = np.array(cfg["W_brake"], dtype=np.float32)
+        if actions is None:
+            obj._W_steer = np.array(cfg["W_steer"], dtype=np.float32)
+            obj._W_accel = np.array(cfg["W_accel"], dtype=np.float32)
+            obj._W_brake = np.array(cfg["W_brake"], dtype=np.float32)
+        else:
+            obj._W_out = np.array(cfg["W_out"], dtype=np.float32)
         h = obj._hidden_size
         obj._h = np.zeros(h, dtype=np.float32)
         obj._c = np.zeros(h, dtype=np.float32)
@@ -509,11 +545,13 @@ class LSTMCoreEvolutionPolicy(LSTMEvolutionPolicy):
         pp = policy_params
         hidden_size = pp.get("hidden_size", 32)
 
+        actions = scored_table(discrete_actions)
         policy = cls(
             obs_spec=obs_spec,
             hidden_size=hidden_size,
             population_size=pp.get("population_size", 20),
             initial_sigma=pp.get("initial_sigma", 0.05),
+            _template=None if actions is None else LSTMCore(obs_spec, hidden_size, actions=actions),
         )
 
         if os.path.exists(weights_file) and not re_initialize:
@@ -532,7 +570,7 @@ class LSTMCoreEvolutionPolicy(LSTMEvolutionPolicy):
                         "Saved LSTM champion obs_dim does not match current run: "
                         f"saved={saved_obs_dim}, current={obs_spec.dim}"
                     )
-                champion = LSTMCore.from_cfg(cfg, obs_spec)
+                champion = LSTMCore.from_cfg(cfg, obs_spec, actions=actions)
                 policy.initialize_from_champion(champion)
                 ts = trainer_state_path(weights_file)
                 if os.path.exists(ts):

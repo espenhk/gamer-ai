@@ -691,8 +691,9 @@ def test_resume_replaces_the_best_model_only_with_a_better_episode(tmp_path, pol
     assert run.score() == pytest.approx(20.0)
 
 
-def test_resume_of_a_folder_without_a_record_reads_the_score_from_its_history(tmp_path):
-    run = _Resumable(tmp_path)
+@pytest.mark.parametrize("policy_type", ["sac", "ppo"])
+def test_resume_of_a_folder_without_a_record_reads_the_score_from_its_history(tmp_path, policy_type):
+    run = _Resumable(tmp_path, policy_type)
     run.run(5.0, 9.0, 2.0)
     run.record.unlink()  # as a folder written before there was one
     before = run.best.read_bytes()

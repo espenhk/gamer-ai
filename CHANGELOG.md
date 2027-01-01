@@ -24,6 +24,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
   scheduled command that hits this. Snapshots with a finished chunk, and runs started now, are not affected.
 - `docs/long_runs.md`: machines sharing the branch of a run started by name should be on the same code version.
 
+### Fixed (SC2 headless install disk check, #736)
+- `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
+  Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`
+  got past the disk check.
+
 ### Fixed (TMNF top-down plots, #739)
 - `probe_paths.png`, `cold_start_best_run.png`, `greedy_best_run.png`, `comparison_paths.png`,
   `trajectory_overlay.png`, `speed_map.png` and the dashboard's path panel were mirror images of the

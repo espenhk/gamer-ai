@@ -29,6 +29,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - The score of a new best SB3 model is now written after the model is serialised and just before it
   is renamed into place. Under a run budget a kill could let a worse episode replace the new best.
 
+### Fixed (SC2 headless install disk check, #736)
+- `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
+  Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`
+  got past the disk check.
+
 ### Fixed (TMNF top-down plots, #739)
 - `probe_paths.png`, `cold_start_best_run.png`, `greedy_best_run.png`, `comparison_paths.png`,
   `trajectory_overlay.png`, `speed_map.png` and the dashboard's path panel were mirror images of the

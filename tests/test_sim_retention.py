@@ -173,3 +173,128 @@ def test_sb3_thins_the_other_bulk_fields_only_without_a_budget(monkeypatch, budg
 
     held = sum(sim.extra("obs_averages") is not None for sim in sims)
     assert held == 200 if budgeted else held <= 4 + 4
+
+
+def _capture_weight_figure(monkeypatch, analytics, data, tmp_path):
+    """``(episodes drawn, episodes with an improvement line)`` of the weight-evolution plot."""
+    figures: list = []
+    monkeypatch.setattr(analytics, "_save", lambda fig, path: figures.append(fig))
+    analytics.plot_weight_evolution(data, str(tmp_path))
+    assert figures, "no weight-evolution plot"
+    lines = figures[0].axes[0].lines
+    marked = {int(line.get_xdata()[0]) for line in lines if len(set(line.get_xdata())) == 1}
+    drawn = max(len(line.get_xdata()) for line in lines)
+    analytics.plt.close(figures[0])
+    return drawn, marked
+
+
+def _long_run(analytics, n: int, improved: set) -> ExperimentData:
+    """*n* linear-policy records as an unbudgeted run holds them at its end."""
+    weights = {f"{h}_weights": {analytics.OBS_NAMES[0]: 1.0} for h in ("steer", "accel", "brake")}
+    sims = [_sim(i, weights=weights, improved=i in improved) for i in range(1, n + 1)]
+    _feed(SimRetention(), sims)
+    return ExperimentData("d", [], [], sims, None, "w", "r", {}, {})
+
+
+@pytest.mark.parametrize("game", ["tmnf", "torcs"])
+@pytest.mark.parametrize("episodes", [900, 1500, 2000, 3000, 3500])
+def test_weight_evolution_of_a_long_run_draws_the_sample_and_every_improvement(tmp_path, monkeypatch, game, episodes):
+    import importlib
+
+    analytics = importlib.import_module(f"games.{game}.analytics")
+    improved = {2, 3, 5, 9, 17, 101, 333, 555, 777, episodes - 1}
+    data = _long_run(analytics, episodes, improved)
+
+    drawn, marked = _capture_weight_figure(monkeypatch, analytics, data, tmp_path)
+
+    assert 200 <= drawn <= 1000
+    assert marked == improved
+
+
+_GAMES = ["tmnf", "torcs", "sc2", "rocket_league", "beamng", "assetto_corsa", "iracing"]
+
+
+def _feature_names() -> list[str]:
+    from games.iracing.analytics import _OBS_AVG_PLOTS
+
+    corners = ("fl", "fr", "rl", "rr")
+    return (
+        [name for features, *_ in _OBS_AVG_PLOTS for name in features]
+        + [f"{kind}_{c}" for kind in ("wheel_slip", "wheel_contact") for c in corners]
+        + ["engine_rpm", "gear", "abs_lateral_offset_m", "airborne", "speed_ms"]
+        + ["ball_touches", "boost_amount", "dist_to_ball", "vel_towards_ball"]
+    )
+
+
+def _report_sims(game: str, n: int) -> list:
+    names = _feature_names()
+    weights = None
+    if game in ("tmnf", "torcs"):
+        from games.tmnf.obs_spec import OBS_NAMES
+
+        weights = {f"{h}_weights": {OBS_NAMES[0]: 1.0} for h in ("steer", "accel", "brake")}
+    shape = (10, 8) if game == "rocket_league" else (8, 8)
+    sims = []
+    for i in range(1, n + 1):
+        sims.append(
+            _sim(
+                i,
+                reward=float(i % 97),
+                improved=i in (1, 5, 900),
+                throttle_counts=[i % 3, i % 5, i % 7],
+                total_steps=10 + i % 11,
+                finish_time_s=30.0 + i % 13 if i % 4 == 0 else None,
+                mean_abs_lateral_offset=(i % 9) / 10,
+                final_track_progress=(i % 10) / 10,
+                termination_reason=("finish", "timeout", "crash", "goal_scored")[i % 4],
+                reward_components={"progress": float(i % 6)},
+                canonical_score=float(i % 101),
+                weights=weights,
+                game_extras={
+                    "obs_averages": {name: float(i % 23) for name in names},
+                    "xy_hist": [[i % 3] * shape[1] for _ in range(shape[0])],
+                    "action_counts": {1: i % 5 + 1},
+                    "skipped_frames": i % 2,
+                    "finish_time_clock": "race",
+                },
+            )
+        )
+    return sims
+
+
+def _reports(analytics, sims: list, directory) -> dict[str, str]:
+    data = ExperimentData("d", [], [], sims, None, "w", "r", {}, {"start": "-", "end": "-", "total_s": 1.0})
+    analytics.save_experiment_results(data, str(directory))
+    return {path.name: path.read_text(encoding="utf-8") for path in directory.glob("*.md")}
+
+
+def _numbers_only(text: str) -> list[str]:
+    """The report without blank lines and the two lines that state coverage."""
+    coverage = (" cover ", "Trajectories were recorded")
+    return [line for line in text.splitlines() if line and not any(c in line for c in coverage)]
+
+
+@pytest.mark.parametrize("game", _GAMES)
+def test_no_report_number_comes_from_the_sample(tmp_path, monkeypatch, game):
+    import importlib
+    from pathlib import Path
+
+    from matplotlib.figure import Figure
+
+    analytics = importlib.import_module(f"games.{game}.analytics")
+    # The images are not under test; an empty file keeps the report's links.
+    monkeypatch.setattr(Figure, "savefig", lambda self, path, *a, **kw: Path(path).touch())
+    monkeypatch.setattr(Figure, "tight_layout", lambda self, *a, **kw: None)
+
+    full = _reports(analytics, _report_sims(game, 3000), tmp_path / "full")
+    sims = _report_sims(game, 3000)
+    _feed(SimRetention(), sims)
+    covered = sum(s.trace is not None for s in sims)
+    thinned = _reports(analytics, sims, tmp_path / "thinned")
+
+    assert covered < 500
+    assert full.keys() == thinned.keys()
+    for name in full:
+        assert _numbers_only(thinned[name]) == _numbers_only(full[name]), name
+    assert f"cover {covered:,} of 3,000 episodes" in thinned["results.md"]
+    assert " cover " not in full["results.md"]

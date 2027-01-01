@@ -9,7 +9,6 @@ Entry point called by save_experiment_results():
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import os
 
@@ -46,14 +45,22 @@ from framework.analytics import (
     plot_reward_components,
     plot_reward_trajectory,
     plot_task_metrics,
+    sample_note_md,
 )
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
 )
 from games.tmnf.lap_trace import PLOT_NAME as LAP_TRACE_PLOT
 from games.tmnf.lap_trace import plot_best_lap_trace
-from games.tmnf.long_run_plots import PLOT_FILES, in_race_time, save_long_run_plots, split_respawns
+from games.tmnf.long_run_plots import (
+    PLOT_FILES,
+    annotate_finish_times,
+    in_race_time,
+    save_long_run_plots,
+    split_respawns,
+)
 from games.tmnf.obs_spec import OBS_NAMES
+from games.tmnf.topdown import view_from_above
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +135,7 @@ def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
         ax_path.set_title("Path (bird's eye)")
         ax_path.set_xlabel("World X")
         ax_path.set_ylabel("World Z")
-        ax_path.set_aspect("equal", adjustable="datalim")
+        view_from_above(ax_path)
     if show_thr:
         title = f"Throttle/brake  (reward {trace.total_reward:+.1f})"
         _plot_throttle_trace(axes.pop(0), trace.throttle_state, title, trace.throttle_every)
@@ -153,7 +160,7 @@ def plot_probe_paths(data: ExperimentData, results_dir: str, analytics: GameAnal
     ax.set_xlabel("World X")
     ax.set_ylabel("World Z")
     ax.legend(fontsize=8)
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     fig.tight_layout()
     _save(fig, os.path.join(results_dir, "probe_paths.png"))
 
@@ -380,8 +387,11 @@ def plot_weight_evolution(data: ExperimentData, results_dir: str) -> None:
         return
 
     obs_names = OBS_NAMES
+    # One thinning, over the records that have weights: a long run only keeps a sample of them.
+    sims = sims[:: -(-len(sims) // LONG_RUN_SIMS)]
     xs = [s.sim for s in sims]
-    improvement_xs = [s.sim for s in sims if s.improved]
+    # From every record: ``improved`` is kept where the weights are not.
+    improvement_xs = [s.sim for s in data.greedy_sims if s.improved]
 
     steer_m = np.array([[s.weights["steer_weights"].get(n, 0.0) for n in obs_names] for s in sims])
     accel_m = np.array([[s.weights["accel_weights"].get(n, 0.0) for n in obs_names] for s in sims])
@@ -491,7 +501,7 @@ def plot_gs_comparison_paths(
     ax.set_title("Grid Search — Best-Run Paths (green = higher reward)")
     ax.set_xlabel("World X")
     ax.set_ylabel("World Z")
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     ax.legend(fontsize=6, loc="best", framealpha=0.6)
     fig.tight_layout()
     _save(fig, os.path.join(summary_dir, "comparison_paths.png"))
@@ -590,12 +600,6 @@ def _is_long_run(data: ExperimentData) -> bool:
     return len(data.greedy_sims) > LONG_RUN_SIMS
 
 
-def _thinned(data: ExperimentData) -> ExperimentData:
-    """Copy of *data* with at most about ``LONG_RUN_SIMS`` evenly spaced greedy sims."""
-    stride = -(-len(data.greedy_sims) // LONG_RUN_SIMS)
-    return dataclasses.replace(data, greedy_sims=data.greedy_sims[::stride])
-
-
 def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
     """Generate all TMNF-specific plots into results_dir."""
     data = in_race_time(data)
@@ -606,13 +610,11 @@ def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
         plot_cold_start_best_run(data, results_dir)
     if data.greedy_sims:
         plot_greedy_best_run(data, results_dir)
-        if _is_long_run(data):
-            plot_weight_evolution(_thinned(data), results_dir)
-        else:
+        plot_weight_evolution(data, results_dir)
+        if not _is_long_run(data):
             plot_greedy_action_dist(data, results_dir)
             plot_greedy_progress(data, results_dir)
             plot_greedy_canonical(data, results_dir)
-            plot_weight_evolution(data, results_dir)
         plot_termination_reasons(data, results_dir)
         save_long_run_plots(data, results_dir)
         plot_best_lap_trace(data, results_dir)
@@ -635,6 +637,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         _timings_md(data),
         _summary_md(data),
     ]
+    sections.append(sample_note_md(data))
 
     if data.probe_results:
         plot_probe_rewards(data, results_dir)
@@ -664,7 +667,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         plot_greedy_best_run(data, results_dir)
         plot_termination_reasons(data, results_dir)
         if long_run:
-            plot_weight_evolution(_thinned(data), results_dir)
+            plot_weight_evolution(data, results_dir)
             sections.append(
                 f"## Greedy Phase\n\n{len(data.greedy_sims):,} sims: per-sim plots and the per-sim "
                 "table are omitted; see the training overview above and summary.md.\n\n"
@@ -674,7 +677,11 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
             plot_greedy_progress(data, results_dir)
             plot_greedy_canonical(data, results_dir)
             plot_weight_evolution(data, results_dir)
-            plot_task_metrics(data, results_dir)
+            plot_task_metrics(
+                data,
+                results_dir,
+                annotate_finish_times=lambda ax, best: annotate_finish_times(ax, data.track, best),
+            )
             plot_reward_components(data, results_dir)
             sections.append(_greedy_table_md(data))
             sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")

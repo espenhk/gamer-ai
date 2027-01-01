@@ -24,10 +24,33 @@ formatting, internal refactors with no behaviour change — can be skipped.
   the latest improvement and the first and fastest finish. Scalar fields are kept for every
   episode, and `experiment_data.json` is unchanged.
 - Runs longer than that draw their trace, path, weight and `obs_averages` plots from the sample,
-  and sum heat maps over it.
+  and sum heat maps over it; `results.md` says how many of the run's episodes they cover. Report
+  numbers and the improvement markers of the weight-evolution plots still cover every episode.
+  The scalar fields kept per episode are about 2.8 KB on SC2-sized records.
 - A budgeted chunk (`scripts/long_run.py`) keeps and writes everything, as before.
 - The TMNF and TORCS weight-evolution plots no longer call `plt.cm.get_cmap`, which matplotlib 3.11
   removed.
+
+### Fixed (SC2 headless install disk check, #736)
+- `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
+  Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`
+  got past the disk check.
+
+### Fixed (TMNF top-down plots, #739)
+- `probe_paths.png`, `cold_start_best_run.png`, `greedy_best_run.png`, `comparison_paths.png`,
+  `trajectory_overlay.png`, `speed_map.png` and the dashboard's path panel were mirror images of the
+  track (left turns drawn as right turns). World x now increases to the left, as seen from above.
+  **Figures saved before this are mirrored**; `redo_analytics.py` redraws the per-experiment ones.
+
+### Added (TMNF medal times, #726)
+- `games/tmnf/tracks/registry.yaml` holds each shipped track's medal times (`medal_times_s`, read from
+  the replays by `python -m games.tmnf.tools.medal_times`), and the finish-time plots draw them, with
+  the note that laps are timed at 98% centre-line progress.
+- The registry's `source_replay` paths for a01, a02, a04 and a05 now name the files that exist.
+
+### Fixed (docs, #726)
+- The CarRacing README names `reinforce`, `lstm`, `neural_dqn` and the Q-table policies as not
+  supported by `--eval`.
 
 ### Added (TMNF run reports, #723)
 - TMNF training keeps the fastest finished lap so far, with position, speed, steering, throttle and

@@ -19,6 +19,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +273,28 @@ class ExperimentData:
 # ---------------------------------------------------------------------------
 
 
+def sample_note_md(data: ExperimentData) -> str:
+    """The ``results.md`` line saying how many episodes the bulk-data plots cover.
+
+    Empty unless some episodes, but not all, still hold a trace, averages, a
+    heat map or weights (a long run keeps them for a sample, ``SimRetention``).
+    """
+    total = len(data.greedy_sims)
+    covered = sum(
+        s.trace is not None
+        or s.weights is not None
+        or s.extra("obs_averages") is not None
+        or s.extra("xy_hist") is not None
+        for s in data.greedy_sims
+    )
+    if not 0 < covered < total:
+        return ""
+    return (
+        "\n*Trajectories, per-episode averages, heat maps (totals are sample totals) and weights "
+        f"cover {covered:,} of {total:,} episodes.*\n\n"
+    )
+
+
 def _save(fig: Figure, path: str) -> None:
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -517,12 +540,19 @@ def plot_reward_trajectory(data: ExperimentData, results_dir: str) -> None:
     _save(fig, os.path.join(results_dir, "reward_trajectory.png"))
 
 
-def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
+def plot_task_metrics(
+    data: ExperimentData,
+    results_dir: str,
+    analytics: GameAnalytics | None = None,
+    annotate_finish_times: Callable[[Any, float], None] | None = None,
+) -> None:
     """Plot config-independent task metrics for the greedy phase.
 
     Shows finish-time evolution and finish rate in a two-panel figure.
     Runs with no finish data produce only the finish-rate panel.  Skipped when
-    *analytics* declares ``supports_finish_time=False``.
+    *analytics* declares ``supports_finish_time=False``.  A game can add
+    reference lines to the finish-time panel with *annotate_finish_times*,
+    called with its axes and the best finish time.
     """
     if not _HAS_MPL:
         return
@@ -559,6 +589,8 @@ def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: GameAna
         ax_ft.set_title("Finish Time per Sim")
         ax_ft.set_xlabel("Simulation")
         ax_ft.set_ylabel("Finish time (s)")
+        if annotate_finish_times is not None:
+            annotate_finish_times(ax_ft, min(ft_ys))
         ax_ft.legend(fontsize=9)
     else:
         ax_rate = axes[0]

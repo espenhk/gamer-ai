@@ -50,6 +50,15 @@ genetic).
 | `speed_map.png` | Speed along the centerline, first vs last fifth of training, and the difference |
 | `reward_components_trend.png`, `action_mix_trend.png` | Reward components; accel / brake share |
 
+Every top-down TMNF plot (`probe_paths`, `cold_start_best_run`, `greedy_best_run`,
+`comparison_paths`, `trajectory_overlay`, `speed_map`, the dashboard's paths and `best_lap_trace`)
+is seen from above: world z up the page and x increasing to the **left** (`games/tmnf/topdown.py`),
+so a left turn looks like a left turn. Figures saved before issue #739 (all but `best_lap_trace`)
+plot x to the right and are mirror images; `redo_analytics.py` redraws them.
+
+The finish-time panels draw the track's medal times from `tracks/registry.yaml` when it has them,
+and say that laps are timed at 98% centre-line progress.
+
 Finish times are race-clock seconds. TMNF keeps driving after a finish (auto-respawn), so the env
 reports the episode's best lap as `finish_time_s`; an episode with any completed lap counts as
 finished, and paths are broken at the respawn. Runs saved before this hold wall-clock
@@ -75,8 +84,7 @@ before #723 have no controls.
 
 `best_lap_trace.png` (TMNF) shows the lap of `best_lap_trace.json.gz` when the run has one (every
 tick, real controls), else the fastest traced finished lap, cut at its finish: the path
-against the centre line coloured by speed (seen from above; `trajectory_overlay.png` plots world
-x/z unflipped, so it is mirrored), sideways distance and speed next to the first finished lap, and
+against the centre line coloured by speed, sideways distance and speed next to the first finished lap, and
 throttle, brake and steering where recorded. Lap times are taken at 98% centre-line progress, not
 at the line (#599, #632).
 
@@ -87,8 +95,10 @@ before it, have none (nor, for SB3, progress or finish times), so those plots ar
 bulk fields (what `GreedySimResult.slim()` strips: `trace`, `weights`, `obs_averages`, `xy_hist`,
 build order and series) for an evenly thinned sample plus recent new bests, the best reward, the
 latest improvement and the first and fastest finish (`framework/sim_retention.py`). Plots that
-read them are drawn from that sample, and heat maps are sums over it. Scalar fields, and so
-`experiment_data.json`, are complete. A budgeted chunk keeps everything and writes it to
+read them are drawn from that sample, and heat maps are sums over it; `results.md` then says
+"cover N of M episodes" (`framework.analytics.sample_note_md`). Table numbers and improvement
+markers come from the scalar fields, which every record keeps, so they and `experiment_data.json`
+are complete. Those fields still grow, by about 2.8 KB per episode on SC2-sized records. A budgeted chunk keeps everything and writes it to
 `chunk_data.json` (SB3 thins its traces there too).
 
 **Per-episode weights (#714).** `GreedySimResult.weights` is kept only when the snapshot holds

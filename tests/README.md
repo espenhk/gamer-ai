@@ -9,6 +9,8 @@
   - [test\_sc2\_readme\_cmaes\_table.py — SC2 weight-count / CMA-ES memory table (issue #695)](#test_sc2_readme_cmaes_tablepy--sc2-weight-count--cma-es-memory-table-issue-695)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
+  - [test\_tmnf\_plot\_projection.py — top-down plots are seen from above (issue #739)](#test_tmnf_plot_projectionpy--top-down-plots-are-seen-from-above-issue-739)
+  - [test\_tmnf\_medal\_times.py — medal times in the registry and on the finish-time plots (issue #726)](#test_tmnf_medal_timespy--medal-times-in-the-registry-and-on-the-finish-time-plots-issue-726)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
@@ -373,6 +375,17 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - SB3 `_TraceSampler`: bounded count, keeps the best episode, clears buffers, no-op without positions
 - Not tested: how legible the figures are (checked by eye)
 
+### test_tmnf_plot_projection.py — top-down plots are seen from above (issue #739)
+- a path with a known left turn is drawn as a left turn, measured in screen coordinates, in every top-down plot: probe paths, cold-start and greedy best run, grid comparison paths, trajectory overlay (all panels), speed map, dashboard, best-lap trace
+- the control case (plain x/z axes) comes out mirrored; `view_from_above` is idempotent
+- Not tested: a real track's recorded path
+
+### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
+- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; the personal-best label moves off a medal line
+- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the 98%-progress note
+- the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
+- Not tested: how the lines and legend look
+
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
 - new fields default to `None`; finish_time / lateral_offset / reward_components stored
 - finish-rate aggregation: empty / none / all / partial
@@ -459,7 +472,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `SimRetention`: trace, weights and large `game_extras` held for a thinned sample only; best reward, latest improvement, first and fastest finish kept; new bests stay until thinning; `cap=None` keeps all; the slim JSON is unchanged
 - hill climbing, q-learning, genetic and CMA-ES on CartPole through `train_rl`: an unbudgeted run is bounded; a budgeted chunk writes every record in full
 - SB3: the other bulk fields are thinned too, unless the run is budgeted
-- TMNF / TORCS weight-evolution plots work without `plt.cm.get_cmap`
+- TMNF / TORCS weight-evolution plots work without `plt.cm.get_cmap`; on runs of 900 to 3,500 episodes they draw a sensible number of episodes and every improvement line
+- TMNF, TORCS, SC2, Rocket League, BeamNG, Assetto Corsa and iRacing reports of a 3,000-episode run: the numbers are the same with and without retention, and only the retained one says how many episodes its plots cover
 
 ### test_sim_weights_memory.py — per-episode weights and resume of the online learners (issue #714)
 - `_sim_weights`: small snapshots are returned unchanged; the 2,000-number limit; large lists and arrays are dropped
@@ -1231,9 +1245,12 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
   free disk fetches and unpacks nothing.
 - `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
-  passes a disk check that only fits with the partial game counted, without downloading again.
+  (game binary already executable, so only the missing stamp marks it unfinished) passes a disk
+  check that only fits with the partial game counted, and unpacks again without downloading.
 - `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
   never credited beyond the game's size.
+- `test_disk_check_refuses_a_non_numeric_du`, `test_disk_check_refuses_a_non_numeric_df` — a size
+  that is not all digits (letters, `-`, empty) stops the install before any download.
 - `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
 - `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
   installing `curl` and `unzip`, and the install is still tried if the update fails.

@@ -17,6 +17,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — StarCraft II episode recorder and replay viewer (issue #725)
+
+- `python -m games.sc2.tools.record_episodes <experiment | weights.yaml> --out x.json.gz` plays a saved policy on fixed
+  episode seeds and records unit positions, health, the order at each step and the score. It loads and plays as
+  `games.sc2.benchmark score --seeds` does; `--check` fails unless score, steps and action hash match a scored file.
+- `python -m games.sc2.tools.build_viewer a.json.gz [b.json.gz] --out viewer.html [--fragment]` builds one HTML file with
+  no network access: two policies side by side on the same seeds, a scrubber, play / pause, light and dark, phone width.
+
 ### Changed — CI keeps the MineRL wheel cache warm; two small display fixes (issues #650, #664)
 
 - `integration-tests.yml` now also runs `minerl-smoke` on `main` on Mondays and Thursdays, so GitHub does not evict

@@ -23,8 +23,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `elite_k`, `alpha`, `n_bins`, `hidden_size`, ...) was used by `grid_search.py` but not when the
   folder was continued with `main.py`, which used the defaults. Saved `training_params.yaml` files
   now hold the value under `policy_params` as well and are marked `settings_format: 2`. For folders
-  written before, the value comes from the run's own record, else from who wrote the file; the file
-  is not rewritten. A `cmaes` or `lstm` run that was already continued with the defaults is read
+  written before, a copy of the master config (by its comments) is read as `main.py` read it, else
+  the value comes from the run's own record; the file is not rewritten. A `cmaes` or `lstm` run that was already continued with the defaults is read
   with the folder's own settings again.
 - `main.py <name>` (training, `--eval`, `--play`, `--bc`, `--restore-discarded`), Atari's and
   SC2's modes, `scripts/long_run.py` and `scripts/run_supervised.py` find the folder of that name
@@ -41,7 +41,11 @@ formatting, internal refactors with no behaviour change — can be skipped.
   new run use another name; `--re-initialize` starts the folder over with its own type.
 - `--track X` is refused when the name exists only on another track under another `policy_type`.
 - An older folder whose trained settings cannot be established is refused, with the keys, both
-  values and how to settle it.
+  values and the lines that settle it. This includes a grid folder without a record (interrupted
+  first run, or a distributed worker's folder).
+- `main.py` writes the game's keys (TMNF: `centerline_path`, ...) into an experiment's
+  `reward_config.yaml` only once the run is sure to start, and only when they change it; a config
+  with nothing to add is no longer rewritten, so its comments stay.
 - A directory of another game's experiment is refused; `--bc` refuses to overwrite another policy
   type's champion with a format it cannot read; a champion without `training_params.yaml` outside
   the master config's path is refused.

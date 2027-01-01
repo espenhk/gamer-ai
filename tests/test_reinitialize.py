@@ -306,7 +306,11 @@ def _refusals(monkeypatch, directory):
         "env construction": (ImportError, bad_env),
         "champion_confirm_episodes": (ValueError, lambda: rewrite(champion_confirm_episodes=-1)),
         "cmaes memory": (ValueError, lambda: monkeypatch.setattr(cmaes, "_memory_limit_bytes", lambda: 1)),
-        "game compatibility": (ValueError, lambda: rewrite(policy_type="sc2_genetic", policy_params={})),
+        "game compatibility": (
+            ValueError,
+            # Marked: sc2_genetic takes the file's top-level mutation_scale, which would be refused first.
+            lambda: rewrite(policy_type="sc2_genetic", policy_params={}, settings_format=2),
+        ),
     }
 
 

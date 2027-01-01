@@ -24,11 +24,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import logging
 import os
 import shutil
 import sys
-from functools import partial
+import tempfile
 
 import yaml
 
@@ -41,7 +42,6 @@ from framework.discard import (
     discard_saved_policy,
     discarded_sets,
     restore_discarded,
-    saved_policy_paths,
 )
 from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy
 from framework.experiment import (
@@ -420,43 +420,42 @@ def _open_experiment(adapter, found: Experiment, *, reward_required: bool = True
     return load_training_params(training_params_file, master_cfg), reward_cfg_file
 
 
-def _decorate_reward_cfg(adapter, reward_cfg_file: str, p: dict, track: str | None) -> None:
-    """Add the game's own keys (e.g. TMNF centerline_path); write only if that changes the config."""
+def _decorate_reward_cfg(adapter, reward_cfg_file: str, p: dict, track: str | None) -> dict | None:
+    """*reward_cfg_file* with the game's own keys (e.g. TMNF centerline_path), or None if it has them."""
     with open(reward_cfg_file) as f:
         saved = yaml.safe_load(f) or {}
     reward_cfg = dict(saved)
     adapter.decorate_reward_cfg(reward_cfg, p, track)
-    if reward_cfg != saved:
-        with open(reward_cfg_file, "w") as f:
-            yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
+    return reward_cfg if reward_cfg != saved else None
+
+
+def _write_yaml(path: str, data: dict) -> None:
+    with atomic_path(path) as tmp, open(tmp, "w") as f:
+        yaml.dump(data, f, default_flow_style=False, sort_keys=False)
 
 
 @contextlib.contextmanager
-def _unchanged_if_refused(reward_cfg_file: str):
-    """Put the reward config back if the run ends before it saved any policy.
+def _decorated_reward_cfg(adapter, reward_cfg_file: str, p: dict, track: str | None):
+    """``(file for the env to read, commit)``: the experiment's file is not written until ``commit()``.
 
-    The env reads the decorated file, so it is written before the checks that
-    build the env or the policy can still refuse the run.
+    Until then a decorated config that differs from the file stands in a
+    temporary directory, so a refused run leaves the experiment as it was.
+    ``commit`` decorates the file as it is by then, keeping edits made meanwhile.
     """
-    weights_file = os.path.join(os.path.dirname(reward_cfg_file), "policy_weights.yaml")
 
-    def _saved_policy() -> list[tuple[str, int]]:
-        # Not the scale record: train_rl writes it before it builds the env.
-        paths = [p for p in saved_policy_paths(weights_file) if not p.endswith("_obs_scales.json")]
-        return [(p, os.stat(p).st_mtime_ns) for p in paths if os.path.isfile(p)]
+    def _commit() -> None:
+        reward_cfg = _decorate_reward_cfg(adapter, reward_cfg_file, p, track)
+        if reward_cfg is not None:
+            _write_yaml(reward_cfg_file, reward_cfg)
 
-    before = _saved_policy()
-    content = None
-    if os.path.isfile(reward_cfg_file):
-        with open(reward_cfg_file, "rb") as f:
-            content = f.read()
-    try:
-        yield
-    except BaseException:
-        if content is not None and _saved_policy() == before:
-            with atomic_path(reward_cfg_file) as tmp, open(tmp, "wb") as f:
-                f.write(content)
-        raise
+    reward_cfg = _decorate_reward_cfg(adapter, reward_cfg_file, p, track)
+    if reward_cfg is None:
+        yield reward_cfg_file, _commit
+        return
+    with tempfile.TemporaryDirectory(prefix="gamer-ai-reward-") as tmp:
+        staged = os.path.join(tmp, "reward_config.yaml")
+        _write_yaml(staged, reward_cfg)
+        yield staged, _commit
 
 
 def _run_one(adapter, args: argparse.Namespace) -> None:
@@ -485,24 +484,25 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
         else:
             logger.warning("--render is only supported for Atari; flag ignored for game %r", adapter.name)
 
-    with _unchanged_if_refused(reward_cfg_file):
-        _decorate_reward_cfg(adapter, reward_cfg_file, p, found.track)
+    with _decorated_reward_cfg(adapter, reward_cfg_file, p, found.track) as (env_reward_cfg_file, commit):
         game_spec = adapter.build_game_spec(
             found.name,
             experiment_dir,
             weights_file,
-            reward_cfg_file,
+            env_reward_cfg_file,
             p,
             found.track,
         )
         train_rl(
-            game=game_spec,
+            game=dataclasses.replace(game_spec, reward_config_file=reward_cfg_file),
             config=RunConfig.from_training_params(p),
             probe=adapter.build_probe(p),
             warmup=adapter.build_warmup(p),
             no_interrupt=args.no_interrupt,
             re_initialize=args.re_initialize,
+            before_first_write=commit,
         )
+        commit()
 
 
 def _restore_discarded(adapter, args: argparse.Namespace) -> None:
@@ -594,11 +594,6 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
     # Some games (e.g. TMNF) build an env during BC and need reward_config.yaml too.
     p, reward_cfg_file = _open_experiment(adapter, found, reward_required=False)
 
-    # Apply game-specific reward-config decoration (e.g. TMNF centerline_path)
-    # so the BC-driven env constructs cleanly.
-    if os.path.exists(reward_cfg_file):
-        _decorate_reward_cfg(adapter, reward_cfg_file, p, found.track)
-
     obs_spec = _build_bc_obs_spec(args.game, p)
 
     # CLI flags override config; config overrides BCAdapter default.
@@ -615,21 +610,33 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
     # an env during BC (e.g. TMNF) can find reward_config.yaml on disk.
     p = dict(p, _bc_experiment_dir=experiment_dir)
 
+    # With reward config keys to add (TMNF), the env reads a staged copy until BC saves.
+    stage = (
+        _decorated_reward_cfg(adapter, reward_cfg_file, p, found.track)
+        if os.path.exists(reward_cfg_file)
+        else contextlib.nullcontext((None, lambda: None))
+    )
     try:
-        bc_run(
-            bc_adapter,
-            replay_dir,
-            experiment_dir,
-            obs_spec=obs_spec,
-            target=target,
-            training_params=p,
-            race=race,
-            max_replays=p.get("bc_max_replays"),
-            # BC writes over the saved policy: with --re-initialize it is moved aside first.
-            before_save=partial(discard_saved_policy, f"{experiment_dir}/policy_weights.yaml")
-            if args.re_initialize
-            else None,
-        )
+        with stage as (env_reward_cfg_file, commit):
+
+            def _before_save() -> None:
+                commit()
+                # BC writes over the saved policy: with --re-initialize it is moved aside first.
+                if args.re_initialize:
+                    discard_saved_policy(f"{experiment_dir}/policy_weights.yaml")
+
+            bc_run(
+                bc_adapter,
+                replay_dir,
+                experiment_dir,
+                obs_spec=obs_spec,
+                target=target,
+                training_params=dict(p, _bc_reward_config=env_reward_cfg_file),
+                race=race,
+                max_replays=p.get("bc_max_replays"),
+                before_save=_before_save,
+            )
+            commit()
     except ValueError as exc:
         # Adapter/orchestrator validation errors (missing --replay-dir,
         # unsupported target, empty replay directory, race filter dropped

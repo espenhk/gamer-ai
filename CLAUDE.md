@@ -180,10 +180,12 @@ a grid-search base folder are refused and listed, none starts a new run under th
 master config's `policy_type`. Saved experiments hold top-level policy settings
 (`POLICY_PARAM_MAP`) under `policy_params` too and are marked
 `settings_format: 2` (`policy_params` is all the policy gets). For older folders
-`load_training_params` decides from a recorded run, then from who wrote the file,
-and refuses otherwise; entry points take the result from
+`load_training_params` takes only positive evidence (master-config comments mean a
+`main.py` copy; a recorded run), and refuses when the two readings would differ;
+never infer from a file's formatting. Entry points take the result from
 `find_experiment(...).params`. Never write to a found folder before every check
-that can refuse the run has passed.
+that can refuse the run has passed: a decorated `reward_config.yaml` is staged and
+written by `train_rl(before_first_write=...)`.
 
 First run with new name: `experiments/<track>/<name>/` created, both
 master configs copied in from `games/<game>/config/`. Edit experiment

@@ -9,9 +9,11 @@ No game is started: ``train_rl`` is captured and environments are faked.
 from __future__ import annotations
 
 import collections
+import dataclasses
 import functools
 import gzip
 import json
+import lzma
 import os
 import shutil
 import sys
@@ -203,6 +205,11 @@ def test_main_resumes_a_grid_folder_with_the_grid_policy(game, policy_type, map_
     if saved_by.endswith("with a record"):
         _record(params_file.parent, _as_grid_trained(t))
     before = params_file.read_bytes()
+    if saved_by == "an earlier version":  # no record: the two readings differ, so neither is picked
+        with pytest.raises(SystemExit, match="settings_format: 2"):
+            _via_main(adapter, "gs")
+        assert params_file.read_bytes() == before
+        return
 
     resumed = _via_main(adapter, "gs")  # found although the master config has another policy_type
 
@@ -221,7 +228,9 @@ def test_sb3_settings_reach_a_resume_without_a_checkpoint(policy_type):
     env = "CartPole-v1" if policy_type == "qr_dqn" else "Pendulum-v1"
     t = _training(policy_type, env, keys)
     grid = _via_grid(adapter, t, "gs")
-    Path(os.path.dirname(grid.game.weights_file), "training_params.yaml").write_text(_grid_dump(t))
+    folder = Path(os.path.dirname(grid.game.weights_file))
+    (folder / "training_params.yaml").write_text(_grid_dump(t))
+    _record(folder, _as_grid_trained(t))
     resumed = _via_main(adapter, "gs")
     assert resumed.config.policy_params == grid.config.policy_params == keys
 
@@ -267,9 +276,8 @@ def test_every_shipped_grid_config_saves_only_added_policy_params():
                 k: v for k, v in t.items() if k not in added
             }, path
             assert ("settings_format" in saved) == (saved is not t), path
-            # A folder written before the marker is recognised as grid_search.py's.
-            master = str(path.parent / "training_params.yaml")
-            assert experiment._made_by(_grid_dump(t), yaml.safe_load(_grid_dump(t)), master) == "grid", path
+            # A folder written before the marker is not taken for a main.py copy.
+            assert not experiment._is_master_copy(_grid_dump(t), str(path.parent / "training_params.yaml")), path
             # Saved as trained: what grid_search.py gives the policy.
             built = grid_search._build_policy_params(t)
             for key, value in (saved.get("policy_params") or {}).items():
@@ -354,7 +362,7 @@ def test_two_values_that_nothing_settles_are_refused_before_anything(record):
         with pytest.raises(SystemExit) as info:
             _via_main(_adapter("gym_classic"), given)
         message = str(info.value)
-        for part in ("population_size is 4", "policy_params.population_size is 30", "settings_format: 2"):
+        for part in ("population_size", "4", "30", "policy_params.population_size", "settings_format: 2"):
             assert part in message
     assert _snapshot(path) == before
     assert not os.path.exists("experiments/gym_classic/genetic")
@@ -365,14 +373,70 @@ def test_two_values_that_nothing_settles_are_refused_before_anything(record):
     assert _via_main(_adapter("gym_classic"), "run").config.policy_params == {"population_size": 4}
 
 
-def test_a_top_level_setting_of_unknown_origin_is_refused():
+def test_a_hand_written_file_with_a_top_level_setting_is_refused_with_both_readings():
     path = _folder(_CMAES_DIR, population_size=4)
-    params = Path(path, "training_params.yaml")
-    params.write_text("# by hand\n" + params.read_text())  # neither a master copy nor a grid dump
     before = _snapshot(path)
-    with pytest.raises(SystemExit, match="population_size=4 is at the top level only"):
+    with pytest.raises(SystemExit) as info:
         _via_main(_adapter("gym_classic"), "run")
+    assert "population_size: 4 if grid_search.py wrote the file, the policy's default" in str(info.value)
     assert _snapshot(path) == before
+
+
+@pytest.mark.parametrize("reading", ["grid", "main"])
+def test_the_lines_the_refusal_gives_settle_it(reading):
+    path = _old_grid_folder(_BOTH)
+    with pytest.raises(SystemExit) as info:
+        _via_main(_adapter("gym_classic"), "run")
+    top_reading, main_reading = (
+        str(info.value)
+        .split("replace the policy_params block (or add one) with these lines:")[1]
+        .split("add this line:")
+    )
+    params = Path(path, "training_params.yaml")
+    t = yaml.safe_load(params.read_text())
+    if reading == "grid":
+        pasted = yaml.safe_load(top_reading.split("If it got only")[0])
+        t.update(pasted)
+        params.write_text(_grid_dump(t))
+    else:
+        params.write_text(params.read_text() + main_reading.strip() + "\n")
+    expected = 4 if reading == "grid" else 30
+    assert _via_main(_adapter("gym_classic"), "run").config.policy_params == {"population_size": expected}
+
+
+@pytest.mark.parametrize(
+    "t",
+    [
+        # train_rl hands the loop's mutation_scale to a genetic policy; 1.0 is its default share.
+        {"policy_type": "genetic", "mutation_scale": 0.05, "mutation_share": 1.0},
+        {"policy_type": "genetic", "mutation_scale": 0.2},
+        {"policy_type": "sc2_genetic", "mutation_scale": 0.1, "mutation_share": 0.3},
+        {"policy_type": "cmaes", "population_size": 4, "policy_params": {"population_size": 4}},
+    ],
+)
+def test_a_file_whose_two_readings_agree_is_not_refused(t, tmp_path):
+    path = tmp_path / "training_params.yaml"
+    path.write_text(_grid_dump(t))  # no comments, no record, no marker
+    assert experiment.load_training_params(str(path), str(_SC2_MASTER)) == t
+
+
+def test_a_hand_value_the_record_outranks_is_warned_about(caplog):
+    t = {**_BOTH, "policy_params": {"population_size": 16}}
+    path = _old_grid_folder(t)
+    _record(Path(path), _as_grid_trained({**_BOTH, "policy_params": {}}))
+    assert _via_main(_adapter("gym_classic"), "run").config.policy_params == {"population_size": 4}
+    [message] = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "NOT used" in r.getMessage()]
+    assert "population_size=4" in message and "population_size=16" in message and "settings_format: 2" in message
+
+
+def test_an_edited_value_in_a_main_copy_beats_the_record_with_a_warning(caplog):
+    path = _sc2_main_folder("sc2_genetic", None)
+    _record_main_run(path)
+    params = Path(path, "training_params.yaml")
+    params.write_text(params.read_text().replace("  mutation_scale: 0.1\n", "  mutation_scale: 0.2\n"))
+    assert _via_main(_adapter("sc2"), "run").config.policy_params["mutation_scale"] == 0.2
+    [message] = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "recorded" in r.getMessage()]
+    assert "mutation_scale=0.2" in message and "0.1" in message
 
 
 def _sc2_main_folder(policy_type: str, block: dict | None) -> str:
@@ -443,10 +507,83 @@ def test_every_master_copy_is_recognised_as_made_by_main(master, tmp_path):
     new_training_params(str(master), str(tmp_path / "training_params.yaml"))
     text = (tmp_path / "training_params.yaml").read_text(encoding="utf-8")
     old = text.split("\n# The policy reads policy_params only.")[0]  # as it was copied before
-    assert experiment._made_by(old, yaml.safe_load(old), str(master)) == "main"
-    assert experiment._made_by(_grid_dump({"n_sims": 1}), {"n_sims": 1}, str(master)) == "grid"
-    rewritten = yaml.safe_load(old)
-    assert experiment._made_by(_grid_dump(rewritten), rewritten, str(master)) is None
+    assert experiment._is_master_copy(old, str(master))
+    assert not experiment._is_master_copy(_grid_dump(yaml.safe_load(old)), str(master))
+
+
+# Every version of every master config in git history (tests/fixtures/make_master_config_history.py).
+_HISTORY = json.loads(lzma.decompress((_ROOT / "tests/fixtures/master_config_history.json.xz").read_bytes()))
+_REPLACED_BLOCK = {"population_size": 10, "elite_k": 3}
+
+
+def _master_of(row: dict) -> str:
+    """Today's master config of the game a historical one belonged to."""
+    parts = row["path"].split("/")
+    game = "tmnf" if parts[0] == "config" else {"assetto": "assetto_corsa"}.get(parts[1], parts[1])
+    return str(_ROOT / "games" / game / "config" / "training_params.yaml")
+
+
+def _replace_policy_params(text: str, block: dict) -> str:
+    """*text* with its policy_params block replaced (or added), every other line kept."""
+    kept, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("policy_params:"):
+            inside = True
+        elif inside and line[:1] not in ("", " ", "#"):
+            inside = False
+        if not inside:
+            kept.append(line)
+    return "\n".join(kept) + "\n" + yaml.safe_dump({"policy_params": block})
+
+
+@pytest.mark.parametrize("edit", ["untouched", "block replaced", "re-saved", "block replaced and re-saved"])
+def test_no_version_of_a_master_copy_is_read_as_anything_main_did_not_build(edit, tmp_path):
+    """main.py passed ``policy_params`` only: the head gives the policy that, or refuses."""
+    refused = []
+    for row in _HISTORY:
+        text = row["text"]
+        if "block replaced" in edit:
+            text = _replace_policy_params(text, _REPLACED_BLOCK)
+        if "re-saved" in edit:
+            text = _grid_dump(yaml.safe_load(text))
+        path = tmp_path / "training_params.yaml"
+        path.write_text(text, encoding="utf-8")
+        try:
+            loaded = experiment.load_training_params(str(path), _master_of(row))
+        except experiment.SettingsError:
+            refused.append((row["path"], row["commit"]))
+            continue
+        assert loaded.get("policy_params") == yaml.safe_load(text).get("policy_params"), (row["path"], row["commit"])
+    if "re-saved" not in edit:
+        assert not refused  # comments kept, or two readings that agree
+    elif edit == "block replaced and re-saved":
+        assert any("sc2" in p for p, _ in refused)
+
+
+def _sc2_variant(edit: str) -> str:
+    current = yaml.safe_load(_SC2_MASTER.read_text(encoding="utf-8"))
+    if edit == "an old master, re-saved":
+        rows = [yaml.safe_load(r["text"]) for r in _HISTORY if r["path"].startswith("games/sc2/")]
+        t = min((r for r in rows if r.get("policy_type") == "sc2_genetic"), key=len)
+        assert set(current) - set(t)  # lacks keys today's master has
+    else:
+        keys = ("map_name", "n_sims", "in_game_episode_s", "step_mul", "policy_type", "agent_race")
+        t = {k: current[k] for k in (*keys, "mutation_scale", "mutation_share")}
+    return _grid_dump({**t, "policy_params": _REPLACED_BLOCK})
+
+
+@pytest.mark.parametrize("policy_type", ["sc2_genetic", "sc2_hierarchical"])
+@pytest.mark.parametrize("edit", ["an old master, re-saved", "hand-trimmed"])
+def test_a_commentless_sc2_copy_is_never_given_the_top_level_values(edit, policy_type):
+    path = f"experiments/sc2/{policy_type}/MoveToBeacon/run"
+    os.makedirs(path)
+    text = _sc2_variant(edit).replace("policy_type: sc2_genetic", f"policy_type: {policy_type}")
+    Path(path, "training_params.yaml").write_text(text, encoding="utf-8")
+    shutil.copy(_ROOT / "games/sc2/config/reward_config.yaml", path)
+    before = _snapshot(path)
+    with pytest.raises(SystemExit, match="mutation_scale: 0.05 if grid_search.py wrote the file"):
+        _via_main(_adapter("sc2"), "run")
+    assert _snapshot(path) == before
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +604,7 @@ _CMAES_DIR = "experiments/gym_classic/cmaes/CartPole-v1/run"
 
 @pytest.mark.parametrize("given", ["run", _CMAES_DIR, _CMAES_DIR + "/"])
 def test_training_resumes_the_folder_of_another_policy_type(given, caplog):
-    _folder(_CMAES_DIR, population_size=4)
+    _folder(_CMAES_DIR, policy_params={"population_size": 4})
     caplog.set_level("INFO")
     resumed = _via_main(_adapter("gym_classic"), given)
     assert resumed.game.weights_file == f"{_CMAES_DIR}/policy_weights.yaml"
@@ -599,16 +736,119 @@ def test_a_directory_outside_experiments_saved_by_another_game_is_refused():
         find_experiment(_adapter("tmnf"), path, None)
 
 
+def _decorating(adapter):
+    adapter.decorate_reward_cfg = lambda cfg, t, track: cfg.update(track_name="x")
+    return adapter
+
+
 def test_a_refused_run_leaves_the_reward_config_as_it_was():
     path = _folder(_CMAES_DIR)
     Path(path, "reward_config.yaml").write_text("# kept\n{}\n")
     before = _snapshot(path)
-    adapter = _adapter("gym_classic")
-    adapter.decorate_reward_cfg = lambda cfg, t, track: cfg.update(track_name="x")
+    adapter = _decorating(_adapter("gym_classic"))
     adapter.build_game_spec = mock.Mock(side_effect=ValueError("refused"))
     with pytest.raises(ValueError, match="refused"):
         main._run_one(adapter, _args("run"))
     assert _snapshot(path) == before
+
+
+def test_a_run_that_changes_nothing_in_the_reward_config_does_not_rewrite_it():
+    path = _folder(_CMAES_DIR)
+    Path(path, "reward_config.yaml").write_text("# my note\nfinish_bonus: 1\n")
+    with mock.patch.object(main, "train_rl"):
+        main._run_one(_adapter("gym_classic"), _args("run"))
+    assert Path(path, "reward_config.yaml").read_text() == "# my note\nfinish_bonus: 1\n"
+
+
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize("decorates", [True, False])
+def test_an_edit_of_the_reward_config_during_a_run_that_fails_survives(decorates, error):
+    path = _folder(_CMAES_DIR)
+    reward = Path(path, "reward_config.yaml")
+    adapter = _decorating(_adapter("gym_classic")) if decorates else _adapter("gym_classic")
+
+    def _edit_then_fail(**kwargs):
+        reward.write_text("finish_bonus: 777\n")
+        raise error
+
+    with mock.patch.object(main, "train_rl", _edit_then_fail), pytest.raises(error):
+        main._run_one(adapter, _args("run"))
+    assert reward.read_text() == "finish_bonus: 777\n"
+
+
+def test_the_decorated_config_is_written_once_the_run_is_sure_to_start():
+    """The env reads the staged copy before that; an edit made meanwhile is kept."""
+    path = _folder(_CMAES_DIR)
+    reward = Path(path, "reward_config.yaml")
+    seen = {}
+
+    def _train(**kwargs):
+        staged = adapter.build_game_spec.call_args.args[3]
+        seen["staged"] = yaml.safe_load(Path(staged).read_text())
+        seen["before"] = reward.read_text()
+        seen["recorded"] = kwargs["game"].reward_config_file
+        reward.write_text("finish_bonus: 777\n")
+        kwargs["before_first_write"]()
+        seen["after"] = yaml.safe_load(reward.read_text())
+
+    adapter = _decorating(_adapter("gym_classic"))
+    adapter.build_game_spec = mock.Mock(wraps=adapter.build_game_spec)
+    with mock.patch.object(main, "train_rl", _train):
+        main._run_one(adapter, _args("run"))
+    assert seen["staged"] == {"track_name": "x"} and seen["before"] == "{}\n"
+    assert seen["recorded"] == f"{path}/reward_config.yaml"
+    assert seen["after"] == {"finish_bonus": 777, "track_name": "x"}
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_train_rl_commits_only_after_the_env_and_policy_exist(fails, monkeypatch):
+    from framework.training import train_rl
+
+    monkeypatch.setattr("framework.training.time.sleep", lambda _s: None)
+    adapter = _adapter("gym_classic")
+    t = _training("genetic", "CartPole-v1", {"policy_params": {"population_size": 2, "elite_k": 1}})
+    t.update(n_sims=1, in_game_episode_s=1.0)
+    captured = _via_grid(adapter, t, "run")
+    game = captured.game
+    if fails:
+        game = dataclasses.replace(game, make_env_fn=mock.Mock(side_effect=OSError("no game")))
+    commit = mock.Mock(side_effect=lambda: seen.append(os.path.exists(game.weights_file)))
+    seen: list = []
+    if fails:
+        with pytest.raises(OSError, match="no game"):
+            train_rl(game, captured.config, no_interrupt=True, before_first_write=commit)
+        commit.assert_not_called()
+    else:
+        train_rl(game, captured.config, no_interrupt=True, before_first_write=commit)
+        assert seen == [False]  # once, before the first champion
+
+
+def test_the_tmnf_env_reads_the_reward_config_it_is_given(tmp_path):
+    adapter = _adapter("tmnf")
+    t = yaml.safe_load(Path(adapter.config_dir, "training_params.yaml").read_text())
+    spec = adapter.build_game_spec("run", str(tmp_path), "w.yaml", "/staged/reward_config.yaml", t, None)
+    make_env = mock.Mock()
+    with mock.patch.dict(sys.modules, {"games.tmnf.env": SimpleNamespace(make_env=make_env)}):
+        spec.make_env_fn()
+    assert make_env.call_args.kwargs["reward_config_file"] == "/staged/reward_config.yaml"
+
+
+def test_bc_stages_the_reward_config_until_it_saves():
+    seen = {}
+
+    def _bc_run(*args, training_params, before_save, **kwargs):
+        experiment_dir = Path(args[2])
+        seen["env"] = yaml.safe_load(Path(training_params["_bc_reward_config"]).read_text())
+        seen["before"] = yaml.safe_load((experiment_dir / "reward_config.yaml").read_text())
+        before_save()
+        seen["after"] = yaml.safe_load((experiment_dir / "reward_config.yaml").read_text())
+
+    adapter = _adapter("tmnf")
+    adapter.decorate_reward_cfg = lambda cfg, t, track: cfg.update(track_name="x")
+    with mock.patch("framework.bc.run", _bc_run):
+        main._run_bc(adapter, _args("run", game="tmnf", replay_dir=None, bc_race=None, bc_player=None))
+    assert seen["before"].get("track_name") != "x"
+    assert seen["env"]["track_name"] == seen["after"]["track_name"] == "x"
 
 
 def test_track_narrows_the_search():
@@ -690,6 +930,7 @@ def test_sc2_modes_load_a_folder_of_another_policy_type(module, given, monkeypat
     monkeypatch.setattr(SC2Adapter, "config_dir", str(_ROOT / "games/sc2/config"))
     path = _folder("experiments/sc2/sc2_cmaes/DefeatRoaches/run", policy_type="sc2_cmaes", population_size=4)
     Path(path, "training_params.yaml").write_text("policy_type: sc2_cmaes\npopulation_size: 4\n")
+    _record(Path(path), {"policy_type": "sc2_cmaes", "policy_params": {"population_size": 4}})
     mode = importlib.import_module(f"games.sc2.{module}")
     play = importlib.import_module("games.sc2.play")
     entry = getattr(mode, f"{module}_sc2")

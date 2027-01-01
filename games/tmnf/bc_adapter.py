@@ -303,6 +303,7 @@ def _make_tmnf_env(training_params: dict):
     n_lidar_rays = training_params.get("n_lidar_rays", 0)
     return make_env(
         experiment_dir=experiment_dir,
+        reward_config_file=training_params.get("_bc_reward_config"),
         speed=training_params.get("speed", 1.0),
         in_game_episode_s=training_params.get("in_game_episode_s", 30.0),
         n_lidar_rays=n_lidar_rays,

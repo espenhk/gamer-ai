@@ -139,7 +139,8 @@ or a directory.
 - A directory under `experiments/<another game>/` is refused, naming the `--game` it belongs to.
 - Continuing a run of another `policy_type` than the master config's logs a warning. For a new run
   use another name (`--re-initialize` starts the folder over with its own `policy_type`).
-- A folder written by an earlier version whose settings cannot be established is refused; see
+- A folder written by an earlier version whose settings cannot be established is refused, with the
+  lines to add; see
   [Policy settings at the top level](docs/grid_search.md#policy-settings-at-the-top-level).
 - `--bc` refuses to write over the saved policy of another `policy_type` in a format that policy
   cannot read, unless `--re-initialize` moves it aside first.

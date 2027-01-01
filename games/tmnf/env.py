@@ -634,11 +634,12 @@ def make_env(
     decision_offset_pct: float = 0.75,
     lookahead_steps: list[int] | None = None,
     recording: RecordingConfig | None = None,
+    reward_config_file: str | Path | None = None,
 ) -> TMNFEnv:
     """
     Factory that wires up a TMNFEnv from an experiment directory.
 
-    Loads reward_config.yaml from *experiment_dir*.  *in_game_episode_s* is the
+    Loads *reward_config_file*, by default reward_config.yaml in *experiment_dir*.  *in_game_episode_s* is the
     episode limit in race seconds, whatever *speed* is.
     The centerline path is read from reward_config.centerline_path so that
     different experiments can target different tracks without touching source code.
@@ -647,7 +648,7 @@ def make_env(
     *recording* (issue #561) records episodes under *experiment_dir*.
     """
     experiment_dir = Path(experiment_dir)
-    reward_config = RewardConfig.from_yaml(str(experiment_dir / "reward_config.yaml"))
+    reward_config = RewardConfig.from_yaml(str(reward_config_file or experiment_dir / "reward_config.yaml"))
     return TMNFEnv(
         centerline_file=reward_config.centerline_path,
         speed=speed,

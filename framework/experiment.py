@@ -264,40 +264,80 @@ def _comments(text: str) -> set[str]:
     return {m.group(1) for m in found if m and len(m.group(1)) >= 8}
 
 
-def _made_by(text: str, t: dict[str, Any], master_file: str) -> str | None:
-    """``"main"`` or ``"grid"``: which entry point wrote this unmarked file, if that shows.
+def _is_master_copy(text: str, master_file: str) -> bool:
+    """True if *text* holds comment lines of the master config: ``main.py`` copied it.
 
-    ``main.py`` copies the master config, comments included; ``grid_search.py``
-    writes ``yaml.dump`` of the combination, which has none.  A dump that holds
-    every master key may also be a rewritten copy, so it says nothing.
+    ``grid_search.py`` writes ``yaml.dump`` output, which has no comments.  A
+    file without them proves nothing either way.
     """
     with open(master_file) as f:
-        master_text = f.read()
-    comments = _comments(text)
-    if len(comments & _comments(master_text)) >= 2:
-        return "main"
-    if comments or text != yaml.dump(t, default_flow_style=False, sort_keys=False):
-        return None
-    if set(yaml.safe_load(master_text)) - {"policy_params"} <= set(t):
-        return None
-    return "grid"
+        return len(_comments(text) & _comments(f.read())) >= 2
+
+
+#: What ``main.py`` gives a policy for a setting absent from ``policy_params``,
+#: for the only keys a master config has ever had at the top level.  Any other
+#: absent setting is taken to differ from a top-level value.
+_SC2_MUTATION_DEFAULTS = {"mutation_scale": 0.1, "mutation_share": 0.3}
+
+
+def _main_reading(t: dict[str, Any], pkey: str) -> tuple[bool, Any]:
+    """``(known, value)`` the policy gets for *pkey* if only ``policy_params`` is passed."""
+    nested = t.get("policy_params") or {}
+    if pkey in nested:
+        return True, nested[pkey]
+    policy_type = t.get("policy_type", "hill_climbing")
+    if policy_type == "genetic":
+        # train_rl hands the loop's mutation_scale on as the policy's fallback.
+        defaults = {"mutation_scale": t.get("mutation_scale", 0.05), "mutation_share": 1.0}
+    elif policy_type in ("sc2_genetic", "sc2_hierarchical"):
+        defaults = _SC2_MUTATION_DEFAULTS
+    else:
+        defaults = {}
+    return pkey in defaults, defaults.get(pkey)
+
+
+def _refusal(path: str, t: dict[str, Any], top: list[tuple[str, str]], lines: list[str]) -> SettingsError:
+    nested = t.get("policy_params") or {}
+    block = yaml.safe_dump(
+        {"policy_params": {**nested, **{pkey: t[tkey] for tkey, pkey in top}}, SETTINGS_KEY: SETTINGS_FORMAT},
+        default_flow_style=False,
+        sort_keys=False,
+    )
+    return SettingsError(
+        f"Cannot tell what the policy in {path} was trained with:"
+        + "".join(f"\n  {line}" for line in lines)
+        + "\nSettle it in that file, then run again."
+        + "\nIf the policy got the top-level values (a grid_search.py folder), replace the policy_params "
+        + "block (or add one) with these lines:\n\n"
+        + block
+        + "\nIf it got only what policy_params already says (a main.py folder), add this line:\n\n"
+        + f"{SETTINGS_KEY}: {SETTINGS_FORMAT}\n"
+    )
+
+
+def _describe(t: dict[str, Any], tkey: str, pkey: str) -> str:
+    known, value = _main_reading(t, pkey)
+    if pkey in (t.get("policy_params") or {}):
+        main_value = f"{value!r} (policy_params.{pkey})"
+    else:
+        main_value = f"the policy's default{f' {value!r}' if known else ''} (not in policy_params)"
+    return f"{tkey}: {t[tkey]!r} if grid_search.py wrote the file, {main_value} if main.py did"
 
 
 def load_training_params(path: str, master_file: str) -> dict[str, Any]:
     """An experiment's ``training_params.yaml``, ready for a ``policy_params`` reader.
 
-    What the policy gets for a setting that is at the top level is decided, in
-    this order, by:
+    For a setting at the top level there are two readings: ``grid_search.py``
+    passed it to the policy, ``main.py`` passed only ``policy_params``.  Which
+    holds is decided, in this order, by:
 
-    1. ``settings_format: 2``: ``policy_params`` is all of it.
-    2. The parameters a finished run recorded (:func:`_recorded_params`): its
+    1. ``settings_format: 2``: the ``main.py`` reading, by definition.
+    2. Comment lines of the master config: a ``main.py`` copy.
+    3. The parameters a finished run recorded (:func:`_recorded_params`): its
        value; none recorded means none was passed.
-    3. Who wrote the file (:func:`_made_by`): ``main.py`` passed nothing from
-       the top level, ``grid_search.py`` passed all of it.
+    4. Nothing, if both readings give the policy the same settings.
 
-    Raises :class:`SettingsError` when none of these decides, including two
-    different values that no record settles and ``main.py`` did not write.
-    The file is not changed.
+    Otherwise :class:`SettingsError`.  The file is not changed.
     """
     with open(path) as f:
         text = f.read()
@@ -312,52 +352,63 @@ def load_training_params(path: str, master_file: str) -> dict[str, Any]:
                 logger.info("%s: top-level %s=%r is not passed to the policy", path, tkey, t[tkey])
         return t
 
+    record = _recorded_params(os.path.dirname(path) or ".", t.get("policy_type", "hill_climbing"))
+    record_file, recorded = record if record is not None else ("", {})
+    trained = recorded.get("policy_params") or {}
+    if _is_master_copy(text, master_file):
+        for _, pkey in top:
+            known, value = _main_reading(t, pkey)
+            if pkey in trained and known and trained[pkey] != value:
+                logger.warning(
+                    "%s is a main.py copy of the master config, so the policy gets %s=%r; %s recorded %r.",
+                    path,
+                    pkey,
+                    value,
+                    record_file,
+                    trained[pkey],
+                )
+        return t
+
+    if record is None:
+        differ = [(tkey, pkey) for tkey, pkey in top if _main_reading(t, pkey) != (True, t[tkey])]
+        if differ:
+            raise _refusal(path, t, top, [_describe(t, *pair) for pair in differ])
+        return t
+
     params = dict(nested)
     unsettled = []
-    record = _recorded_params(os.path.dirname(path) or ".", t.get("policy_type", "hill_climbing"))
-    if record is not None:
-        record_file, recorded = record
-        trained = recorded.get("policy_params") or {}
-        for tkey, pkey in top:
-            if pkey not in trained:
-                continue
-            value = trained[pkey]
-            if pkey in nested and value not in (nested[pkey], t[tkey]):
+    for tkey, pkey in top:
+        if pkey not in trained:
+            continue
+        value = trained[pkey]
+        if pkey in nested and nested[pkey] != value:
+            if value != t[tkey]:
                 unsettled.append(
                     f"{tkey} is {t[tkey]!r} at the top level, policy_params.{pkey} is {nested[pkey]!r}, "
                     f"and {record_file} recorded {value!r}"
                 )
-            params[pkey] = value
-        source = record_file
-    else:
-        made_by = _made_by(text, t, master_file)
-        source = f"a file written by {'main.py' if made_by == 'main' else 'grid_search.py'}"
-        for tkey, pkey in top if made_by != "main" else []:
-            if pkey in nested:
-                if nested[pkey] != t[tkey]:
-                    unsettled.append(
-                        f"{tkey} is {t[tkey]!r} at the top level and policy_params.{pkey} is {nested[pkey]!r}"
-                    )
-            elif made_by == "grid":
-                params[pkey] = t[tkey]
             else:
-                unsettled.append(
-                    f"{tkey}={t[tkey]!r} is at the top level only; a grid search would have passed it to the "
-                    "policy, main.py would not, and the file does not show which wrote it"
+                logger.warning(
+                    "%s: the policy gets %s=%r, as %s recorded; policy_params.%s=%r is NOT used. If you set "
+                    "it by hand to apply, add the line '%s: %d' to the file.",
+                    path,
+                    pkey,
+                    value,
+                    record_file,
+                    pkey,
+                    nested[pkey],
+                    SETTINGS_KEY,
+                    SETTINGS_FORMAT,
                 )
+        params[pkey] = value
     if unsettled:
-        raise SettingsError(
-            f"Cannot tell what the policy in {path} was trained with:"
-            + "".join(f"\n  {line}" for line in unsettled)
-            + "\nPut the trained value under policy_params (leave it out if the policy's default was used) "
-            f"and add the line '{SETTINGS_KEY}: {SETTINGS_FORMAT}' to the file."
-        )
+        raise _refusal(path, t, top, unsettled)
     if params == nested:
         return t
     logger.info(
         "%s: policy settings according to %s: %s",
         path,
-        source,
+        record_file,
         ", ".join(f"{k}={v!r}" for k, v in params.items() if k not in nested or nested[k] != v),
     )
     return {**t, "policy_params": params}

@@ -43,22 +43,28 @@ the one trained and saved.
 The key is copied, not moved, because the training loop reads `mutation_scale` / `mutation_share`
 at the top level and reports read the swept keys there. A setting the policy does not take is not
 copied, and a file with none is written as before, without the marker. To change a value in a
-saved experiment, edit it under `policy_params`.
+saved experiment, edit it under `policy_params`; in a file without the marker, also add the line
+`settings_format: 2`, or a recorded value may win (a warning says so).
 
 ### Folders written before the marker
 
-When such a folder has a top-level setting the policy takes, what it was trained with is
-established in this order, and the file is not changed:
+A top-level setting the policy takes has two possible meanings in such a folder: `grid_search.py`
+passed it to the policy, `main.py` passed only `policy_params`. It is settled in this order, and
+the file is not changed:
 
-1. The parameters a finished run recorded (`results/experiment_data.json`, or the chunk files of
+1. Comment lines of the game's master config in the file: a `main.py` copy, so `policy_params` is
+   what the policy got.
+2. The parameters a finished run recorded (`results/experiment_data.json`, or the chunk files of
    `scripts/long_run.py`): the recorded value; a setting with none recorded was not passed.
-2. Who wrote the file: `main.py` copied the master config, comments and all, and passed nothing
-   from the top level; `grid_search.py` wrote a plain YAML dump and passed everything.
+3. Nothing is needed if both meanings give the policy the same settings.
 
-If neither decides, or the file holds two different values that no record settles and `main.py`
-did not write it, the run is refused before anything is built or written. Put the trained value
-under `policy_params` (leave it out if the policy's default was used) and add the line
-`settings_format: 2`.
+Otherwise the run is refused before anything is built or written, and the message gives the lines
+to add for either meaning. That a file has no comments is no evidence that a grid search wrote it.
+
+A grid folder has a record unless its first run was interrupted before it finished, or it is the
+folder on a **distributed worker**: a worker writes no `experiment_data.json` (the coordinator's
+folder of the same combination has one). Such folders, written by an earlier version, are refused
+until settled; running `grid_search.py` on them again also rewrites them with the marker.
 
 `python main.py <base_name>/<params> --game <game>` (or the folder's directory) continues one
 combination; see "Naming an experiment" in the [README](../README.md#naming-an-experiment).

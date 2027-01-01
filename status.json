@@ -1,0 +1,61 @@
+{
+ "run_name": "car-racing-sac-laptime",
+ "game": "car_racing",
+ "experiment": "gs_sac_laptime",
+ "branch": "runs/car-racing-sac-laptime",
+ "state": "running",
+ "note": "",
+ "policy_type": "sac",
+ "unit": "timesteps",
+ "iterations_done": 1775807,
+ "target": 2000000,
+ "best_reward": 877.2,
+ "last_checkpoint": "2027-01-01 07:08:49 UTC",
+ "code_version": "0.10.12+g657285a",
+ "updated_at": 1798787659.216379,
+ "updated": "2027-01-01 07:14:19 UTC",
+ "history": [
+  {
+   "ended": "2026-12-31 20:27:52 UTC",
+   "iterations_done": 0,
+   "best_reward": -323.076923,
+   "relaunches": 0
+  },
+  {
+   "ended": "2026-12-31 22:20:39 UTC",
+   "iterations_done": 318606,
+   "best_reward": 300.3367,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 00:11:26 UTC",
+   "iterations_done": 587761,
+   "best_reward": 555.555556,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 02:02:13 UTC",
+   "iterations_done": 866148,
+   "best_reward": 852.4,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 03:53:01 UTC",
+   "iterations_done": 1202145,
+   "best_reward": 859.2,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 05:43:46 UTC",
+   "iterations_done": 1515807,
+   "best_reward": 869.2,
+   "relaunches": 0
+  }
+ ],
+ "excluded": [
+  {
+   "path": "policy_weights_sb3_replay_buffer.pkl",
+   "reason": "replay buffer (--include-replay-buffer to store it)"
+  }
+ ]
+}

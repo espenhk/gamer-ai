@@ -1,0 +1,5 @@
+native_reward_scale: 1.0
+step_penalty: -0.3
+finish_bonus: 100.0
+crash_threshold_m: 25.0
+off_track_patience_steps: 25

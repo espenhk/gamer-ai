@@ -11,6 +11,9 @@ game that can run on the machine: in a headless Linux cloud session that should 
 Wine: see [TMNF on headless Linux](#tmnf-on-headless-linux). The same command works
 on a Windows box.
 
+What a run's report must show, and the operating rules (how many runs, thread settings), are in
+["Status board and long-run reports" in CLAUDE.md](../CLAUDE.md#status-board-and-long-run-reports).
+
 ## Not yet verified
 
 The harness has been exercised in short chunks, mostly against local bare repositories, on

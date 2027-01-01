@@ -264,8 +264,8 @@ def _closed_port_url() -> str:
 
 @pytest.fixture
 def polls(monkeypatch):
-    """Count the worker's polls and shorten its pauses; setting ``stop`` ends a worker that never gives up."""
-    state = types.SimpleNamespace(count=0, stop=threading.Event())
+    """Count the worker's polls and shorten its pauses; a worker still polling at the end is stopped."""
+    state = types.SimpleNamespace(count=0, stop=threading.Event(), runs=[])
 
     def sleep(_seconds):
         if state.stop.is_set():
@@ -281,11 +281,13 @@ def polls(monkeypatch):
     monkeypatch.setattr(worker, "time", types.SimpleNamespace(sleep=sleep))
     monkeypatch.setattr(worker, "_http_get", counting_get)
     yield state
+    # Before monkeypatch restores the real pause, or the thread would poll on into later tests.
     state.stop.set()
+    assert all(run.ended_within(_BOUND_S) for run in state.runs), "a worker thread was left running"
 
 
-def _start_worker(url: str, tmp_path, **kwargs):
-    return _Background(
+def _start_worker(polls, url: str, tmp_path, **kwargs):
+    run = _Background(
         worker.run_worker,
         url,
         _TOKEN,
@@ -296,10 +298,12 @@ def _start_worker(url: str, tmp_path, **kwargs):
         pending_dir=str(tmp_path / "pending"),
         **kwargs,
     )
+    polls.runs.append(run)
+    return run
 
 
 def test_a_worker_whose_coordinator_is_gone_gives_up(polls, tmp_path):
-    run = _start_worker(_closed_port_url(), tmp_path)
+    run = _start_worker(polls, _closed_port_url(), tmp_path)
 
     assert run.ended_within(_BOUND_S), "the worker is still polling a coordinator that is not there"
     assert isinstance(run.error, worker.CoordinatorGoneError)
@@ -307,7 +311,7 @@ def test_a_worker_whose_coordinator_is_gone_gives_up(polls, tmp_path):
 
 
 def test_max_failed_polls_zero_never_gives_up(polls, tmp_path):
-    run = _start_worker(_closed_port_url(), tmp_path, max_failed_polls=0)
+    run = _start_worker(polls, _closed_port_url(), tmp_path, max_failed_polls=0)
 
     assert not run.ended_within(1.0)
     assert polls.count > worker.DEFAULT_MAX_FAILED_POLLS
@@ -327,7 +331,7 @@ def test_an_answered_poll_restarts_the_count_and_an_error_status_counts(monkeypa
 
     monkeypatch.setattr(worker, "_http_get", get)
 
-    run = _start_worker("http://unused", tmp_path, max_failed_polls=3)
+    run = _start_worker(polls, "http://unused", tmp_path, max_failed_polls=3)
 
     assert run.ended_within(_BOUND_S)
     assert isinstance(run.error, worker.CoordinatorGoneError)
@@ -341,6 +345,7 @@ def test_cli_exits_non_zero_after_max_failed_polls(monkeypatch, polls, tmp_path,
     monkeypatch.setattr("sys.argv", argv)
 
     run = _Background(worker.main)
+    polls.runs.append(run)
 
     assert run.ended_within(_BOUND_S)
     assert isinstance(run.error, SystemExit) and run.error.code == 1

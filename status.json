@@ -7,13 +7,13 @@
  "note": "",
  "policy_type": "sc2_neural_dqn",
  "unit": "iterations",
- "iterations_done": 5180,
+ "iterations_done": 5426,
  "target": 20000,
  "best_reward": 4.690990749219488,
  "last_checkpoint": "2027-01-01 21:26:57 UTC",
  "code_version": "0.10.12+gde55eba",
- "updated_at": 1798839174.7489185,
- "updated": "2027-01-01 21:32:54 UTC",
+ "updated_at": 1798839775.026922,
+ "updated": "2027-01-01 21:42:55 UTC",
  "history": [
   {
    "ended": "2027-01-01 18:29:34 UTC",

@@ -4,7 +4,7 @@
   {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 210
+   "size": 211
   },
   {
    "path": "resume/trainer_state.npz",
@@ -14,7 +14,7 @@
   {
    "path": "resume/policy_weights.yaml",
    "gzip": true,
-   "size": 5931664
+   "size": 5931839
   },
   {
    "path": "trainer_state.npz",
@@ -135,6 +135,21 @@
    "path": "results/resource_series.png",
    "gzip": false,
    "size": 46669
+  },
+  {
+   "path": "eval/compare_cmaes_vs_dqn_ep05000_v2.json",
+   "gzip": false,
+   "size": 2160
+  },
+  {
+   "path": "eval/mtb_cmaes_seeded_v2.jsonl",
+   "gzip": false,
+   "size": 62782
+  },
+  {
+   "path": "eval/dqn_ep05000_seeded_v2.jsonl",
+   "gzip": false,
+   "size": 116200
   },
   {
    "path": "eval/compare_cmaes_vs_dqn_ep05000.json",
@@ -268,5 +283,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798839211.7402744
+ "created_at": 1798839808.1196685
 }

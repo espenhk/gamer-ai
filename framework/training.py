@@ -36,6 +36,7 @@ from framework.analytics import (
     compute_canonical_score,
     save_experiment_data_json,
 )
+from framework.discard import check_movable
 from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
@@ -2591,7 +2592,9 @@ def train_rl(
             resumes_checkpoint=not cold_start and _preflight_cls.LOOP_TYPE == "sb3",
         )
     )
-    if not starting_over:
+    if starting_over:
+        check_movable(weights_file)  # refuse now, not after the probe runs
+    else:
         check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=io_encoding)
     move_pending = starting_over
 

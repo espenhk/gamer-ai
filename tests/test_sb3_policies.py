@@ -11,6 +11,7 @@ import dataclasses
 import json
 import logging
 import os
+import pathlib
 import shutil
 import signal
 import zipfile
@@ -30,7 +31,7 @@ from framework.obs_fingerprint import fingerprint_path
 from framework.obs_spec import ObsDim, ObsSpec
 from framework.policies import POLICY_REGISTRY
 from framework.run_config import GameSpec, RunConfig
-from framework.sb3_policies import _checkpoint_zip_path, _model_zip_path, _replay_buffer_path
+from framework.sb3_policies import _best_record_path, _checkpoint_zip_path, _model_zip_path, _replay_buffer_path
 from framework.sb3_support import wrap_env_for_sb3
 from framework.training import train_rl
 
@@ -622,6 +623,142 @@ def test_stop_without_a_run_budget_saves_then_interrupts(tmp_path, policy_type):
     with pytest.raises(KeyboardInterrupt):
         train_rl(stopping, _run_config(policy_type, **params), no_interrupt=True)
     assert _checkpoint_steps(spec.weights_file) == 21
+
+
+# --------------------------------------------------------------------------- #
+# The best-reward model across resumes (issue #703)                            #
+# --------------------------------------------------------------------------- #
+
+
+class _ScriptedEnv(_DummyEnv):
+    """Episode *n* of this env is worth ``rewards[n]`` in total."""
+
+    def __init__(self, rewards) -> None:
+        super().__init__()
+        self._rewards = list(rewards)
+        self._episode = -1
+        self._value = 0.0
+
+    def reset(self, **kwargs):
+        # SB3 resets once more after the last episode of a run.
+        self._episode += 1
+        self._value = self._rewards[min(self._episode, len(self._rewards) - 1)]
+        return super().reset(**kwargs)
+
+    def step(self, action):
+        obs, _, terminated, truncated, info = super().step(action)
+        return obs, self._value / _EP_LEN, terminated, truncated, info
+
+
+class _Resumable:
+    """One SB3 experiment, trained in episodes of chosen rewards."""
+
+    def __init__(self, tmp_path, policy_type="sac") -> None:
+        self.spec = _game_spec(tmp_path)
+        self.policy_type = policy_type
+        self.episodes = 0
+        self.best = pathlib.Path(_model_zip_path(self.spec.weights_file))
+        self.record = pathlib.Path(_best_record_path(self.spec.weights_file))
+        self.progress = tmp_path / "run_progress.json"
+
+    def run(self, *rewards):
+        """Train one more episode per reward; returns the run's data."""
+        self.episodes += len(rewards)
+        params = dict(_SAC) if self.policy_type == "sac" else {"n_steps": _EP_LEN, "batch_size": _EP_LEN, "seed": 0}
+        params["total_timesteps"] = self.episodes * _EP_LEN
+        env = _ScriptedEnv(rewards)
+        spec = dataclasses.replace(self.spec, make_env_fn=lambda: env)
+        return train_rl(spec, _run_config(self.policy_type, **params), no_interrupt=True)
+
+    def score(self):
+        return json.loads(self.record.read_text())["best_reward"]
+
+
+@pytest.mark.parametrize("policy_type", ["sac", "ppo"])
+def test_resume_replaces_the_best_model_only_with_a_better_episode(tmp_path, policy_type):
+    run = _Resumable(tmp_path, policy_type)
+    run.run(5.0, 9.0, 2.0)
+    assert run.score() == pytest.approx(9.0)
+    before = run.best.read_bytes()
+
+    data = run.run(1.0, 8.0)
+
+    assert run.best.read_bytes() == before
+    assert [sim.improved for sim in data.greedy_sims] == [False, False]
+
+    run.run(4.0, 20.0)
+    assert run.best.read_bytes() != before
+    assert run.score() == pytest.approx(20.0)
+
+
+def test_resume_of_a_folder_without_a_record_reads_the_score_from_its_history(tmp_path):
+    run = _Resumable(tmp_path)
+    run.run(5.0, 9.0, 2.0)
+    run.record.unlink()  # as a folder written before there was one
+    before = run.best.read_bytes()
+
+    run.run(1.0, 8.0)
+
+    assert run.best.read_bytes() == before
+    assert run.score() == pytest.approx(9.0)
+
+
+def test_best_model_of_unknown_score_is_kept_until_moved_away(tmp_path, caplog):
+    run = _Resumable(tmp_path)
+    run.run(5.0, 9.0, 2.0)
+    run.record.unlink()
+    # Without a checkpoint the resume loads the best model, whose history lacks its own episode.
+    os.remove(_checkpoint_zip_path(run.spec.weights_file))
+    os.remove(_replay_buffer_path(run.spec.weights_file))
+    before = run.best.read_bytes()
+
+    run.run(*[100.0] * 4)
+    run.run(200.0)  # remembered: the history now holds other episodes at the same places
+
+    assert run.best.read_bytes() == before
+    assert "nothing records what it scored" in caplog.text
+
+    run.best.rename(tmp_path / "kept.zip")
+    run.run(3.0)
+    assert run.best.exists()
+    assert run.score() == pytest.approx(3.0)
+
+
+def test_first_budgeted_resume_of_a_folder_keeps_the_better_model(tmp_path, monkeypatch):
+    run = _Resumable(tmp_path)
+    run.run(5.0, 9.0, 2.0)
+    run.record.unlink()
+    before = run.best.read_bytes()
+
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(1.0, 8.0)
+
+    assert run.best.read_bytes() == before
+    assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(9.0)
+
+
+def test_best_score_passes_between_runs_with_and_without_a_budget(tmp_path, monkeypatch):
+    run = _Resumable(tmp_path)
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(5.0, 9.0)
+    assert not run.record.exists()  # a budgeted run keeps the score in its progress file only
+    before = run.best.read_bytes()
+
+    monkeypatch.delenv("GAMER_AI_PROGRESS_FILE")
+    run.run(1.0)
+    assert run.best.read_bytes() == before
+    run.run(12.0)
+    assert run.score() == pytest.approx(12.0)
+    before = run.best.read_bytes()
+
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(10.0)  # better than the progress file's 9, not than the record's 12
+    assert run.best.read_bytes() == before
+    assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(12.0)
+    run.run(15.0)
+    assert run.best.read_bytes() != before
+    assert not run.record.exists()
+    assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(15.0)
 
 
 # --------------------------------------------------------------------------- #

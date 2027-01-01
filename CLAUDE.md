@@ -193,7 +193,10 @@ copies to tune without affecting others. `--re-initialize` starts over
 (probe + cold-start again for `hill_climbing`): `train_rl` first moves the saved
 policy into `<experiment>/discarded/<timestamp>/` (`framework/discard.py`,
 newest 5 kept), only once the run is about to write (`start_over()`; put new
-refusals before it). Never delete it elsewhere, and add any new saved-state file
+refusals before it). `--bc` and a grid search's BC warm start use the same move
+before writing BC weights, with or without the flag (with a warm start the
+combination then trains without `re_initialize`). A symlinked policy file or
+`resume/` is refused (`check_movable`). Never delete it elsewhere, and add any new saved-state file
 to `saved_policy_paths`. An SB3 crash checkpoint is resumed even with the flag,
 unless its encoding is refused. `--restore-discarded <set>` swaps one back.
 
@@ -222,8 +225,9 @@ python main.py myrun --game tmnf
 ```
 
 `--bc` writes `policy_weights.yaml` (+ optional `trainer_state.npz`) and
-`bc_summary.json` into the experiment directory; the normal training run
-picks them up automatically.  Mutually exclusive with `--play` and `--eval`.
+`bc_summary.json` into the experiment directory, moving a policy already saved
+there into `discarded/` first; the normal training run
+picks the new weights up automatically.  Mutually exclusive with `--play` and `--eval`.
 See [`docs/framework/bc_adapter.md`](docs/framework/bc_adapter.md) for the
 per-game extension contract, and the per-game READMEs for game-specific
 workflow details.

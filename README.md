@@ -143,20 +143,26 @@ or a directory.
   lines to add; see
   [Policy settings at the top level](docs/grid_search.md#policy-settings-at-the-top-level).
 - `--bc` refuses to write over the saved policy of another `policy_type` in a format that policy
-  cannot read, unless `--re-initialize` moves it aside first.
+  cannot read, unless `--re-initialize` is given. Either way the saved policy is kept: see
+  [Behaviour cloning over a saved policy](#behaviour-cloning-over-a-saved-policy).
 
 ### Starting over (`--re-initialize`)
 
 Every file of the saved policy is moved (renamed, not copied) into
 `<experiment>/discarded/<UTC timestamp>/`: the weights (`policy_weights.yaml`, `.npz`, Q-table),
 the CMA-ES mean, `trainer_state.npz`, `es_theta.npy`, `resume/`, SB3 model and checkpoint zips, the
-replay buffer, `run_progress.json` and the observation-scale record. Your `training_params.yaml`,
+best-model score record, the replay buffer, `run_progress.json` and the observation-scale record. Your `training_params.yaml`,
 `reward_config.yaml`, `results/` and `replays/` stay where they are.
 
 The move happens just before the new run first writes. A run that is refused before that (a bad
 config key, a missing dependency, an env that will not start, too little memory for CMA-ES, bad
 `--bc` input) leaves the old policy in place. If a file cannot be moved, the run stops and every
 file stays where it was.
+
+A policy file that you replaced with a symbolic link (say, a replay buffer on another disk), or a
+`resume/` folder that is one, is not moved: the run is refused before anything happens, naming the
+link. Replace it with a copy of what it points to, or delete the link (its target stays). The same
+holds for `--bc`, a grid search's BC warm start and `--restore-discarded` (for the current policy).
 
 - **SB3 policies with a crash checkpoint** (`*_sb3_checkpoint.zip`, which every finished SB3 run
   has) resume it even with this flag, and nothing is moved. To start such a run over, move the
@@ -170,6 +176,24 @@ file stays where it was.
   time they are moved aside they get a timestamp name again.
 - Do not leave `--re-initialize` in a command that is relaunched automatically: each launch that
   saves something makes a new set and pushes an older one out.
+
+#### Behaviour cloning over a saved policy
+
+BC writes `policy_weights.*` where the saved policy is, so it first moves that policy into
+`discarded/`, with or without `--re-initialize`, and logs a warning naming the set.
+
+- **`--bc`** moves it once the fit has succeeded; a BC run that fails leaves it in place.
+  `--bc --re-initialize` does the same, and also accepts the policy of another `policy_type`.
+- **A grid search with a BC warm start** moves each combination's policy when it copies the BC
+  weights in, just before that combination runs (so also if the run is then refused). A folder that
+  holds nothing but those weights is left as it is.
+- **A BC warm start with `--re-initialize`** means the same: the old policy is moved aside and the run
+  starts from the BC weights. With `--distribute`, local workers are started without the flag; do not
+  pass it to workers that you start yourself on the same folders.
+- `--re-initialize` on a later training run moves the BC weights aside like any saved policy, and
+  starts from scratch.
+
+Each of these makes a set, so the limit of 5 above applies: rename a set that you want to keep.
 
 **To restore a set**, stop any run of the experiment, then:
 

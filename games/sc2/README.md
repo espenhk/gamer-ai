@@ -1245,7 +1245,8 @@ python main.py myrun --game sc2
 `bc_lstm_hidden_size` wins over `hidden_size`.  The resulting `policy_weights.yaml` (and optional
 `trainer_state.npz`) are written to the standard experiment directory;
 the normal SC2 training loop auto-loads them on the next run, so step 2
-is just a regular training run.  The orchestration lives in
+is just a regular training run.  A policy already saved there is moved to `discarded/` first
+([details](../../README.md#behaviour-cloning-over-a-saved-policy)).  The orchestration lives in
 `framework/bc.py` (see
 [`docs/framework/bc_adapter.md`](../../docs/framework/bc_adapter.md)
 for the full contract) and the SC2-specific implementation in

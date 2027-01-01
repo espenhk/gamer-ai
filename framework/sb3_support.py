@@ -14,7 +14,10 @@ cheap — it is only imported when a ``LOOP_TYPE == "sb3"`` policy actually runs
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
+import math
 import os
 import signal
 import threading
@@ -26,7 +29,7 @@ import gymnasium as gym
 import numpy as np
 
 from framework.fsio import atomic_path, replace
-from framework.run_budget import RunBudget
+from framework.run_budget import RunBudget, read_progress
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +176,89 @@ class _StopRequest:
         self._old.clear()
 
 
+# What the best-reward model scored, so that a resume does not replace it with a
+# worse one.  A run under a run budget keeps that in run_progress.json; any
+# other run writes <stem>_sb3_best.json.  If that file is there it counts (the
+# budgeted run removes it once its own record is newer), else run_progress.json.
+
+
+def _write_best_record(weights_file: str, reward: float | None, *, keep: bool = False) -> None:
+    """*reward* None: the model has no episode score.  *keep*: nor may it be replaced."""
+    from framework.sb3_policies import _best_record_path
+
+    with atomic_path(_best_record_path(weights_file)) as tmp, open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"best_reward": reward, "keep": keep}, fh)
+
+
+def _drop_best_record(weights_file: str) -> None:
+    from framework.sb3_policies import _best_record_path
+
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(_best_record_path(weights_file))
+
+
+def _score_from_history(model: Any, best_path: str) -> float | None:
+    """The reward of the episode *best_path* was saved at, if *model*'s history still holds it.
+
+    The best model is saved as its episode ends, before SB3 adds that episode to
+    ``ep_info_buffer``: in a later model's buffer it is the entry that follows
+    the best model's last one.  None if that cannot be found.
+    """
+    from stable_baselines3.common.save_util import load_from_zip_file
+
+    history = list(model.ep_info_buffer or [])
+    try:
+        data = load_from_zip_file(best_path, device="cpu")[0]
+        before = list(data["ep_info_buffer"])
+        if before:
+            following = history.index(before[-1]) + 1
+        elif len(history) < model.ep_info_buffer.maxlen:  # the very first episode
+            following = 0
+        else:
+            return None
+        return float(history[following]["r"])
+    except Exception as exc:  # an unreadable file or unexpected contents: the score is unknown
+        logger.debug("[sb3] cannot tell what %s scored: %r", best_path, exc)
+        return None
+
+
+def _resume_best(model: Any, weights_file: str, budget: RunBudget) -> tuple[float, bool]:
+    """``(reward to beat, keep)`` for the best-reward model of a resumed run.
+
+    *keep*: its score cannot be established, so it is not to be replaced.
+    """
+    from framework.sb3_policies import _best_record_path, _model_zip_path
+
+    best_path = _model_zip_path(weights_file)
+    if not os.path.exists(best_path):
+        return budget.best_reward, False
+    progress_path = os.path.join(os.path.dirname(os.path.abspath(weights_file)), "run_progress.json")
+    record_path = _best_record_path(weights_file)
+    if os.path.exists(record_path):
+        source, record = record_path, read_progress(record_path)
+        keep = record.get("best_reward") is None and record.get("keep") is not False
+    elif budget.active and (budget.done or budget.episodes or math.isfinite(budget.best_reward)):
+        return budget.best_reward, False
+    elif not budget.active and os.path.exists(progress_path):
+        source, record, keep = progress_path, read_progress(progress_path), False
+    else:
+        score = _score_from_history(model, best_path)
+        keep = score is None
+        _write_best_record(weights_file, score, keep=keep)
+        source, record = "the checkpoint's episode history", {"best_reward": score}
+    reward = record.get("best_reward")
+    if keep:
+        logger.warning(
+            "[sb3] keeping %s as it is: nothing records what it scored, so no episode can be shown to be better. "
+            "This and later resumes do not write it; move it elsewhere to have a new best model saved. "
+            "The latest model is still saved to the checkpoint.",
+            best_path,
+        )
+    elif reward is not None:
+        logger.info("[sb3] best reward so far %+.1f (from %s): only a better episode replaces it", reward, source)
+    return -math.inf if reward is None else float(reward), keep
+
+
 # Cap on the per-episode trajectories an SB3 run keeps in memory.
 _MAX_SB3_TRACES = 400
 _SB3_TRACE_SAMPLE_EVERY = 2  # record position every N steps, as framework.training does
@@ -242,6 +328,8 @@ def _make_sim_recorder(
     budget: RunBudget | None = None,
     target_timesteps: int = 0,
     stop: _StopRequest | None = None,
+    best_so_far: float | None = None,
+    keep_best: bool = False,
 ):
     """Build an SB3 callback that records per-episode telemetry, saves the best
     model, and periodically checkpoints the full training state for resume."""
@@ -263,7 +351,8 @@ def _make_sim_recorder(
     class _SimRecorder(BaseCallback):
         def __init__(self) -> None:
             super().__init__()
-            self.best_reward = chunk.best_reward
+            # In keep mode the file's score is unknown: this run counts its own, and writes no best model.
+            self.best_reward = chunk.best_reward if best_so_far is None or keep_best else best_so_far
             self.best_sim: int | None = None
             self.sims_since_improve = 0
             self.early_stopped = False
@@ -301,11 +390,16 @@ def _make_sim_recorder(
                     self.best_reward = reward
                     self.best_sim = sim_idx
                     self.sims_since_improve = 0
-                    _atomic_save(self.model.save, best_path)
-                    if chunk.active:
-                        # Score only: iterations_done still names the last checkpoint.
-                        chunk.best_reward = reward
-                        chunk.flush()
+                    if not keep_best:
+                        if not chunk.active:
+                            # Before the model: cut short, the record can only ask for too much.
+                            _write_best_record(weights_file, reward)
+                        _atomic_save(self.model.save, best_path)
+                        if chunk.active:
+                            # Score only: iterations_done still names the last checkpoint.
+                            chunk.best_reward = reward
+                            chunk.flush()
+                            _drop_best_record(weights_file)
                 else:
                     self.sims_since_improve += 1
                 progress = info.get("track_progress")
@@ -420,6 +514,11 @@ def run_sb3_loop(
                 "[sb3] %s — training for %d timesteps (algo=%s)", policy.POLICY_TYPE, target_timesteps, policy.SB3_ALGO
             )
 
+        # Before the progress record is brought up to date below: an empty one still reads as empty.
+        best_so_far, keep_best = _resume_best(model, weights_file, budget) if resumed else (None, False)
+        if best_so_far is not None and not keep_best:
+            budget.best_reward = best_so_far
+
         if resumed and budget.active and budget.done != already_done:
             logger.warning(
                 "[sb3] the progress record says step %d but the model is at %d; continuing from %d",
@@ -442,6 +541,8 @@ def run_sb3_loop(
             budget=budget,
             target_timesteps=target_timesteps,
             stop=stop,
+            best_so_far=best_so_far,
+            keep_best=keep_best,
         )
 
         if before_training is not None:
@@ -498,6 +599,10 @@ def run_sb3_loop(
             # checkpoint state the run resumed from.
             if not os.path.exists(best_path) and not untouched:
                 _atomic_save(model.save, best_path)
+                if budget.active:
+                    _drop_best_record(weights_file)
+                else:
+                    _write_best_record(weights_file, None)
             best_reward = float("-inf") if not greedy_sims else max(s.reward for s in greedy_sims)
         else:
             best_reward = recorder.best_reward

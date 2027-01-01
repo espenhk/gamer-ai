@@ -565,6 +565,11 @@ def find_experiment(
                     f"{experiment} is a grid-search folder holding several runs; pass one of:{_listing(runs)}"
                 )
     if is_directory_argument(experiment):
+        if os.path.isdir(experiment):
+            raise ExperimentLookupError(
+                f"{experiment} has no training_params.yaml, so it cannot be opened as an experiment. "
+                "Put that file back in the folder, then run again."
+            )
         raise ExperimentLookupError(f"No experiment directory at {experiment} (it has no training_params.yaml).")
 
     master = _master_params(adapter, base)

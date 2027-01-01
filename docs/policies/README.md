@@ -56,6 +56,12 @@ a final checkpoint is still written when `learn()` returns or the run is stopped
 (`framework/sb3_support.py`) writes `*_sb3_checkpoint.zip` — the latest
 training state (model weights + optimizer + cumulative timestep counter) —
 distinct from the best-reward `*_sb3_model.zip` snapshot used for inference.
+A resume replaces that snapshot only with an episode that beats its score. The score is in
+`*_sb3_best.json`, or, if that file is absent, in `run_progress.json` (a run under a run budget).
+For a folder with neither it is read from the checkpoint's episode history; if it is not there
+(say, the run resumes from the snapshot itself), the snapshot is left unchanged on this and later
+resumes, and the log says so: move `*_sb3_model.zip` elsewhere to have a new one saved. The same
+move resets the score after a reward change that old scores can no longer be compared with.
 Off-policy algorithms (`sac`, `td3`, `qr_dqn`) additionally persist their
 replay buffer to `*_sb3_replay_buffer.pkl` at the same cadence, since losing
 the buffer on a multi-day run would mean re-warming it from scratch. On

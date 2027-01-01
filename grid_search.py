@@ -25,6 +25,7 @@ Results are written to experiments/<game>/<policy>/<map>/<base_name>/<params>/.
 from __future__ import annotations
 
 import argparse
+import filecmp
 import itertools
 import json
 import logging
@@ -32,12 +33,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid as _uuid
 from time import sleep
 from typing import Any
 
 import yaml
 
+from framework.discard import discard_saved_policy, saved_policy_paths
 from framework.env_loader import load_dotenv
 from framework.experiment import POLICY_PARAM_MAP as _POLICY_PARAM_MAP  # noqa: F401 (re-export)
 from framework.experiment import build_policy_params as _build_policy_params
@@ -359,16 +362,44 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     logger.debug("BC warm-start: copied %s → %s", copied, experiment_dir)
 
 
-def _warm_start_combo(bc_warmstart_dir: str, experiment_dir: str, re_initialize: bool) -> None:
-    """Copy the BC weights into a combo's directory, unless the run starts over.
+def _holds_only(weights_file: str, source_dir: str) -> bool:
+    """True if every saved policy file beside *weights_file* is also in *source_dir*, byte for byte.
 
-    A re-initialized policy never loads them, and copying would overwrite the
-    champion before ``train_rl`` has moved it into ``discarded/``.
+    The observation-scale record alone describes no policy, so it is not compared.
     """
-    if re_initialize:
-        logger.warning("--re-initialize: BC warm-start weights are not used for %s", experiment_dir)
-        return
-    _copy_bc_weights(bc_warmstart_dir, experiment_dir)
+    root = os.path.dirname(weights_file)
+    record = fingerprint_path(weights_file)
+    for path in saved_policy_paths(weights_file):
+        if path == record or not os.path.lexists(path):
+            continue
+        source = os.path.join(source_dir, os.path.relpath(path, root))
+        if os.path.islink(path) or not os.path.isfile(source) or not filecmp.cmp(path, source, shallow=False):
+            return False
+    return True
+
+
+def _warm_start_combo(bc_warmstart_dir: str, experiment_dir: str) -> None:
+    """Put the BC weights into a combo's directory; what was saved there goes to ``discarded/``.
+
+    Nothing is moved if the directory holds no more than these weights (an
+    earlier attempt that did not train), so that relaunches do not push real
+    sets out.  The caller then trains without ``re_initialize``, which would
+    move the BC weights aside in turn.
+    """
+    weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
+    with tempfile.TemporaryDirectory() as staged:
+        # First: *bc_warmstart_dir* may be inside the combo's directory, and may hold no weights.
+        _copy_bc_weights(bc_warmstart_dir, staged)
+        if not _holds_only(weights_file, staged):
+            moved = discard_saved_policy(weights_file)
+            if moved:
+                logger.warning(
+                    "BC warm start: the saved policy of %s was moved to %s (restore with --restore-discarded %s)",
+                    experiment_dir,
+                    moved,
+                    os.path.basename(moved),
+                )
+        _copy_bc_weights(staged, experiment_dir)
 
 
 def _run_inline_bc(
@@ -701,7 +732,7 @@ def _run_local(
         )
 
         if bc_warmstart_dir is not None:
-            _warm_start_combo(bc_warmstart_dir, experiment_dir, re_initialize)
+            _warm_start_combo(bc_warmstart_dir, experiment_dir)
 
         # Merge promoted policy params so grid axes like `epsilon: [0.5, 1.0]` work.
         t_with_pp = dict(t)
@@ -721,7 +752,8 @@ def _run_local(
             probe=adapter.build_probe(t_with_pp),
             warmup=adapter.build_warmup(t_with_pp),
             no_interrupt=no_interrupt or i > 1,
-            re_initialize=re_initialize,
+            # With a BC warm start the old policy is already moved aside.
+            re_initialize=re_initialize and bc_warmstart_dir is None,
         )
 
         save_experiment_data_json(data, results_dir=f"{experiment_dir}/results")
@@ -765,7 +797,7 @@ def _run_distributed(
             adapter, name, t, r, track_override, keep_weights=not re_initialize and bc_warmstart_dir is None
         )
         if bc_warmstart_dir is not None:
-            _warm_start_combo(bc_warmstart_dir, experiment_dir, re_initialize)
+            _warm_start_combo(bc_warmstart_dir, experiment_dir)
         track = adapter.track_label(t, track_override)
         combo_specs.append(
             ComboSpec(
@@ -775,6 +807,12 @@ def _run_distributed(
                 reward_params=r,
                 game=game_name,
             )
+        )
+
+    if bc_warmstart_dir is not None and re_initialize:
+        logger.warning(
+            "--re-initialize with a BC warm start: the old policies are already moved to discarded/, and local "
+            "workers are started without the flag. Do not pass it to workers you start yourself."
         )
 
     coord = Coordinator(
@@ -801,7 +839,7 @@ def _run_distributed(
             game_name=game_name,
             local_workers=local_workers,
             no_interrupt=no_interrupt,
-            re_initialize=re_initialize,
+            re_initialize=re_initialize and bc_warmstart_dir is None,  # they would move the BC weights aside
             start_stagger_s=local_worker_start_stagger_s,
         )
         logger.info(

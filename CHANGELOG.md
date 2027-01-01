@@ -17,6 +17,21 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — saved policies that were overwritten or mishandled (issues #704, #703, #705)
+
+- `--bc`, and a grid search with a BC warm start, wrote over a saved policy. It is now moved into
+  `discarded/<timestamp>/` first, with a warning naming the set.
+- A grid search with a BC warm start and `--re-initialize` ignored the BC weights and started from
+  scratch. It now moves the old policy aside and starts from the BC weights.
+- A resumed SB3 run without a run budget overwrote `*_sb3_model.zip`, the best-reward model, with its
+  first episode. Only a better episode replaces it now. Such runs record its score in
+  `*_sb3_best.json`. For an older folder the score is read from the checkpoint's history; if it is not
+  there, the model is left unchanged until you move it away.
+- `--re-initialize`, `--bc`, a BC warm start and `--restore-discarded` refuse, before anything moves,
+  to move a symbolic link or files out of a linked `resume/` folder.
+- Naming a folder that has no `training_params.yaml` now says that the file is missing, not that
+  there is no such directory.
+
 ### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
 
 - A policy setting written at the top level of a grid config (`population_size`, `eval_episodes`,

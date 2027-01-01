@@ -7,17 +7,7 @@
    "size": 184
   },
   {
-   "path": "policy_weights.yaml",
-   "gzip": false,
-   "size": 338
-  },
-  {
    "path": "policy_weights_sb3_checkpoint.zip",
-   "gzip": false,
-   "size": 3209378
-  },
-  {
-   "path": "policy_weights_sb3_model.zip",
    "gzip": false,
    "size": 3209378
   },
@@ -30,6 +20,16 @@
    "path": "reward_config.yaml",
    "gzip": false,
    "size": 117
+  },
+  {
+   "path": "policy_weights.yaml",
+   "gzip": false,
+   "size": 338
+  },
+  {
+   "path": "policy_weights_sb3_model.zip",
+   "gzip": false,
+   "size": 3209378
   },
   {
    "path": "policy_weights_obs_scales.json",
@@ -113,5 +113,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798788902.467504
+ "created_at": 1798790706.7338169
 }

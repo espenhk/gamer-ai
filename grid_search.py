@@ -37,7 +37,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid as _uuid
+from collections import deque
 from collections.abc import Iterator
 from functools import partial
 from time import sleep
@@ -67,7 +69,7 @@ from framework.policies import (
 
 load_dotenv()
 
-from distributed.coordinator import Coordinator
+from distributed.coordinator import Coordinator, NoWorkersError
 from distributed.protocol import ComboSpec
 from framework.game_adapter import GAME_ADAPTERS
 from framework.run_budget import RunBudget
@@ -1266,8 +1268,14 @@ def _run_distributed(
     re_initialize: bool = False,
     bc_warmstart_dir: str | None = None,
     max_attempts: int = 3,
+    refusal_timeout: float = 600.0,
+    worker_idle_timeout: float | None = None,
 ) -> list[tuple[str, Any]]:
-    """Start coordinator, write local config files, block until all results arrive."""
+    """Start coordinator, write local config files, block until all results arrive.
+
+    Raises ``RuntimeError`` if no worker is left to finish the grid (what did finish
+    is saved first) or if every combination failed.
+    """
 
     # The workers apply the warm start, each once its own run has passed its checks.
     bc_files = None
@@ -1299,6 +1307,13 @@ def _run_distributed(
             )
         )
 
+    worker_procs: list[subprocess.Popen] = []
+
+    def local_workers_running() -> bool | None:
+        if not worker_procs:
+            return None
+        return any(proc.poll() is None for proc in worker_procs)
+
     coord = Coordinator(
         combo_specs,
         token=token,
@@ -1309,8 +1324,12 @@ def _run_distributed(
         monitor_username=monitor_username,
         monitor_password=monitor_password,
         max_attempts=max_attempts,
+        refusal_timeout=refusal_timeout,
+        worker_idle_timeout=worker_idle_timeout,
+        local_workers_running=local_workers_running,
+        local_worker_ids=frozenset(f"local-{i + 1}" for i in range(local_workers)),
     )
-    worker_procs: list[subprocess.Popen] = []
+    no_workers: str | None = None
     try:
         coord.start()
         local_worker_host = bind_host
@@ -1334,22 +1353,21 @@ def _run_distributed(
             coord.port,
             "" if bc_warmstart_dir is None else f" --bc-warmstart-dir <copy of {bc_warmstart_dir}>",
         )
-        raw_runs = coord.wait_for_all()
+        try:
+            raw_runs = coord.wait_for_all()
+        except NoWorkersError as exc:
+            no_workers = "\n".join([str(exc), *_local_worker_report(worker_procs)])
+            raw_runs = coord.results()
         for failed_name, reason in coord.failed_runs().items():
-            logger.error(
-                "Combo %s gave up after %d attempts and is missing from the results: %s",
-                failed_name,
-                max_attempts,
-                reason,
-            )
+            logger.error("Combo %s was given up on and is missing from the results: %s", failed_name, reason)
     finally:
         _stop_local_workers(worker_procs)
         coord.stop()
 
     failed = coord.failed_runs()
-    if failed and not raw_runs:
+    if failed and not raw_runs and no_workers is None:
         raise RuntimeError(
-            f"All {len(failed)} combination(s) failed after {max_attempts} attempts each, so there are no "
+            f"All {len(failed)} combination(s) failed, so there are no "
             f"results to summarise. Reason(s): {'; '.join(dict.fromkeys(failed.values()))}"
         )
 
@@ -1377,7 +1395,55 @@ def _run_distributed(
         save_experiment_data_json(data, results_dir=f"{experiment_dir}/results")
         all_runs.append((name, data))
 
+    if no_workers is not None:
+        raise RuntimeError(no_workers)
     return all_runs
+
+
+#: Lines of a local worker's stderr kept for the message when it exits early.
+_WORKER_TAIL_LINES = 20
+_WORKER_TAIL_LINE_CHARS = 500
+
+
+class _StderrTail(threading.Thread):
+    """Passes a worker's stderr on to ours as it arrives and keeps its last lines."""
+
+    def __init__(self, pipe: Any) -> None:
+        super().__init__(daemon=True, name="worker-stderr")
+        self._pipe = pipe
+        self._lines: deque[bytes] = deque(maxlen=_WORKER_TAIL_LINES)
+        self._partial = b""
+        self._lock = threading.Lock()
+
+    def run(self) -> None:
+        while chunk := self._pipe.read1(4096):
+            try:
+                sys.stderr.buffer.write(chunk)
+                sys.stderr.buffer.flush()
+            except Exception:  # keep draining, or the worker blocks on a full pipe
+                pass
+            with self._lock:
+                *lines, partial = (self._partial + chunk).split(b"\n")
+                self._lines.extend(line[-_WORKER_TAIL_LINE_CHARS:] for line in lines)
+                self._partial = partial[-_WORKER_TAIL_LINE_CHARS:]
+        self._pipe.close()
+
+    def text(self) -> str:
+        with self._lock:
+            lines = [*self._lines, self._partial]
+        return "\n".join(f"    {line.decode(errors='replace').rstrip()}" for line in lines if line.strip())
+
+
+def _local_worker_report(worker_procs: list[subprocess.Popen]) -> list[str]:
+    """Exit code and last stderr lines of each local worker."""
+    report = []
+    for i, proc in enumerate(worker_procs, 1):
+        tail = getattr(proc, "stderr_tail", None)
+        if tail is not None:
+            tail.join(2.0)  # a process it started may still hold the pipe open
+        output = tail.text() if tail is not None else ""
+        report.append(f"local-{i}: exit code {proc.poll()}" + (f", last output:\n{output}" if output else ""))
+    return report
 
 
 def _launch_local_workers(
@@ -1438,7 +1504,11 @@ def _launch_local_workers(
                 cmd.append("--re-initialize")
             if bc_warmstart_dir is not None:
                 cmd += ["--bc-warmstart-dir", bc_warmstart_dir]
-            procs.append(subprocess.Popen(cmd))
+            proc = subprocess.Popen(cmd, stderr=subprocess.PIPE)
+            if getattr(proc, "stderr", None) is not None:
+                proc.stderr_tail = _StderrTail(proc.stderr)
+                proc.stderr_tail.start()
+            procs.append(proc)
             if i < local_workers - 1 and start_stagger_s > 0:
                 sleep(start_stagger_s)
     except Exception:
@@ -1728,6 +1798,23 @@ def main() -> None:
         "(default: 3, or value from config distribute.max_attempts)",
     )
     parser.add_argument(
+        "--refusal-timeout",
+        type=float,
+        default=None,
+        metavar="S",
+        help="Seconds to wait for another worker after one refused the grid for missing BC warm-start "
+        "files (default: 600, or value from config distribute.refusal_timeout)",
+    )
+    parser.add_argument(
+        "--worker-idle-timeout",
+        type=float,
+        default=None,
+        metavar="S",
+        help="Give up when no worker has been connected for this long and nothing is running "
+        "(default: 0 = wait, or value from config distribute.worker_idle_timeout; "
+        "when every local worker has exited it gives up after 30 s unless this is set)",
+    )
+    parser.add_argument(
         "--local-workers",
         type=int,
         default=None,
@@ -1959,6 +2046,20 @@ def main() -> None:
             parser.error(f"distribute.max_attempts must be an integer >= 1, got {raw_attempts!r}")
         if max_attempts < 1:
             parser.error("--max-attempts must be >= 1")
+        timeouts: dict[str, float] = {}
+        for key, flag, default in (
+            ("refusal_timeout", args.refusal_timeout, 600.0),
+            ("worker_idle_timeout", args.worker_idle_timeout, 0.0),
+        ):
+            raw = flag if flag is not None else distribute_cfg.get(key, default)
+            try:
+                timeouts[key] = float(raw)
+            except (TypeError, ValueError):
+                parser.error(f"distribute.{key} must be a number of seconds, got {raw!r}")
+        if not timeouts["refusal_timeout"] > 0:
+            parser.error("--refusal-timeout must be > 0")
+        if not timeouts["worker_idle_timeout"] >= 0:
+            parser.error("--worker-idle-timeout must be >= 0")
         token = args.token or os.environ.get("TMNF_GRID_TOKEN") or str(_uuid.uuid4())
         if not (args.token or os.environ.get("TMNF_GRID_TOKEN")):
             token_preview = f"{token[:8]}..." if len(token) > 8 else "[redacted]"
@@ -1973,6 +2074,8 @@ def main() -> None:
             port=port,
             heartbeat_timeout=hb_timeout,
             max_attempts=max_attempts,
+            refusal_timeout=timeouts["refusal_timeout"],
+            worker_idle_timeout=timeouts["worker_idle_timeout"] or None,
             bind_host=bind_host,
             allow_non_lan=allow_non_lan,
             game_name=game_name,

@@ -23,14 +23,14 @@ from framework.obs_spec import ObsDim, ObsSpec
 
 _TORCS_DIMS: list[ObsDim] = [
     ObsDim("speed_ms", 50.0, "Vehicle speed in m/s (longitudinal)"),
-    ObsDim("lateral_offset_m", 5.0, "Metres from track centre (neg=left, pos=right)"),
+    ObsDim("lateral_offset_m", 5.0, "Metres from track centre (pos=left, neg=right)"),
     ObsDim("yaw_error_rad", 3.14159, "Track heading minus car heading, [−π, π]"),
     ObsDim("track_progress", 1.0, "Fraction of lap completed, [0, 1]"),
     ObsDim("rpm", 10000.0, "Engine RPM"),
-    ObsDim("wheel_0_spin", 200.0, "Front-left wheel spin velocity (rad/s)"),
-    ObsDim("wheel_1_spin", 200.0, "Front-right wheel spin velocity (rad/s)"),
-    ObsDim("wheel_2_spin", 200.0, "Rear-left wheel spin velocity (rad/s)"),
-    ObsDim("wheel_3_spin", 200.0, "Rear-right wheel spin velocity (rad/s)"),
+    ObsDim("wheel_0_spin", 200.0, "Front-right wheel spin velocity (rad/s)"),
+    ObsDim("wheel_1_spin", 200.0, "Front-left wheel spin velocity (rad/s)"),
+    ObsDim("wheel_2_spin", 200.0, "Rear-right wheel spin velocity (rad/s)"),
+    ObsDim("wheel_3_spin", 200.0, "Rear-left wheel spin velocity (rad/s)"),
     # Track edge sensors: distances to track edges at various angles.
     # TORCS provides 19 rangefinder sensors; we pick 9.  The angles are the ones
     # gym_torcs' snakeoil client asks the server for.
@@ -43,7 +43,7 @@ _TORCS_DIMS: list[ObsDim] = [
     ObsDim("track_edge_6", 200.0, "Track edge distance at 1.7°"),
     ObsDim("track_edge_7", 200.0, "Track edge distance at 7°"),
     ObsDim("track_edge_8", 200.0, "Track edge distance at 45°"),
-    ObsDim("track_position", 1.0, "Normalised track position [-1, 1] (centre=0)"),
+    ObsDim("track_position", 1.0, "Normalised track position (centre=0, +1=left edge, -1=right edge)"),
 ]
 
 #: The canonical TORCS observation spec.

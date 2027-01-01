@@ -83,11 +83,11 @@ directory that holds `autostart.sh`.
 | Feature | Scale | Description |
 |---|---|---|
 | `speed_ms` | 50.0 | Vehicle speed in m/s (longitudinal) |
-| `lateral_offset_m` | 5.0 | Metres from track centre |
+| `lateral_offset_m` | 5.0 | Metres from track centre (positive is left) |
 | `yaw_error_rad` | π | Track heading minus car heading |
 | `track_progress` | 1.0 | Fraction of lap completed [0, 1] |
 | `rpm` | 10000.0 | Engine RPM |
-| `wheel_0_spin`–`wheel_3_spin` | 200.0 | Wheel spin velocities (rad/s) |
+| `wheel_0_spin`–`wheel_3_spin` | 200.0 | Wheel spin velocities (rad/s): front right, front left, rear right, rear left |
 | `track_edge_0`–`track_edge_8` | 200.0 | Track edge distances (m) at −45, −7, −1.7, −0.5, 0, 0.5, 1.7, 7, 45 degrees |
 | `track_position` | 1.0 | Normalised track position [−1, 1] |
 
@@ -112,11 +112,11 @@ Continuous: `Box([-1, 0, 0], [1, 1, 1], shape=(3,))`
 
 | Output | Range | Effect |
 |---|---|---|
-| `steer` | [−1, 1] | Full left to full right |
+| `steer` | [−1, 1] | Full right (−1) to full left (+1) |
 | `accel` | [0, 1] | Throttle |
-| `brake` | [0, 1] | Braking force |
+| `brake` | [0, 1] | Braking force; `accel` and `brake` are netted, and one of the two is sent |
 
-Discrete policies use a 25-cell grid: {full brake, half brake, coast, half accel, full accel} × {full left, half left, straight, half right, full right}.
+Discrete policies use a 25-cell grid: {full brake, half brake, coast, half accel, full accel} × {full right, half right, straight, half left, full left}.
 
 ---
 

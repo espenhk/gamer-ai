@@ -28,15 +28,17 @@ Single-agent reinforcement learning for Rocket League via
 
 1. Own and install Rocket League on Steam or Epic Games.
 2. Install Bakkesmod ([bakkesmod.com](https://www.bakkesmod.com/)).
-3. Install RLGym. 1.2.0 pins `pywin32==228`, which has no build for Python 3.11
-   or newer (this project needs 3.11+), so install its dependencies yourself and
-   then RLGym without them:
+3. Install RLGym, with Bakkesmod already installed (these steps are read from
+   the 1.2.0 package, not run). 1.2.0 pins `pywin32==228`, which has no build for
+   Python 3.11 or newer (this project needs 3.11+), so install its dependencies
+   yourself and then RLGym without them. It is a source package whose installer
+   imports `pkg_resources`, which setuptools 81+ may not ship:
    ```bash
-   pip install "gym>=0.17" pywin32 pywinauto psutil
-   pip install --no-deps rlgym==1.2.0
+   pip install "gym>=0.17" pywin32 pywinauto psutil "setuptools<81" wheel
+   pip install --no-deps --no-build-isolation rlgym==1.2.0
    ```
-   RLGym copies its Bakkesmod plugin in during installation. If Bakkesmod's
-   plugin manager does not list it, copy `RLGym.dll` from the package by hand.
+   The installer copies its plugin `RLGym.dll` into Bakkesmod and fails with
+   `Plugin installation failed` if it cannot, for example without Bakkesmod.
 4. Run a short experiment:
    ```bash
    python main.py myrun --game rocket_league --no-interrupt
@@ -118,7 +120,7 @@ scales.
 
 `epsilon_greedy`, `ucb_q`, `neural_dqn` and `reinforce` pick one of 21 rows of `DISCRETE_ACTIONS` (rows 15-20 cover pitch, yaw and roll).
 
-**Saved models from before issue #682 are refused.** The heads and the table changed, so training an old experiment again raises a `ValueError`; use a new experiment name or `--re-initialize`, which moves the old policy to `discarded/` ([details](../../README.md#starting-over---re-initialize)).
+**Saved models from before issues #682 and #690 are refused.** The heads, the table and the observation changed, so training an old experiment again raises a `ValueError`; use a new experiment name or `--re-initialize`, which moves the old policy to `discarded/` ([details](../../README.md#starting-over---re-initialize)).
 
 ---
 

@@ -121,6 +121,21 @@ def test_heads_decode_to_the_game_action():
         decode_action(np.zeros(3))
 
 
+def test_weights_tagged_before_the_observation_change_are_refused(tmp_path):
+    """neural_dqn trained on the old three-car observation; its folder must not load."""
+    from framework.obs_fingerprint import write_obs_fingerprint
+    from framework.run_config import RunConfig
+    from framework.training import train_rl
+
+    spec, params = build_game_spec("rocket_league", tmp_path, "neural_dqn")
+    (tmp_path / "policy_weights.yaml").write_text("policy_type: neural_dqn\n")
+    write_obs_fingerprint(spec.weights_file, spec.obs_spec, io_encoding="rocket_league-paired-heads")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="would not behave as trained"):
+        train_rl(spec, RunConfig.from_training_params(params), no_interrupt=True)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
 @pytest.mark.parametrize("game", ["rocket_league", "minerl"])
 def test_train_rl_refuses_weights_saved_before_the_change(game, tmp_path):
     """The refusal comes before the game is started."""

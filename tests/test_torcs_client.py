@@ -99,16 +99,29 @@ class _FakeGymTorcsEnv:
     ``gym_torcs.py``) that the client uses: the constructor, ``reset(relaunch)``,
     ``step(u)``, ``end()``, the raw dict ``client.S.d`` (``snakeoil3_gym.py``,
     ``ServerState``) and the scaled namedtuple of ``make_observaton``.
+
+    As upstream: ``reset`` builds a client that exits on extra command-line
+    arguments (``Client.parse_the_command_line``), ``step`` copies only steer and
+    accel into ``client.R.d``, and the message is clipped (``clip_to_limits``)
+    into ``sent``.
     """
 
     def __init__(self, vision=False, throttle=False, gear_change=False):
         self.raw = dict(_RAW)
 
     def reset(self, relaunch=False):
-        self.client = SimpleNamespace(S=SimpleNamespace(d=self.raw))
+        if sys.argv[1:]:
+            raise SystemExit(-1)  # "Superflous input?"
+        self.client = SimpleNamespace(
+            S=SimpleNamespace(d=self.raw), R=SimpleNamespace(d={"steer": 0.0, "accel": 0.2, "brake": 0.0})
+        )
         return self._observation()
 
     def step(self, u):
+        message = self.client.R.d
+        message["steer"], message["accel"] = float(u[0]), float(u[1])
+        limits = {"steer": (-1.0, 1.0), "accel": (0.0, 1.0), "brake": (0.0, 1.0)}
+        self.sent = {k: float(np.clip(message[k], *limits[k])) for k in limits}
         return self._observation(), 1.0, False, {}
 
     def end(self):
@@ -166,6 +179,32 @@ class TestTorcsPolicyFacingObservation(unittest.TestCase):
         np.testing.assert_allclose(stepped[0] / spec.obs_spec.scales, expected, rtol=1e-6)
         self.assertAlmostEqual(stepped[4]["speed_ms"], 50.0, places=4)
         env.close()
+
+    def test_brake_and_throttle_reach_the_message(self):
+        client = TorcsClient()
+        client.reset()
+        for action, accel, brake in [
+            ([0.5, 0.0, 1.0], 0.0, 1.0),
+            ([0.5, 0.0, 0.5], 0.0, 0.5),
+            ([0.5, 1.0, 0.0], 1.0, 0.0),  # the brake is released again
+            ([0.5, 0.8, 0.3], 0.5, 0.0),
+        ]:
+            client.step(np.array(action, dtype=np.float32))
+            sent = client._torcs_env.sent
+            self.assertAlmostEqual(sent["accel"], accel, places=6, msg=action)
+            self.assertAlmostEqual(sent["brake"], brake, places=6, msg=action)
+            self.assertEqual(sent["steer"], 0.5)
+
+    def test_resets_hide_the_command_line_of_main_py(self):
+        argv = ["main.py", "my_torcs_run", "--game", "torcs"]
+        with mock.patch.object(sys, "argv", list(argv)):
+            client = TorcsClient()
+            client.reset()
+            client.reset(relaunch=True)
+            self.assertEqual(sys.argv, argv)
+            with mock.patch.object(_FakeGymTorcsEnv, "reset", side_effect=OSError), self.assertRaises(OSError):
+                client.reset()
+            self.assertEqual(sys.argv, argv)
 
     def test_saved_policy_from_before_the_change_is_refused_before_anything_is_written(self):
         with tempfile.TemporaryDirectory() as tmp:

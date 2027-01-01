@@ -22,20 +22,62 @@ formatting, internal refactors with no behaviour change — can be skipped.
   Before, `speed_ms` reached the policy 21.6 times too large, the track edges 200 times too small,
   and `lateral_offset_m`, `yaw_error_rad` and `track_position` were always 0 with upstream
   `gym_torcs` (so a lateral-offset crash never fired). The speed reward now uses true m/s.
-- **Saved TORCS models from before this are refused** (`ValueError`): use a new experiment name or
+- `python main.py ... --game torcs` no longer exits at the first reset: `gym_torcs` read the
+  command line and rejected `main.py`'s arguments.
+- The brake now brakes: it was sent as negative throttle, which `gym_torcs` clips to 0.
+- Labels only: steering +1 is left, `lateral_offset_m` / `track_position` are positive to the
+  left, and the wheels are front right, front left, rear right, rear left.
+- **Breaking: saved TORCS models from before this are refused** (`ValueError`): use a new experiment name or
   `--re-initialize`. Their inputs cannot be reproduced by changing scales.
 - The README's install steps and track-sensor angles now follow the `gym_torcs` source. Not run
   against TORCS.
 
 ### Fixed (Rocket League against RLGym 1.2.0, #690)
 - The supported version is `rlgym==1.2.0` (2.x has no `rlgym.make`); the README has new install steps.
-- One car and no opponents (`team_size=1`); the env returned three observations before, which no
-  policy accepted. The teammate and opponent features are now always 0.
+- **Breaking: saved Rocket League models from before this are refused** (`ValueError`), because the
+  observation changed: use a new experiment name or `--re-initialize`.
+- One car and no opponents (`team_size=1`); the env returned three observations before, which most
+  policies raised on (`neural_dqn` took them as a batch of rows and trained). The teammate and
+  opponent features are now always 0.
 - A new observation builder gives the spec's 142 features raw and in order, instead of RLGym's
   normalised `DefaultObs`; an observation of another shape raises.
 - Goals and ball touches are read from the game state (they were never detected), the episode no
   longer ends after RLGym's 225-step default, and `in_game_episode_s` counts game time.
 - Not run against the game: see the README's "Not verified against the game".
+
+### Fixed (SC2 client: selection, attack ranges, self-play state, #633, #634, #644, #654)
+- With no army, a move, attack, stop or hold order could first select a unit that cannot move (a
+  building, larva, egg, cocoon or burrowed unit) and then run as `no_op`. The selection now takes a
+  unit that can move, and with none on screen the order is not offered. This changes behaviour, for
+  saved policies too, only in a step with no army and nothing selected: early ladder play, and the
+  `BuildMarines` and `CollectMineralsAndGas` minigames, which start with a CommandCenter and SCVs.
+  The other minigames are unchanged.
+- Reward shaping (`idle_bonus`, `passive_under_fire_penalty`) saw no attack range for a Lurker
+  (burrowed or not) or a Thor in High Impact Mode: the table used names PySC2 does not have. A screen
+  whose longest-ranged own unit is one of these now gets its range instead of a shorter one or the
+  screen-size fallback. No observation input changes.
+- The tag column constant is 29, PySC2's, not 27 (the first order id). Nothing reads it.
+- Self-play only: the opponent's turn overwrote the primary player's state (`last_fn_idx` and so
+  `action_fn_idx` and the `rich` preset's `last_fn_*`), its order was checked against the primary's
+  `available_actions`, and the two shared the buildings seen, the explored map and the previous score.
+  Each player now has its own. Self-play runs saved before this trained on the mixed values.
+- Docs: `docs/research/competing-projects.md` gave 103 inputs for the `rich` preset; it has 323.
+
+### Changed (Atari action choice for linear and evolutionary policies, #699) — **breaking**
+- `hill_climbing`, `genetic`, `cmaes`, `neural_net` and `lstm` on Atari now have one output per
+  legal action of the game and send the highest one, instead of cutting one value into bins; the
+  weighted sums mostly sat at -1 or 1, so they used only the first and last action. They also
+  observe each RAM byte relative to its value at reset.
+- **Saved Atari runs of these five policy types are refused** (resume, `--eval`,
+  `warm_start_from`): use a new experiment name, or `--re-initialize`. `ppo` and the other SB3
+  policies, and the table-row policies, load as before.
+- The weights are 128 per action (`action_<i>_weights`), so `cmaes` is slower on games with many
+  actions.
+- New: `framework.action_head.ScoredActions`, with which a game asks for this output. Other games
+  are unchanged.
+- A grid search over folders whose saved model has an older encoding (here, and for any game that
+  sets `GameSpec.io_encoding`) is now refused before it rewrites their `training_params.yaml` or
+  `reward_config.yaml`.
 
 ### Changed (CarRacing lookahead scale, #716)
 - `lookahead_{step}_lat` is now scaled by the distance ahead along the road, `3.5 * step`

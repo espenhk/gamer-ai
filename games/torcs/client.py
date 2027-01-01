@@ -14,8 +14,10 @@ scaling.  The observation ``gym_torcs`` itself returns is not used: it divides
 
 from __future__ import annotations
 
+import contextlib
 import logging
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import numpy as np
@@ -28,6 +30,21 @@ _KMH_PER_MS = 3.6
 # client asks for the angles -45 -19 -12 -7 -4 -2.5 -1.7 -1 -0.5 0 0.5 1 1.7 2.5
 # 4 7 12 19 45 degrees, so these are -45, -7, -1.7, -0.5, 0, 0.5, 1.7, 7, 45.
 _TRACK_SENSOR_INDICES = [0, 3, 6, 8, 9, 10, 12, 15, 18]
+
+
+@contextlib.contextmanager
+def _without_cli_args() -> Iterator[None]:
+    """Hide ``sys.argv[1:]`` for the duration of a gym_torcs ``reset``.
+
+    ``reset`` builds a ``snakeoil3.Client``, which reads the process command
+    line and calls ``sys.exit(-1)`` on the arguments of ``main.py``.
+    """
+    args = sys.argv[1:]
+    del sys.argv[1:]
+    try:
+        yield
+    finally:
+        sys.argv[1:] = args
 
 
 class TorcsClient:
@@ -83,9 +100,11 @@ class TorcsClient:
                 throttle=self._throttle,
                 gear_change=self._gear_change,
             )
-            self._torcs_env.reset()
+            with _without_cli_args():
+                self._torcs_env.reset()
         else:
-            self._torcs_env.reset(relaunch=relaunch)
+            with _without_cli_args():
+                self._torcs_env.reset(relaunch=relaunch)
         return self._flatten_obs(self._raw_sensors())
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, dict]:
@@ -108,7 +127,11 @@ class TorcsClient:
         info : dict
             Extra metadata.
         """
-        torcs_action = self._map_action(action)
+        steer, net_accel = self._map_action(action)
+        # gym_torcs copies only steer and accel into the message, and snakeoil
+        # clips accel to [0, 1]: braking goes into the message's own field.
+        self._torcs_env.client.R.d["brake"] = max(-float(net_accel), 0.0)
+        torcs_action = np.array([steer, max(float(net_accel), 0.0)], dtype=np.float32)
         _scaled_obs, reward, done, info = self._torcs_env.step(torcs_action)
         return self._flatten_obs(self._raw_sensors()), reward, done, info
 
@@ -157,15 +180,13 @@ class TorcsClient:
 
     @staticmethod
     def _map_action(action: np.ndarray) -> np.ndarray:
-        """Map ``[steer, accel, brake]`` to the format gym_torcs expects.
+        """Map ``[steer, accel, brake]`` to ``[steer, accel - brake]``.
 
-        gym_torcs with ``throttle=True`` expects ``[steer, accel]``.
-        Braking is applied by sending negative accel values.
+        A negative second value is braking; :meth:`step` sends it as such.
         """
         steer = float(np.clip(action[0], -1.0, 1.0))
         accel = float(np.clip(action[1], 0.0, 1.0))
         brake = float(np.clip(action[2], 0.0, 1.0))
-        # gym_torcs uses a single accel dimension: positive = throttle,
-        # negative = brake.  Subtract brake to produce a net signal.
+        # Both pedals at once cancel: one net signal.
         net_accel = accel - brake
         return np.array([steer, net_accel], dtype=np.float32)

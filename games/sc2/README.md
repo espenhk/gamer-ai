@@ -895,6 +895,37 @@ So the settings can produce a champion that follows the beacon, where 1,920 epis
 
 If `sc2_genetic` cannot approach the reference range at the full budget on `MoveToBeacon`, the SC2 evolutionary search itself needs fixing before further ladder reward work. A working config/threshold found here is a candidate baseline for #484.
 
+### Seeded and unseeded scores
+
+Where two units overlap, the feature layers (`player_relative`, which the observation is built from) draw only the
+unit in the higher unit slot on top. Which of the two that is changes with the restart history. The game itself plays
+the same either way, but on `MoveToBeacon` the observation does not: with the beacon on top, the marine disappears
+from the screen (`screen_self_count` 0, self centroid 0, 0) when it is under the beacon.
+
+Measured on SC2 4.10 with the search mean of one finished `sc2_cmaes` run (issue #734):
+
+| Episode | Share of unseeded episodes | Score (mean, SE) |
+|---|---|---|
+| Marine drawn over the beacon | about a quarter | 23.2 (0.4) |
+| Beacon drawn over the marine | the rest | 13.7 (0.8) |
+
+The two groups scored the same in seeded play (23.7 and 13.7). A policy that walks straight to the beacon scored the
+same seeded and unseeded (26.7 and 26.3, 30 each).
+
+A quickload puts the unit slots back, so until `episode_seeding` 2 the beacon was on top in episode 0 of every seed
+(the seeded score), and seeded scores ran low: 13.76 (100 episodes) against 16.06 unseeded (120 episodes). Each seed
+now adds 0 to 15 restarts of its own, and the marine is on top in about a third of seeded episodes: 16.79 seeded
+(150 episodes), +3.8 (SE 0.95) over the old seeding on the same 100 seeds.
+
+- `CollectMineralShards` showed no seeded/unseeded difference with or without the change (30 to 60 episodes each,
+  SE about 1.3), and `DefeatZerglingsAndBanelings` none that stood out of its noise (110 to 280 episodes each,
+  SE 4 to 6 on scores near 125).
+- A score seeded before the change is not comparable with one seeded after it. The files of `--seeds` record
+  `episode_seeding` in `settings`, so `compare_eval` refuses to pair them.
+- `MoveToBeacon` runs trained with `common_episode_seeds` before the change played the first episode of every
+  generation with the beacon on top (in the second the marine was on top for 16 of 30 seeds). Every candidate saw
+  the same, so the ranking within a generation was fair.
+
 ---
 
 ## Common episode seeds (minigames)
@@ -929,13 +960,15 @@ How it works, as measured on SC2 4.10 `MoveToBeacon`:
 - `env.reset()` is an in-game restart. It is cheap, but the random state of the next episode depends on how the
   previous one was played, so from the second restart on, candidates would see different beacons.
 - So each worker creates one game per seed and quicksaves it (seconds, once per generation). For episode `k` of a
-  candidate it quickloads and restarts `30 k + 1` times without playing in between.
+  candidate it quickloads and restarts `30 k + j + 1` times without playing in between (`j`: the seed's own 0 to 15).
 - The stride of 30 is there because one restart moves the random stream on by little more than a marine start and a
   first beacon: with neighbouring restarts, episode 1 was episode 0 with its first beacons skipped. With the stride,
   two episodes of a seed shared beacon positions only as often as episodes of unrelated seeds do (8%), and no two
   consecutive beacons. Rewinding to episode 1 takes about 0.5 s, to episode 0 about 0.1 s.
 - Cost: with 2 workers, 32 candidates and 2 episodes each, evaluation took about 30% longer than without seeds
   (0.90 against 1.16 episodes per second, on a shared machine).
+- Each seed also adds 0 to 15 restarts of its own (`EPISODE_SEED_OFFSETS`), so that seeded episodes do not all
+  start with the same units on top; see [seeded and unseeded scores](#seeded-and-unseeded-scores).
 - SC2 records no replay of a quickloaded game, so training with common seeds saves no new-best replays
   (parallel runs never did). `--eval` is unaffected.
 - The client uses PySC2 internals for this (`_create_join`, the protocol client's quicksave/quickload), tied to

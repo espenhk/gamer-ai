@@ -28,6 +28,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
   1,000,009,999 (the held-out seeds) is now refused, when training, when resuming an existing run and
   by `--eval`. The experiment's files are left untouched.
 
+### Fixed (settings of a behaviour-cloned warm start, #722)
+- A run that starts from a `--bc` clone now uses its own settings, not the ones stored with the
+  clone: `initial_sigma` (`sc2_cmaes`, `sc2_lstm`, `sc2_cnn`), `epsilon` (`epsilon_greedy`),
+  `agent_race` (`sc2_neural_net`) and `reset_on_episode` (`sc2_lstm`). Grid sweeps of these now have
+  an effect. A run that has saved resumes its own values, as before. Clones made earlier get this in
+  a grid search, except a clone in the run's own folder (`--bc-warmstart-dir` naming it): there,
+  and for `main.py`, run `--bc` again (a warning says so when the clone's `sigma` or
+  `epsilon` is used instead of the configured one). See `docs/framework/bc_adapter.md`.
+- A BC grid whose combinations differ in the number of observation features (such as a sweep of
+  `enable_belief`) is now refused before anything is written, instead of crashing with a shape error
+  after the clone was built. Combinations that load a linear clone's weights by feature name are
+  not refused: any of an `sc2_genetic` clone, and of an `sc2_cmaes` clone those with
+  `policy_type: sc2_genetic`, or `sc2_cmaes` with the default `fn_subset`. `enable_belief: [false]` no longer builds the inline clone with the belief features.
+
 ### Fixed — distributed grid search: workers resolve the track/map as a local grid does (issue #728)
 
 - The coordinator sent each worker the track *label* in place of the track override. An SC2 worker

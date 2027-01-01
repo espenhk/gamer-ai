@@ -1472,14 +1472,12 @@ channel per entry of `screen_layers` and `minimap_layers`. An `sc2_cnn` champion
 the run's layers or observation settings (such as a one-channel clone made before this) is refused;
 pass `--re-initialize` to start over.
 
-**What the training run takes from the clone.** The network and its shape (`hidden_sizes`,
-`dueling`). For `sc2_reinforce` and `sc2_neural_dqn` every other setting (`learning_rate`,
-`epsilon_*`, `gamma`, `replay_buffer_size`, `min_replay_size`, ...) is the run's own, and so can be
-swept in a grid. The `sc2_neural_dqn` clone's replay buffer holds up to `replay_buffer_size`
+**What the training run takes from the clone.** What was learned and its shape; every setting,
+`initial_sigma` and `epsilon` included, is the run's own and so can be swept in a grid. The
+precedence, per target, and what clones made by older versions do is in
+[What a warm start takes from a clone](../../docs/framework/bc_adapter.md#what-a-warm-start-takes-from-a-clone).
+The `sc2_neural_dqn` clone's replay buffer holds up to `replay_buffer_size`
 demonstration transitions (the largest of a grid's; each combination keeps the newest that fit).
-For the other targets the run takes more than the network from the clone (`initial_sigma` for
-`sc2_cmaes`, `sc2_lstm` and `sc2_cnn` from the clone's trainer state, `epsilon` for
-`epsilon_greedy` from its weights file), so a sweep of those does nothing.
 A combination that has trained is resumed, not warm-started again. A folder that holds a clone
 that never trained is warm-started again only while the BC directory still holds the same files.
 If the BC directory is the combination's own folder, a grid ignores it and resumes the folder;
@@ -1492,6 +1490,11 @@ grid may not vary a setting the clone is built with (`hidden_sizes`, `hidden_siz
 before anything is written: run one grid per value, each with its own `base_name`. A clone whose
 sizes differ from a combination's is refused the same way. With differing `agent_race` values the
 inline clone records `random`.
+A clone also has one observation size, so a grid that varies it (`enable_belief`, or an
+`obs_spec_preset` or map with another number of features) is refused the same way, with an inline
+`bc:` section or a saved clone. The exceptions load a linear clone's weights by feature name, so
+features the clone lacks start at weight zero: combinations of an `sc2_genetic` clone, and those of an
+`sc2_cmaes` clone with `policy_type: sc2_genetic`, or `sc2_cmaes` with the default `fn_subset`.
 
 ### Coordinate and resolution caveats
 

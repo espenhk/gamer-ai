@@ -5,12 +5,19 @@ Real ``RLClient`` and ``TMNFEnv`` against the fake game of the recording tests.
 
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import numpy as np
+from helpers import make_game_state
 
 # Imported first (by test_tmnf_missed_finish): it stubs the Windows-only TMNF dependencies.
 from test_tmnf_missed_finish import _DRIVE, _env
 
 from games.tmnf.best_lap import BestLapTracker, read_best_lap
 from games.tmnf.recording import iter_episodes
+from games.tmnf.reward import RewardConfig
+from games.tmnf.track import Centerline
 
 
 def _drive(env, game, progress: float = 0.96) -> None:
@@ -270,6 +277,59 @@ class TestBesideTheGate(unittest.TestCase):
             self.assertEqual([r.finish_time_ms for r in episode.races], [None])
             self.assertIsNone(episode.finish_time_ms)
             self.assertIsNone(read_best_lap(tmp))
+
+
+class TestEndOfTheCentreline(unittest.TestCase):
+    """A real centre line, 100 m along z: its end is an edge like its sides (issue #632)."""
+
+    def _drive_past(self, tmp: str, z_m: float, report: bool) -> tuple:
+        line = Path(tmp) / "line.npy"
+        np.save(line, np.array([[0.0, 0.0, float(z)] for z in range(0, 101, 2)], dtype=np.float32))
+        env, game = _env(tmp)
+        env._client.centerline = Centerline(str(line))
+        position = [0.0]
+
+        def _state():
+            state = make_game_state(position=(0.0, 0.0, position[0]), linear_speed=(0.0, 0.0, 0.0))
+            state.cp_data = MagicMock(cp_times=[MagicMock(time=game.time_ms)])
+            return state
+
+        def _tick():
+            game.client.on_run_step(game.iface, game.time_ms)
+            game.time_ms += 10
+
+        game.iface.get_simulation_state.side_effect = _state
+        game.tick = _tick
+        env.reset()
+        env._client.set_action(_DRIVE)
+        game.time_ms = 980  # a tick of the running race, at the start of the line
+        game.tick()
+        env.step(_DRIVE)
+        game.time_ms, position[0] = 990, z_m
+        if report:
+            game.client.on_checkpoint_count_changed(game.iface, 3, 3)
+        game.tick()
+        return env.step(_DRIVE), env
+
+    def test_past_the_end_without_a_report_is_a_crash(self):
+        limit = RewardConfig().crash_threshold_m
+        with tempfile.TemporaryDirectory() as tmp:
+            (_, reward, terminated, _, info), env = self._drive_past(tmp, 100.0 + limit + 1.0, report=False)
+            self.assertEqual((terminated, info["termination_reason"]), (True, "crash"))
+            self.assertEqual((info["finished"], info["finish_time_s"], reward), (False, None, 0.0))
+            self.assertNotIn("finish_time_source", info)
+
+    def test_just_past_the_end_goes_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (_, _, terminated, truncated, info), _ = self._drive_past(tmp, 110.0, report=False)
+            self.assertFalse(terminated or truncated or info["finished"])
+            self.assertEqual(info["track_progress"], 1.0)
+
+    def test_a_finish_just_before_the_end_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (_, _, _, _, info), _ = self._drive_past(tmp, 99.0, report=True)
+            self.assertEqual((info["finished"], info["laps_completed"]), (True, 1))
+            self.assertEqual(info["finish_time_source"], "game")
 
 
 if __name__ == "__main__":

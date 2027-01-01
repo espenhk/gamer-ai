@@ -128,6 +128,7 @@
   - [test\_sc2\_simple64\_training.py — Simple64 ladder integration](#test_sc2_simple64_trainingpy--simple64-ladder-integration)
   - [test\_sc2\_self\_play.py — `SelfPlayManager` (three self-play opponent modes)](#test_sc2_self_playpy--selfplaymanager-three-self-play-opponent-modes)
   - [test\_sc2\_analytics.py — SC2-specific analytics plots and flags](#test_sc2_analyticspy--sc2-specific-analytics-plots-and-flags)
+  - [test\_sc2\_client\_realmodules.py — `SC2Client` constants against the real PySC2 (issues #633, #634, #644)](#test_sc2_client_realmodulespy--sc2client-constants-against-the-real-pysc2-issues-633-634-644)
   - [test\_sc2\_replay\_bc\_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)](#test_sc2_replay_bc_realmodulespy--sc2-replay-bc-with-the-real-pysc2-issue-592)
   - [test\_sc2\_replay\_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)](#test_sc2_replay_bcpy--sc2-replay-bc-dataset-fit-run-and---bc-cli-issues-351354)
   - [test\_sc2\_bc\_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)](#test_sc2_bc_adapterpy--sc2-bc-adapter--framework-integration-issue-394)
@@ -389,9 +390,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Not tested: a real track's recorded path
 
 ### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
-- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; the personal-best label moves off a medal line
+- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; on both finish-time figures the personal-best label moves off a medal line, and to a place clear of both the medal lines and the median curve
 - medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the lap-time note
 - the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
+- a run whose finished episodes are all marked as game-timed gets the game-time note; one with an unmarked episode keeps the note naming both rules
 - Not tested: how the lines and legend look
 
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
@@ -1064,7 +1066,7 @@ game itself are mocked.
 - `TMNFEnv` on the fake game: `info["applied_inputs"]` is what the game is driven with (action windows of 1 and 3), with the race time
 - SB3 trace sampler: controls and times at the sampled steps, `throttle_counts` over every step, buffers cleared per episode, nothing extra for games without the hooks, thinning keeps the first and fastest lap
 - framework loop records `time_ms`; old saved traces load and new fields survive JSON round trips
-- `lap_trace`: cut at respawns, the last race of an episode at 98%, derived timing without sample times, unfinished episodes are no lap, sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
+- `lap_trace`: cut at respawns, the last race of an episode at 98%, derived timing without sample times, unfinished episodes are no lap, an episode's last race only counts when it ended in a finish (or no reason was saved), sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
 - Not tested: how the figure looks; a real track's lap in TMNF
 
 ### test_tmnf_eval_laps.py — `main.py --eval` for TMNF (issue #723)
@@ -1091,6 +1093,7 @@ game itself are mocked.
 - the finish stays on the states until a lagging reader gets it; earlier checkpoints and a report during a restart are no finish
 - the best-lap trace takes the game's time, not that of the tick that saw the report
 - report and 0.98 progress for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after the finish was handed over is not read
+- on a real centre line, past its end with no report: the episode ends as `crash`, with no bonus or lap time; a finish just before the end still counts
 - as on A02 (line past 0.98): the race runs on without a restart until the report; a lap cut off by the episode limit past 0.98 is no finish, also as the second lap
 - a car beside the finish gate (past 0.98 and past the end of the centre line, no report) gets no finish, bonus, lap time, restart or best lap, and times out
 - Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
@@ -1428,6 +1431,7 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - screen_visibility_frac: all visible → 1.0; half visible → 0.25; fogged not counted; None screen / missing layer → 0
 - screen_unit_density_aa_mean: mean of unit_density_aa layer; zero layer; None screen / missing layer → 0
 - self_weapon_cooldown_mean: mean for alliance==1 from col 25; all ready → 0; no self units → 0; missing feature_units → 0; too few cols → 0
+- `TestAnyUnitSelectorSkipsImmobile` (#633): with no army, the move is queued behind a `select_point` on a Probe, not the Nexus, on a Drone, not a larva, a cocoon or a lowered depot, and on a Marine before a worker; with only buildings there is no selector; a rally order still selects a building
 - alerts: empty array → 0; one alert → 1; two alerts → 2; missing key → 0; None value → 0; alert_count present in ladder names
 - minimap enemy centroid: minimap_enemy_cx/cy computed from player_relative==4 layer; correct when beacon present; zero when no beacon on minimap (edge case)
 - `test_neutral_targets_reach_obs_only_on_target_minigames`: neutral (beacon / shard) pixels fill the `*_enemy_*` obs dims on MoveToBeacon and CollectMineralShards only; `info` is unchanged
@@ -1627,6 +1631,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `TestSelfPlayManagerTopNMode`: pool grows on improvement / capped at `top_n` / weakest entry replaced by a stronger champion / no pool update when not improved and pool is non-empty / callable returned from pool / weak champion does not displace a stronger pool entry
 - `TestGreedyLoopCmaesWithSelfPlay`: `_greedy_loop_cmaes` calls `manager.step()` once per generation and forwards the returned opponent to `env.set_opponent_policy()`; without a manager `set_opponent_policy` is never called
 - `TestTrainRLSelfPlayModes`: verifies that all three modes (`exact`, `mutated`, `top_n`) wire a `SelfPlayManager` through `train_rl` and that the genetic greedy loop receives the correct `self_play_manager` kwarg
+- `TestSC2SelfPlayStatePerPlayer` (#654, stand-in `pysc2`): the two players send different functions and each reports its own last one; the opponent's order is checked against its own `available_actions`; buildings, score and explored map are not shared; `reset` clears the opponent's state
 
 ### test_sc2_analytics.py — SC2-specific analytics plots and flags
 - `SC2_ANALYTICS.supports_throttle/supports_path/supports_finish_time` are `False`; the old module-level `SUPPORTS_THROTTLE` / `SUPPORTS_PATH` constants are gone (issue #445)
@@ -1647,6 +1652,9 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `save_experiment_results` now also writes `reward_component_breakdown.png` (regression-guarded in `test_writes_sc2_plots`)
 - `save_grid_summary`: forwards config-normalized rewards **and per-component contributions** using `v / max(abs(weight), 1.0)` — weights ≥ 1.0 are divided (making large-weight components comparable across grid-search runs), weights < 1.0 use the raw value (which already encodes the weight, so dividing would amplify by ×1000); wires SC2 extra-plot hook into framework summary generation; covers no-components fallback, multi-sim normalization, malformed YAML fallback, non-mapping YAML fallback, non-numeric weight fallback, allow-listed `scout` component (belief intrinsic reward, no unmapped-key warning) and the reward calculator's normally-scaled `scout_explore` map-exploration component (also no unmapped-key warning), step_penalty with sub-1.0 weight passes through raw (-0.5 not -500), idle_penalty with sub-1.0 weight passes through raw, any sub-1.0 weight (0.0001 or 0.001) both use scale=1.0, the new `unit_loss` / `damage_taken` / `passive_under_fire` components normalize through their config weights without unmapped-key warnings, realistic positive reward stays positive after normalization (313.5 ✓), and emits SC2 cross-run charts + summary links; passes `task_metric_fn`, `task_metric_fmt` (percentage formatter) to framework; `attack_bonus` mapped to `attack_bonus` config key in normalisation
 - `_sc2_task_metric`: empty sims → 0.0; win+finish counted as success; loss/timeout/None/other not counted; all-wins → 1.0; `_GS_SUCCESS_REASONS` constant contains win+finish, excludes loss+timeout
+
+### test_sc2_client_realmodules.py — `SC2Client` constants against the real PySC2 (issues #633, #634, #644)
+- every unit name in the attack-range table and the immobile list exists in `pysc2.lib.units`; every `_FU` column matches `features.FeatureUnit`. Skipped without PySC2; run by the Integration Tests `sc2` job
 
 ### test_sc2_replay_bc_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)
 - `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action with a warning and a count in `bc_summary.json`, and `run` writes the weights; checks the interface options, the map data and that a relative replay path is made absolute. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed

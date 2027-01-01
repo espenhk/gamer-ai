@@ -23,8 +23,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   finish time. Before, it ended when centreline progress reached 0.98: 0.36 to 1.3 s late on A03
   and A05, and 0.2 to 0.4 s early on A02, where a lap restarted before the line could count.
 - The 0.98 progress fallback is gone (issue #632): track progress never ends a lap. A car passing
-  beside the finish gate gets no `finish_bonus`, no `finish_time` term and no lap time; its episode
-  runs on until it crashes, makes no progress (if enabled) or times out. Before, such a lap was paid
+  beside the finish gate gets no `finish_bonus`, no `finish_time` term and no lap time. Its episode
+  ends as a crash once the car is `crash_threshold_m` past the last centreline point (the end of the
+  line now counts like its sides), or earlier by another rule. Before, such a lap was paid
   as a finish (45 of 976 threshold laps in one A03 run's log had no finish report).
 - Behaviour change: `finish_time_s`, recorded `finish_time_ms`, the best-lap trace, `--eval` lap
   times and the `finish_time` reward term use the game's time. Progress is earned up to the line, so
@@ -34,6 +35,27 @@ formatting, internal refactors with no behaviour change — can be skipped.
   run (such as SAC) that is in progress: its replay buffer keeps the old rewards.
 - The lap-time notes on the finish-time plots, in the best-lap and `--eval` files and in the docs
   say this.
+- Finished episodes are stored with `finish_time_source: "game"`; a run in which every one has it gets
+  the note without the old rule. The race-trace plot counts an episode's last race as a lap only if
+  the episode ended in a finish.
+
+### Fixed (SC2 client: selection, attack ranges, self-play state, #633, #634, #644, #654)
+- With no army, a move, attack, stop or hold order could first select a unit that cannot move (a
+  building, larva, egg, cocoon or burrowed unit) and then run as `no_op`. The selection now takes a
+  unit that can move, and with none on screen the order is not offered. This changes behaviour, for
+  saved policies too, only in a step with no army and nothing selected: early ladder play, and the
+  `BuildMarines` and `CollectMineralsAndGas` minigames, which start with a CommandCenter and SCVs.
+  The other minigames are unchanged.
+- Reward shaping (`idle_bonus`, `passive_under_fire_penalty`) saw no attack range for a Lurker
+  (burrowed or not) or a Thor in High Impact Mode: the table used names PySC2 does not have. A screen
+  whose longest-ranged own unit is one of these now gets its range instead of a shorter one or the
+  screen-size fallback. No observation input changes.
+- The tag column constant is 29, PySC2's, not 27 (the first order id). Nothing reads it.
+- Self-play only: the opponent's turn overwrote the primary player's state (`last_fn_idx` and so
+  `action_fn_idx` and the `rich` preset's `last_fn_*`), its order was checked against the primary's
+  `available_actions`, and the two shared the buildings seen, the explored map and the previous score.
+  Each player now has its own. Self-play runs saved before this trained on the mixed values.
+- Docs: `docs/research/competing-projects.md` gave 103 inputs for the `rich` preset; it has 323.
 
 ### Changed (Atari action choice for linear and evolutionary policies, #699) — **breaking**
 - `hill_climbing`, `genetic`, `cmaes`, `neural_net` and `lstm` on Atari now have one output per

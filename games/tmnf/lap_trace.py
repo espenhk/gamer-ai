@@ -148,7 +148,11 @@ def _trace_laps(sim: GreedySimResult, centerline: np.ndarray) -> list[Lap]:
             # Only a finish restarts the race inside an episode (its own sample
             # is replaced by the respawn).  The line can be on either side of 98%.
             end = b
-        elif len(over):  # the last race of the episode
+        elif b == n and sim.termination_reason == "finish":
+            end = b
+        elif b == n and sim.termination_reason is not None:
+            continue  # cut off, or past the gate: 98% is not a finish
+        elif len(over):  # no reason saved (an old file): the last race of the episode
             end = a + int(over[0]) + 1
         elif b == n and not laps and distance[-1] >= 0.95 * length:
             end = b

@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -59,6 +60,8 @@ _SKY = "#56B4E9"
 _GREY = "#999999"
 
 LAP_TIME_NOTE = "Lap times are the game's finish times; before issue #599, taken at 98% centre-line progress."
+# For a run in which every finished episode is marked as timed by the game.
+GAME_TIME_NOTE = "Lap times are the game's own finish times."
 _MEDAL_COLORS = {"bronze": "#8c5a2b", "silver": "#6e6e6e", "gold": "#b8860b", "author": "#1b7837"}
 # How far (as a share of the plotted range) the time axis may grow downwards to show the next medal.
 _MAX_MEDAL_EXTENSION = 0.5
@@ -278,7 +281,12 @@ def _draw_finish_rate(ax: Axes, run: _Run) -> None:
     _count_axis(ax)
 
 
-def annotate_finish_times(ax: Axes, track: str | None, best: float) -> None:
+def all_game_timed(sims: Iterable[GreedySimResult]) -> bool:
+    """True when no finish time in *sims* may be a 98% one (from before issue #599)."""
+    return all(s.extra("finish_time_source") == "game" for s in sims if s.finish_time_s is not None)
+
+
+def annotate_finish_times(ax: Axes, track: str | None, best: float, game_timed: bool = False) -> None:
     """Medal lines and the lap-timing note for an axes of lap times whose y limits are set.
 
     The lines carry their labels; call ``ax.legend()`` afterwards.
@@ -289,7 +297,7 @@ def annotate_finish_times(ax: Axes, track: str | None, best: float) -> None:
     that is close; every other medal is listed under the axis instead, so the
     lap times are never squashed.
     """
-    notes = [LAP_TIME_NOTE]
+    notes = [GAME_TIME_NOTE if game_timed else LAP_TIME_NOTE]
     medals = track_medal_times(track or "") or {}
     if medals:
         lo, hi = ax.get_ylim()
@@ -402,7 +410,7 @@ def _draw_finish_times(ax: Axes, run: _Run):
     lo, hi = run.finish_time[last], np.percentile(run.finish_time[done], 99)
     pad = max(0.5, (hi - lo) * 0.15)
     ax.set_ylim(lo - pad, hi + pad)
-    annotate_finish_times(ax, run.track, lo)
+    annotate_finish_times(ax, run.track, lo, all_game_timed(run.sims))
     _clear_medal_lines(ax, note, lo)
     ax.grid(alpha=0.25)
     ax.legend(fontsize=7, loc="upper right", ncol=2)

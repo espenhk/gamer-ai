@@ -57,7 +57,7 @@ docs in [`docs/framework/`](../framework/README.md) for detail.
 
 **SC2 (flagship RTS).**
 - *Observation:* PySC2 feature-layer summaries collapsed into fixed vectors —
-  presets of **15 (minigame) / 46 (ladder) / 103 (rich)** dims; an optional
+  presets of **15 (minigame) / 46 (ladder) / 323 (rich)** dims; an optional
   CNN path consumes spatial feature layers directly (`sc2_cnn`).
 - *Action:* continuous `Box([fn_idx, x, y, queue])`; tabular policies use a
   discrete `[no_op, select_army, Move_screen × N×N]` grid. Optional `max_apm`

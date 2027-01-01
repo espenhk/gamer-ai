@@ -14,13 +14,14 @@ import yaml
 
 import games.sc2.adapter as sc2_adapter
 import games.sc2.client as sc2_client
+import games.sc2.spread as spread_module
 import grid_search
 from framework.policies import trainer_state_path
 from games.sc2.actions import ALL_FUNCTION_NAMES, FUNCTION_IDS, resolve_fn_subset
 from games.sc2.env import SC2Env
 from games.sc2.obs_spec import get_spec
 from games.sc2.sc2_policies import SC2CMAESPolicy, SC2GeneticPolicy, SC2MultiHeadLinearPolicy
-from games.sc2.spread import SpreadLine, SpreadLineParams
+from games.sc2.spread import STALL_STEPS, SpreadLine, SpreadLineParams
 from tests.test_sc2_slot_select import ATTACK, MOVE, NO_OP, SELECT_ARMY, SELECT_POINT, SELECT_RECT
 from tests.test_sc2_target_orders import _FakePySC2Case, enemy, fn, marine, timestep
 
@@ -44,6 +45,9 @@ class BattleGame:
         self.selected = [False] * len(marines)
         self.ordered = [None] * len(marines)
         self.tags = [100 + i for i in range(len(marines))]
+        self.cooldown = 0
+        #: Ordered marines advance a pixel per step, as walking units do.
+        self.march = False
         self.calls = []
 
     def reset(self):
@@ -60,6 +64,9 @@ class BattleGame:
             for i, chosen in enumerate(self.selected):
                 if chosen:
                     self.ordered[i] = tuple(call.arguments[1])
+        if self.march:
+            for xy, order in zip(self.marines, self.ordered):
+                xy[0] += order is not None
         return [self._timestep()]
 
     def arrive(self):
@@ -85,6 +92,7 @@ class BattleGame:
         if any(self.selected):
             available += (MOVE, ATTACK)
         ts = timestep(self.units(), available)
+        ts.observation["feature_units"][: len(self.marines), 25] = self.cooldown
         # raw_units carries the unit tags.
         raw = ts.observation["feature_units"].copy()
         raw[:, 29] = self.tags + [500 + i for i in range(len(self.enemies))]
@@ -113,7 +121,11 @@ class _SpreadCase(_FakePySC2Case):
         return bool(self.info["available_spread_fn_ids"])
 
     def place_all(self, n=3):
-        return [self.act("spread_line") for _ in range(2 * n)]
+        """Select and move every marine; the ordered ones walk meanwhile, then stop."""
+        self.game.march = True
+        calls = [self.act("spread_line") for _ in range(2 * n)]
+        self.game.march = False
+        return calls
 
 
 class TestFunctionTable(unittest.TestCase):
@@ -165,9 +177,11 @@ class TestSequence(_SpreadCase):
         self.place_all()
         self.assertEqual(self.obs["spread_unplaced"], 0.0)
         self.assertTrue(self.available)
-        for _ in range(2):
+        self.game.march = True
+        for _ in range(2 * STALL_STEPS):
             self.assertEqual(self.act("spread_line"), (NO_OP, []))
             self.assertTrue(self.available)
+        self.game.march = False
         self.game.arrive()
         self.act("no_op")
         self.assertTrue(self.available)  # only the last marine is selected
@@ -177,6 +191,59 @@ class TestSequence(_SpreadCase):
         self.act("attack_target_0")
         self.assertTrue(self.available)  # every marine now has an order: wait
         self.assertEqual(self.act("spread_line"), (NO_OP, []))
+
+    def waits(self, steps):
+        """Use ``spread_line`` *steps* times; return what was sent."""
+        return [self.act("spread_line")[0] for _ in range(steps)]
+
+    def test_orders_that_move_nothing_are_not_waited_for(self):
+        self.start()
+        self.place_all()
+        self.assertEqual(self.waits(STALL_STEPS), [NO_OP] * STALL_STEPS)
+        self.assertEqual(self.waits(1), [SELECT_ARMY])
+        self.assertFalse(self.available)
+        # Moving again counts as busy again.
+        self.game.marines[0][0] += 1
+        self.act("no_op")
+        self.assertTrue(self.available)
+
+    def test_a_unit_firing_in_place_is_waited_for(self):
+        self.start()
+        self.game.cooldown = 10
+        self.place_all()
+        self.assertEqual(self.waits(3 * STALL_STEPS), [NO_OP] * (3 * STALL_STEPS))
+        self.assertTrue(self.available)
+        self.game.cooldown = 0
+        self.assertEqual(self.waits(STALL_STEPS), [NO_OP] * STALL_STEPS)
+        self.assertEqual(self.waits(1), [SELECT_ARMY])
+
+    def test_standing_idle_does_not_count_towards_a_stall(self):
+        self.start()
+        self.place_all()
+        self.game.arrive()
+        for _ in range(3 * STALL_STEPS):
+            self.act("no_op")
+        self.act("select_army")
+        self.act("attack_target_0")
+        self.assertTrue(self.available)
+
+    def test_the_stall_count_is_cleared_by_a_new_wave_and_a_new_episode(self):
+        self.start()
+        self.place_all()
+        self.waits(STALL_STEPS - 2)
+        spread = self.env._client._unit_slots.spread
+        self.assertGreater(spread._still, 0)
+        self.game.enemies = []
+        self.act("no_op")
+        self.game.enemies = list(WAVE)
+        self.act("no_op")
+        self.assertEqual(spread._still, 0)
+        self.act("no_op")
+        self.env.reset()
+        self.assertEqual(spread._still, 0)
+
+    def test_the_cooldown_column_is_pysc2s(self):
+        self.assertEqual(spread_module._WEAPON_COOLDOWN, sc2_client._FU.weapon_cooldown)
 
     def test_without_hold_the_army_is_reselected_at_once(self):
         self.start(spread_line_params={"hold": False})
@@ -209,6 +276,7 @@ class TestSequence(_SpreadCase):
     def test_a_linear_policy_reproduces_the_scripted_spread(self):
         """A bias on spread_line over attack_target_0: spread when available, else attack."""
         self.start()
+        self.game.march = True
         spec = get_spec(MAP, preset=SPREAD)
         ids = resolve_fn_subset("minigame_spread")
         weights = np.zeros((len(ids), spec.dim), dtype=np.float32)
@@ -320,8 +388,9 @@ class TestConfig(unittest.TestCase):
     def test_adapter_rejects_bad_params_and_maps_without_enemies(self):
         with self.assertRaisesRegex(ValueError, "spread_line_params"):
             self._spec(MAP, spread_line_params={"gap_px": -1})
-        with self.assertRaisesRegex(ValueError, "spread_line"):
-            self._spec("CollectMineralShards")
+        for map_name in ("CollectMineralShards", "MoveToBeacon", "BuildMarines", "CollectMineralsAndGas"):
+            with self.assertRaisesRegex(ValueError, "spread_line"):
+                self._spec(map_name)
 
     def test_grid_config_builds_and_resumes(self):
         with open(GRID_CONFIG) as handle:

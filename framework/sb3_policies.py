@@ -31,7 +31,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from framework.fsio import atomic_path
-from framework.obs_fingerprint import obs_fingerprint_diffs
+from framework.obs_fingerprint import obs_fingerprint_diffs, read_io_encoding
 from framework.obs_spec import ObsSpec
 from framework.policies import BasePolicy, register_policy
 
@@ -119,6 +119,8 @@ class _SB3Policy(BasePolicy):
     REQUIRES_DISCRETE: ClassVar[bool] = False
     CONTINUOUS_ONLY: ClassVar[bool] = False
     RECURRENT: ClassVar[bool] = False
+    # The game's GameSpec.io_encoding, set by train_rl: a warm-start source must carry it.
+    io_encoding: str | None = None
     # Off-policy algos (replay buffer) get the buffer persisted/restored alongside
     # the model checkpoint; on-policy algos (rollout buffer) don't need it.
     OFF_POLICY: ClassVar[bool] = False
@@ -350,6 +352,12 @@ class _SB3Policy(BasePolicy):
         from stable_baselines3.common.save_util import load_from_zip_file
 
         path, source_weights = self._warm_start_source()
+        if self.io_encoding is not None and read_io_encoding(source_weights) != self.io_encoding:
+            raise ValueError(
+                f"Cannot warm-start from {path}: this game now encodes observations and actions differently "
+                f"({self.io_encoding!r}, the source run has {read_io_encoding(source_weights)!r}). "
+                "Warm-start from a run trained with the current encoding. See CHANGELOG.md."
+            )
         diffs = obs_fingerprint_diffs(source_weights, self._obs_spec)
         if diffs:
             raise ValueError(

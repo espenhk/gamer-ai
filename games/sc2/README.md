@@ -124,7 +124,7 @@ For `sc2_genetic` and `sc2_cmaes` (the policies that take [`fn_subset`](#functio
 | `CollectMineralShards` | `move_attack_targets` | `[no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]` plus the [starting prior](#starting-prior-initial_fn_bias) | 92 from a hand-set `move_target_0` start; not shown from the default start |
 | `FindAndDefeatZerglings` | `move_attack` | `minigame_move` | untested |
 | `DefeatRoaches` | `move_attack_targets` | `minigame_targets` | untested |
-| `DefeatZerglingsAndBanelings` | `move_attack_spread` | `minigame_spread` plus `initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}` ([spread line](#spread-line-issue-691)) | not measured with this action; a script that spread the marines at every wave scored 129, against 36 for attacking as one ball |
+| `DefeatZerglingsAndBanelings` | `move_attack_spread` | `minigame_spread` plus `initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}` ([spread line](#spread-line-issue-691)) | 129 ± 49 from the start of the search, without training (20 episodes; attacking as one ball scored 36) |
 | `CollectMineralsAndGas` | `minigame` | unset (`all`) | untested |
 | `BuildMarines` | `minigame` | unset (`all`) | untested |
 
@@ -525,8 +525,9 @@ movement in 12 trials). **Not settled**: whether a move onto a unit follows it o
 `spread_line` sends the own units to a line in front of the enemy. A scripted
 player that did this at every wave of `DefeatZerglingsAndBanelings` scored
 129 ± 49, spreading once scored 70 ± 7 and attacking as one ball 36 ± 16
-(20 episodes each, issue #639). The action itself has not been scored in the
-game.
+(20 episodes each, issue #639). "`spread_line` when offered, else
+`attack_target_0`" scores 129.2 ± 49.3 in the game, the same as the script seed
+by seed (SC2 4.10, 20 episodes).
 
 ```yaml
 # training_params.yaml
@@ -544,14 +545,18 @@ One action id covers the whole manoeuvre, and each use sends at most one order:
    point. If another order (not `no_op`) comes in between, the unit is selected
    again.
 2. While any unit has an order, wait (`no_op`), so that an attack order does not
-   pull the line apart or restart a fight. Between waves it also waits.
+   pull the line apart or restart a fight. Between waves it also waits. Units
+   that block each other keep a move order for ever, so after 5 observations in
+   which no own unit moved and none had a weapon cooldown, orders are no longer
+   waited for.
 3. Reselect the army, so that the next order goes to every unit.
 
 Then the action is masked until a unit gets an order again (it waits through it)
 or a new wave appears. A policy that picks `spread_line` whenever it is offered
 and `attack_target_0` otherwise therefore plays the measured script, with one
 difference: the script attacked the nearest baneling first, `attack_target_0`
-attacks the nearest target. The bias above starts a search from that policy.
+attacks the nearest target. In the game this made no difference (10 episodes).
+The bias above starts a search from that policy.
 
 The line stands `standoff_px` short of the enemy centroid, perpendicular to the
 line between the two centroids, with `gap_px` between units, ordered by where
@@ -564,9 +569,14 @@ wave is new when the visible enemy count rises by more than 3 in one step.
 | `gap_px` | 9 | Distance between neighbouring units, same unit |
 | `hold` | true | `false`: no waiting; the army is reselected and the action masked as soon as the last unit is ordered |
 
-The 9-pixel gap and 18-pixel standoff are the measured values. Whether
-`hold: false` scores differently has not been measured; an attack order on every
-step after spreading scored 46 (issue #639).
+The 9-pixel gap and 18-pixel standoff are the measured values. `hold: false`
+scored 81.0 ± 19.7, against 138.9 with `hold` on the same 10 seeds.
+
+The action needs visible enemies. The adapter rejects it on the minigames that
+have none (`MoveToBeacon`, `CollectMineralShards`, `BuildMarines`,
+`CollectMineralsAndGas`). On a map where the enemy is not visible at the start
+(`FindAndDefeatZerglings`) it only waits until an enemy comes on screen, so use
+`hold: false` there or leave it out.
 
 **`move_attack_spread` (96 dims)** is `move_attack_targets` (inputs 0–93,
 unchanged) plus `spread_unplaced` (own units not yet ordered to the line, scaled

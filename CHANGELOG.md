@@ -21,13 +21,39 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 - One action that sends the own units to a line in front of the enemy, one order
   per use (select, move, wait while units have orders, reselect the army). It
-  plans again for every new wave.
+  plans again for every new wave. Orders that move nothing (units blocking each
+  other) stop being waited for after 5 observations.
 - New action set `minigame_spread` (`Move_screen`, `attack_target_0`,
   `spread_line`), new observation preset `move_attack_spread` (96 inputs) and new
   key `training_params.spread_line_params` (`standoff_px`, `gap_px`, `hold`).
 - New grid config `games/sc2/config/long_cmaes_dzb_spread.yaml`.
-- Opt-in: existing action sets, presets and saved policies are unchanged. Not yet
-  scored in the game.
+- Opt-in: existing action sets, presets and saved policies are unchanged.
+- In the game (SC2 4.10, `DefeatZerglingsAndBanelings`), "`spread_line` when
+  offered, else `attack_target_0`" scored 129.2 ± 49.3 over 20 episodes, the
+  same as the spread script; with `hold: false` 81.0 ± 19.7 over 10 episodes
+  (138.9 with `hold` on the same seeds).
+
+### Fixed — MineRL and Rocket League: policies could not use the controls (issue #682)
+
+- **MineRL:** the linear, MLP and LSTM policies could only reach "noop" and
+  "forward". Their value in [-1, 1] is now split into nine equal bins, one per
+  action. The env also divided observations by the spec's scales before the
+  policies divided by them again, which left every input near zero; it now
+  returns raw values. The master config sets `bias_term: true`.
+- **Rocket League:** the linear and MLP policies could not steer left (or pitch,
+  yaw or roll negatively). They now have 12 heads, a positive and a negative one
+  per signed control. The discrete table gained six rows for pitch, yaw and roll
+  (`neural_dqn`, `reinforce`, `epsilon_greedy`, `ucb_q` could not use those). The
+  master config and linear grid templates set `proportional_pedals: true`.
+- **Breaking:** every MineRL and Rocket League model saved before this change is
+  refused with a `ValueError` on the next training run, because it would not
+  behave as trained and its best reward could no longer be reproduced. Use a new
+  experiment name or `--re-initialize`. Such a run is also refused as a
+  `warm_start_from` source. Other games are unaffected. New optional
+  `GameSpec.io_encoding` field.
+- Rocket League's `lstm` rejection now gives the real reason (three outputs).
+- Doc fixes: SC2 master-config policy comment, Assetto Corsa action docstring,
+  `framework/README.md` SC2 paragraph, class names in `docs/policies/README.md`.
 
 ### Fixed — saved champions were scored while still exploring (issue #666)
 

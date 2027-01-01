@@ -1,5 +1,14 @@
 # sc2_cmaes on DefeatZerglingsAndBanelings with spread_line (issues #639, #691); one combination for scripts/long_run.py.
-# 480 weights (Move_screen, attack_target_0, spread_line on move_attack_spread).  Not yet run in the game.
+# 480 weights (Move_screen, attack_target_0, spread_line on move_attack_spread).  Not yet trained.
+#
+# THE RUN HAS TO BEAT ITS OWN START.  The start (initial_fn_bias) already plays the scripted spread, 129 on
+# average in the game, so the marks set in #639 (above 70, stretch 129) are met before any training.
+# Pass: the search centre (policy_weights_mean.yaml) on 100 fresh episodes exceeds the unperturbed start
+# policy on the SAME 100 episode seeds by more than 2 standard errors of the paired difference.
+# Checkpoints: generations 25, 50, 100, 200 and the end (400).  Stop early if there is no such lead by 100.
+# Wall time, an ESTIMATE from one instance (about 16 ms per step, 2 s per reset, 134 steps per episode):
+# 24 candidates + champion x 8 episodes on 3 workers, plus confirmations, is about 5-7 minutes a generation,
+# so 8-12 hours to generation 100, 17-23 to 200 and 33-47 for all 400.
 base_name: long_cmaes_dzb_spread
 game: sc2
 
@@ -10,9 +19,9 @@ training_params:
   n_sims: 400
   population_size: 24
   initial_sigma: 0.3
-  eval_episodes: 4
+  eval_episodes: 8
   common_episode_seeds: true
-  champion_confirm_episodes: 10
+  champion_confirm_episodes: 20
   n_workers: 3
   policy_params:
     fn_subset: minigame_spread

@@ -219,6 +219,8 @@ def trainer_state_path(weights_file: str) -> str:
 _CONTINUOUS_ACTION_INCOMPATIBLE_GAMES: dict[str, dict[str, str]] = {}
 # Optional per-game restriction of the above to specific policy types (absent = all).
 _CONTINUOUS_ACTION_ONLY: dict[str, frozenset[str]] = {}
+# Optional per-game replacement for the default explanation in the error.
+_CONTINUOUS_ACTION_REASONS: dict[str, str] = {}
 
 
 def register_continuous_action_incompatible(
@@ -226,6 +228,7 @@ def register_continuous_action_incompatible(
     alternatives: dict[str, str] | None = None,
     *,
     only: frozenset[str] | set[str] | None = None,
+    reason: str | None = None,
 ) -> None:
     """Register a game incompatible with continuous steer/accel/brake policies.
 
@@ -237,18 +240,23 @@ def register_continuous_action_incompatible(
     By default every policy that calls :func:`check_continuous_action_compatible`
     is rejected for *game_name*.  Pass ``only`` (a set of policy_type strings) to
     reject just those, leaving the others (e.g. table-based policies that pick
-    rows of ``discrete_actions``) allowed.
+    rows of ``discrete_actions``) allowed.  ``reason`` replaces the default
+    explanation (the steer/accel/brake one) in the error message.
     """
     _CONTINUOUS_ACTION_INCOMPATIBLE_GAMES[game_name] = alternatives or {}
     if only is None:
         _CONTINUOUS_ACTION_ONLY.pop(game_name, None)
     else:
         _CONTINUOUS_ACTION_ONLY[game_name] = frozenset(only)
+    if reason is None:
+        _CONTINUOUS_ACTION_REASONS.pop(game_name, None)
+    else:
+        _CONTINUOUS_ACTION_REASONS[game_name] = reason
 
 
 def _incompatible_continuous_action(game_name: str, alternative: str | None) -> tuple[bool, str]:
     """Return the ``(False, hint)`` pair for a continuous-action policy incompatibility."""
-    msg = (
+    msg = _CONTINUOUS_ACTION_REASONS.get(game_name) or (
         "This policy uses the continuous steer/accel/brake action encoding "
         "(first head clipped to [-1, 1], the rest thresholded to binary), "
         f"which does not match game {game_name!r}'s action space."

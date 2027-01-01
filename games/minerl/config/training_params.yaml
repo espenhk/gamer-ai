@@ -13,3 +13,4 @@ policy_type: genetic
 policy_params:
   population_size: 10
   elite_k: 3
+  bias_term: true   # act even while every observation is zero

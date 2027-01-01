@@ -6,7 +6,10 @@ use it.  Each use sends at most one PySC2 call:
 1. For each unit in turn: select it, then (on the next use) move it to its
    point on the line.
 2. While any unit still has an order, wait (``hold``), so that an attack order
-   does not pull the line apart before it has formed or restart a fight.
+   does not pull the line apart before it has formed or restart a fight.  A
+   unit that cannot reach its destination keeps its order for ever, so orders
+   stop counting after :data:`STALL_STEPS` observations in which no own unit
+   moved, appeared or vanished, and none had a weapon cooldown.
 3. Reselect the army, so that the next order goes to every unit.
 
 The line stands ``standoff_px`` short of the enemy centroid, perpendicular to
@@ -28,11 +31,14 @@ import numpy as np
 
 #: A rise of more than this many visible enemies from one step to the next is a new wave.
 WAVE_JUMP = 3
+#: Observations without movement or weapon cooldown after which orders are not waited for.
+#: The game stalled for good without it; the longest normal wait seen was 36 steps, with units moving.
+STALL_STEPS = 5
 #: Screen size the ``*_px`` settings are given for.
 REFERENCE_SCREEN_SIZE = 64
 
 # pysc2.lib.features.FeatureUnit columns and PlayerRelative values.
-_ALLIANCE, _X, _Y, _IS_SELECTED, _ORDER_LENGTH = 1, 12, 13, 17, 26
+_ALLIANCE, _X, _Y, _IS_SELECTED, _WEAPON_COOLDOWN, _ORDER_LENGTH = 1, 12, 13, 17, 25, 26
 _SELF, _ENEMY = 1, 4
 
 Point = tuple[float, float]
@@ -86,6 +92,9 @@ class SpreadLine:
         self._own: dict[int, Point] = {}
         self._n_own = 0
         self._busy = False
+        # Own (tag, x, y) of the last observation, and how many in a row had orders but no activity.
+        self._own_state: list[tuple[int, int, int]] = []
+        self._still = 0
         self._all_selected = False
         self._enemies: np.ndarray = np.zeros((0, 2))
         self._n_enemies: int | None = None
@@ -101,13 +110,19 @@ class SpreadLine:
         enemy = units[:, _ALLIANCE] == _ENEMY
         self._n_own = int(own.sum())
         self._own = {int(t): (float(r[_X]), float(r[_Y])) for t, r in zip(np.asarray(tags)[own], units[own]) if t}
-        self._busy = bool((units[own, _ORDER_LENGTH] > 0).any())
+        ordered = bool((units[own, _ORDER_LENGTH] > 0).any())
+        own_state = sorted((int(t), int(r[_X]), int(r[_Y])) for t, r in zip(np.asarray(tags)[own], units[own]))
+        firing = bool((units[own, _WEAPON_COOLDOWN] > 0).any())
+        self._still = self._still + 1 if ordered and not firing and own_state == self._own_state else 0
+        self._own_state = own_state
         self._all_selected = bool((units[own, _IS_SELECTED] != 0).all())
         self._enemies = units[enemy][:, [_X, _Y]].astype(np.float64)
         count = len(self._enemies)
         if self._n_enemies is not None and count > self._n_enemies + WAVE_JUMP:
             self._queue = None
             self._pending = None
+            self._still = 0
+        self._busy = ordered and self._still < STALL_STEPS
         self._n_enemies = count
         if self._queue is not None:
             self._queue = [entry for entry in self._queue if entry[0] in self._own]

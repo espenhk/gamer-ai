@@ -75,7 +75,9 @@ def _check_spread_line(map_name: str, policy_type: str, fn_subset, params) -> No
     from games.sc2.spread import SpreadLineParams
 
     SpreadLineParams.from_config(params)
-    if policy_type not in ("sc2_genetic", "sc2_cmaes") or map_name not in _NEUTRAL_TARGET_MAPS:
+    # The economy minigames have no enemies either.
+    no_enemies = _NEUTRAL_TARGET_MAPS | {"BuildMarines", "CollectMineralsAndGas"}
+    if policy_type not in ("sc2_genetic", "sc2_cmaes") or map_name not in no_enemies:
         return
     if SPREAD_LINE_FN_IDX in resolve_fn_subset(fn_subset):
         raise ValueError(f"fn_subset has spread_line, which lines up against enemy units; {map_name} has none.")

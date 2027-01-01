@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — `long_run.py`: a chunk is measured from where the trainer really starts (issue #748)
+
+- The chunk's stop step (`--max-iterations`) and the "did it advance" check took their starting
+  count from `run_progress.json`, even when an SB3 run was about to start elsewhere. With a
+  leftover record at step 2,000 and no model, `--max-iterations 500` trained 2,500 steps, and a
+  chunk that overran or exited late after real progress could be reported `failed`. An SB3 run now
+  counts from its checkpoint's (else best model's) timesteps, 0 without either, by the same rule
+  the trainer uses. This also covers a record that is ahead of or behind the saved model.
+- A record the chunk never touched no longer counts as progress or as `complete` when the chunk
+  did not start from it. The framework policies are unaffected: they count on from the record,
+  weights or not.
+
 ### Fixed — SB3 best-model records: leftover files and a kill window (issue #717)
 
 - An SB3 run that starts without a model (no checkpoint, no `*_sb3_model.zip`; also a

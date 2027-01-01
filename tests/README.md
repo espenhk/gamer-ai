@@ -2024,6 +2024,16 @@ push to GitHub are not tested.
   it is refused without `--track` (nothing written or pushed) and restored with it.
 - `test_the_first_snapshot_of_a_run_records_its_folder_and_track` — the commit pushed before training has both.
 
+### test_long_run_restart.py — where a chunk counts from (issue #748)
+
+A fake trainer and a local bare repository; the last test runs the real `long_run.py` and `main.py` (SB3 PPO,
+CartPole, one chunk), so it needs `stable_baselines3` and runs in the `test-sb3` job.
+
+- `test_resume_model_is_the_checkpoint_else_the_best_model` — the rule shared with the trainer, and reading `num_timesteps` from the zip.
+- `test_a_chunk_trains_the_asked_number_of_iterations` — SB3 with no model, a matching model and a model behind the record; `cmaes`, `genetic` and `hill_climbing` count on from the record.
+- `test_a_fresh_chunk_that_ends_late_after_progress_is_not_failed`, `test_a_stuck_fresh_chunk_is_not_taken_for_the_earlier_run` — the "advanced" check after a fresh start, with a leftover record that may say `complete`.
+- `test_the_real_trainer_agrees_with_the_harness` — leftover record at step 2,000, no model, 500 asked for: the chunk ends at 500.
+
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 
 - `test_decide_restore`, `test_other_runner_active_...` — resume and live-runner decisions.

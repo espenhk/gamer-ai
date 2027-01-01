@@ -31,6 +31,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
   (`distribute.refusal_timeout`, default 600 s) after a refusal, the queued combinations fail,
   naming the workers and their reasons. Workers of an earlier version get the same treatment.
 
+### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
+
+- A run keeps each episode's trace, weight snapshot and large `game_extras` (`obs_averages`,
+  `xy_hist`, build order and series) for at most about 400 sampled episodes, plus the best reward,
+  the latest improvement and the first and fastest finish. Scalar fields are kept for every
+  episode, and `experiment_data.json` is unchanged.
+- Runs longer than that draw their trace, path, weight and `obs_averages` plots from the sample,
+  and sum heat maps over it; `results.md` says how many of the run's episodes they cover. Report
+  numbers and the improvement markers of the weight-evolution plots still cover every episode.
+  The scalar fields kept per episode are about 2.8 KB on SC2-sized records.
+- A budgeted chunk (`scripts/long_run.py`) keeps and writes everything, as before.
+- The TMNF and TORCS weight-evolution plots no longer call `plt.cm.get_cmap`, which matplotlib 3.11
+  removed.
+
 ### Fixed (settings of a behaviour-cloned warm start, #722)
 - A run that starts from a `--bc` clone now uses its own settings, not the ones stored with the
   clone: `initial_sigma` (`sc2_cmaes`, `sc2_lstm`, `sc2_cnn`), `epsilon` (`epsilon_greedy`),

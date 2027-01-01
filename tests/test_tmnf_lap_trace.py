@@ -71,10 +71,10 @@ def _sim(index: int, improved: bool = False, finish: float | None = None) -> Gre
     )
 
 
-def _episode(sampler, sim: GreedySimResult, infos: list, best=None) -> None:
+def _episode(sampler, sim: GreedySimResult, infos: list) -> None:
     for info in infos:
         sampler.step(0, info)
-    sampler.finish(0, sim, infos[-1], best)
+    sampler.finish(0, sim, infos[-1])
 
 
 def test_sb3_trace_holds_the_controls_and_times_of_the_sampled_steps():
@@ -110,7 +110,7 @@ def test_sb3_thinning_keeps_the_first_and_fastest_lap(monkeypatch):
     times = {7: 30.0, 11: 20.0, 23: 25.0}
     sims = [_sim(i, finish=times.get(i)) for i in range(200)]
     for sim in sims:
-        _episode(sampler, sim, [_info(i, 0) for i in range(1, 3)], best=sims[0])
+        _episode(sampler, sim, [_info(i, 0) for i in range(1, 3)])
     held = [s.sim for s in sims if s.trace is not None]
     assert 7 in held and 11 in held and 23 not in held
     assert len(held) <= 5 + 2

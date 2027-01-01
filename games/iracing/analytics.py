@@ -42,6 +42,7 @@ from framework.analytics import (
     plot_greedy_rewards,
     plot_probe_rewards,
     plot_reward_trajectory,
+    sample_note_md,
 )
 from framework.analytics import save_grid_summary as _framework_save_grid_summary
 
@@ -413,6 +414,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         _timings_md(data),
         _summary_md(data),
     ]
+    sections.append(sample_note_md(data))
 
     if data.probe_results:
         plot_probe_rewards(data, results_dir)

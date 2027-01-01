@@ -23,11 +23,13 @@ Game-specific logic lives in games/<name>/.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
 import logging
 import os
 import shutil
 import sys
-from functools import partial
+import tempfile
 
 import yaml
 
@@ -35,8 +37,21 @@ from framework.env_loader import load_dotenv
 
 load_dotenv()
 
-from framework.discard import DiscardError, discard_saved_policy, discarded_sets, restore_discarded
-from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy, resolve_experiment_dir
+from framework.discard import (
+    DiscardError,
+    discard_saved_policy,
+    discarded_sets,
+    restore_discarded,
+)
+from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy
+from framework.experiment import (
+    Experiment,
+    ExperimentLookupError,
+    find_experiment,
+    load_training_params,
+    new_training_params,
+)
+from framework.fsio import atomic_path
 from framework.game_adapter import GAME_ADAPTERS
 from framework.run_config import RunConfig
 from framework.training import train_rl
@@ -54,7 +69,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="RL training (multi-game)")
     parser.add_argument(
         "experiment",
-        help="Experiment name — files stored in experiments/<...>/<name>/",
+        help=(
+            "Experiment name or directory.  A name is looked up under every policy_type and track of "
+            "the game; without a match a new experiment is created in experiments/<...>/<name>/."
+        ),
     )
     parser.add_argument(
         "--game",
@@ -89,8 +107,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         metavar="SET",
         help=(
             "Put the saved policy in discarded/SET/ of the experiment back, moving the current one "
-            "into a new set, then exit.  Without SET, list the sets.  The experiment may be a name or "
-            "its directory.  Stop any run of the experiment first."
+            "into a new set, then exit.  Without SET, list the sets.  Stop any run of the experiment first."
         ),
     )
     parser.add_argument(
@@ -371,27 +388,81 @@ def main() -> None:
 # ======================================================================
 
 
-def _run_one(adapter, args: argparse.Namespace) -> None:
-    # Read master config to learn the track before the experiment dir exists.
-    master_cfg = os.path.join(adapter.config_dir, "training_params.yaml")
-    with open(master_cfg) as f:
-        master_p = yaml.safe_load(f)
+def _find(adapter, args: argparse.Namespace, **kwargs) -> Experiment:
+    try:
+        return find_experiment(adapter, args.experiment, args.track, **kwargs)
+    except ExperimentLookupError as exc:
+        raise SystemExit(str(exc)) from exc
 
-    experiment_dir = adapter.experiment_dir(args.experiment, master_p, args.track)
-    weights_file = f"{experiment_dir}/policy_weights.yaml"
-    reward_cfg_file = f"{experiment_dir}/reward_config.yaml"
-    training_params_file = f"{experiment_dir}/training_params.yaml"
 
-    os.makedirs(experiment_dir, exist_ok=True)
-    if not os.path.exists(reward_cfg_file):
-        shutil.copy(os.path.join(adapter.config_dir, "reward_config.yaml"), reward_cfg_file)
+def _open_experiment(adapter, found: Experiment, *, reward_required: bool = True) -> tuple[dict, str]:
+    """``(training_params, reward_config file)`` of *found*, creating the files of a new run.
+
+    Master configs are only copied where a new run of the name goes, never into
+    a folder that was found elsewhere.
+    """
+    training_params_file = f"{found.path}/training_params.yaml"
+    reward_cfg_file = f"{found.path}/reward_config.yaml"
+    master_reward_cfg = os.path.join(adapter.config_dir, "reward_config.yaml")
+    reward_missing = not os.path.exists(reward_cfg_file) and (reward_required or os.path.exists(master_reward_cfg))
+    if reward_missing and not found.may_start:
+        raise SystemExit(f"{found.path} has no reward_config.yaml; restore it, or use another name.")
+    os.makedirs(found.path, exist_ok=True)
+    if reward_missing:
+        shutil.copy(master_reward_cfg, reward_cfg_file)
         logger.info("Copied master reward config → %s", reward_cfg_file)
+    if found.params is not None:
+        return found.params, reward_cfg_file
+    master_cfg = os.path.join(adapter.config_dir, "training_params.yaml")
     if not os.path.exists(training_params_file):
-        shutil.copy(master_cfg, training_params_file)
+        new_training_params(master_cfg, training_params_file)
         logger.info("Copied master training params → %s", training_params_file)
+    return load_training_params(training_params_file, master_cfg), reward_cfg_file
 
-    with open(training_params_file) as f:
-        p = yaml.safe_load(f)
+
+def _decorate_reward_cfg(adapter, reward_cfg_file: str, p: dict, track: str | None) -> dict | None:
+    """*reward_cfg_file* with the game's own keys (e.g. TMNF centerline_path), or None if it has them."""
+    with open(reward_cfg_file) as f:
+        saved = yaml.safe_load(f) or {}
+    reward_cfg = dict(saved)
+    adapter.decorate_reward_cfg(reward_cfg, p, track)
+    return reward_cfg if reward_cfg != saved else None
+
+
+def _write_yaml(path: str, data: dict) -> None:
+    with atomic_path(path) as tmp, open(tmp, "w") as f:
+        yaml.dump(data, f, default_flow_style=False, sort_keys=False)
+
+
+@contextlib.contextmanager
+def _decorated_reward_cfg(adapter, reward_cfg_file: str, p: dict, track: str | None):
+    """``(file for the env to read, commit)``: the experiment's file is not written until ``commit()``.
+
+    Until then a decorated config that differs from the file stands in a
+    temporary directory, so a refused run leaves the experiment as it was.
+    ``commit`` decorates the file as it is by then, keeping edits made meanwhile.
+    """
+
+    def _commit() -> None:
+        reward_cfg = _decorate_reward_cfg(adapter, reward_cfg_file, p, track)
+        if reward_cfg is not None:
+            _write_yaml(reward_cfg_file, reward_cfg)
+
+    reward_cfg = _decorate_reward_cfg(adapter, reward_cfg_file, p, track)
+    if reward_cfg is None:
+        yield reward_cfg_file, _commit
+        return
+    with tempfile.TemporaryDirectory(prefix="gamer-ai-reward-") as tmp:
+        staged = os.path.join(tmp, "reward_config.yaml")
+        _write_yaml(staged, reward_cfg)
+        yield staged, _commit
+
+
+def _run_one(adapter, args: argparse.Namespace) -> None:
+    found = _find(adapter, args)
+    experiment_dir = found.path
+    weights_file = f"{experiment_dir}/policy_weights.yaml"
+    p, reward_cfg_file = _open_experiment(adapter, found)
 
     # CLI override for intra-run parallel evaluation (issue #229).
     if getattr(args, "workers", None) is not None:
@@ -413,41 +484,35 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
         else:
             logger.warning("--render is only supported for Atari; flag ignored for game %r", adapter.name)
 
-    # Decorate reward config with game-specific keys (e.g. TMNF centerline_path).
-    with open(reward_cfg_file) as f:
-        reward_cfg = yaml.safe_load(f) or {}
-    adapter.decorate_reward_cfg(reward_cfg, p, args.track)
-    with open(reward_cfg_file, "w") as f:
-        yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
-
-    game_spec = adapter.build_game_spec(
-        args.experiment,
-        experiment_dir,
-        weights_file,
-        reward_cfg_file,
-        p,
-        args.track,
-    )
-    train_rl(
-        game=game_spec,
-        config=RunConfig.from_training_params(p),
-        probe=adapter.build_probe(p),
-        warmup=adapter.build_warmup(p),
-        no_interrupt=args.no_interrupt,
-        re_initialize=args.re_initialize,
-    )
+    with _decorated_reward_cfg(adapter, reward_cfg_file, p, found.track) as (env_reward_cfg_file, commit):
+        game_spec = adapter.build_game_spec(
+            found.name,
+            experiment_dir,
+            weights_file,
+            env_reward_cfg_file,
+            p,
+            found.track,
+        )
+        train_rl(
+            game=dataclasses.replace(game_spec, reward_config_file=reward_cfg_file, before_first_write=commit),
+            config=RunConfig.from_training_params(p),
+            probe=adapter.build_probe(p),
+            warmup=adapter.build_warmup(p),
+            no_interrupt=args.no_interrupt,
+            re_initialize=args.re_initialize,
+        )
+        commit()
 
 
 def _restore_discarded(adapter, args: argparse.Namespace) -> None:
     """``--restore-discarded``: swap a discarded set back into the experiment."""
-    experiment_dir = resolve_experiment_dir(adapter, args.experiment, args.track)
+    experiment_dir = _find(adapter, args, must_exist=True, read_settings=False).path
     weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
     sets = discarded_sets(weights_file)
     if not sets:
         raise SystemExit(
-            f"No discarded/ sets in {experiment_dir}. A name is looked up under the game's master policy_type "
-            "and map; for a grid-search combination or another policy_type, pass the experiment directory "
-            "instead of the name."
+            f"No discarded/ sets in {experiment_dir}. For a grid-search combination, pass its directory "
+            "or <base_name>/<params>."
         )
     if not args.restore_discarded:
         raise SystemExit(f"Sets in {os.path.join(experiment_dir, 'discarded')}: {', '.join(sets)}")
@@ -519,36 +584,14 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
 
     from framework.bc import run as bc_run
 
-    master_cfg = os.path.join(adapter.config_dir, "training_params.yaml")
-    with open(master_cfg) as f:
-        master_p = yaml.safe_load(f)
-
-    experiment_dir = adapter.experiment_dir(args.experiment, master_p, args.track)
-    training_params_file = f"{experiment_dir}/training_params.yaml"
-    reward_cfg_file = f"{experiment_dir}/reward_config.yaml"
-
-    os.makedirs(experiment_dir, exist_ok=True)
-    # Mirror _run_one for the master-config copy step.  Some games (e.g. TMNF)
-    # build an env during BC and need reward_config.yaml on disk too.
-    master_reward_cfg = os.path.join(adapter.config_dir, "reward_config.yaml")
-    if not os.path.exists(reward_cfg_file) and os.path.exists(master_reward_cfg):
-        shutil.copy(master_reward_cfg, reward_cfg_file)
-        logger.info("Copied master reward config → %s", reward_cfg_file)
-    if not os.path.exists(training_params_file):
-        shutil.copy(master_cfg, training_params_file)
-        logger.info("Copied master training params → %s", training_params_file)
-
-    with open(training_params_file) as f:
-        p = yaml.safe_load(f)
-
-    # Apply game-specific reward-config decoration (e.g. TMNF centerline_path)
-    # so the BC-driven env constructs cleanly.
-    if os.path.exists(reward_cfg_file):
-        with open(reward_cfg_file) as f:
-            reward_cfg = yaml.safe_load(f) or {}
-        adapter.decorate_reward_cfg(reward_cfg, p, args.track)
-        with open(reward_cfg_file, "w") as f:
-            yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
+    found = _find(adapter, args)
+    experiment_dir = found.path
+    # Refuse before a file is written.
+    if found.params is not None and not args.re_initialize:
+        target = getattr(args, "bc_target", None) or found.params.get("bc_target")
+        _check_bc_target(adapter, args, experiment_dir, found.params, target)
+    # Some games (e.g. TMNF) build an env during BC and need reward_config.yaml too.
+    p, reward_cfg_file = _open_experiment(adapter, found, reward_required=False)
 
     obs_spec = _build_bc_obs_spec(args.game, p)
 
@@ -566,21 +609,33 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
     # an env during BC (e.g. TMNF) can find reward_config.yaml on disk.
     p = dict(p, _bc_experiment_dir=experiment_dir)
 
+    # With reward config keys to add (TMNF), the env reads a staged copy until BC saves.
+    stage = (
+        _decorated_reward_cfg(adapter, reward_cfg_file, p, found.track)
+        if os.path.exists(reward_cfg_file)
+        else contextlib.nullcontext((None, lambda: None))
+    )
     try:
-        bc_run(
-            bc_adapter,
-            replay_dir,
-            experiment_dir,
-            obs_spec=obs_spec,
-            target=target,
-            training_params=p,
-            race=race,
-            max_replays=p.get("bc_max_replays"),
-            # BC writes over the saved policy: with --re-initialize it is moved aside first.
-            before_save=partial(discard_saved_policy, f"{experiment_dir}/policy_weights.yaml")
-            if args.re_initialize
-            else None,
-        )
+        with stage as (env_reward_cfg_file, commit):
+
+            def _before_save() -> None:
+                commit()
+                # BC writes over the saved policy: with --re-initialize it is moved aside first.
+                if args.re_initialize:
+                    discard_saved_policy(f"{experiment_dir}/policy_weights.yaml")
+
+            bc_run(
+                bc_adapter,
+                replay_dir,
+                experiment_dir,
+                obs_spec=obs_spec,
+                target=target,
+                training_params=dict(p, _bc_reward_config=env_reward_cfg_file),
+                race=race,
+                max_replays=p.get("bc_max_replays"),
+                before_save=_before_save,
+            )
+            commit()
     except ValueError as exc:
         # Adapter/orchestrator validation errors (missing --replay-dir,
         # unsupported target, empty replay directory, race filter dropped
@@ -599,6 +654,28 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
         "BC complete — run 'python main.py %s --game %s' to fine-tune from pre-trained weights.",
         args.experiment,
         args.game,
+    )
+
+
+def _check_bc_target(adapter, args, experiment_dir: str, p: dict, target: str | None) -> None:
+    """Refuse to clone over the saved policy of another policy type found by name or path.
+
+    An experiment of the master config's policy_type takes any target, as before.
+    """
+    from grid_search import _BC_COMPATIBLE_POLICY_TYPES
+
+    weights = [os.path.join(experiment_dir, f"policy_weights.{ext}") for ext in ("yaml", "npz")]
+    if not any(os.path.exists(w) for w in weights):
+        return
+    with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
+        master_policy = yaml.safe_load(f).get("policy_type", "hill_climbing")
+    policy_type = p.get("policy_type", "hill_climbing")
+    target = target or adapter.bc.default_target
+    if policy_type == master_policy or policy_type in _BC_COMPATIBLE_POLICY_TYPES.get(target, {target}):
+        return
+    raise SystemExit(
+        f"--bc would write a {target!r} policy over the {policy_type!r} one in {experiment_dir}. Pass "
+        "--re-initialize to move it into discarded/ first, --bc-target, or another experiment name."
     )
 
 

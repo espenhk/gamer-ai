@@ -117,6 +117,34 @@ policy is not deleted: see [Starting over](#starting-over---re-initialize).
 `--live-gui` opens a live telemetry window that updates every step with reward-component bars
 (rolling average over the last 5 steps) and observation-value visualizations.
 
+### Naming an experiment
+
+Wherever `main.py` takes an experiment (training and resuming, `--eval`, `--play`, `--bc`,
+`--restore-discarded`), and in `scripts/long_run.py` and `scripts/run_supervised.py`, it is a name
+or a directory.
+
+- **A directory** (one holding `training_params.yaml`) is used as it is.
+- **A name** is looked up under every `policy_type` and track/map of the game. One match is used,
+  with a log line saying which, whatever `policy_type` the master config has. Several matches, or a
+  grid search's base folder, are refused and listed: pass the directory, or `<base_name>/<params>`.
+- **No match** starts a new experiment under the master config's `policy_type` (evaluation and the
+  other read-only modes refuse).
+- `--track` narrows the search to that track/map. If the name exists only on other tracks under
+  another `policy_type`, the run is refused rather than started under the master's.
+- A folder made with `--track` is resumed on that track, although its `training_params.yaml` does
+  not record it. (A map edited in the experiment copy of a folder on the master's track still
+  applies.)
+- A folder found elsewhere than the master config's own path needs its `training_params.yaml` and
+  `reward_config.yaml`; master configs are never copied into it.
+- A directory under `experiments/<another game>/` is refused, naming the `--game` it belongs to.
+- Continuing a run of another `policy_type` than the master config's logs a warning. For a new run
+  use another name (`--re-initialize` starts the folder over with its own `policy_type`).
+- A folder written by an earlier version whose settings cannot be established is refused, with the
+  lines to add; see
+  [Policy settings at the top level](docs/grid_search.md#policy-settings-at-the-top-level).
+- `--bc` refuses to write over the saved policy of another `policy_type` in a format that policy
+  cannot read, unless `--re-initialize` moves it aside first.
+
 ### Starting over (`--re-initialize`)
 
 Every file of the saved policy is moved (renamed, not copied) into
@@ -149,9 +177,9 @@ file stays where it was.
 python main.py <experiment> --game <game> --restore-discarded <set>
 ```
 
-`<experiment>` is the experiment name or its directory. A name is looked up under the `policy_type`
-and map of the game's master `training_params.yaml`, so for a grid-search combination, or an
-experiment with another `policy_type`, pass the directory (the one that holds `discarded/`):
+`<experiment>` is the experiment name or its directory (see
+[Naming an experiment](#naming-an-experiment)); for a grid-search combination that is
+`<base_name>/<params>` or the directory that holds `discarded/`:
 
 ```bash
 python main.py experiments/gym_classic/cmaes/CartPole-v1/<base_name>/<params> --game gym_classic --restore-discarded <set>

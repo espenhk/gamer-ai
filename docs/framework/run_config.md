@@ -36,6 +36,7 @@ the object that hands the framework everything game-specific it needs.
 | `reward_config_file` | `str` | Path to the (already decorated) `reward_config.yaml`. See [`reward.md`](reward.md). |
 | `save_results_fn` | `Callable \| None` | Optional `callable(data, results_dir)` for game-specific analytics. `None` skips it. |
 | `io_encoding` | `str \| None` | Tag for a game that changed how observations or actions reach the policy. It is recorded beside the weights; saved weights and models without the same tag are refused with a `ValueError` (own files, `warm_start_from` sources and `--eval`). `None` (default) does neither. |
+| `before_first_write` | `Callable \| None` | Called once by `train_rl` when everything that can refuse the run has passed, before the first policy is written. `main.py` sets it to write a decorated `reward_config.yaml`; adapters leave it `None`. |
 
 ## `RunConfig`
 

@@ -141,7 +141,10 @@ For Q-table champions `n_bins` decides what you see. With the default `n_bins: 3
 ```bash
 python main.py pong_genetic --game atari --eval
 python main.py pong_genetic --game atari --eval --num-episodes 5
+python main.py experiments/atari/neural_dqn/Pong-v5/<name> --game atari --eval   # by directory
 ```
+
+The name or directory may be of any `policy_type` (see "Naming an experiment" in the root README).
 
 ### Grid search
 

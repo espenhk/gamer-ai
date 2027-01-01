@@ -22,8 +22,8 @@ import os
 from typing import Any
 
 import numpy as np
-import yaml
 
+from framework.experiment import ExperimentLookupError, find_experiment
 from framework.fsio import atomic_path
 
 logger = logging.getLogger(__name__)
@@ -239,25 +239,18 @@ def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int]) -> list[dict]
         env.close()
 
 
-def resolve_experiment_dir(adapter: Any, experiment: str, track: str | None) -> str:
-    """*experiment* is an experiment name, or the path of an experiment directory."""
-    if os.path.isfile(os.path.join(experiment, "training_params.yaml")):
-        return os.path.normpath(experiment)
-    with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
-        master = yaml.safe_load(f)
-    return adapter.experiment_dir(experiment, master, track)
-
-
 def eval_saved_policy(adapter: Any, args: Any) -> dict:
     """``main.py --eval`` for :data:`SEEDED_EVAL_GAMES`; returns what it wrote."""
     from framework.version import code_version
 
-    experiment_dir = resolve_experiment_dir(adapter, args.experiment, args.track)
-    params_file = os.path.join(experiment_dir, "training_params.yaml")
-    if not os.path.isfile(params_file):
+    try:
+        found = find_experiment(adapter, args.experiment, args.track, must_exist=True)
+    except ExperimentLookupError as exc:
+        raise SystemExit(str(exc)) from exc
+    experiment_dir = found.path
+    p = found.params
+    if p is None:
         raise SystemExit(f"No experiment at {experiment_dir} (pass an experiment name or its directory).")
-    with open(params_file) as f:
-        p = yaml.safe_load(f)
     name = os.path.basename(experiment_dir)
     game_spec = adapter.build_game_spec(
         name,
@@ -265,7 +258,7 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
         os.path.join(experiment_dir, "policy_weights.yaml"),
         os.path.join(experiment_dir, "reward_config.yaml"),
         p,
-        args.track,
+        found.track,
     )
     policy_type = p.get("policy_type", "hill_climbing")
     policy_params = p.get("policy_params") or {}

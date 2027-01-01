@@ -558,6 +558,25 @@ def trainer_path(path: Path, runner: str | None) -> str:
         raise ValueError(f"with --runner, {path} must be inside the repository ({REPO_ROOT})") from None
 
 
+def is_directory(experiment: str) -> bool:
+    """True if *experiment* was given as a directory rather than a name."""
+    from framework.experiment import is_directory_argument
+
+    return is_directory_argument(experiment) or os.path.isfile(os.path.join(experiment, "training_params.yaml"))
+
+
+def experiment_label(experiment: str) -> str:
+    """The name the run is called after: a directory gives the same as its name would."""
+    if not is_directory(experiment):
+        return experiment
+    parts = os.path.normpath(experiment).split(os.sep)
+    # .../experiments/<game>/<policy_type>/<track>/<name...>
+    for i in range(len(parts) - 5, -1, -1):
+        if parts[i] == "experiments":
+            return "/".join(parts[i + 4 :])
+    return parts[-1]
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("experiment", nargs="?", default=None, help="main.py experiment name (or use --grid-config)")
@@ -619,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--stop-wait must be at least 1 second")
     logging.basicConfig(level=logging.INFO, format="[long-run %(asctime)s] %(message)s")
 
-    label = args.experiment or args.grid_config.stem
+    label = experiment_label(args.experiment) if args.experiment else args.grid_config.stem
     run_name = args.run_name or f"{args.game}-{label}".replace("/", "-").replace(" ", "-")
     try:
         store = GitSnapshotStore(REPO_ROOT, args.remote, args.branch or f"runs/{run_name}")
@@ -641,7 +660,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     exp_dir = rs.resolve_experiment_dir(
-        game=args.game, experiment=args.experiment, grid_config=args.grid_config, track=args.track
+        game=args.game,
+        experiment=args.experiment,
+        grid_config=args.grid_config,
+        track=args.track,
+        missing_ok=tip is not None,
     )
     interval_s = args.snapshot_interval_min * 60
     if (
@@ -795,7 +818,8 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     if args.grid_config is not None:
         cmd += ["grid_search.py", trainer_path(args.grid_config.resolve(), args.runner)]
     else:
-        cmd += ["main.py", args.experiment]
+        # A directory is passed on resolved: the trainer runs in the repository root.
+        cmd += ["main.py", trainer_path(exp_dir, args.runner) if is_directory(args.experiment) else args.experiment]
     cmd += ["--game", args.game, "--no-interrupt"]
     if args.track:
         cmd += ["--track", args.track]

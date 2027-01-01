@@ -17,6 +17,39 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
+
+- A policy setting written at the top level of a grid config (`population_size`, `eval_episodes`,
+  `elite_k`, `alpha`, `n_bins`, `hidden_size`, ...) was used by `grid_search.py` but not when the
+  folder was continued with `main.py`, which used the defaults. Saved `training_params.yaml` files
+  now hold the value under `policy_params` as well and are marked `settings_format: 2`. For folders
+  written before, a copy of the master config (by its comments) is read as `main.py` read it, else
+  the value comes from the run's own record; the file is not rewritten. A `cmaes` or `lstm` run that was already continued with the defaults is read
+  with the folder's own settings again.
+- `main.py <name>` (training, `--eval`, `--play`, `--bc`, `--restore-discarded`), Atari's and
+  SC2's modes, `scripts/long_run.py` and `scripts/run_supervised.py` find the folder of that name
+  under any `policy_type` and track, and take a directory. Before, training a name that existed
+  under another `policy_type` silently started a new run of the default one.
+- A folder made with `main.py --track` is resumed and evaluated on that track.
+
+**Changed**
+
+- A name with folders under several policy types or tracks is refused and listed, instead of
+  meaning the master config's.
+- After changing the master config's `policy_type`, reusing a name (for example `smoke`) continues
+  the old run of the old type, with a warning, where it used to start one of the new type. For a
+  new run use another name; `--re-initialize` starts the folder over with its own type.
+- `--track X` is refused when the name exists only on another track under another `policy_type`.
+- An older folder whose trained settings cannot be established is refused, with the keys, both
+  values and the lines that settle it. This includes a grid folder without a record (interrupted
+  first run, or a distributed worker's folder).
+- `main.py` writes the game's keys (TMNF: `centerline_path`, ...) into an experiment's
+  `reward_config.yaml` only once the run is sure to start, and only when they change it; a config
+  with nothing to add is no longer rewritten, so its comments stay.
+- A directory of another game's experiment is refused; `--bc` refuses to overwrite another policy
+  type's champion with a format it cannot read; a champion without `training_params.yaml` outside
+  the master config's path is refused.
+
 ### Fixed — data loss: `--re-initialize` deleted the old champion (issue #700)
 
 - `python main.py <name> --re-initialize` removed `policy_weights.yaml` and `trainer_state.npz`

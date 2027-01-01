@@ -57,8 +57,9 @@ Do a short chunk of your own run first and check its `STATUS.md`.
        --run-name pendulum-sac --max-minutes 50
    ```
 
-   With the master config's policy, `python scripts/long_run.py <experiment> --game <game> ...`
-   works too.
+   `python scripts/long_run.py <experiment> --game <game> ...` works too: a name or a directory,
+   looked up as `main.py` does it. On a fresh machine a name can only be restored to the master
+   config's `policy_type` path, so for any other policy use `--grid-config` or give the directory.
 
 To keep a run going unattended, schedule the same command (a scheduled cloud-session task, or
 cron), e.g. hourly with `--max-minutes 50`. A run that has reached its target writes

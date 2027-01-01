@@ -2525,6 +2525,7 @@ def train_rl(
     track = game.track
     game_name = game.game_name
     io_encoding = getattr(game, "io_encoding", None)  # optional: stand-in specs lack it
+    before_first_write = getattr(game, "before_first_write", None)
 
     speed = config.speed
     n_sims = config.n_sims
@@ -2596,7 +2597,10 @@ def train_rl(
 
     def start_over(policy: Any = None) -> None:
         """The one place every entry point moves the old policy into ``discarded/``."""
-        nonlocal move_pending
+        nonlocal move_pending, before_first_write
+        if before_first_write is not None:  # everything that can refuse the run has passed
+            commit, before_first_write = before_first_write, None
+            commit()
         if not move_pending:
             return
         move_pending = False

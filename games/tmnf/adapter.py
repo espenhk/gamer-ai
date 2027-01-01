@@ -102,6 +102,7 @@ class TMNFAdapter:
 
             return make_env(
                 experiment_dir=experiment_dir,
+                reward_config_file=reward_cfg_file,
                 speed=training_params["speed"],
                 in_game_episode_s=training_params["in_game_episode_s"],
                 n_lidar_rays=n_lidar_rays,

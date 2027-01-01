@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 def eval_atari(experiment_name: str, args) -> None:
     import games.atari.policies  # noqa: F401 — old class names; registration lives in framework/
+    from framework.experiment import ExperimentLookupError, find_experiment
     from framework.obs_fingerprint import check_io_encoding, check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
     from games.atari.actions import DISCRETE_ACTIONS, io_encoding_for
@@ -21,28 +22,21 @@ def eval_atari(experiment_name: str, args) -> None:
     from games.atari.obs_spec import ATARI_OBS_SPEC
 
     adapter = AtariAdapter()
-    master_cfg = os.path.join(adapter.config_dir, "training_params.yaml")
-    with open(master_cfg) as f:
-        master_p = yaml.safe_load(f)
-
-    track_override = getattr(args, "track", None)
-    experiment_dir = adapter.experiment_dir(experiment_name, master_p, track_override)
-    training_params_file = os.path.join(experiment_dir, "training_params.yaml")
+    try:
+        found = find_experiment(adapter, experiment_name, getattr(args, "track", None), must_exist=True)
+    except ExperimentLookupError as exc:
+        raise SystemExit(f"{exc}\nTrain first with:  python main.py <name> --game atari") from exc
+    experiment_dir, track_override = found.path, found.track
     weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
 
-    if not os.path.isdir(experiment_dir):
-        raise SystemExit(
-            f"Experiment directory not found: {experiment_dir}\n"
-            "Run a training experiment first with:  python main.py <name> --game atari"
-        )
     if not os.path.exists(weights_file):
         raise SystemExit(
             f"No champion weights found at: {weights_file}\nThe experiment may not have completed a greedy phase yet."
         )
 
-    p = master_p
-    if os.path.exists(training_params_file):
-        with open(training_params_file) as f:
+    p = found.params
+    if p is None:  # only the master config's own folder can lack the file
+        with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
             p = yaml.safe_load(f)
 
     map_name = track_override or p.get("map_name", "Pong-v5")

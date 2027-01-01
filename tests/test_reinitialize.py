@@ -306,7 +306,11 @@ def _refusals(monkeypatch, directory):
         "env construction": (ImportError, bad_env),
         "champion_confirm_episodes": (ValueError, lambda: rewrite(champion_confirm_episodes=-1)),
         "cmaes memory": (ValueError, lambda: monkeypatch.setattr(cmaes, "_memory_limit_bytes", lambda: 1)),
-        "game compatibility": (ValueError, lambda: rewrite(policy_type="sc2_genetic", policy_params={})),
+        "game compatibility": (
+            ValueError,
+            # Marked: sc2_genetic takes the file's top-level mutation_scale, which would be refused first.
+            lambda: rewrite(policy_type="sc2_genetic", policy_params={}, settings_format=2),
+        ),
     }
 
 
@@ -777,8 +781,8 @@ def test_restore_by_directory_of_a_grid_combination(monkeypatch, caplog):
         monkeypatch.setattr(sys, "argv", ["main.py", *args, "--game", "gym_classic", "--restore-discarded"])
         main.main()
 
-    with pytest.raises(SystemExit, match="pass the experiment directory"):
-        restore("gs/n2")  # the name resolves under the master config's policy_type
+    with pytest.raises(SystemExit, match=f"Sets in .*{made.name}"):
+        restore("gs/n2")  # found under cmaes, not the master config's policy_type (issue #697)
     with pytest.raises(SystemExit, match=f"Sets in .*{made.name}"):
         restore(str(directory))
     _run_args = ["main.py", str(directory), "--game", "gym_classic", "--restore-discarded", made.name]

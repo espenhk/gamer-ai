@@ -34,6 +34,9 @@ class GameSpec:
     # Set by a game whose observation/action encoding changed incompatibly: saved
     # weights that do not carry the same tag are refused (framework/obs_fingerprint.py).
     io_encoding: str | None = None
+    # Called once by train_rl, when everything that can refuse the run has passed and before
+    # it writes the first policy (main.py writes a decorated reward_config.yaml here).
+    before_first_write: Callable[[], None] | None = None
 
 
 # ---------------------------------------------------------------------------

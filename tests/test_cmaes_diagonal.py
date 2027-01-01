@@ -348,7 +348,7 @@ def test_top_level_grid_key_loads_through_the_saved_training_params(mode, tmp_pa
     with open(os.path.join(experiment_dir, "training_params.yaml")) as f:
         saved = yaml.safe_load(f)
     assert saved["policy_params"] == {"population_size": 6, "covariance": mode}
-    assert "covariance" not in saved
+    assert saved["covariance"] == mode  # the top-level key stays too, with the same value
     assert training["policy_params"] == {"population_size": 6}  # the combo itself is untouched
 
     # main.py resume reads RunConfig; --eval and --eval-model mean read policy_params.

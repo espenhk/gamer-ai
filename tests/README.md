@@ -189,7 +189,8 @@ Game-agnostic plumbing under `framework/`, `distributed/`, `config/`,
 `analytics.py`, `grid_search.py`, the train_rl entry point, and shared utility
 modules.
 
-**Tested.** `CMAESDistribution` pure-math (initialisation invariants,
+**Tested.** Experiment lookup by name or directory and the promoted top-level
+keys across entry points; `CMAESDistribution` pure-math (initialisation invariants,
 sample/update mechanics, convergence on a quadratic, save/load .npz
 round-trips, dimension mismatch guard); framework ↔ TMNF byte-identical
 forward-pass verification for `DQNPolicy`, `REINFORCEPolicy`, and `LSTMCore`
@@ -1835,6 +1836,19 @@ real episode rollouts and goal-detection signals from the game process.
 - `save_experiment_results`: report contains the "Rocket League Plots" section with all four plots when data present; match-results plot still fires without obs_averages (termination_reason is always recorded); section omitted entirely without greedy sims
 
 ## CLI / misc
+
+### test_experiment_lookup.py — one experiment folder for every entry point (issues #697, #701)
+
+- a grid folder resumed through `main.py` builds the same policy as through `grid_search.py` (same `policy_params`, same state and next population with fixed seeds), for each numpy policy family on CarRacing / CartPole / SC2, both as saved now and as saved before (top-level keys only); the file is not rewritten
+- SB3 policies get the top-level settings when there is no checkpoint (no torch needed)
+- a key in both places is saved as trained; a loop key of a master copy is not given to a policy without it; every shipped grid config saves only added `policy_params` and the marker, and its pre-marker dump is not taken for a `main.py` copy
+- folders written before `settings_format`: settled by `experiment_data.json` / chunk records, else refused (bytes unchanged) when the two readings differ; the refusal's lines settle it; agreeing readings pass; a hand value that loses to a record, and a record a master copy overrides, are warned about; `main.py`-made SC2 folders keep 0.1 / 0.3 with and without a record, and comment-less ones are never given the top-level values
+- every version of every master config in git history (`fixtures/master_config_history.json.xz`), untouched, edited and re-saved: what `main.py` built, or refused; new copies are marked and follow `policy_params` edits
+- the decorated reward config is staged and written only once `train_rl` is sure to start (the TMNF adapter passes the staged file to `make_env`, which loads it instead of the experiment's; `--bc` stages it too); an unchanged one is not rewritten; edits during a failing run survive
+- a champion without `training_params.yaml`, a missing `reward_config.yaml`, another game's directory and a refused run change nothing; symlinked duplicates count once; read-only modes refuse unknown names; continuing another `policy_type` warns
+- lookup by name and directory of a non-default `policy_type`; several matches, grid base folders and missing paths refused; `--track` narrowing and the track a folder was made on
+- `--eval` (real CartPole, Atari `neural_dqn` with a fake env), SC2 `--eval` / `--play`, `--restore-discarded`, `--bc` overwrite refusal
+- `long_run.py` / `run_supervised.py` open the folder `main.py` opens; a `--grid-config` resume keeps its folder and writes the same bytes
 
 ### test_run_budget.py — bounded training chunks (issue #558)
 

@@ -203,7 +203,7 @@ python main.py <experiment> --game car_racing --eval --eval-model best --num-epi
 python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --eval   # by directory
 ```
 
-`<experiment>` is a name or an experiment directory. A name is looked up under the `policy_type` of the **master** `training_params.yaml` (as in training with `main.py`), so pass the directory for grid-search runs of another policy.
+`<experiment>` is a name or an experiment directory. A name is looked up under every `policy_type` and track (as in training; see "Naming an experiment" in the root README); a grid-search combination is `<base_name>/<params>`.
 
 - **Tracks:** seeds `1_000_000_000 + i`, `i = 0 .. num_episodes-1` (default 100, at most 10 000). Training never uses them: it resets without a seed (OS entropy), or, for SB3 with `policy_params.seed`, from that seed's stream. A training seed inside the reserved range is rejected.
 - **Environment:** built by the game adapter from the experiment's own `training_params.yaml` and `reward_config.yaml`, with the same observation wrappers as training. Actions are deterministic. Nothing is trained or changed.

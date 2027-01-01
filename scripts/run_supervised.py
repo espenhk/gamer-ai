@@ -13,14 +13,14 @@ Two ways to say *what* to run (exactly one):
   ``train_rl`` resumes from the checkpoint found there.  **Use this for the
   SAC long-horizon run**: the experiment lands in
   ``experiments/tmnf/sac/<track>/<base_name>/``.
-* ``<experiment>`` positional -- supervises ``main.py <experiment>``.  Note
-  that ``main.py`` derives the experiment directory from the *master*
-  ``training_params.yaml`` (so ``policy_type`` there picks the path), not from
-  anything you edited elsewhere.
+* ``<experiment>`` positional (a name or a directory) -- supervises
+  ``main.py <experiment>``.  A name is looked up as ``main.py`` does it: the one
+  existing folder of that name under any ``policy_type`` and track, else a new
+  one under the *master* ``training_params.yaml``'s ``policy_type``.
 
 The experiment directory (for the ``RUN_COMPLETE`` marker and alert log) is
-computed up front with the same adapter call both entry points use, never
-guessed by searching the disk.
+computed up front the way both entry points compute it
+(``framework/experiment.py`` for ``main.py``).
 
 Runs anywhere Python does -- no cloud account needed::
 
@@ -293,11 +293,13 @@ def resolve_experiment_dir(
     experiment: str | None = None,
     grid_config: Path | None = None,
     track: str | None = None,
+    missing_ok: bool = False,
 ) -> Path:
     """Experiment directory the supervised entry point will use (absolute).
 
-    * main.py mode: ``adapter.experiment_dir(name, <master training_params>, track)``
-      exactly as ``main.py::_run_one``.
+    * main.py mode: the folder ``main.py`` opens for the name or directory
+      (``framework.experiment.find_experiment``).  *missing_ok* lets a directory
+      that does not exist yet through (a snapshot about to be restored).
     * grid mode: ``adapter.experiment_dir(base_name, <the single combo>, track)``
       exactly as ``grid_search.py::_setup_experiment_dir``.  The grid must
       expand to a single combination written with plain values: a one-value
@@ -306,7 +308,6 @@ def resolve_experiment_dir(
       goes under ``policy_params``; ``screen_layers`` / ``minimap_layers`` are
       plain lists at the top level.
     """
-    import yaml
 
     sys.path.insert(0, str(REPO_ROOT))
     from framework.game_adapter import GAME_ADAPTERS
@@ -333,9 +334,15 @@ def resolve_experiment_dir(
             )
         rel = adapter.experiment_dir(base_name, combos[0]["training_params"], track or cfg_track)
     else:
-        with open(os.path.join(REPO_ROOT, adapter.config_dir, "training_params.yaml")) as f:
-            master = yaml.safe_load(f)
-        rel = adapter.experiment_dir(experiment, master, track)
+        from framework.experiment import ExperimentLookupError, find_experiment, is_directory_argument
+
+        try:
+            # The folder only: main.py reads (or refuses) its settings, after long_run.py restored it.
+            rel = find_experiment(adapter, experiment, track, read_settings=False, base=str(REPO_ROOT)).path
+        except ExperimentLookupError as exc:
+            if not (missing_ok and is_directory_argument(experiment) and not os.path.exists(REPO_ROOT / experiment)):
+                raise SystemExit(str(exc)) from exc
+            rel = experiment
     return (REPO_ROOT / rel).resolve()
 
 
@@ -406,7 +413,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         cmd = [sys.executable, "grid_search.py", str(args.grid_config), "--game", args.game, "--no-interrupt"]
         label = args.grid_config.stem
     else:
-        cmd = [sys.executable, "main.py", args.experiment, "--game", args.game, "--no-interrupt"]
+        # A directory is passed on resolved: main.py runs in the repository root.
+        experiment = str(exp_dir) if os.path.isfile(os.path.join(args.experiment, "training_params.yaml")) else None
+        experiment = experiment or args.experiment
+        cmd = [sys.executable, "main.py", experiment, "--game", args.game, "--no-interrupt"]
         label = args.experiment
     if args.track:
         cmd += ["--track", args.track]

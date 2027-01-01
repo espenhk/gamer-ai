@@ -286,9 +286,15 @@ is a real model-based MCTS that needs a cloneable simulator.
 the end of their algorithm modules (`cmaes.py`, `dqn.py`, `reinforce.py`,
 `lstm.py`); `framework.policies` imports all four.
 
-These use the TMNF continuous steer/accel/brake action encoding and are
-**incompatible with SC2** (which needs `fn_idx ∈ [0, 5]` plus spatial
-coordinates).  The SC2-native equivalents are prefixed `sc2_`.
+`hill_climbing`, `neural_net`, `genetic`, `cmaes` and `lstm` use the TMNF
+continuous steer/accel/brake action encoding (first output in [-1, 1], the rest
+on/off) and are **incompatible with SC2** (which needs a function id plus
+spatial coordinates).  SC2 also rejects `neural_dqn` and `reinforce`; its native
+equivalents are prefixed `sc2_`.  `epsilon_greedy` and `ucb_q` pick rows of
+`discrete_actions` and do work on SC2.  A game whose controls do not fit the
+encoding can translate it in its adapter and env (MineRL splits the first output
+into one bin per action; Rocket League has a positive and a negative head per
+signed control).
 
 ---
 

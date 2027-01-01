@@ -14,7 +14,7 @@ import pytest
 if "minerl" not in sys.modules:
     sys.modules["minerl"] = MagicMock()
 
-from games.minerl.actions import N_ACTIONS
+from games.minerl.actions import DISCRETE_ACTIONS, N_ACTIONS
 from games.minerl.env import _MINERL_FPS, MineRLEnv
 
 _OBS_DICT = {"compassAngle": 45.0, "inventory": {"dirt": 3, "log": 1}}
@@ -51,9 +51,8 @@ class TestMineRLEnvReset:
 
     def test_reset_obs_values(self, env):
         obs, _ = env.reset()
-        assert abs(float(obs[0]) - 45.0 / 180.0) < 1e-5
-        assert abs(float(obs[1]) - 3.0 / 64.0) < 1e-5
-        assert abs(float(obs[2]) - 1.0 / 64.0) < 1e-5
+        # Raw values: policies divide by the obs spec's scales themselves.
+        assert obs.tolist() == [45.0, 3.0, 1.0]
 
     def test_reset_clears_step_count(self, env):
         env.reset()
@@ -97,7 +96,7 @@ class TestMineRLEnvStep:
     def test_all_action_indices_accepted(self, env):
         for action_idx in range(N_ACTIONS):
             env.reset()
-            obs, _, _, _, _ = env.step(np.array([float(action_idx)]))
+            obs, _, _, _, _ = env.step(DISCRETE_ACTIONS[action_idx])
             assert obs.shape == (3,)
 
 

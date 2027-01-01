@@ -58,7 +58,7 @@ class MineRLAdapter:
         training_params: dict,
         track_override: str | None,
     ) -> GameSpec:
-        from games.minerl.actions import DISCRETE_ACTIONS
+        from games.minerl.actions import DISCRETE_ACTIONS, IO_ENCODING
         from games.minerl.analytics import save_experiment_results
         from games.minerl.obs_spec import MINERL_OBS_SPEC
 
@@ -84,6 +84,7 @@ class MineRLAdapter:
             reward_config_file=reward_cfg_file,
             save_results_fn=save_experiment_results,
             game_name=self.name,
+            io_encoding=IO_ENCODING,
         )
 
     def build_probe(self, training_params: dict) -> ProbeSpec | None:

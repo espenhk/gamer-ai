@@ -21,6 +21,7 @@ Action
 Box([-1,-1,-1,-1,-1, 0, 0, 0], [1,1,1,1,1,1,1,1], dtype=float32)
   [0] throttle, [1] steer, [2] pitch, [3] yaw, [4] roll,
   [5] jump, [6] boost, [7] handbrake
+``step`` also takes the 12 policy heads of ``games.rocket_league.actions``.
 
 Episode termination
 -------------------
@@ -53,6 +54,7 @@ except ImportError as _exc:
 from gymnasium import spaces
 
 from framework.base_env import BaseGameEnv
+from games.rocket_league.actions import decode_action
 from games.rocket_league.obs_spec import BASE_OBS_DIM, OBS_NAMES
 
 # Feature indices used by the per-episode stats accumulator.
@@ -167,7 +169,7 @@ class RocketLeagueEnv(BaseGameEnv):
         return obs, {}
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
-        action = np.asarray(action, dtype=np.float32)
+        action = decode_action(action)
         if action.ndim == 1 and self._prev_obs.ndim == 2:
             action = np.repeat(action[np.newaxis, :], self._prev_obs.shape[0], axis=0)
 

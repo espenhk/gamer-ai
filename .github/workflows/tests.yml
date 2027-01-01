@@ -236,6 +236,7 @@ jobs:
               - 'tests/test_car_racing_evaluate.py'
               - 'tests/test_car_racing_policies.py'
               - 'tests/test_readme_policies.py'
+              - 'tests/test_minerl_actions.py'
               - 'tests/test_grid_configs.py'
               - 'grid_search.py'
               - 'games/*/config/**'
@@ -243,6 +244,7 @@ jobs:
               - 'games/*/adapter.py'
               - 'games/car_racing/**'
               - 'games/gym_classic/**'
+              - 'games/minerl/**'
               - 'main.py'
               - 'tests/conftest.py'
               - 'tests/helpers.py'
@@ -590,4 +592,4 @@ jobs:
         run: >-
           python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py tests/test_car_racing_evaluate.py
           tests/test_car_racing_policies.py tests/test_readme_policies.py
-          tests/test_grid_configs.py -v -rs
+          tests/test_minerl_actions.py tests/test_grid_configs.py -v -rs

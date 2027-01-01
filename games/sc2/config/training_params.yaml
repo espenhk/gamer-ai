@@ -30,12 +30,12 @@ log_stats_every_n_sims: 1   # log reward components + action ratios every N sims
 
 # Policy algorithm for the greedy training phase.
 # SC2-specific policies (correct action encoding for [fn_idx, x, y, queue]):
-#   sc2_genetic (default), sc2_neural_net, sc2_reinforce, cmaes, neural_dqn, reinforce, lstm
+#   sc2_genetic (default), sc2_hierarchical, sc2_neural_net, sc2_reinforce, sc2_cmaes,
+#   sc2_lstm, sc2_cnn, sc2_neural_dqn
 # Framework tabular policies also work (select from DISCRETE_ACTIONS directly):
-#   epsilon_greedy, mcts
-# Note: hill_climbing, neural_net, and the framework's genetic policy are NOT
-# compatible with SC2 because their output encoding collapses fn_idx to {0,1}
-# and x/y to screen corners — use sc2_genetic instead.
+#   epsilon_greedy, ucb_q
+# The framework's other policies are rejected: their output encoding does not fit
+# SC2's action space.  See games/sc2/README.md.
 #
 # sc2_neural_dqn recommended policy_params (uncomment and set policy_type: sc2_neural_dqn):
 # policy_params:

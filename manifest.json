@@ -4,7 +4,7 @@
   {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 211
+   "size": 210
   },
   {
    "path": "resume/trainer_state.npz",
@@ -14,7 +14,7 @@
   {
    "path": "resume/policy_weights.yaml",
    "gzip": true,
-   "size": 5931839
+   "size": 5931654
   },
   {
    "path": "trainer_state.npz",
@@ -40,6 +40,11 @@
    "path": "policy_weights_obs_scales.json",
    "gzip": false,
    "size": 379
+  },
+  {
+   "path": "chunks/chunk_00006.json.gz",
+   "gzip": false,
+   "size": 128514
   },
   {
    "path": "chunks/chunk_00005.json.gz",
@@ -69,72 +74,72 @@
   {
    "path": "results/experiment_data.json",
    "gzip": false,
-   "size": 416122
+   "size": 607421
   },
   {
    "path": "results/results.md",
    "gzip": false,
-   "size": 17839
+   "size": 24773
   },
   {
    "path": "results/reward_trajectory.png",
    "gzip": false,
-   "size": 169042
-  },
-  {
-   "path": "results/supply_capped.png",
-   "gzip": false,
-   "size": 66376
-  },
-  {
-   "path": "results/skipped_frames.png",
-   "gzip": false,
-   "size": 56969
-  },
-  {
-   "path": "results/outcome_breakdown.png",
-   "gzip": false,
-   "size": 56717
-  },
-  {
-   "path": "results/spatial_heatmap.png",
-   "gzip": false,
-   "size": 53810
-  },
-  {
-   "path": "results/obs_averages.png",
-   "gzip": false,
-   "size": 216639
-  },
-  {
-   "path": "results/action_frequency.png",
-   "gzip": false,
-   "size": 576430
-  },
-  {
-   "path": "results/reward_component_breakdown.png",
-   "gzip": false,
-   "size": 82151
-  },
-  {
-   "path": "results/reward_components.png",
-   "gzip": false,
-   "size": 517819
-  },
-  {
-   "path": "results/greedy_rewards.png",
-   "gzip": false,
-   "size": 120693
+   "size": 225400
   },
   {
    "path": "results/army_count.png",
    "gzip": false,
-   "size": 39350
+   "size": 39250
   },
   {
    "path": "results/resource_series.png",
    "gzip": false,
-   "size": 46669
+   "size": 46269
+  },
+  {
+   "path": "results/supply_capped.png",
+   "gzip": false,
+   "size": 75764
+  },
+  {
+   "path": "results/skipped_frames.png",
+   "gzip": false,
+   "size": 66068
+  },
+  {
+   "path": "results/outcome_breakdown.png",
+   "gzip": false,
+   "size": 62109
+  },
+  {
+   "path": "results/spatial_heatmap.png",
+   "gzip": false,
+   "size": 52614
+  },
+  {
+   "path": "results/obs_averages.png",
+   "gzip": false,
+   "size": 286791
+  },
+  {
+   "path": "results/action_frequency.png",
+   "gzip": false,
+   "size": 734678
+  },
+  {
+   "path": "results/reward_component_breakdown.png",
+   "gzip": false,
+   "size": 92512
+  },
+  {
+   "path": "results/reward_components.png",
+   "gzip": false,
+   "size": 621662
+  },
+  {
+   "path": "results/greedy_rewards.png",
+   "gzip": false,
+   "size": 145894
   },
   {
    "path": "eval/compare_cmaes_vs_dqn_ep05000_v2.json",
@@ -283,5 +288,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798839808.1196685
+ "created_at": 1798839889.2074823
 }

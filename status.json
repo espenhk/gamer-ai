@@ -3,17 +3,17 @@
  "game": "sc2",
  "experiment": "long_dqn_mtb",
  "branch": "runs/sc2-dqn-mtb",
- "state": "running",
- "note": "",
+ "state": "paused",
+ "note": "The chunk was interrupted.",
  "policy_type": "sc2_neural_dqn",
  "unit": "iterations",
- "iterations_done": 5426,
+ "iterations_done": 5462,
  "target": 20000,
  "best_reward": 4.690990749219488,
  "last_checkpoint": "2027-01-01 21:26:57 UTC",
  "code_version": "0.10.12+gde55eba",
- "updated_at": 1798839775.026922,
- "updated": "2027-01-01 21:42:55 UTC",
+ "updated_at": 1798839857.2015004,
+ "updated": "2027-01-01 21:44:17 UTC",
  "history": [
   {
    "ended": "2027-01-01 18:29:34 UTC",
@@ -43,6 +43,12 @@
    "ended": "2027-01-01 21:21:14 UTC",
    "iterations_done": 5000,
    "best_reward": 14.488081741675598,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 21:44:17 UTC",
+   "iterations_done": 5462,
+   "best_reward": 4.690990749219488,
    "relaunches": 0
   }
  ],

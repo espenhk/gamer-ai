@@ -42,6 +42,36 @@ StarCraft II (PySC2) integration for the tmnf-ai reinforcement learning framewor
 
 ## Installation
 
+### Headless Linux: one script
+
+On an x86_64 Linux machine (a cloud session, a VM),
+[`scripts/sc2_headless/install.sh`](../../scripts/sc2_headless/install.sh) does the whole
+installation: StarCraft II 4.10, the minigame maps and a Python 3.11 virtual environment
+with pinned packages ([`requirements.txt`](../../scripts/sc2_headless/requirements.txt)).
+
+```bash
+scripts/sc2_headless/install.sh --accept-eula      # default prefix /opt/sc2-headless
+source scripts/sc2_headless/env.sh                 # SC2PATH, SC2_PYTHON, one math thread
+"$SC2_PYTHON" scripts/long_run.py myrun --game sc2 --max-minutes 50
+```
+
+- `--accept-eula` (or `SC2_ACCEPT_EULA=1`) accepts Blizzard's
+  [AI and Machine Learning License](https://blzdistsc2-a.akamaihd.net/AI_AND_MACHINE_LEARNING_LICENSE.html),
+  which covers the download. Without it nothing is downloaded.
+- `--prefix DIR` installs elsewhere; then `source DIR/env.sh`. `--no-smoke-test` skips the
+  final check (start the game, play a few steps of MoveToBeacon).
+- It needs about 10 GB of free disk at the peak, and `python3.11` or `uv`.
+- It downloads from `blzdistsc2-a.akamaihd.net` and PyPI (`pypi.org`,
+  `files.pythonhosted.org`). The game archive ships the minigame maps; only if one is
+  missing does it fetch PySC2's `mini_games.zip` from `github.com` (redirects to
+  `release-assets.githubusercontent.com`).
+- The game tries to send telemetry to `telemetry-in.battle.net`. A network that refuses
+  that host logs the refusals; the game runs all the same.
+- Safe to re-run: finished steps are skipped and an interrupted download resumes.
+- The environment has no torch or Stable-Baselines3; install them into it if a policy needs them.
+
+The sections below are the manual steps, for other systems.
+
 ### SC2 binary
 
 - **Linux (headless):** Download the Linux headless build from https://github.com/Blizzard/s2client-proto#linux-packages and set the `SC2PATH` environment variable to the install root.

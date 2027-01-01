@@ -753,7 +753,12 @@ def test_the_observation_check_allows_what_loads(tmp_path):
 def test_a_grid_leaves_a_cnn_folder_it_refuses_as_it_was(tmp_path):
     adapter = SC2Adapter()
     adapter.experiment_dir = lambda *_: str(tmp_path / "run")
-    training = {"policy_type": "sc2_cnn", "map_name": "MoveToBeacon", "screen_layers": ["a", "b"]}
+    training = {
+        "policy_type": "sc2_cnn",
+        "map_name": "MoveToBeacon",
+        "screen_layers": ["a", "b"],
+        "in_game_episode_s": 1.0,  # the setup builds the game spec once a model is saved
+    }
     folder, weights, _ = _setup_experiment_dir(adapter, "g", training, {}, None)
     policy = SC2CNNEvolutionPolicy(2, SPEC, population_size=4, seed=0)
     policy.update_distribution([float(i) for i in range(len(policy.sample_population()))])

@@ -505,17 +505,33 @@ def _check_bc_qtable(
         )
 
 
+def _loads_clone_by_name(bc_target: str, training_params: dict[str, Any]) -> bool:
+    """True if this combo can start from a *bc_target* clone over other observation features.
+
+    The two linear clones write the same champion file, matched by feature name:
+    features the clone lacks start at weight zero.  ``sc2_genetic`` reads nothing
+    else.  ``sc2_cmaes`` also reads the ``sc2_cmaes`` clone's distribution, which
+    has one size: with the default ``fn_subset`` it is dropped with a warning,
+    with another the run raises.
+    """
+    if bc_target not in ("sc2_genetic", "sc2_cmaes"):
+        return False
+    if bc_target == "sc2_genetic" or training_params.get("policy_type", "sc2_genetic") == "sc2_genetic":
+        return True
+    from games.sc2.actions import resolve_fn_subset
+    from games.sc2.sc2_policies import _BASE_FN_IDS
+
+    return resolve_fn_subset(_build_policy_params(training_params).get("fn_subset")) == _BASE_FN_IDS
+
+
 def _check_bc_observations(
     bc_obs_spec: Any, bc_target: str, map_specs: list[dict[str, Any]], track_override: str | None
 ) -> None:
     """Refuse an inline BC whose clone some combo could not load.
 
-    A Q-table needs the same features and scales, a network or a CMA-ES
-    distribution the same number of features.  ``sc2_genetic`` clones are not
-    checked: their weights are matched by feature name.
+    A Q-table needs the same features and scales, any other clone the same number
+    of features, except where :func:`_loads_clone_by_name`.
     """
-    if bc_target == "sc2_genetic":
-        return
     from games.sc2.adapter import _get_obs_spec
 
     tabular = bc_target in _TABULAR_POLICY_TYPES
@@ -526,6 +542,8 @@ def _check_bc_observations(
     wanted = observation(bc_obs_spec)
     other: list[str] = []
     for name, t in _map_combos("combo", map_specs):
+        if _loads_clone_by_name(bc_target, t):
+            continue
         map_name = track_override or t.get("map_name", "MoveToBeacon")
         spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), bool(t.get("enable_belief", False)))
         if observation(spec) != wanted:
@@ -547,8 +565,8 @@ def _check_bc_clone_observations(
 ) -> None:
     """Refuse a saved clone over another number of features than some combo has, before any is written.
 
-    For the targets neither :func:`_check_bc_qtable` covers nor matches weights
-    by feature name (``sc2_genetic``).  *combos* are ``(name, training_params)``.
+    For the targets :func:`_check_bc_qtable` does not cover, except where
+    :func:`_loads_clone_by_name`.  *combos* are ``(name, training_params)``.
     """
     summary_path = os.path.join(bc_warmstart_dir, "bc_summary.json")
     record = fingerprint_path(os.path.join(bc_warmstart_dir, "policy_weights.yaml"))
@@ -556,7 +574,7 @@ def _check_bc_clone_observations(
         return  # no summary is refused later; a clone without the record cannot be checked
     with open(summary_path) as f:
         target = json.load(f).get("bc_target")
-    if target == "sc2_genetic" or target in _TABULAR_POLICY_TYPES or target not in _BC_COMPATIBLE_POLICY_TYPES:
+    if target in _TABULAR_POLICY_TYPES or target not in _BC_COMPATIBLE_POLICY_TYPES:
         return
     from games.sc2.adapter import _get_obs_spec
 
@@ -566,6 +584,8 @@ def _check_bc_clone_observations(
     for name, t in combos:
         if t.get("policy_type", "sc2_genetic") not in _BC_COMPATIBLE_POLICY_TYPES[target]:
             continue  # refused for its policy_type
+        if _loads_clone_by_name(target, t):
+            continue
         map_name = track_override or t.get("map_name", "MoveToBeacon")
         enable_belief = bool(t.get("enable_belief", False))
         spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), enable_belief)
@@ -799,7 +819,7 @@ def _run_inline_bc(
     # Build obs_spec from the base training spec (before grid expansion).
     map_name = training_spec.get("map_name", "MoveToBeacon")
     obs_spec_preset = training_spec.get("obs_spec_preset")
-    # A one-item list is a value, not "on"; a sweep of both is refused below, except for sc2_genetic.
+    # A one-item list is a value, not "on"; a sweep of both is refused below where the clone cannot serve it.
     belief = training_spec.get("enable_belief", False)
     enable_belief = any(belief) if isinstance(belief, list) else bool(belief)
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)

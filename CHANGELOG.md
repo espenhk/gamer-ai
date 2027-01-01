@@ -22,12 +22,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
   clone: `initial_sigma` (`sc2_cmaes`, `sc2_lstm`, `sc2_cnn`), `epsilon` (`epsilon_greedy`),
   `agent_race` (`sc2_neural_net`) and `reset_on_episode` (`sc2_lstm`). Grid sweeps of these now have
   an effect. A run that has saved resumes its own values, as before. Clones made earlier get this in
-  a grid search; for `main.py`, run `--bc` again. See
-  `docs/framework/bc_adapter.md`.
+  a grid search; for `main.py`, run `--bc` again (a warning says so when the clone's `sigma` or
+  `epsilon` is used instead of the configured one). See `docs/framework/bc_adapter.md`.
 - A BC grid whose combinations differ in the number of observation features (such as a sweep of
   `enable_belief`) is now refused before anything is written, instead of crashing with a shape error
-  after the clone was built. `sc2_genetic` clones are matched by feature name and still serve such a
-  grid. `enable_belief: [false]` no longer builds the inline clone with the belief features.
+  after the clone was built. Combinations that load a linear clone's weights by feature name are
+  not refused: any of an `sc2_genetic` clone, and of an `sc2_cmaes` clone those with
+  `policy_type: sc2_genetic`, or `sc2_cmaes` with the default `fn_subset`. `enable_belief: [false]` no longer builds the inline clone with the belief features.
 
 ### Added (TMNF run reports, #723)
 - TMNF training keeps the fastest finished lap so far, with position, speed, steering, throttle and

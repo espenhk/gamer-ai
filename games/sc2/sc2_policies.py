@@ -48,6 +48,7 @@ from framework.policies import (
     is_clone_trainer_state,
     register_policy,
     trainer_state_path,
+    warn_unmarked_clone,
 )
 from framework.reinforce import (
     TwoHeadREINFORCEPolicy as _FrameworkTwoHeadREINFORCE,
@@ -1918,8 +1919,11 @@ class SC2CMAESPolicy(_FrameworkCMAES):
                 try:
                     policy.load_trainer_state(ts)
                     logger.info("[SC2CMAESPolicy] loaded trainer state from %s", ts)
+                    configured = float(pp.get("initial_sigma", 0.5))
                     if is_clone_trainer_state(ts):  # no run has adapted its step size
-                        policy._dist._sigma = float(pp.get("initial_sigma", 0.5))
+                        policy._dist._sigma = configured
+                    else:
+                        warn_unmarked_clone(weights_file, "sigma", policy.sigma, 0.5, configured)
                 except CovarianceModeMismatch:
                     raise  # going on would overwrite the saved distribution
                 except (ValueError, KeyError) as exc:
@@ -2320,8 +2324,11 @@ class SC2LSTMEvolutionPolicy(_FrameworkLSTMEvo):
                 try:
                     policy.load_trainer_state(ts)
                     logger.info("[SC2LSTMEvolutionPolicy] loaded trainer state from %s", ts)
+                    configured = float(pp.get("initial_sigma", 0.03))
                     if clone:  # no run has adapted its step size
-                        policy._sigma = float(pp.get("initial_sigma", 0.03))
+                        policy._sigma = configured
+                    else:
+                        warn_unmarked_clone(weights_file, "sigma", policy.sigma, 0.03, configured)
                 except (ValueError, KeyError) as exc:
                     logger.warning(
                         "[SC2LSTMEvolutionPolicy] could not load trainer state — %s; continuing.",

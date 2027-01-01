@@ -1489,8 +1489,9 @@ sizes differ from a combination's is refused the same way. With differing `agent
 inline clone records `random`.
 A clone also has one observation size, so a grid that varies it (`enable_belief`, or an
 `obs_spec_preset` or map with another number of features) is refused the same way, with an inline
-`bc:` section or a saved clone. The exception is `sc2_genetic`, whose weights are matched by feature
-name: its grids may vary `enable_belief`.
+`bc:` section or a saved clone. The exceptions load a linear clone's weights by feature name, so
+features the clone lacks start at weight zero: combinations of an `sc2_genetic` clone, and those of an
+`sc2_cmaes` clone with `policy_type: sc2_genetic`, or `sc2_cmaes` with the default `fn_subset`.
 
 ### Coordinate and resolution caveats
 

@@ -124,13 +124,19 @@ three ES targets) in `trainer_state.npz`; `framework.bc.run` and the policy's
 `to_cfg` write it, and the run's own saves drop it. A grid search adds it to its
 staged copy of a clone made before the mark existed. `main.py` cannot tell such
 an older clone from a run's own files, so run `--bc` again to have the table
-above apply. `sc2_reinforce` and `sc2_neural_dqn` clones made since #710 carry
+above apply; it warns when a `sigma` or `epsilon` that still equals the value BC
+built the clone with is used instead of a different configured one. `sc2_reinforce` and `sc2_neural_dqn` clones made since #710 carry
 the mark already.
 
 The **shape** is fixed by the clone, so a grid may not vary it; `grid_search.py`
 refuses such a grid before writing anything. That includes the number of
-observation features (`enable_belief`, `obs_spec_preset`, maps of another size)
-for every SC2 target except `sc2_genetic`, whose weights are matched by name.
+observation features (`enable_belief`, `obs_spec_preset`, maps of another size).
+The exceptions load the weights of a linear clone by feature name, so features
+the clone lacks start at weight zero: every combination of an `sc2_genetic`
+clone, and of an `sc2_cmaes` clone those with `policy_type: sc2_genetic`, or
+`sc2_cmaes` with the default `fn_subset` (the clone's untouched search
+distribution is then dropped with a warning; with an `fn_subset` set the run
+cannot load it, so the grid is refused).
 
 ## Wiring the adapter
 

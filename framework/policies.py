@@ -357,6 +357,23 @@ def is_clone_trainer_state(path: str) -> bool:
         return _CLONE_KEY in data.files
 
 
+def warn_unmarked_clone(weights_file: str, key: str, saved: float, built_with: float, configured: float) -> None:
+    """Warn if unmarked saved state looks like an older clone's, so *configured* is not used.
+
+    Call for state without the clone mark only.
+    """
+    summary = os.path.join(os.path.dirname(os.path.abspath(weights_file)), "bc_summary.json")
+    if saved == built_with and configured != built_with and os.path.exists(summary):
+        logger.warning(
+            "%s starts from the saved %s=%s, not the configured %s.  If this folder has not trained since "
+            "--bc, run --bc again to use the configured value.",
+            os.path.dirname(weights_file),
+            key,
+            saved,
+            configured,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Policy registry
 # ---------------------------------------------------------------------------
@@ -1087,7 +1104,9 @@ class EpsilonGreedyPolicy(QTablePolicy):
                 _raw = yaml.safe_load(f)
             saved_cfg = _raw if isinstance(_raw, dict) else {}
             if not saved_cfg.get("bc_clone"):  # a clone has explored nothing: the run's epsilon
-                epsilon = float(saved_cfg.get("epsilon", epsilon))
+                saved = float(saved_cfg.get("epsilon", epsilon))
+                warn_unmarked_clone(weights_file, "epsilon", saved, 1.0, epsilon)
+                epsilon = saved
         policy = cls(
             obs_spec=obs_spec,
             discrete_actions=discrete_actions,

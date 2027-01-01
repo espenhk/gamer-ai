@@ -35,6 +35,7 @@ from games.sc2.sc2_policies import (
 )
 from grid_search import (
     _check_bc_clone_observations,
+    _check_bc_observations,
     _copy_bc_weights,
     _inline_clone_settings,
     _load_grid_config,
@@ -435,7 +436,7 @@ _BY_TYPE = {
 _SMALL = {"hidden_size": 4, "population_size": 4, "_n_channels": 1, "fn_subset": "minigame_move"}
 
 
-def _write_clone(folder: Path, target: str, *, marked: bool = True) -> None:
+def _write_clone(folder: Path, target: str, *, marked: bool = True, fn_subset="minigame_move") -> None:
     """A clone folder as ``--bc`` writes it; ``marked=False``: as code before #722 wrote it."""
     params = {
         "hidden_sizes": [4],
@@ -443,7 +444,7 @@ def _write_clone(folder: Path, target: str, *, marked: bool = True) -> None:
         "seed": 0,
         "screen_layers": ["a"],
         "bc_lstm_hidden_size": 4,
-        "policy_params": {"fn_subset": "minigame_move"},
+        "policy_params": {"fn_subset": fn_subset},
     }
     adapter = SC2BCAdapter()
     fit = adapter.fit_bc
@@ -562,6 +563,8 @@ _ARRAY_CLONES = ["sc2_reinforce", "sc2_neural_net", "sc2_neural_dqn", "sc2_lstm"
 
 def _belief_grid(target: str, **changes) -> dict:
     training = {"policy_type": target, "bc_target": target, "screen_layers": ["a"], "enable_belief": [False, True]}
+    if target == "sc2_cmaes":  # with the default fn_subset an sc2_cmaes combo loads the champion by name
+        training["policy_params"] = {"fn_subset": "minigame_move"}
     return {**training, **changes}
 
 
@@ -619,6 +622,90 @@ def test_a_grid_over_enable_belief_with_a_saved_clone_is_refused_before_anything
     with pytest.raises(ValueError, match=f"built over {SPEC.dim} features.*\n.*enable_belief=True"):
         grid_search.main()
     assert sorted(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize(
+    ("clone", "policy_type", "sweep"),
+    [
+        ("sc2_cmaes", "sc2_genetic", {"enable_belief": [False, True]}),
+        ("sc2_cmaes", "sc2_genetic", {"map_name": ["MoveToBeacon", "Simple64"]}),
+        ("sc2_cmaes", "sc2_cmaes", {"map_name": ["MoveToBeacon", "Simple64"]}),
+        ("sc2_genetic", "sc2_cmaes", {"map_name": ["MoveToBeacon", "Simple64"]}),
+    ],
+)
+def test_a_linear_clone_serves_the_combos_that_load_it_by_name(tmp_path, monkeypatch, clone, policy_type, sweep):
+    _write_clone(tmp_path / "bc", clone, fn_subset=None)
+    training = {"policy_type": policy_type, "map_name": "MoveToBeacon", "n_sims": 1, "in_game_episode_s": 1.0, **sweep}
+    (tmp_path / "grid.yaml").write_text(yaml.safe_dump({"base_name": "g", "game": "sc2", "training_params": training}))
+    (tmp_path / "games").symlink_to(Path(__file__).resolve().parents[1] / "games")
+    monkeypatch.chdir(tmp_path)
+    argv = ["grid_search.py", "grid.yaml", "--no-interrupt", "--bc-warmstart-dir", str(tmp_path / "bc")]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    class Accepted(Exception):
+        pass
+
+    def reached_the_runs(*args, **kwargs):
+        raise Accepted
+
+    monkeypatch.setattr(grid_search, "_run_local", reached_the_runs)
+    with pytest.raises(Accepted):
+        grid_search.main()
+
+    # The inline check allows the same grid, and every combo loads the clone.
+    _check_bc_observations(SPEC, clone, [{**training, **{k: v}} for k in sweep for v in sweep[k]], None)
+    for value in next(iter(sweep.values())):
+        combo = {**training, **{next(iter(sweep)): value}}
+        spec = _get_obs_spec(combo["map_name"], None, combo.get("enable_belief", False) is True)
+        if spec.dim > 100 and policy_type == "sc2_cmaes":
+            continue  # full covariance over the belief features does not fit in memory
+        policy = _BY_TYPE[policy_type]._construct_or_resume(
+            obs_spec=spec,
+            head_names=_HEADS,
+            discrete_actions=DISCRETE_ACTIONS,
+            weights_file=str(tmp_path / "bc" / "policy_weights.yaml"),
+            policy_params={"population_size": 4},
+            re_initialize=False,
+        )
+        weights = policy._champion._fn_weights
+        assert weights.shape[1] == spec.dim and weights[:, : SPEC.dim].any()
+
+
+def test_an_sc2_cmaes_clone_with_an_fn_subset_cannot_serve_sc2_cmaes_on_another_map(tmp_path):
+    _write_clone(tmp_path / "bc", "sc2_cmaes")
+    training = {"policy_type": "sc2_cmaes", "map_name": "Simple64", "policy_params": {"fn_subset": "minigame_move"}}
+    with pytest.raises(ValueError, match="built over"):
+        _check_bc_clone_observations(str(tmp_path / "bc"), [("a", training)], None)
+    with pytest.raises(ValueError, match="does not fit the configured fn_subset"):
+        _BY_TYPE["sc2_cmaes"]._construct_or_resume(
+            obs_spec=_get_obs_spec("Simple64", None, False),
+            head_names=_HEADS,
+            discrete_actions=DISCRETE_ACTIONS,
+            weights_file=str(tmp_path / "bc" / "policy_weights.yaml"),
+            policy_params={"fn_subset": "minigame_move", "population_size": 4},
+            re_initialize=False,
+        )
+
+
+@pytest.mark.parametrize(
+    ("target", "key"),
+    [
+        ("sc2_cmaes", "initial_sigma"),
+        ("sc2_lstm", "initial_sigma"),
+        ("sc2_cnn", "initial_sigma"),
+        ("epsilon_greedy", "epsilon"),
+    ],
+)
+def test_main_py_warns_when_an_older_clones_setting_is_used(tmp_path, caplog, target, key):
+    _write_clone(tmp_path / "old", target, marked=False)
+    _write_clone(tmp_path / "new", target)
+    warning = "run --bc again to use the configured value"
+    _make(target, str(tmp_path / "new" / "policy_weights.yaml"), {key: 0.123})
+    built_with = {"sc2_cmaes": 0.5, "sc2_lstm": 0.03, "sc2_cnn": 0.01, "epsilon_greedy": 1.0}[target]
+    _make(target, str(tmp_path / "old" / "policy_weights.yaml"), {key: built_with})  # nothing is ignored
+    assert warning not in caplog.text
+    _make(target, str(tmp_path / "old" / "policy_weights.yaml"), {key: 0.123})
+    assert warning in caplog.text
 
 
 def test_the_observation_check_allows_what_loads(tmp_path):

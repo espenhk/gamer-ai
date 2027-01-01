@@ -71,8 +71,14 @@ saved policy is then continued (resume, `--eval`) with the scales in its record,
 or with the former ones if it was saved without a record; a run that starts
 over uses and records the current ones. `warm_start_from` across scales is
 refused, and so is a saved policy whose record cannot be read
-(`obs_spec_as_trained` in `framework/obs_fingerprint.py`). The rest of this
+(`obs_spec_as_trained` in `framework/obs_fingerprint.py`). A record with a
+scale that is not a positive number counts as unreadable. The rest of this
 section is what happens otherwise.
+
+For `--eval`, only the path in `framework/evaluate.py` applies
+`former_obs_scales`. `games/tmnf/eval.py`, `games/atari/eval.py` and
+`games/sc2/play.py` load saved policies without it, so one of those games must
+route its loading through `obs_spec_as_trained` before it sets the field.
 
 A run that
 starts without saved weights (and BC pre-training) writes the names and scales

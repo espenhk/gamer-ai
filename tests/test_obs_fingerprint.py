@@ -136,6 +136,16 @@ def test_record_is_written_although_the_file_is_open_for_a_moment(weights, monke
     assert fp.read_record_scales(fp.fingerprint_path(weights)) == {"speed": 50.0, "turning_rate": 1.0}
 
 
+@pytest.mark.parametrize("scale", [0.0, -1.0, float("nan"), float("inf")])
+def test_record_with_an_unusable_scale_counts_as_unreadable(weights, scale):
+    fp.write_obs_fingerprint(weights, OLD)
+    with open(fp.fingerprint_path(weights), "w") as fh:
+        json.dump({"names": ["speed", "turning_rate"], "scales": [50.0, scale]}, fh)
+    _touch(weights)
+    with pytest.raises(ValueError, match="unreadable .*turning_rate"):
+        fp.obs_spec_as_trained(weights, NEW, {"turning_rate": 65536.0})
+
+
 @pytest.mark.parametrize("suffix", ["_sb3_checkpoint.zip", "_sb3_model.zip", ".npz", "_qtable.npz"])
 def test_checks_models_saved_without_yaml(weights, caplog, suffix):
     fp.write_obs_fingerprint(weights, OLD)

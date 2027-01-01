@@ -105,11 +105,16 @@ def obs_fingerprint_diffs(weights_file: str, obs_spec: ObsSpec) -> list[str] | N
 def read_record_scales(path: str) -> dict[str, float]:
     """Name -> scale from the record at *path*.
 
-    Raises OSError, ValueError, KeyError or TypeError if it cannot be read.
+    Raises OSError, ValueError, KeyError or TypeError if it cannot be read, or
+    holds a scale that observations cannot be divided by.
     """
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
-    return dict(zip(data["names"], map(float, data["scales"]), strict=True))
+    scales = dict(zip(data["names"], map(float, data["scales"]), strict=True))
+    bad = [name for name, scale in scales.items() if not (np.isfinite(scale) and scale > 0)]
+    if bad:
+        raise ValueError(f"scale of {bad[0]} is {scales[bad[0]]}, not a positive number")
+    return scales
 
 
 def obs_spec_as_trained(weights_file: str, obs_spec: ObsSpec, former_scales: Mapping[str, float] | None) -> ObsSpec:

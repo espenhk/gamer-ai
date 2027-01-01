@@ -361,6 +361,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `sc2_cnn` clone has one channel per spatial layer; a champion that does not fit is refused, not replaced; one with the old 3,455-output head loads and resumes
 - clones record `agent_race`; a resumed `sc2_lstm` champion keeps the race mask
 - a BC warm start of `sc2_neural_dqn` / `sc2_reinforce` gets the run's hyperparameters and the clone's network, also for a clone saved without the mark, as `--bc` writes it and through the grid's warm start; a trained folder is neither copied over nor marked, and keeps its learning rate and epsilon
+- a warm start uses the run's `initial_sigma` (`sc2_cmaes` / `sc2_lstm` / `sc2_cnn`), `epsilon` (`epsilon_greedy`), `agent_race` (`sc2_neural_net`) and `reset_on_episode` (`sc2_lstm`), each combination its own, for new and unmarked clones; a saved run keeps its adapted values; `ucb_q` and `sc2_genetic` settings are the run's (#722)
+- a BC grid over `enable_belief` is refused with nothing written, inline and with a saved clone, for every network and CMA-ES target; combos that load a linear clone by name (`sc2_genetic`, `sc2_cmaes` with the default `fn_subset`) are accepted and load; a one-item list is a value (#722)
+- a relaunch with `--bc-warmstart-dir` naming the run's own folder keeps the adapted step size; an unmarked older clone there keeps its sigma and warns (#722)
+- `main.py` on an unmarked older clone warns when the clone's `sigma` / `epsilon` is used instead of a different configured one (#722)
 - a saved clone of another `covariance` mode is refused; a grid folder with an unfitting `sc2_cnn` champion is refused with every file unchanged
 - the 65 screen points keep their order, and a champion with the old head keeps its race
 - no game binary and no PySC2: the client and the replay pipeline are stand-ins

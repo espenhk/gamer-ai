@@ -111,6 +111,7 @@ _ABBREV = {
     "record_trace_every_ticks": "rect",
     "record_chunk_episodes": "recc",
     "record_max_mb": "recmb",
+    "track_best_lap": "tbl",
     "bc_max_demo_steps": "bcmds",
     "bc_max_demo_time_s": "bcmdt",
     "initial_extreme_random_fraction": "ierf",

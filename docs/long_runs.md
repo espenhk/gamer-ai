@@ -161,6 +161,18 @@ and gets paths relative to it. It must pass the run-budget variables
 trainer, stop it gracefully on SIGTERM within `GAMER_AI_STOP_WAIT_S` seconds, and exit with the
 trainer's status (non-zero to be relaunched).
 
+**Recording laps with the trained model.** After (or between) chunks, with no trainer using the
+install, drive the saved model with recording on. The experiment needs its model files, so run this
+in a checkout that holds them (e.g. of the `runs/<name>` branch):
+
+```bash
+TMNF_MAP=A03-Race OMP_NUM_THREADS=1 scripts/tmnf_headless/run.sh \
+    main.py <experiment directory> --game tmnf --eval --num-episodes 3
+```
+
+It changes nothing of the run and writes `<experiment>/eval_laps/<UTC time>/`; see
+[Laps from a saved model](../games/tmnf/README.md#laps-from-a-saved-model).
+
 ## Monitor
 
 Open `STATUS.md` on the `runs/<run-name>` branch on GitHub, or run

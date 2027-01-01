@@ -3,6 +3,10 @@
 What `games/tmnf/recording.py` writes during training when `record_episodes: true`
 (issue #561), and how to read it. Schema version 1.
 
+`main.py <experiment> --game tmnf --eval` writes the same format under
+`<experiment>/eval_laps/<UTC time>/recordings/`, with every episode kept
+([README](../games/tmnf/README.md#laps-from-a-saved-model)).
+
 ## Reader API
 
 The module has no Windows-only imports, so recordings can be processed anywhere.
@@ -133,3 +137,43 @@ None of the following could be checked against a running game.
 - While recording, the braking phase before an episode sends all three inputs
   (no throttle, brake, straight) instead of the brake alone, so that nothing left
   over from the previous race is applied unrecorded.
+
+## Best-lap trace (`best_lap_trace.json.gz`)
+
+Separate from episode recording: every TMNF training run keeps the fastest lap finished so far,
+with its controls, in `<experiment dir>/best_lap_trace.json.gz`, whatever `record_episodes` says.
+`track_best_lap: false` turns it off. Every finished lap of every episode counts, in every training
+phase. The file is replaced (atomically) only by a faster lap, also after a resume. It is part of
+the saved policy: `--re-initialize` and `--bc` move it to `discarded/`, and run snapshots keep it.
+`--eval` writes its own under `eval_laps/<UTC time>/` and leaves the run's alone.
+
+One gzip-compressed JSON object, schema version 1:
+
+| Key | Meaning |
+|---|---|
+| `schema` | `1` |
+| `lap_time_ms` | race time at which the env counted the finish |
+| `note` | that lap times are taken at 98% centre-line progress, not at the finish line (#599, #632) |
+| `episode` | 0-based count of env episodes finished before this one, since tracking began |
+| `total_steps` | env steps taken when the lap ended, since tracking began |
+| `track`, `code_version`, `game_speed`, `action_window_ticks` | as in the episode recording |
+| `columns` | `["time_ms", "x", "y", "z", "speed_ms", "steer", "throttle", "brake"]` |
+| `samples` | one row per game tick (10 ms of race time) from the start to the finish |
+
+`time_ms` is race time (countdown ticks are left out), `x`/`y`/`z` world metres, `speed_ms` m/s,
+`steer` -1 (full left) to 1, `throttle` and `brake` 0 or 1. The controls in a row are the ones in
+effect at that time, as applied to the game. A tick the game did not report is simply missing.
+
+`episode` and `total_steps` come from `best_lap_state.json`, written beside it after each episode.
+On a run that started on older code both count from the first episode driven with this code, and
+the file holds the best lap driven since then: earlier laps' controls were never recorded.
+
+```python
+from games.tmnf.best_lap import read_best_lap
+
+lap = read_best_lap("experiments/tmnf/sac/a03_centerline/myrun")  # None if there is none
+rows = [dict(zip(lap["columns"], row)) for row in lap["samples"]]
+```
+
+A lap longer than 30,000 ticks (5 minutes) is not considered. A 20 s lap is 2,001 rows, about
+90 KB of JSON and 33 KB on disk.

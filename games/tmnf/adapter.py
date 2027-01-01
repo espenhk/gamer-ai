@@ -80,6 +80,7 @@ class TMNFAdapter:
         reward_cfg_file: str,
         training_params: dict,
         track_override: str | None,
+        recording_root: str | None = None,
     ) -> GameSpec:
         from games.tmnf.actions import DISCRETE_ACTIONS
         from games.tmnf.analytics import save_experiment_results
@@ -110,6 +111,8 @@ class TMNFAdapter:
                 action_window_ticks=training_params.get("action_window_ticks", 1),
                 lookahead_steps=lookahead_steps,
                 recording=recording,
+                recording_root=recording_root,
+                track_best_lap=training_params.get("track_best_lap", True),
             )
 
         return GameSpec(

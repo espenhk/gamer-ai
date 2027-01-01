@@ -72,6 +72,9 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
+  - [test\_tmnf\_best\_lap.py — the tracked best lap (issue #723)](#test_tmnf_best_lappy--the-tracked-best-lap-issue-723)
+  - [test\_tmnf\_lap\_trace.py — controls in traces and the best-lap race trace (issue #723)](#test_tmnf_lap_tracepy--controls-in-traces-and-the-best-lap-race-trace-issue-723)
+  - [test\_tmnf\_eval\_laps.py — `main.py --eval` for TMNF (issue #723)](#test_tmnf_eval_lapspy--mainpy---eval-for-tmnf-issue-723)
   - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
@@ -937,6 +940,25 @@ game itself are mocked.
 - `EpisodeWriter` / `iter_episodes`: every-Nth plus improvement sampling, resume (also with `state.json` behind, lost or unreadable), failed write, size-cap thinning and stop, truncated chunk
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
+
+### test_tmnf_best_lap.py — the tracked best lap (issue #723)
+- a faster lap replaces `best_lap_trace.json.gz`, a slower or equal one does not, also after a resume; file schema; size of a 20 s lap
+- a write cut short (kill or full disk) leaves the old file; a lap over the sample cap is dropped with one log line; a restarted race starts over
+- `RLClient` + `TMNFEnv` on the fake game with `record_episodes` off: every lap of an episode is considered, one row per tick with the input in effect at that time (action windows of 1 and 3), counters saved per episode
+- part of the saved policy for `discarded/` and essential in snapshots; read by the race trace
+- Not tested: a running game
+
+### test_tmnf_lap_trace.py — controls in traces and the best-lap race trace (issue #723)
+- `TMNFEnv` on the fake game: `info["applied_inputs"]` is what the game is driven with (action windows of 1 and 3), with the race time
+- SB3 trace sampler: controls and times at the sampled steps, `throttle_counts` over every step, buffers cleared per episode, nothing extra for games without the hooks, thinning keeps the first and fastest lap
+- framework loop records `time_ms`; old saved traces load and new fields survive JSON round trips
+- `lap_trace`: cut at respawns and at 98%, derived timing without sample times, unfinished episodes are no lap, sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
+- Not tested: how the figure looks; a real track's lap in TMNF
+
+### test_tmnf_eval_laps.py — `main.py --eval` for TMNF (issue #723)
+- real CLI, env and client on a fake game lapping the A03 centre line: SAC training records controls and times, then `--eval` records every episode and writes results and figure under `eval_laps/`, leaving every existing file of the experiment byte-identical (also for a `hill_climbing` champion)
+- the SAC case needs stable-baselines3: skipped without it, run by the `test-sb3` CI job
+- Not tested: recording in a running game, or under Wine
 
 ### test_tmnf_missed_finish.py — finishes around a restart (issues #577, #587)
 - `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks

@@ -400,8 +400,8 @@ further episodes before it replaces the champion. See [`docs/policies/README.md`
 The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. No tool
 in the repository yet does these, so write them for the report: a seeded StarCraft II scorer; the paired difference,
 standard error and higher / same / lower count; the StarCraft II episode recorder and replay viewer (SC2 saves no replay
-of `set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's animated race trace
-with controls (`trajectory_overlay.png` is not it); recording a TMNF lap with a saved model.
+of `set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's ANIMATED race trace
+with controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
 
 **Every long run's report**
 - What ran and why, parameters that differ from the master config, start and finish (UTC).
@@ -421,9 +421,11 @@ with controls (`trajectory_overlay.png` is not it); recording a TMNF lap with a 
 - Throttle and brake application, and an ANIMATED race trace of the best lap: XY (world x/z) from above against the
   centre line (`games/tmnf/tracks/aNN.npy` for track `aNN_centerline`), a car moving along it coloured by speed, with
   steering, throttle and brake as they were at each point, sideways distance along the lap and the first finished lap.
-- Per-lap timed inputs need `record_episodes: true` (off by default); SB3 runs need it, as their `trace.throttle_state`
-  is empty and `throttle_counts` zero. Without recorded controls show only values derived from the motion (speeding up
-  or slowing, turning), labelled as derived.
+- Controls of the best lap: `<experiment>/best_lap_trace.json.gz` (every tick; kept by all training runs since #723).
+  Otherwise a recording (`record_episodes: true`, off by default, or `main.py <experiment> --game tmnf --eval` on the
+  saved model) or the training traces (`throttle_state`, `time_ms`; SB3 runs saved before #723 have none).
+  Without recorded controls show only values derived from the motion (speeding up or slowing, turning), labelled as
+  derived.
 - After a finish the car respawns and the episode runs on (unless it crashes or stalls) to its time limit, one race per
   lap: cut each trace at the race's `finish_time_ms`.
 

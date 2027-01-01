@@ -55,6 +55,8 @@ def saved_policy_paths(weights_file: str) -> list[str]:
         "trainer_state.npz",
         "es_theta.npy",
         "run_progress.json",
+        "best_lap_trace.json.gz",  # a game's fastest lap and its counters (TMNF, issue #723)
+        "best_lap_state.json",
     ]
     # resume/ holds the latest learner state of a q_learning run under a run budget.
     resume = [os.path.join("resume", name) for name in [*weights, "trainer_state.npz"]]

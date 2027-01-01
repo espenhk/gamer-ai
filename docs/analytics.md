@@ -39,8 +39,20 @@ Which episodes carry a trajectory (`GreedySimResult.trace`):
 |---|---|
 | hill climbing, Q-learning family | every episode |
 | CMA-ES, genetic | one per generation |
-| SB3 (PPO, SAC, ...) | an evenly thinned sample of at most about 400, plus recent new bests |
+| SB3 (PPO, SAC, ...) | an evenly thinned sample of at most about 400, plus recent new bests; TMNF also keeps the first finished and the fastest lap |
 | AlphaZero | none |
+
+TMNF traces also hold the race time of each sample (`time_ms`). Their `throttle_state` has one
+entry per `throttle_every` env steps: every step in the framework loops; in SB3 runs one per
+position sample, as applied to the game (accel and brake 0/1, steer -1 to 1). SB3 runs saved
+before #723 have no controls.
+
+`best_lap_trace.png` (TMNF) shows the lap of `best_lap_trace.json.gz` when the run has one (every
+tick, real controls), else the fastest traced finished lap, cut at its finish: the path
+against the centre line coloured by speed (seen from above; `trajectory_overlay.png` plots world
+x/z unflipped, so it is mirrored), sideways distance and speed next to the first finished lap, and
+throttle, brake and steering where recorded. Lap times are taken at 98% centre-line progress, not
+at the line (#599, #632).
 
 The speed map also needs `RunTrace.speed_trace`: TMNF runs saved before #560, and SB3 runs saved
 before it, have none (nor, for SB3, progress or finish times), so those plots are skipped.

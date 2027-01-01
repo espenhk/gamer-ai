@@ -38,7 +38,15 @@ STATE_FILE = ".long_run_state.json"  # local bookkeeping, never stored
 _GZIP_ABOVE = 1_000_000
 _REPLAY_SUFFIX = "_sb3_replay_buffer.pkl"
 # Resume needs these: they are never dropped to make room.
-_ESSENTIAL_NAMES = ("run_progress.json", "es_theta.npy", "training_params.yaml", "reward_config.yaml", "RUN_COMPLETE")
+_ESSENTIAL_NAMES = (
+    "run_progress.json",
+    "es_theta.npy",
+    "training_params.yaml",
+    "reward_config.yaml",
+    "RUN_COMPLETE",
+    "best_lap_trace.json.gz",
+    "best_lap_state.json",
+)
 _ESSENTIAL_PREFIXES = ("policy_weights", "trainer_state")
 # Over the total cap, the other files are kept in this order of top-level directory.
 _KEEP_ORDER = {"chunks": 0, "results": 1, "recordings": 3, "replays": 4}

@@ -244,6 +244,7 @@ def _run_episode(
     pos_z: list[float] = []
     throttle_state: list = []
     speed_trace: list[float] = []
+    time_ms: list[int] = []
     prev_obs = obs
     lateral_offset_sum = 0.0
     lateral_offset_steps = 0
@@ -333,6 +334,8 @@ def _run_episode(
             pos_z.append(float(info.get("pos_z", 0.0)))
             if "speed_ms" in info:
                 speed_trace.append(float(info["speed_ms"]))
+            if "race_time_ms" in info:
+                time_ms.append(int(info["race_time_ms"]))
 
         if terminated or truncated:
             _print_episode_summary(info, steps, total_reward, truncated)
@@ -374,6 +377,7 @@ def _run_episode(
         mean_lateral_offset_m=mean_lateral_offset_m,
         canonical_score=canonical_score,
         speed_trace=speed_trace,
+        time_ms=time_ms,
     )
     return EpisodeResult(
         reward=total_reward,

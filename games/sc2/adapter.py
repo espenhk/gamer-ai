@@ -68,6 +68,21 @@ def _check_masked_map_actions(map_name: str, policy_type: str, fn_subset, initia
         )
 
 
+def _check_spread_line(map_name: str, policy_type: str, fn_subset, params) -> None:
+    """Reject bad ``spread_line_params``, and ``spread_line`` on a map without enemies."""
+    from games.sc2.actions import SPREAD_LINE_FN_IDX, resolve_fn_subset
+    from games.sc2.client import _NEUTRAL_TARGET_MAPS
+    from games.sc2.spread import SpreadLineParams
+
+    SpreadLineParams.from_config(params)
+    # The economy minigames have no enemies either.
+    no_enemies = _NEUTRAL_TARGET_MAPS | {"BuildMarines", "CollectMineralsAndGas"}
+    if policy_type not in ("sc2_genetic", "sc2_cmaes") or map_name not in no_enemies:
+        return
+    if SPREAD_LINE_FN_IDX in resolve_fn_subset(fn_subset):
+        raise ValueError(f"fn_subset has spread_line, which lines up against enemy units; {map_name} has none.")
+
+
 # ---------------------------------------------------------------------------
 # Picklable env factory (used by framework.parallel_eval for issue #229)
 # ---------------------------------------------------------------------------
@@ -202,6 +217,8 @@ class SC2Adapter:
             training_params["policy_params"] = pp
         pp["_agent_race"] = training_params.get("agent_race", "random")
         _check_masked_map_actions(map_name, policy_type, pp.get("fn_subset"), pp.get("initial_fn_bias"))
+        spread_line_params = training_params.get("spread_line_params")
+        _check_spread_line(map_name, policy_type, pp.get("fn_subset"), spread_line_params)
 
         if policy_type == "sc2_cnn":
             screen_layers = training_params.get("screen_layers") or []
@@ -233,6 +250,7 @@ class SC2Adapter:
             screen_layers=screen_layers,
             minimap_layers=minimap_layers,
             obs_spec_preset=obs_spec_preset,
+            spread_line_params=spread_line_params,
             enable_belief=enable_belief,
             max_apm=training_params.get("max_apm"),
             apm_burst_s=training_params.get("apm_burst_s", 2.0),

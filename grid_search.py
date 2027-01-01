@@ -89,6 +89,7 @@ _ABBREV = {
     "minimap_size": "mms",
     "minimap_layers": "mml",
     "obs_spec_preset": "osp",
+    "spread_line_params": "spl",
     "enable_belief": "eb",
     "self_play": "slp",
     "max_apm": "apm",

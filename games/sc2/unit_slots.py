@@ -21,6 +21,8 @@ from typing import Any
 
 import numpy as np
 
+from games.sc2.spread import SpreadLine
+
 N_OWN_SLOTS = 10
 N_TARGETS = 5
 
@@ -136,11 +138,15 @@ class UnitSlots:
         self._selections: list[tuple[int, tuple[float, float, float, float]] | None] = [None] * N_OWN_SLOTS
         #: Screen ``(x, y)`` of ``target_0..`` in the last observation.
         self.targets: list[tuple[float, float]] = []
+        #: ``spread_line`` state of the same player; None unless the preset has it.
+        self.spread: SpreadLine | None = None
 
     def reset(self) -> None:
         self._previous = [None] * N_OWN_SLOTS
         self._selections = [None] * N_OWN_SLOTS
         self.targets = []
+        if self.spread is not None:
+            self.spread.reset()
 
     def selection(self, slot: int) -> tuple[int, tuple[float, float, float, float]] | None:
         """``(unit count, (x_min, y_min, x_max, y_max))`` of *slot*, or None if empty.
@@ -227,7 +233,8 @@ def unit_slot_features(
     ranked by distance to any selected own unit (to any own unit when none is
     selected), and ``own_{i}_busy``, the share of the slot's units that have an
     order, is added.  Target positions are kept in ``slots.targets``.
-    Absent slots and targets are all zeros.
+    Absent slots and targets are all zeros.  With ``slots.spread`` set, that
+    state is updated and ``spread_unplaced`` / ``spread_available`` are added.
     """
     out = {f"own_{i}_{f}": 0.0 for i in range(N_OWN_SLOTS) for f in OWN_FIELDS}
     out.update({f"own_{i}_selected": 0.0 for i in range(N_OWN_SLOTS)})
@@ -247,9 +254,14 @@ def unit_slot_features(
     is_own = units[:, _ALLIANCE] == _SELF
     own = units[is_own]
     own_rows = np.column_stack([own[:, _X], own[:, _Y], own[:, _HEALTH_RATIO] / 255.0])
+    tags = unit_tags(units, raw_units)
+    if slots.spread is not None:
+        slots.spread.observe(units, tags)
+        out["spread_unplaced"] = float(slots.spread.unplaced)
+        out["spread_available"] = float(slots.spread.available)
     selected = own[:, _IS_SELECTED] != 0
     busy = own[:, _ORDER_LENGTH] > 0 if own.shape[1] > _ORDER_LENGTH else np.zeros(len(own), dtype=bool)
-    groups, members, rows = _group_units(own_rows, unit_tags(units, raw_units)[is_own], N_OWN_SLOTS)
+    groups, members, rows = _group_units(own_rows, tags[is_own], N_OWN_SLOTS)
     extra = np.array(
         [[*own_rows[r, :2].min(axis=0), *own_rows[r, :2].max(axis=0), selected[r].mean(), busy[r].mean()] for r in rows]
     ).reshape(len(rows), 6)

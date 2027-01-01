@@ -27,12 +27,14 @@ from games.sc2.actions import (
     FUNCTION_IDS,
     MOVE_TARGET_FUNCTION_IDS,
     SLOT_FUNCTION_IDS,
+    SPREAD_LINE_FN_IDX,
     TARGET_FUNCTION_IDS,
     action_to_function_call,
     fn_ids_for_race,
     pysc2_function,
 )
 from games.sc2.obs_spec import get_spec
+from games.sc2.spread import SpreadLine, SpreadLineParams
 from games.sc2.tech_tree import (
     GEYSER_NAMES,
     PRECONDITIONS,
@@ -399,6 +401,7 @@ class SC2Client:
         extreme_random_run_count: int = 0,
         self_play: bool = False,
         opponent_policy: Any = None,
+        spread_line_params: dict | None = None,
     ) -> None:
         self._map_name = map_name
         self._masked_fn_ids = masked_fn_ids(map_name)
@@ -446,6 +449,12 @@ class SC2Client:
         self._last_target_xy: tuple[float, float] | None = None
         self._unit_slots = UnitSlots()
         self._opponent_unit_slots = UnitSlots()
+        # move_attack_spread preset: the spread_line action (issue #691).
+        self._use_spread: bool = "spread_unplaced" in _obs_name_set
+        spread_params = SpreadLineParams.from_config(spread_line_params)
+        if self._use_spread:
+            for slots in (self._unit_slots, self._opponent_unit_slots):
+                slots.spread = SpreadLine(spread_params, screen_size)
         self._cumulative_score: float = 0.0
         self._explored_mask: np.ndarray | None = None
         self._available_actions: set[int] | None = None
@@ -1160,6 +1169,33 @@ class SC2Client:
         fn_id = int(getattr(pysc2_actions.FUNCTIONS, FUNCTION_IDS[sent]).id)
         return pysc2_actions.FunctionCall(fn_id, [[int(np.clip(round(float(queue)), 0, 1))], [x, y]])
 
+    def _spread_call(self, unit_slots: UnitSlots) -> Any:
+        """Translate one use of ``spread_line`` into a PySC2 ``FunctionCall``.
+
+        A selection reports ``spread_line`` as :attr:`last_fn_idx`, the move
+        reports ``Move_screen`` with its click, and a wait is a ``no_op``.
+        """
+        from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
+
+        spread = unit_slots.spread
+        kind, point = ("wait", None) if spread is None else spread.next_order()
+        name = {"select": "select_point", "move": "Move_screen", "select_army": "select_army"}.get(kind, "no_op")
+        fn_id = int(getattr(pysc2_actions.FUNCTIONS, name).id)
+        if name == "no_op" or (self._available_actions is not None and fn_id not in self._available_actions):
+            self._last_fn_idx = 0
+            return pysc2_actions.FunctionCall(int(pysc2_actions.FUNCTIONS.no_op.id), [])
+        self._last_fn_idx = SPREAD_LINE_FN_IDX
+        logger.debug("Action: spread_line  %s %s", name, point)
+        if name == "select_army":
+            return pysc2_actions.FunctionCall(fn_id, [[0]])
+        assert point is not None
+        top = self._screen_size - 1
+        x, y = (int(np.clip(v, 0, top)) for v in point)
+        if name == "Move_screen":
+            self._last_fn_idx = _MOVE_FN_IDX
+            self._last_target_xy = (x / max(top, 1), y / max(top, 1))
+        return pysc2_actions.FunctionCall(fn_id, [[0], [x, y]])
+
     def _action_to_call(self, action: np.ndarray, unit_slots: UnitSlots | None = None) -> Any:
         """Translate a 4-vector action to a PySC2 ``FunctionCall``.
 
@@ -1178,11 +1214,15 @@ class SC2Client:
         from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
 
         self._last_target_xy = None
+        slots = self._unit_slots if unit_slots is None else unit_slots
+        if int(action[0]) == SPREAD_LINE_FN_IDX:
+            return self._spread_call(slots)
+        if int(action[0]) != 0 and slots.spread is not None:
+            slots.spread.interrupt()
         if int(action[0]) in TARGET_FUNCTION_IDS:
-            slots = self._unit_slots if unit_slots is None else unit_slots
             return self._target_order_call(int(action[0]), action[3], slots)
         if int(action[0]) in SLOT_FUNCTION_IDS:
-            return self._slot_selection_call(int(action[0]), self._unit_slots if unit_slots is None else unit_slots)
+            return self._slot_selection_call(int(action[0]), slots)
         if int(action[0]) in self._masked_fn_ids:
             # Policies that ignore the mask must not fall into the trap either.
             logger.debug("Action %s is masked on %s; issuing no_op.", FUNCTION_IDS[int(action[0])], self._map_name)
@@ -1426,6 +1466,10 @@ class SC2Client:
             info["available_target_fn_ids"] = self._available_target_fn_ids(
                 self._unit_slots if unit_slots is None else unit_slots
             )
+        if self._use_spread:
+            spread = (self._unit_slots if unit_slots is None else unit_slots).spread
+            usable = spread is not None and spread.available
+            info["available_spread_fn_ids"] = {SPREAD_LINE_FN_IDX} if usable else set()
         self_attack_range_px = self._self_attack_range_px(ob)
         if self_attack_range_px is not None:
             info["self_attack_range_px"] = self_attack_range_px

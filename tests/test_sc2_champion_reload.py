@@ -20,7 +20,13 @@ import games.sc2.sc2_policies  # noqa: F401 — registers the other sc2_* policy
 from framework.policies import POLICY_REGISTRY, start_evaluation
 from games.sc2 import benchmark, play
 from games.sc2 import eval as sc2_eval
-from games.sc2.actions import DISCRETE_ACTIONS, FUNCTION_IDS, SLOT_FUNCTION_IDS, TARGET_FUNCTION_IDS
+from games.sc2.actions import (
+    DISCRETE_ACTIONS,
+    FUNCTION_IDS,
+    SLOT_FUNCTION_IDS,
+    SPREAD_LINE_FN_IDX,
+    TARGET_FUNCTION_IDS,
+)
 from games.sc2.adapter import SC2Adapter
 from games.sc2.belief_schema import extend_obs_spec, load_belief_config
 from games.sc2.obs_spec import get_spec
@@ -31,6 +37,7 @@ _ALL_AVAILABLE = {
     "available_fn_ids": set(FUNCTION_IDS),
     "available_slot_fn_ids": set(SLOT_FUNCTION_IDS),
     "available_target_fn_ids": set(TARGET_FUNCTION_IDS),
+    "available_spread_fn_ids": {SPREAD_LINE_FN_IDX},
 }
 
 
@@ -58,6 +65,13 @@ CASES = {
     # CMA-ES keeps a full covariance matrix, so not the whole function set here
     "sc2_cmaes": _params("sc2_cmaes", population_size=4, initial_sigma=0.7, fn_subset=list(range(40))),
     "sc2_cmaes/subset": _params("sc2_cmaes", population_size=4, **_TARGETS, **_BIAS),
+    "sc2_cmaes/spread": _params(
+        "sc2_cmaes",
+        preset="move_attack_spread",
+        fn_subset="minigame_spread",
+        population_size=4,
+        initial_fn_bias={"spread_line": 4.0, "attack_target_0": 2.0},
+    ),
     "sc2_hierarchical": _params("sc2_hierarchical", race="terran", **_POPULATION),
     "sc2_neural_net": _params("sc2_neural_net", hidden_sizes=[24]),
     "sc2_reinforce": _params("sc2_reinforce", hidden_sizes=[24], spatial_std=0.3, baseline="running_mean"),
@@ -70,6 +84,7 @@ CASES = {
 RACE_FROM_CONFIG = [k for k in CASES if k.split("/")[0] in ("sc2_genetic", "sc2_cmaes", "sc2_hierarchical", "sc2_lstm")]
 RACE_FROM_CONFIG.remove("sc2_genetic/subset")  # its subset holds no race-specific function
 RACE_FROM_CONFIG.remove("sc2_cmaes/subset")
+RACE_FROM_CONFIG.remove("sc2_cmaes/spread")
 
 
 def _spec(params):

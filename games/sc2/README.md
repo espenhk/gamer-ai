@@ -86,7 +86,8 @@ Key config parameters:
 | `screen_size` | `64` | Screen resolution in pixels |
 | `minimap_size` | `64` | Minimap resolution in pixels |
 | `in_game_episode_s` | `120.0` | Wall-clock seconds before truncation (use `600.0` for ladder maps) |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default), `"move_attack_targets"` (94 dims, never a default). Unset = map-name default. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default), `"move_attack_targets"` (94 dims, never a default), `"move_attack_spread"` (96 dims, never a default). Unset = map-name default. |
+| `spread_line_params` | *(see [spread line](#spread-line-issue-691))* | `standoff_px`, `gap_px` and `hold` of the `spread_line` action. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channels for `sc2_cnn`. Concatenated with screen channels; requires `screen_size == minimap_size`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt mutation scale during the greedy phase. |
@@ -123,7 +124,7 @@ For `sc2_genetic` and `sc2_cmaes` (the policies that take [`fn_subset`](#functio
 | `CollectMineralShards` | `move_attack_targets` | `[no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]` plus the [starting prior](#starting-prior-initial_fn_bias) | 92 from a hand-set `move_target_0` start; not shown from the default start |
 | `FindAndDefeatZerglings` | `move_attack` | `minigame_move` | untested |
 | `DefeatRoaches` | `move_attack_targets` | `minigame_targets` | untested |
-| `DefeatZerglingsAndBanelings` | `move_attack_targets` | `minigame_targets` | untested |
+| `DefeatZerglingsAndBanelings` | `move_attack_spread` | `minigame_spread` plus `initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}` ([spread line](#spread-line-issue-691)) | 129 ± 49 from the start of the search, without training (20 episodes; attacking as one ball scored 36) |
 | `CollectMineralsAndGas` | `minigame` | unset (`all`) | untested |
 | `BuildMarines` | `minigame` | unset (`all`) | untested |
 
@@ -160,7 +161,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Six named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (323 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) and `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Seven named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (103 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)).
 
 ### How a step's observation is built
 
@@ -182,6 +183,7 @@ obs_spec_preset: rich         # 323 dims — research-tier superset
 # obs_spec_preset: move_attack  # 74 dims — unit slots and nearest targets
 # obs_spec_preset: move_attack_split  # 84 dims — the same plus which slots are selected
 # obs_spec_preset: move_attack_targets  # 94 dims — targets ranked from the selection, plus busy flags
+# obs_spec_preset: move_attack_spread  # 96 dims — the same plus the spread_line state
 ```
 
 Leave it unset for the historic map-based default. Setting `rich` explicitly upgrades any map (including minigames) to the full superset.
@@ -517,6 +519,80 @@ shard and on a roach, `order_length` behind `own_{i}_busy`, and `attack_target_0
 movement in 12 trials). **Not settled**: whether a move onto a unit follows it once it walks away.
 
 **Other policies.** Only `sc2_genetic` and `sc2_cmaes`. With `--bc`, no replay action maps to a target order, so those rows start at zero.
+
+### Spread line (issue #691)
+
+`spread_line` sends the own units to a line in front of the enemy. A scripted
+player that did this at every wave of `DefeatZerglingsAndBanelings` scored
+129 ± 49, spreading once scored 70 ± 7 and attacking as one ball 36 ± 16
+(20 episodes each, issue #639). "`spread_line` when offered, else
+`attack_target_0`" scores 129.2 ± 49.3 in the game, the same as the script seed
+by seed (SC2 4.10, 20 episodes).
+
+```yaml
+# training_params.yaml
+map_name: DefeatZerglingsAndBanelings
+obs_spec_preset: move_attack_spread
+# spread_line_params: {standoff_px: 18, gap_px: 9, hold: true}
+policy_params:
+  fn_subset: minigame_spread
+  initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}
+```
+
+One action id covers the whole manoeuvre, and each use sends at most one order:
+
+1. For each own unit in turn: select it, then on the next use move it to its
+   point. If another order (not `no_op`) comes in between, the unit is selected
+   again.
+2. While any unit has an order, wait (`no_op`), so that an attack order does not
+   pull the line apart or restart a fight. Between waves it also waits. Units
+   that block each other keep a move order for ever, so after 5 observations in
+   which no own unit moved and none had a weapon cooldown, orders are no longer
+   waited for.
+3. Reselect the army, so that the next order goes to every unit.
+
+Then the action is masked until a unit gets an order again (it waits through it)
+or a new wave appears. A policy that picks `spread_line` whenever it is offered
+and `attack_target_0` otherwise therefore plays the measured script, with one
+difference: the script attacked the nearest baneling first, `attack_target_0`
+attacks the nearest target. In the game this made no difference (10 episodes).
+The bias above starts a search from that policy.
+
+The line stands `standoff_px` short of the enemy centroid, perpendicular to the
+line between the two centroids, with `gap_px` between units, ordered by where
+each unit already stands along it. It is planned at the first use of a wave; a
+wave is new when the visible enemy count rises by more than 3 in one step.
+
+| `spread_line_params` key | Default | Meaning |
+|---|---|---|
+| `standoff_px` | 18 | Distance from the enemy centroid to the line, in pixels of a 64-pixel screen (scaled with `screen_size`) |
+| `gap_px` | 9 | Distance between neighbouring units, same unit |
+| `hold` | true | `false`: no waiting; the army is reselected and the action masked as soon as the last unit is ordered |
+
+The 9-pixel gap and 18-pixel standoff are the measured values. `hold: false`
+scored 81.0 ± 19.7, against 138.9 with `hold` on the same 10 seeds.
+
+The action needs visible enemies. The adapter rejects it on the minigames that
+have none (`MoveToBeacon`, `CollectMineralShards`, `BuildMarines`,
+`CollectMineralsAndGas`). On a map where the enemy is not visible at the start
+(`FindAndDefeatZerglings`) it only waits until an enemy comes on screen, so use
+`hold: false` there or leave it out.
+
+**`move_attack_spread` (96 dims)** is `move_attack_targets` (inputs 0–93,
+unchanged) plus `spread_unplaced` (own units not yet ordered to the line, scaled
+by 10) and `spread_available` (1 while the action is offered).
+
+`minigame_spread` is `Move_screen` (the retreat: the policy chooses the point),
+`attack_target_0` and `spread_line`: 3 functions and 480 weights under
+`sc2_cmaes`, against 2,444 for `minigame_targets`. It needs no `select_army`
+(step 3 reselects) and no `no_op` (step 2 waits). A `Move_screen` while
+`spread_line` is waiting moves only the selected units, which until step 3 is the
+last unit placed.
+
+A ready-made run is in `config/long_cmaes_dzb_spread.yaml`.
+
+Replay extraction for behaviour cloning leaves the two spread inputs at 0, and
+demonstrations never contain the action.
 
 ## Rewards
 
@@ -908,6 +984,7 @@ functions a map needs. It changes the action head only; observations are unaffec
 | `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` (`Attack_screen` is masked on `CollectMineralShards`) | 90 |
 | `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs own-unit slots, use it with `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
 | `minigame_targets` | `minigame_split` plus `move_target_0..4` and `attack_target_0..4`; needs `move_attack_targets` ([target orders](#target-orders-issue-649)) | not usable (needs slots) |
+| `minigame_spread` | `Move_screen`, `attack_target_0`, `spread_line`; needs `move_attack_spread` ([spread line](#spread-line-issue-691)) | not usable (needs slots) |
 | a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
 
 ```yaml
@@ -1443,7 +1520,8 @@ game-agnostic `--bc` section under **Running** above and in
 | `step_mul` | `1` | Game ticks per env step. `1` = finest granularity; the policy can act every engine tick (22.4 ticks/s). Higher values coarsen control and raise the effective APM ceiling (e.g. `step_mul=8` ≈ 168 game-time APM max). With `step_mul=1`, `max_apm` is the sole throttle on action rate. |
 | `screen_size`, `minimap_size` | `64` | Square feature-layer resolutions. |
 | `in_game_episode_s` | `120.0` | Seconds before truncation; use `600.0` for ladder maps. |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims), `"move_attack_targets"` (94 dims). Unset = minigame names → minigame, others → ladder. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims), `"move_attack_targets"` (94 dims), `"move_attack_spread"` (96 dims). Unset = minigame names → minigame, others → ladder. |
+| `spread_line_params` | *(see [spread line](#spread-line-issue-691))* | `standoff_px`, `gap_px` and `hold` of the `spread_line` action. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channel names to concatenate with screen channels for `sc2_cnn`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt `mutation_scale` during the greedy phase. |
@@ -1579,6 +1657,7 @@ Six preset specs, opt-in via the `obs_spec_preset` training param:
 | `move_attack` | 74 | Opt-in only | 10 own-unit slots, 5 nearest targets and a few scalars for the move-and-attack minigames; see [the preset](#preset-move_attack-74-dims). |
 | `move_attack_split` | 84 | Opt-in only | `move_attack` plus one "selected" input per own-unit slot; see [slot selection](#slot-selection-issue-641). |
 | `move_attack_targets` | 94 | Opt-in only | `move_attack_split` with targets ranked from the selection, plus one "busy" input per own-unit slot; see [target orders](#target-orders-issue-649). |
+| `move_attack_spread` | 96 | Opt-in only | `move_attack_targets` plus two `spread_line` state inputs; see [spread line](#spread-line-issue-691). |
 
 Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under `ladder` or `rich`, and the new feature weights default to zero.
 

@@ -47,6 +47,7 @@ from games.sc2.actions import (
     FUNCTION_IDS,
     MOVE_TARGET_FUNCTION_IDS,
     SLOT_FUNCTION_IDS,
+    SPREAD_LINE_FN_IDX,
 )
 from games.sc2.apm_limiter import ApmLimiter
 from games.sc2.client import SC2Client
@@ -153,6 +154,7 @@ class SC2Env(BaseGameEnv):
         realtime: bool = False,
         self_play: bool = False,
         opponent_policy: Any = None,
+        spread_line_params: dict | None = None,
     ) -> None:
         super().__init__()
 
@@ -234,6 +236,7 @@ class SC2Env(BaseGameEnv):
             extreme_random_run_count=extreme_random_run_count,
             self_play=self_play,
             opponent_policy=opponent_policy,
+            spread_line_params=spread_line_params,
         )
 
         # APM limiter — None when no limit is requested.
@@ -499,6 +502,7 @@ class SC2Env(BaseGameEnv):
                 categories = {
                     **FN_IDX_TO_CATEGORY,
                     **dict.fromkeys(SLOT_FUNCTION_IDS, "move"),
+                    SPREAD_LINE_FN_IDX: "move",
                     **dict.fromkeys(MOVE_TARGET_FUNCTION_IDS, "move"),
                     **dict.fromkeys(ATTACK_TARGET_FUNCTION_IDS, "attack"),
                 }
@@ -672,6 +676,7 @@ def make_env(
     extreme_random_run_count: int = 0,
     self_play: bool = False,
     opponent_policy: Any = None,
+    spread_line_params: dict | None = None,
 ) -> SC2Env:
     """Factory that wires up an :class:`SC2Env` from an experiment directory.
 
@@ -702,4 +707,5 @@ def make_env(
         extreme_random_run_count=extreme_random_run_count,
         self_play=self_play,
         opponent_policy=opponent_policy,
+        spread_line_params=spread_line_params,
     )

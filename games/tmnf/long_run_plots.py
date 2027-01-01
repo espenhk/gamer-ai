@@ -25,6 +25,7 @@ try:
     from matplotlib.cm import ScalarMappable
     from matplotlib.collections import LineCollection
     from matplotlib.colors import LinearSegmentedColormap, Normalize, PowerNorm
+    from matplotlib.path import Path
     from matplotlib.ticker import FuncFormatter, MaxNLocator
 
     _HAS_MPL = True
@@ -63,6 +64,8 @@ _MEDAL_COLORS = {"bronze": "#8c5a2b", "silver": "#6e6e6e", "gold": "#b8860b", "a
 _MAX_MEDAL_EXTENSION = 0.5
 # Places for the personal-best label (points from its episode to the label's bottom), in order of preference.
 _PB_LABEL_OFFSETS = (-16, -28, 5, 17, -40, 29)
+# Further places tried when the median curve is in the way of all of those.
+_PB_LABEL_EXTRA_OFFSETS = (-22, -34, 11, 23, 41, 53)
 
 _REASONS = {
     "finish": _GREEN,
@@ -321,7 +324,41 @@ def _clear_medal_lines(ax: Axes, note, y: float) -> None:
             return
 
 
-def _draw_finish_times(ax: Axes, run: _Run) -> None:
+def _clear_median_curve(ax: Axes, note, median) -> None:
+    """Move *note* to a place clear of both the *median* curve and the medal lines.
+
+    Measures the drawn label, so call it once the figure has its final layout.
+    The label stays where it is if it is already clear, or if no place is.
+    """
+    ax.figure.draw_without_rendering()
+    curve = Path(median.get_transform().transform(median.get_xydata()))
+    medals = [
+        ax.transData.transform((0, line.get_ydata()[0]))[1] for line in ax.get_lines() if line.get_linestyle() == "-."
+    ]
+    margin = 2 * ax.figure.dpi / 72  # the label's white box and half a line width
+
+    def is_clear() -> bool:
+        box = note.get_window_extent().padded(margin)
+        inside = ax.bbox.contains(box.x0, box.y0) and ax.bbox.contains(box.x1, box.y1)
+        # A one-point median (drawn as a dot) has no segment to intersect.
+        covered = curve.intersects_bbox(box, filled=False) or any(box.contains(*v) for v in curve.vertices)
+        return inside and not covered and not any(box.y0 <= y <= box.y1 for y in medals)
+
+    if is_clear():
+        return
+    fallback = note.get_position(), note.get_horizontalalignment()
+    for dx, align in ((-8, "right"), (8, "left")):  # left of the episode, else right of it
+        note.set_horizontalalignment(align)
+        for bottom in (*_PB_LABEL_OFFSETS, *_PB_LABEL_EXTRA_OFFSETS):
+            note.set_position((dx, bottom))
+            if is_clear():
+                return
+    note.set_position(fallback[0])
+    note.set_horizontalalignment(fallback[1])
+
+
+def _draw_finish_times(ax: Axes, run: _Run):
+    """Draw the panel; return ``(label, median line)`` for :func:`_clear_median_curve`, or None."""
     done = np.flatnonzero(~np.isnan(run.finish_time))
     ax.set_xlim(1, max(run.n, 2))
     ax.set_xlabel("Episode")
@@ -332,7 +369,7 @@ def _draw_finish_times(ax: Axes, run: _Run) -> None:
         if run.finished.any():
             note = "Laps completed, but no lap times were recorded"
         ax.text(0.5, 0.5, note, ha="center", va="center", transform=ax.transAxes)
-        return
+        return None
     shown = _sample(list(done), _MAX_SCATTER)
     ax.scatter(run.episode[shown], run.finish_time[shown], s=6, color=_GREY, alpha=0.35, label="finishes (sample)")
     edges = _bin_edges(run.n, 50)
@@ -342,7 +379,7 @@ def _draw_finish_times(ax: Axes, run: _Run) -> None:
         if np.any(~np.isnan(chunk)):
             mid.append((a + b) / 2)
             med.append(np.nanmedian(chunk))
-    ax.plot(mid, med, color=_BLUE, linewidth=1.8, marker="." if len(mid) < 3 else None, label="median")
+    (median,) = ax.plot(mid, med, color=_BLUE, linewidth=1.8, marker="." if len(mid) < 3 else None, label="median")
     pbs = _pb_indices(run.finish_time)
     xs = run.episode[pbs].tolist() + [run.n]
     ys = run.finish_time[pbs].tolist()
@@ -369,6 +406,7 @@ def _draw_finish_times(ax: Axes, run: _Run) -> None:
     _clear_medal_lines(ax, note, lo)
     ax.grid(alpha=0.25)
     ax.legend(fontsize=7, loc="upper right", ncol=2)
+    return note, median
 
 
 # ---------------------------------------------------------------------------
@@ -516,9 +554,11 @@ def plot_finish_progression(data: ExperimentData, results_dir: str) -> None:
     fig, (top, bottom) = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
     _draw_finish_rate(top, run)
     top.set_xlabel("")
-    _draw_finish_times(bottom, run)
+    placed = _draw_finish_times(bottom, run)
     top.set_title(f"{run.name}: finish rate and finish time ({int(run.finished.sum()):,} finishes)")
     fig.tight_layout()
+    if placed:
+        _clear_median_curve(bottom, *placed)
     _save(fig, results_dir, "finish_progression.png")
 
 
@@ -714,7 +754,7 @@ def plot_long_run_dashboard(data: ExperimentData, results_dir: str) -> None:
     _draw_finish_rate(axes[1][1], run)
     axes[1][1].set_title("Finish rate")
 
-    _draw_finish_times(axes[2][0], run)
+    placed = _draw_finish_times(axes[2][0], run)
     axes[2][0].set_title("Finish time and personal bests")
 
     traces = _traced(run)
@@ -728,6 +768,8 @@ def plot_long_run_dashboard(data: ExperimentData, results_dir: str) -> None:
         ax.set_axis_off()
     ax.set_title("Paths by training time")
     fig.suptitle(f"{run.name}\n{_headline(run)}", fontsize=13)
+    if placed:
+        _clear_median_curve(axes[2][0], *placed)
     _save(fig, results_dir, "long_run_dashboard.png")
 
 

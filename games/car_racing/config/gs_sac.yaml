@@ -5,8 +5,9 @@
 # Not a hyperparameter sweep — a single reproducible run that validates the
 # shared training loop actually converges on a known, externally-benchmarked
 # task before investing more compute in TMNF/SC2 (see issue #482). CarRacing
-# needs no external game binary and has a published "solved" threshold:
-# average reward >= 900 over 100 consecutive episodes.
+# needs no external game binary and has a published "solved" threshold: mean
+# standard score >= 900 over 100 consecutive episodes (the standard score is
+# Gymnasium's own reward, not the shaped training reward; see the README).
 #
 # Budget
 # ------
@@ -18,7 +19,7 @@
 # "solved". The "~800 by ~400K" figure this file used to cite is for
 # community PPO runs on CarRacing's *default pixel observation* with a CNN
 # policy — not a fair comparison against SAC over this integration's compact
-# 9-feature vector, so it was dropped as misleading. 500 episodes is a short
+# feature vector, so it was dropped as misleading. 500 episodes is a short
 # horizon for continuous-control SAC from scratch; total_timesteps=5_000_000
 # (5_000 episodes) is a more realistic budget. buffer_size is raised to
 # 1_000_000 to match (200_000 would only retain the most recent 4% of a 5M

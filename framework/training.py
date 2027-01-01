@@ -36,11 +36,14 @@ from framework.analytics import (
     compute_canonical_score,
     save_experiment_data_json,
 )
+from framework.discard import check_movable, discard_saved_policy
+from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
-from framework.obs_fingerprint import check_or_record_obs_fingerprint
+from framework.obs_fingerprint import check_or_record_obs_fingerprint, starts_over
 from framework.obs_spec import ObsSpec
 from framework.policies import (
+    LINEAR_OUTPUT_KEYS,
     POLICY_REGISTRY,
     BasePolicy,
     GeneticPolicy,
@@ -59,8 +62,42 @@ _TRACE_SAMPLE_EVERY = 2  # record position every N steps
 _stats_best: list[dict | None] = [None]  # mutable ref to best episode info for _log_periodic_stats
 
 
+#: Largest weight snapshot kept in ``GreedySimResult.weights``, counted in numbers.
+#: Every episode's record stays in memory and in ``experiment_data.json``, so a
+#: larger network's weights are not kept per episode (the policy still saves its
+#: champion).  The linear policies the weight-evolution plots read are well below.
+MAX_SIM_WEIGHT_VALUES = 2_000
+
+
+def _sim_weights(cfg: dict) -> dict | None:
+    """*cfg* if it holds at most ``MAX_SIM_WEIGHT_VALUES`` numbers, else ``None``."""
+    left = MAX_SIM_WEIGHT_VALUES
+    stack: list = [cfg]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            if len(item) > left:  # stop before walking a large array
+                return None
+            stack.extend(item)
+        elif isinstance(item, np.ndarray):
+            left -= item.size
+        elif isinstance(item, (int, float, np.number)):
+            left -= 1
+        if left < 0:
+            return None
+    return cfg
+
+
 def _trainer_state_path(weights_file: str) -> str:
     return _trainer_state_path_canonical(weights_file)
+
+
+def _mean_weights_path(weights_file: str) -> str:
+    """``policy_weights.yaml`` -> ``policy_weights_mean.yaml``, beside it."""
+    root, ext = os.path.splitext(weights_file)
+    return f"{root}_mean{ext}"
 
 
 # ---------------------------------------------------------------------------
@@ -217,7 +254,8 @@ def _run_episode(
         The info dict returned by ``env.reset()`` for this episode.
         Forwarded to ``policy.on_episode_start(info=reset_info)`` so
         that policies can prime state (e.g. available-actions masks)
-        before the first ``policy(obs)`` call.
+        before the first ``policy(obs)`` call.  With a warm-up, the info
+        of the last warm-up step is forwarded instead.
 
     Returns
     -------
@@ -234,11 +272,16 @@ def _run_episode(
     pos_z: list[float] = []
     throttle_state: list = []
     speed_trace: list[float] = []
+    time_ms: list[int] = []
     prev_obs = obs
     lateral_offset_sum = 0.0
     lateral_offset_steps = 0
 
-    policy.on_episode_start(info=reset_info or {})
+    # Warm-up steps never reach the policy, so with a warm-up the episode starts
+    # for it on the info of the last warm-up step (#593).
+    has_warmup = warmup_action is not None and warmup_steps > 0
+    if not has_warmup:
+        policy.on_episode_start(info=reset_info or {})
 
     def _batch_obs(obs_arr: np.ndarray) -> bool:
         return isinstance(obs_arr, np.ndarray) and obs_arr.ndim == 2
@@ -264,6 +307,8 @@ def _run_episode(
         next_obs, reward, terminated, truncated, info = env.step(action)
         total_reward += reward
         steps += 1
+        if in_warmup and (steps == warmup_steps or terminated or truncated):
+            policy.on_episode_start(info=info)
         lo = info.get("lateral_offset")
         if lo is not None:
             lateral_offset_sum += abs(float(lo))
@@ -317,6 +362,8 @@ def _run_episode(
             pos_z.append(float(info.get("pos_z", 0.0)))
             if "speed_ms" in info:
                 speed_trace.append(float(info["speed_ms"]))
+            if "race_time_ms" in info:
+                time_ms.append(int(info["race_time_ms"]))
 
         if terminated or truncated:
             _print_episode_summary(info, steps, total_reward, truncated)
@@ -358,6 +405,7 @@ def _run_episode(
         mean_lateral_offset_m=mean_lateral_offset_m,
         canonical_score=canonical_score,
         speed_trace=speed_trace,
+        time_ms=time_ms,
     )
     return EpisodeResult(
         reward=total_reward,
@@ -369,6 +417,9 @@ def _run_episode(
 
 
 def _print_episode_summary(info: dict, steps: int, total_reward: float, truncated: bool) -> None:
+    metrics = _episode_metrics_suffix(info)
+    if metrics:
+        logger.info("ep end  r=%+.1f  steps=%d%s", total_reward, steps, metrics)
     finished = bool(info.get("finished", False))
     outcome = "truncated" if truncated else ("finished" if finished else "terminated")
     skipped_frames = _episode_skipped_frames(info)
@@ -400,6 +451,18 @@ def _print_episode_summary(info: dict, steps: int, total_reward: float, truncate
         )
         return
     logger.debug("ep end  %s  r=%+.1f  steps=%d%s", outcome, total_reward, steps, skipped_suffix)
+
+
+def _episode_metrics_suffix(info: dict) -> str:
+    """Log-line text for a game's ``episode_metrics`` (``""`` when it reports none)."""
+    metrics = dict(info.get("episode_metrics") or {})
+    if not metrics:
+        return ""
+    if "episode_native_return" in info:
+        metrics = {"native_return": info["episode_native_return"], **metrics}
+    if info.get("finish_time_s") is not None:
+        metrics["finish_time_s"] = info["finish_time_s"]
+    return "".join(f"  {k}={v:.1f}" if isinstance(v, float) else f"  {k}={v}" for k, v in metrics.items())
 
 
 def _episode_skipped_frames(info: dict) -> int | None:
@@ -434,6 +497,9 @@ def _task_outcome(info: dict) -> tuple[float, bool]:
 def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
     """Collect per-game telemetry from an episode ``info`` dict (issue #444).
 
+    Games may also put a small dict of scalars in ``info["episode_metrics"]``;
+    its entries are copied in as they are.
+
     Returns the ``GreedySimResult.game_extras`` payload, or ``None`` when the
     game reports none of it.  The large series / build-order lists are kept
     only for improving sims so memory stays bounded across a long run.
@@ -454,6 +520,7 @@ def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
         extras["build_order"] = info.get("episode_build_order")
         extras["army_count_series"] = info.get("episode_army_series")
         extras["resource_series"] = info.get("episode_resource_series")
+    extras.update(info.get("episode_metrics") or {})
     extras = {k: v for k, v in extras.items() if v is not None}
     return extras or None
 
@@ -758,6 +825,105 @@ def _rescore_champion(
         old_reward,
     )
     return policy._champion_reward
+
+
+def _confirm_champion(
+    env,
+    policy,
+    previous: Any,
+    previous_reward: float,
+    *,
+    confirm_episodes: int,
+    seed: int | None,
+    evaluator: Any,
+    episode_time_limit_s: float | None,
+    warmup_action: np.ndarray | None,
+    warmup_steps: int,
+    live_monitor: Any,
+) -> tuple[bool, int]:
+    """Re-score a new champion against *previous* before it takes the title.
+
+    Called after the policy's update has replaced ``policy._champion``.  Both
+    play *confirm_episodes* further episodes (the same ones when *seed* is set)
+    and the challenger keeps the title only with a strictly higher mean there.
+    The generation episodes that picked it do not count.
+
+    With *seed* the champion reward stays on the generation episodes, where the
+    next generation re-scores it anyway.  Without it the stored reward is the
+    bar for later challengers, so it becomes the title holder's mean on the
+    confirmation episodes.
+
+    A random start's placeholder champion (``policy._placeholder`` with no
+    reward yet) has never been saved, so it is not defended: the first winner
+    takes the title and goes to disk.  A champion loaded from file also starts
+    without a reward, and is defended.
+
+    Returns ``(champion_changed, env_steps_played)``.
+    """
+    challenger, challenger_reward = policy._champion, policy._champion_reward
+    never_saved = previous is getattr(policy, "_placeholder", None) and not math.isfinite(previous_reward)
+    if previous is None or never_saved:
+        return True, 0
+    if challenger is previous:
+        if seed is None and math.isfinite(previous_reward):
+            # The champion out-scored itself (a genetic elite): luck, not a new bar.
+            policy._champion_reward = previous_reward
+            return False, 0
+        return True, 0
+    # Hold the title until the challenger has won it, so an interrupted
+    # confirmation leaves the old champion in place.
+    policy._champion, policy._champion_reward = previous, previous_reward
+
+    if evaluator is not None:
+        batch = _evaluate_with_evaluator(
+            evaluator,
+            [challenger, previous],
+            confirm_episodes,
+            warmup_action=warmup_action,
+            warmup_steps=warmup_steps,
+            episode_time_limit_s=episode_time_limit_s,
+            episode_seed=seed,
+        )
+        scores, steps = batch.rewards, batch.total_steps
+    else:
+        scores, steps = [], 0
+        for individual in (challenger, previous):
+            total = 0.0
+            for episode in range(confirm_episodes):
+                if seed is not None:
+                    env.set_episode_seed(seed, episode)
+                obs, reset_info = env.reset()
+                ep = _run_episode(
+                    env,
+                    individual,
+                    obs,
+                    warmup_action=warmup_action,
+                    warmup_steps=warmup_steps,
+                    reset_info=reset_info,
+                    live_monitor=live_monitor,
+                )
+                total += ep.reward
+                steps += ep.total_steps
+            scores.append(total / confirm_episodes)
+
+    new_score, old_score = scores
+    # A failed worker reports -inf: never swap on a comparison with one.
+    won = math.isfinite(new_score) and math.isfinite(old_score) and new_score > old_score
+    logger.info(
+        "  [confirm] challenger %+.1f vs champion %+.1f over %d episodes -- %s",
+        new_score,
+        old_score,
+        confirm_episodes,
+        "replaced" if won else "champion kept",
+    )
+    if won:
+        policy._champion = challenger
+        policy._champion_reward = challenger_reward
+    if seed is None:
+        score = new_score if won else old_score
+        if math.isfinite(score):
+            policy._champion_reward = float(score)
+    return won, steps
 
 
 def _reevaluate_incumbent(
@@ -1230,7 +1396,7 @@ def _greedy_loop(
                         total_steps=ep.total_steps,
                         trace=ep.trace,
                         canonical_score=ep.trace.canonical_score if ep.trace else None,
-                        weights=candidate.to_cfg(),
+                        weights=_sim_weights(candidate.to_cfg()),
                         final_track_progress=ep.info.get("track_progress", 0.0),
                         laps_completed=ep.info.get("laps_completed", 0),
                         mutation_scale=current_scale,
@@ -1404,7 +1570,7 @@ def _greedy_loop(
                     total_steps=best_ep.total_steps,
                     trace=best_ep.trace,
                     canonical_score=best_ep.trace.canonical_score if best_ep.trace else None,
-                    weights=best_cand.to_cfg(),
+                    weights=_sim_weights(best_cand.to_cfg()),
                     final_track_progress=best_ep.info.get("track_progress", 0.0),
                     laps_completed=best_ep.info.get("laps_completed", 0),
                     mutation_scale=current_scale,
@@ -1515,6 +1681,12 @@ def _generation_seed(seed_base: int, generation: int) -> int:
     return int(state[0]) % (2**31 - 1) + 1
 
 
+def _confirm_seed(seed_base: int, generation: int) -> int:
+    """Seed of *generation*'s confirmation episodes, apart from its ranking episodes."""
+    state = np.random.SeedSequence([seed_base, generation, 1]).generate_state(1)
+    return int(state[0]) % (2**31 - 1) + 1
+
+
 def _with_champion(policy: Any, individuals: list, episode_seed: int | None) -> list:
     """*individuals*, plus the champion when the generation shares episodes.
 
@@ -1570,6 +1742,7 @@ def _greedy_loop_cmaes(
     self_play_manager: Any = None,
     budget: RunBudget | None = None,
     episode_seed_base: int | None = None,
+    confirm_episodes: int = 0,
 ) -> GreedyLoopResult:
     """CMA-ES loop: sample λ offspring, evaluate each for eval_episodes episodes, update distribution.
 
@@ -1577,6 +1750,10 @@ def _greedy_loop_cmaes(
     the per-individual evaluation is dispatched to N worker processes
     (issue #229).  Evaluation stays generation-synchronous so the
     distribution update is byte-for-byte equivalent to the serial path.
+
+    With *confirm_episodes* > 0 a new champion must first beat the old one on
+    that many further episodes (:func:`_confirm_champion`).  The distribution
+    update is not affected.
     """
     budget = budget or RunBudget()
     pop_size = policy.population_size
@@ -1686,7 +1863,10 @@ def _greedy_loop_cmaes(
                     # With shared seeds the record's info and trace are those of
                     # the individual whose reward it holds, never an appended
                     # champion's.
-                    described = seed is None or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
+                    # A game with episode_metrics shows them next to the reward, so
+                    # they must come from the individual that earned it.
+                    legacy = seed is None and not (ep_last and "episode_metrics" in ep_last.info)
+                    described = legacy or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
                     if ep_last is not None and described:
                         last_info = ep_last.info
                         last_trace = ep_last.trace
@@ -1700,10 +1880,31 @@ def _greedy_loop_cmaes(
 
             if seed is not None:
                 rewards = _split_champion_reward(policy, rewards, individuals, len(offspring))
+            held = (getattr(policy, "_champion", None), policy.champion_reward)
             improved = policy.update_distribution(rewards)
+            if improved and confirm_episodes:
+                improved, confirm_steps = _confirm_champion(
+                    env,
+                    policy,
+                    *held,
+                    confirm_episodes=confirm_episodes,
+                    seed=None if episode_seed_base is None else _confirm_seed(episode_seed_base, gen),
+                    evaluator=evaluator,
+                    episode_time_limit_s=scaled_t,
+                    warmup_action=warmup_action,
+                    warmup_steps=warmup_steps,
+                    live_monitor=live_monitor,
+                )
+                total_steps += confirm_steps
             gen_best = max(rewards)
-            if gen_best > best_reward:
+            if confirm_episodes and seed is None and math.isfinite(policy.champion_reward):
+                # An unconfirmed score must not come back as the bar on resume.
+                best_reward = policy.champion_reward
+            elif gen_best > best_reward:
                 best_reward = gen_best
+            save_mean = getattr(policy, "save_mean", None)
+            if save_mean is not None:
+                save_mean(_mean_weights_path(weights_file))
             if improved:
                 policy.save(weights_file)
                 policy.save_trainer_state(_trainer_state_path(weights_file))
@@ -1739,7 +1940,7 @@ def _greedy_loop_cmaes(
                     total_steps=total_steps,
                     trace=last_trace,
                     canonical_score=last_trace.canonical_score if last_trace else None,
-                    weights=policy.to_cfg(),
+                    weights=_sim_weights(policy.to_cfg()),
                     final_track_progress=last_info.get("track_progress", 0.0),
                     laps_completed=last_info.get("laps_completed", 0),
                     termination_reason=last_info.get("termination_reason"),
@@ -1871,7 +2072,7 @@ def _greedy_loop_q_learning(
                     total_steps=ep.total_steps,
                     trace=ep.trace,
                     canonical_score=ep.trace.canonical_score if ep.trace else None,
-                    weights=cfg,
+                    weights=_sim_weights(cfg),
                     final_track_progress=ep.info.get("track_progress", 0.0),
                     laps_completed=ep.info.get("laps_completed", 0),
                     termination_reason=ep.info.get("termination_reason"),
@@ -1928,6 +2129,7 @@ def _greedy_loop_genetic(
     self_play_manager: Any = None,
     budget: RunBudget | None = None,
     episode_seed_base: int | None = None,
+    confirm_episodes: int = 0,
 ) -> GreedyLoopResult:
     """Genetic algorithm loop: N_pop episodes per generation.
 
@@ -1941,6 +2143,10 @@ def _greedy_loop_genetic(
     adjusted every ``ADAPT_WINDOW`` generations using a 1/5 success rule
     (same heuristic as the hill-climbing loop): if the champion improved in
     more than 1/5 of the recent window, scale up; if less, scale down.
+
+    With *confirm_episodes* > 0 a new champion must first beat the old one on
+    that many further episodes (:func:`_confirm_champion`).  Selection and
+    breeding are not affected.
     """
     budget = budget or RunBudget()
     if adaptive_mutation and episode_seed_base is not None:
@@ -2059,7 +2265,10 @@ def _greedy_loop_genetic(
                     # With shared seeds the record's info and trace are those of
                     # the individual whose reward it holds, never an appended
                     # champion's.
-                    described = seed is None or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
+                    # A game with episode_metrics shows them next to the reward, so
+                    # they must come from the individual that earned it.
+                    legacy = seed is None and not (ep_last and "episode_metrics" in ep_last.info)
+                    described = legacy or (len(rewards) <= n_ranked and ind_avg >= max(rewards))
                     if ep_last is not None and described:
                         last_info = ep_last.info
                         last_trace = ep_last.trace
@@ -2073,9 +2282,27 @@ def _greedy_loop_genetic(
 
             if seed is not None:
                 rewards = _split_champion_reward(policy, rewards, individuals, len(policy.population))
+            held = (getattr(policy, "_champion", None), policy.champion_reward)
             improved = policy.evaluate_and_evolve(rewards)
+            if improved and confirm_episodes:
+                improved, confirm_steps = _confirm_champion(
+                    env,
+                    policy,
+                    *held,
+                    confirm_episodes=confirm_episodes,
+                    seed=None if episode_seed_base is None else _confirm_seed(episode_seed_base, gen),
+                    evaluator=evaluator,
+                    episode_time_limit_s=scaled_t,
+                    warmup_action=warmup_action,
+                    warmup_steps=warmup_steps,
+                    live_monitor=live_monitor,
+                )
+                total_steps += confirm_steps
             gen_best = max(rewards)
-            if gen_best > best_reward:
+            if confirm_episodes and seed is None and math.isfinite(policy.champion_reward):
+                # An unconfirmed score must not come back as the bar on resume.
+                best_reward = policy.champion_reward
+            elif gen_best > best_reward:
                 best_reward = gen_best
             if improved:
                 policy.save(weights_file)
@@ -2128,7 +2355,7 @@ def _greedy_loop_genetic(
                     total_steps=total_steps,
                     trace=last_trace,
                     canonical_score=last_trace.canonical_score if last_trace else None,
-                    weights=policy.to_cfg(),
+                    weights=_sim_weights(policy.to_cfg()),
                     mutation_scale=policy.mutation_scale,
                     final_track_progress=last_info.get("track_progress", 0.0),
                     laps_completed=last_info.get("laps_completed", 0),
@@ -2272,12 +2499,22 @@ def _resolve_episode_seed_base(
     if loop_type not in _PARALLEL_EVAL_LOOPS or not hasattr(env, "set_episode_seed"):
         raise ValueError(
             "common_episode_seeds needs a genetic / cmaes policy and an env with set_episode_seed() "
-            f"(SC2 minigames); got policy_type={policy_type!r} on game={game_name!r}."
+            f"(SC2 minigames, CarRacing); got policy_type={policy_type!r} on game={game_name!r}."
         )
     check = getattr(env, "check_episode_seed_support", None)
     if check is not None:
         check()
     return int(training_params.get("episode_seed_base", 0))
+
+
+def _resolve_confirm_episodes(training_params: dict, loop_type: str, policy_type: str) -> int:
+    """``champion_confirm_episodes`` (0 = off), rejected for loops that would ignore it."""
+    episodes = int(training_params.get("champion_confirm_episodes", 0) or 0)
+    if episodes < 0:
+        raise ValueError(f"champion_confirm_episodes must be >= 0, got {episodes}")
+    if episodes and loop_type not in _PARALLEL_EVAL_LOOPS:
+        raise ValueError(f"champion_confirm_episodes needs a genetic / cmaes policy; got policy_type={policy_type!r}.")
+    return episodes
 
 
 # ---------------------------------------------------------------------------
@@ -2320,6 +2557,9 @@ def train_rl(
     save_results_fn = game.save_results_fn
     track = game.track
     game_name = game.game_name
+    io_encoding = getattr(game, "io_encoding", None)  # optional: stand-in specs lack it
+    before_first_write = getattr(game, "before_first_write", None)
+    warm_start = getattr(game, "warm_start", None)
 
     speed = config.speed
     n_sims = config.n_sims
@@ -2355,7 +2595,8 @@ def train_rl(
     t_start = datetime.datetime.now()
 
     cold_start = (
-        (not os.path.exists(weights_file) or re_initialize)
+        warm_start is None
+        and (not os.path.exists(weights_file) or re_initialize)
         and policy_type == "hill_climbing"
         and len(probe_actions) > 0
     )
@@ -2370,13 +2611,73 @@ def train_rl(
         _assert_policy_compatible(_preflight_cls, policy_type, game_name)
         _preflight_cls._validate_params(policy_params)
 
-    check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize)
+    if cold_start and any(policy_params.get(k) for k in LINEAR_OUTPUT_KEYS):
+        raise ValueError(f"policy_params {list(LINEAR_OUTPUT_KEYS)} are not applied by the probe/cold-start phase")
+
+    check_training_seed(game_name, policy_params)
+    # With re_initialize the saved policy is moved aside, but only once everything that can
+    # refuse the run has passed: start_over() below, called just before the first write.
+    starting_over = (
+        re_initialize
+        and bool(weights_file)
+        and starts_over(
+            weights_file,
+            io_encoding=io_encoding,
+            resumes_checkpoint=not cold_start and _preflight_cls.LOOP_TYPE == "sb3",
+        )
+    )
+    if starting_over:
+        check_movable(weights_file)  # refuse now, not after the probe runs
+    elif warm_start is None:
+        check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=io_encoding)
+    if warm_start is not None:  # checked where they are; the folder is not touched yet
+        check_or_record_obs_fingerprint(warm_start.weights_file, obs_spec, io_encoding=io_encoding)
+    move_pending = starting_over
+    install_pending = warm_start is not None
+
+    def _hold_env(held: bool) -> None:
+        hold = getattr(env, "hold_saved_artifacts", None)  # a BaseGameEnv has it
+        if hold is not None:
+            hold(held)
+
+    def start_over(policy: Any = None) -> None:
+        """The one place every entry point moves the old policy into ``discarded/``."""
+        nonlocal move_pending, install_pending, before_first_write
+        if before_first_write is not None:  # everything that can refuse the run has passed
+            commit, before_first_write = before_first_write, None
+            commit()
+        if install_pending and warm_start is not None:
+            install_pending = False
+            if move_pending:
+                move_pending = False
+                moved = discard_saved_policy(weights_file)
+                _hold_env(False)
+                if moved:
+                    logger.warning(
+                        "BC warm start: the saved policy of %s was moved to %s (restore with --restore-discarded %s)",
+                        os.path.dirname(weights_file),
+                        moved,
+                        os.path.basename(moved),
+                    )
+            warm_start.install()
+        if not move_pending:
+            return
+        move_pending = False
+        check_or_record_obs_fingerprint(
+            weights_file, obs_spec, re_initialize=True, io_encoding=io_encoding, resumes_checkpoint=False
+        )
+        _hold_env(False)
+        # A linear policy holds its first weights back while the old file is still there.
+        if isinstance(policy, WeightedLinearPolicy) and not os.path.exists(weights_file):
+            policy.save(weights_file)
 
     if cold_start and not no_interrupt:
         input("\n  [PROBE PHASE]  Press Enter to connect and start probe runs...")
 
     logger.info("Connecting to game...")
     env = make_env_fn()
+    if move_pending:
+        _hold_env(True)  # until start_over() has moved the old policy
     live_monitor = make_live_monitor(training_params, obs_spec)
 
     probe_results: list[ProbeResult] = []
@@ -2401,6 +2702,7 @@ def train_rl(
         if not no_interrupt:
             input("\n  [COLD-START SEARCH]  Press Enter to start random-restart search...")
         time.sleep(1)
+        start_over()
         cold: ColdStartPhaseResult = _cold_start_search(
             env,
             obs_spec,
@@ -2424,16 +2726,24 @@ def train_rl(
         if RunBudget.from_env().active and _preflight_cls.LOOP_TYPE == "q_learning":
             if not re_initialize and os.path.exists(resume_weights_path(weights_file)):
                 load_from = resume_weights_path(weights_file)
+        if warm_start is not None:
+            load_from = warm_start.weights_file
         best_policy = _make_policy(
             policy_type=policy_type,
             obs_spec=obs_spec,
             head_names=head_names,
             discrete_actions=discrete_actions,
             weights_file=load_from,
-            policy_params={**policy_params, "_mutation_scale_fallback": mutation_scale},
-            re_initialize=re_initialize,
+            policy_params={
+                **policy_params,
+                "_mutation_scale_fallback": mutation_scale,
+                **({"_start_over": True} if starting_over else {}),
+            },
+            re_initialize=re_initialize and warm_start is None,  # the warm-start weights are loaded
             game_name=game_name,
         )
+        if io_encoding is not None and hasattr(best_policy, "io_encoding"):
+            best_policy.io_encoding = io_encoding  # SB3: checked on warm start
         best_reward = float("-inf")
 
     logger.info(
@@ -2463,7 +2773,8 @@ def train_rl(
 
     loop_type = best_policy.LOOP_TYPE
 
-    budget = RunBudget.from_env()
+    # Starting over: the old progress record is about to be moved aside, so do not count on from it.
+    budget = RunBudget.from_env(fresh=starting_over)
     if budget.active and budget.done:
         logger.info("Continuing from iteration %d (best reward %+.1f)", budget.done, budget.best_reward)
 
@@ -2492,6 +2803,7 @@ def train_rl(
 
     # ── common random numbers (issue #583) ────────────────────────────────────
     episode_seed_base = _resolve_episode_seed_base(env, training_params, loop_type, policy_type, game_name)
+    confirm_episodes = _resolve_confirm_episodes(training_params, loop_type, policy_type)
 
     # ── intra-run parallel evaluation (issue #229) ────────────────────────────
     evaluator = _maybe_build_evaluator(
@@ -2505,6 +2817,8 @@ def train_rl(
     )
 
     try:
+        if loop_type in ("hill_climbing", "q_learning", "cmaes", "genetic"):
+            start_over(best_policy)  # the SB3 and AlphaZero loops call it after their own checks
         if loop_type == "hill_climbing":
             loop: GreedyLoopResult = _greedy_loop(
                 env=env,
@@ -2545,6 +2859,7 @@ def train_rl(
                 self_play_manager=_self_play_manager,
                 budget=budget,
                 episode_seed_base=episode_seed_base,
+                confirm_episodes=confirm_episodes,
                 **kw,
             )
         elif loop_type == "genetic":
@@ -2560,6 +2875,7 @@ def train_rl(
                 self_play_manager=_self_play_manager,
                 budget=budget,
                 episode_seed_base=episode_seed_base,
+                confirm_episodes=confirm_episodes,
                 **kw,  # type: ignore[arg-type]
             )
         elif loop_type == "sb3":
@@ -2575,12 +2891,14 @@ def train_rl(
                 patience=patience,
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 budget=budget,
+                before_training=start_over,
                 **kw,
             )
         elif loop_type == "alphazero":
             from framework.alphazero import run_alphazero_loop
 
             loop = run_alphazero_loop(
+                before_training=start_over,
                 env=env,
                 policy=best_policy,
                 n_sims=n_sims,

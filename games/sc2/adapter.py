@@ -28,6 +28,61 @@ register_continuous_action_incompatible(
 )
 
 
+def _check_masked_map_actions(map_name: str, policy_type: str, fn_subset, initial_fn_bias=None) -> None:
+    """Say so when the action set cannot work on a map that masks attacks (issue #667).
+
+    Only for the policies that take ``fn_subset``.
+    """
+    from games.sc2.actions import ALL_FUNCTION_NAMES, MOVE_TARGET_FUNCTION_IDS, resolve_fn_subset
+    from games.sc2.client import masked_fn_ids
+
+    masked = masked_fn_ids(map_name)
+    if policy_type not in ("sc2_genetic", "sc2_cmaes") or not masked:
+        return
+    ids = set(resolve_fn_subset(fn_subset))
+    orders = {i for i in ids - masked if i != 0 and not ALL_FUNCTION_NAMES[i].startswith("select_")}
+    if not orders:
+        raise ValueError(
+            f"fn_subset has no order besides attacks, which are masked on {map_name}; "
+            "the policy could only ever idle or select."
+        )
+    by_name = {name: i for i, name in ALL_FUNCTION_NAMES.items()}
+    # Any other type is left to the policy, which says what the key must hold.
+    bias_names = initial_fn_bias if isinstance(initial_fn_bias, dict) else {}
+    biased = {by_name.get(name, name) for name in bias_names}
+    if biased & masked:
+        names = ", ".join(ALL_FUNCTION_NAMES[i] for i in sorted(biased & masked))
+        raise ValueError(f"initial_fn_bias names actions masked on {map_name}: {names}.")
+    if fn_subset not in (None, "all") and ids & masked:
+        logger.warning(
+            "[SC2Adapter] %s: an attack order does not move the marines onto a shard, so these fn_subset "
+            "actions are masked and their weights unused: %s",
+            map_name,
+            ", ".join(ALL_FUNCTION_NAMES[i] for i in sorted(ids & masked)),
+        )
+    if map_name == "CollectMineralShards" and not ids & MOVE_TARGET_FUNCTION_IDS.keys():
+        logger.warning(
+            "[SC2Adapter] %s without move_target_* actions: searches that regress x / y scored below random play "
+            "in short runs. See 'Recommended action set per minigame' in games/sc2/README.md.",
+            map_name,
+        )
+
+
+def _check_spread_line(map_name: str, policy_type: str, fn_subset, params) -> None:
+    """Reject bad ``spread_line_params``, and ``spread_line`` on a map without enemies."""
+    from games.sc2.actions import SPREAD_LINE_FN_IDX, resolve_fn_subset
+    from games.sc2.client import _NEUTRAL_TARGET_MAPS
+    from games.sc2.spread import SpreadLineParams
+
+    SpreadLineParams.from_config(params)
+    # The economy minigames have no enemies either.
+    no_enemies = _NEUTRAL_TARGET_MAPS | {"BuildMarines", "CollectMineralsAndGas"}
+    if policy_type not in ("sc2_genetic", "sc2_cmaes") or map_name not in no_enemies:
+        return
+    if SPREAD_LINE_FN_IDX in resolve_fn_subset(fn_subset):
+        raise ValueError(f"fn_subset has spread_line, which lines up against enemy units; {map_name} has none.")
+
+
 # ---------------------------------------------------------------------------
 # Picklable env factory (used by framework.parallel_eval for issue #229)
 # ---------------------------------------------------------------------------
@@ -136,11 +191,12 @@ class SC2Adapter:
         from games.sc2.actions import DISCRETE_ACTIONS
         from games.sc2.analytics import save_experiment_results
 
-        if "fn_subset" in training_params:
-            # It would be ignored here (and a list would expand as a grid axis).
-            raise ValueError(
-                "fn_subset must be set under training_params.policy_params, not at the top level of training_params."
-            )
+        for key in ("fn_subset", "initial_fn_bias"):
+            if key in training_params:
+                # It would be ignored here (and a list would expand as a grid axis).
+                raise ValueError(
+                    f"{key} must be set under training_params.policy_params, not at the top level of training_params."
+                )
         map_name = self._map_name(training_params, track_override)
         obs_spec_preset = training_params.get("obs_spec_preset")
         enable_belief = training_params.get("enable_belief", False)
@@ -160,6 +216,9 @@ class SC2Adapter:
             pp = {}
             training_params["policy_params"] = pp
         pp["_agent_race"] = training_params.get("agent_race", "random")
+        _check_masked_map_actions(map_name, policy_type, pp.get("fn_subset"), pp.get("initial_fn_bias"))
+        spread_line_params = training_params.get("spread_line_params")
+        _check_spread_line(map_name, policy_type, pp.get("fn_subset"), spread_line_params)
 
         if policy_type == "sc2_cnn":
             screen_layers = training_params.get("screen_layers") or []
@@ -191,6 +250,7 @@ class SC2Adapter:
             screen_layers=screen_layers,
             minimap_layers=minimap_layers,
             obs_spec_preset=obs_spec_preset,
+            spread_line_params=spread_line_params,
             enable_belief=enable_belief,
             max_apm=training_params.get("max_apm"),
             apm_burst_s=training_params.get("apm_burst_s", 2.0),

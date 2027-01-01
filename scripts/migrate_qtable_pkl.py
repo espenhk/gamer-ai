@@ -1,7 +1,10 @@
 """One-off converter: legacy ``*_qtable.pkl`` -> pickle-free ``*_qtable.npz``.
 
 Unpickling executes arbitrary code, so run this only on files you produced
-yourself or fully trust. Framework policies no longer read ``.pkl`` Q-tables.
+yourself or fully trust. Framework policies no longer read ``.pkl`` Q-tables,
+and they refuse the converted file too: its states were formed another way
+(see "How states are formed" in docs/policies/hyperparameters.md). The
+conversion is only for inspecting an old table.
 
     python scripts/migrate_qtable_pkl.py experiments/<track>/<name>/policy_weights_qtable.pkl
 """

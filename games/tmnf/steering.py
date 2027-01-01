@@ -32,8 +32,19 @@ class PDHeadingController:
     """
 
     LATERAL_GAIN: float = 16.0  # steer% per metre off-centre (P term)
-    DERIVATIVE_GAIN: float = 8.0  # steer% per m/s lateral velocity (D term)
-    HEADING_GAIN: float = 5.0  # steer% per radian of heading error
+    DERIVATIVE_GAIN: float = 8.0  # steer% per unit of lateral velocity (D term)
+    HEADING_GAIN: float = 350.0  # steer% per radian of heading error (issue #609)
+
+    def __init__(
+        self,
+        lateral_gain: float | None = None,
+        derivative_gain: float | None = None,
+        heading_gain: float | None = None,
+    ) -> None:
+        """Gains left at ``None`` keep the class defaults above."""
+        self.lateral_gain = self.LATERAL_GAIN if lateral_gain is None else lateral_gain
+        self.derivative_gain = self.DERIVATIVE_GAIN if derivative_gain is None else derivative_gain
+        self.heading_gain = self.HEADING_GAIN if heading_gain is None else heading_gain
 
     def compute_steer(self, lateral: float, lateral_vel: float, yaw_error: float) -> float:
         """Return a steer percentage in [-100, 100], positive = right.
@@ -42,7 +53,8 @@ class PDHeadingController:
         *yaw_error* is positive when the car points right of the track, so it
         is subtracted like the other two terms (issue #601).
         """
-        return -lateral * self.LATERAL_GAIN - lateral_vel * self.DERIVATIVE_GAIN - yaw_error * self.HEADING_GAIN
+        steer = -lateral * self.lateral_gain - lateral_vel * self.derivative_gain - yaw_error * self.heading_gain
+        return max(-100.0, min(100.0, steer))
 
 
 def angle_diff(target: float, current: float) -> float:

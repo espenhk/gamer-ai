@@ -121,7 +121,7 @@ class TestWeightFiles(unittest.TestCase):
         from games.sc2.play import _load_champion_policy
 
         SC2MultiHeadLinearPolicy(OBS_SPEC, fn_ids=[2, 3]).save(self.path)
-        policy = _load_champion_policy(self.path, "MoveToBeacon")
+        policy = _load_champion_policy(self.path, "MoveToBeacon", {})
         self.assertEqual(policy.to_flat().size, 4 * OBS_SPEC.dim)
 
     def test_benchmark_loader_follows_training_params(self):

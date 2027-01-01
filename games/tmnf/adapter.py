@@ -80,8 +80,8 @@ class TMNFAdapter:
         reward_cfg_file: str,
         training_params: dict,
         track_override: str | None,
+        recording_root: str | None = None,
     ) -> GameSpec:
-        import games.tmnf.policies  # noqa: F401 — side-effect: registers TMNF policy types
         from games.tmnf.actions import DISCRETE_ACTIONS
         from games.tmnf.analytics import save_experiment_results
         from games.tmnf.obs_spec import build_lookahead_steps, build_tmnf_obs_spec_from_steps
@@ -103,6 +103,7 @@ class TMNFAdapter:
 
             return make_env(
                 experiment_dir=experiment_dir,
+                reward_config_file=reward_cfg_file,
                 speed=training_params["speed"],
                 in_game_episode_s=training_params["in_game_episode_s"],
                 n_lidar_rays=n_lidar_rays,
@@ -110,6 +111,8 @@ class TMNFAdapter:
                 action_window_ticks=training_params.get("action_window_ticks", 1),
                 lookahead_steps=lookahead_steps,
                 recording=recording,
+                recording_root=recording_root,
+                track_best_lap=training_params.get("track_best_lap", True),
             )
 
         return GameSpec(

@@ -3,9 +3,14 @@
 - [Coverage at a glance](#coverage-at-a-glance)
 - [Framework / shared](#framework--shared)
   - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
+  - [test\_build\_minerl\_wheel.py — failure classification of the MineRL wheel build script (issue #647)](#test_build_minerl_wheelpy--failure-classification-of-the-minerl-wheel-build-script-issue-647)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
+  - [test\_cmaes\_diagonal.py — diagonal (sep-CMA-ES) covariance mode (issue #695)](#test_cmaes_diagonalpy--diagonal-sep-cma-es-covariance-mode-issue-695)
+  - [test\_sc2\_readme\_cmaes\_table.py — SC2 weight-count / CMA-ES memory table (issue #695)](#test_sc2_readme_cmaes_tablepy--sc2-weight-count--cma-es-memory-table-issue-695)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
+  - [test\_tmnf\_plot\_projection.py — top-down plots are seen from above (issue #739)](#test_tmnf_plot_projectionpy--top-down-plots-are-seen-from-above-issue-739)
+  - [test\_tmnf\_medal\_times.py — medal times in the registry and on the finish-time plots (issue #726)](#test_tmnf_medal_timespy--medal-times-in-the-registry-and-on-the-finish-time-plots-issue-726)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
   - [test\_canonical\_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)](#test_canonical_scorepy--compute_canonical_score--canonical-score-plumbing-issue-481)
   - [test\_belief.py — fog-of-war belief encoder](#test_beliefpy--fog-of-war-belief-encoder)
@@ -16,9 +21,11 @@
   - [test\_curiosity.py — ICM/RND curiosity bonuses](#test_curiositypy--icmrnd-curiosity-bonuses)
   - [test\_discretize\_obs.py — continuous→discrete obs binning](#test_discretize_obspy--continuousdiscrete-obs-binning)
   - [test\_distributed.py — coordinator/worker protocol + HTTP server](#test_distributedpy--coordinatorworker-protocol--http-server)
+  - [test\_distributed\_map\_name.py — track/map of a distributed run (issue #728)](#test_distributed_map_namepy--trackmap-of-a-distributed-run-issue-728)
   - [test\_early\_stopping.py — early-stop logic in greedy + Q loops](#test_early_stoppingpy--early-stop-logic-in-greedy--q-loops)
   - [test\_env\_termination.py — `_classify_termination()`](#test_env_terminationpy--_classify_termination)
   - [test\_game\_adapter.py — TMNF/TORCS/SC2/BeamNG/iRacing adapter abstractions](#test_game_adapterpy--tmnftorcssc2beamngiracing-adapter-abstractions)
+  - [test\_grid\_configs.py — shipped grid configs build (issue #683)](#test_grid_configspy--shipped-grid-configs-build-issue-683)
   - [test\_grid\_search.py — Cartesian-product expansion + naming](#test_grid_searchpy--cartesian-product-expansion--naming)
   - [test\_iracing\_analytics.py — iRacing-specific analytics plots and report](#test_iracing_analyticspy--iracing-specific-analytics-plots-and-report)
   - [test\_iracing\_controller.py — iRacing action injection controller](#test_iracing_controllerpy--iracing-action-injection-controller)
@@ -35,13 +42,16 @@
   - [test\_tmnf\_obs\_spec.py — configurable lookahead observation (issue #493)](#test_tmnf_obs_specpy--configurable-lookahead-observation-issue-493)
   - [test\_new\_best\_logging.py — `_log_new_best_details` + `_print_episode_summary`](#test_new_best_loggingpy--_log_new_best_details--_print_episode_summary)
   - [test\_run\_episode\_speed\_steer\_trace.py — RunTrace telemetry: steer in throttle\_state, speed\_trace (issue #461)](#test_run_episode_speed_steer_tracepy--runtrace-telemetry-steer-in-throttle_state-speed_trace-issue-461)
+  - [test\_training\_warmup\_episode\_start.py — `on_episode_start` and warm-up (issue #593)](#test_training_warmup_episode_startpy--on_episode_start-and-warm-up-issue-593)
   - [test\_utils.py — math/state-extraction utils](#test_utilspy--mathstate-extraction-utils)
   - [test\_track.py — centreline geometry helpers](#test_trackpy--centreline-geometry-helpers)
   - [test\_tmnf\_steering\_sign.py — TMNF steering sign convention (issue #601)](#test_tmnf_steering_signpy--tmnf-steering-sign-convention-issue-601)
+  - [test\_tmnf\_simple\_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)](#test_tmnf_simple_policypy--tmnf-simplepolicy-response-and-model-car-laps-issue-609)
   - [test\_version.py — git-tag version + `code_version()` reporting](#test_versionpy--git-tag-version--code_version-reporting)
   - [test\_next\_version.py — release-tag selection](#test_next_versionpy--release-tag-selection-githubscriptsnext_versionpy)
   - [test\_release\_script.py — `scripts/release.py`](#test_release_scriptpy--scriptsreleasepy)
   - [test\_policy\_registry.py — `POLICY_REGISTRY` + `BasePolicy` registry machinery](#test_policy_registrypy--policy_registry--basepolicy-registry-machinery)
+  - [test\_greedy\_evaluation.py — no exploration during evaluation (issue #666)](#test_greedy_evaluationpy--no-exploration-during-evaluation-issue-666)
   - [test\_dqn\_upgrades.py — Double-DQN / Huber / gradient clipping](#test_dqn_upgradespy--double-dqn--huber--gradient-clipping)
   - [test\_sb3\_policies.py — Stable-Baselines3-backed deep-RL policies](#test_sb3_policiespy--stable-baselines3-backed-deep-rl-policies)
   - [test\_alphazero\_mcts.py — AlphaZero-style model-based MCTS](#test_alphazero_mctspy--alphazero-style-model-based-mcts)
@@ -66,6 +76,9 @@
 - [TMNF I/O](#tmnf-io)
   - [test\_rl\_client.py — `RLClient` (game-thread bridge, action windowing)](#test_rl_clientpy--rlclient-game-thread-bridge-action-windowing)
   - [test\_tmnf\_recording.py — episode input recording (issue #561)](#test_tmnf_recordingpy--episode-input-recording-issue-561)
+  - [test\_tmnf\_best\_lap.py — the tracked best lap (issue #723)](#test_tmnf_best_lappy--the-tracked-best-lap-issue-723)
+  - [test\_tmnf\_lap\_trace.py — controls in traces and the best-lap race trace (issue #723)](#test_tmnf_lap_tracepy--controls-in-traces-and-the-best-lap-race-trace-issue-723)
+  - [test\_tmnf\_eval\_laps.py — `main.py --eval` for TMNF (issue #723)](#test_tmnf_eval_lapspy--mainpy---eval-for-tmnf-issue-723)
   - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
   - [test\_tmnf\_finish\_time.py — finish and lap time from the game (issue #599)](#test_tmnf_finish_timepy--finish-and-lap-time-from-the-game-issue-599)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
@@ -76,9 +89,18 @@
   - [test\_torcs\_reward.py — TORCS reward calc](#test_torcs_rewardpy--torcs-reward-calc)
   - [test\_torcs\_analytics.py — TORCS plots/report](#test_torcs_analyticspy--torcs-plotsreport)
 - [CarRacing](#carracing)
+  - [test\_car\_racing\_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)](#test_car_racing_evaluatepy--carracing-standard-score-and-held-out-evaluation-issue-655)
+  - [test\_car\_racing\_policies.py — CarRacing policies train on the real env (issue #661)](#test_car_racing_policiespy--carracing-policies-train-on-the-real-env-issue-661)
+  - [test\_episode\_metrics\_records.py — evolutionary records with `episode_metrics` (issue #655)](#test_episode_metrics_recordspy--evolutionary-records-with-episode_metrics-issue-655)
   - [test\_car\_racing\_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)](#test_car_racing_analyticspy--carracing-specific-analytics-plots-and-report-issues-482-461)
 - [SC2](#sc2)
+  - [test\_sc2\_headless\_install.py — headless SC2 install script (issue #711)](#test_sc2_headless_installpy--headless-sc2-install-script-issue-711)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
+  - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
+  - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
+  - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
+  - [test\_sc2\_neutral\_attack\_mask.py — attack mask and the start of a search (issue #667)](#test_sc2_neutral_attack_maskpy--attack-mask-and-the-start-of-a-search-issue-667)
+  - [test\_sc2\_spread\_line.py — `spread_line` action (issue #691)](#test_sc2_spread_linepy--spread_line-action-issue-691)
   - [test\_sc2\_actions.py — discrete action grid + race gating](#test_sc2_actionspy--discrete-action-grid--race-gating)
   - [test\_sc2\_tech\_tree.py — hardcoded tech-tree preconditions (issue #346)](#test_sc2_tech_treepy--hardcoded-tech-tree-preconditions-issue-346)
   - [test\_sc2\_reward.py — SC2 reward calc](#test_sc2_rewardpy--sc2-reward-calc)
@@ -89,6 +111,7 @@
   - [test\_sc2\_belief\_integration.py — fog-of-war belief system wired into SC2Env (issue #111)](#test_sc2_belief_integrationpy--fog-of-war-belief-system-wired-into-sc2env-issue-111)
   - [test\_sc2\_fn\_subset.py — SC2 function subset for the linear policies (issue #578)](#test_sc2_fn_subsetpy--sc2-function-subset-for-the-linear-policies-issue-578)
   - [test\_sc2\_common\_seeds.py — common episode seeds (issue #583)](#test_sc2_common_seedspy--common-episode-seeds-issue-583)
+  - [test\_champion\_confirm.py — confirming a new champion (issue #612)](#test_champion_confirmpy--confirming-a-new-champion-issue-612)
   - [test\_sc2\_cmaes\_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)](#test_sc2_cmaes_policypy--sc2cmaespolicy-cma-es-over-multi-head-linear-policy)
   - [test\_sc2\_lstm\_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy` (thin framework subclass)](#test_sc2_lstm_policypy--sc2lstmpolicy--sc2lstmevolutionpolicy-thin-framework-subclass)
   - [test\_sc2\_genetic\_policy.py — `SC2MultiHeadLinearPolicy` + genetic trainer](#test_sc2_genetic_policypy--sc2multiheadlinearpolicy--genetic-trainer)
@@ -99,9 +122,12 @@
   - [test\_sc2\_reinforce\_policy.py — `SC2REINFORCEPolicy` (thin subclass of `TwoHeadREINFORCEPolicy`)](#test_sc2_reinforce_policypy--sc2reinforcepolicy-thin-subclass-of-twoheadreinforce)
   - [test\_sc2\_eval.py — `--eval` evaluation mode](#test_sc2_evalpy----eval-evaluation-mode)
   - [test\_sc2\_play.py — `play_sc2.py` script](#test_sc2_playpy--play_sc2py-script)
+  - [test\_sc2\_loading\_gaps.py — SC2 `--play` and behaviour-cloning gaps (issue #694)](#test_sc2_loading_gapspy--sc2---play-and-behaviour-cloning-gaps-issue-694)
+  - [test\_sc2\_champion\_reload.py — reloaded champions play as trained (issue #684)](#test_sc2_champion_reloadpy--reloaded-champions-play-as-trained-issue-684)
   - [test\_sc2\_simple64\_training.py — Simple64 ladder integration](#test_sc2_simple64_trainingpy--simple64-ladder-integration)
   - [test\_sc2\_self\_play.py — `SelfPlayManager` (three self-play opponent modes)](#test_sc2_self_playpy--selfplaymanager-three-self-play-opponent-modes)
   - [test\_sc2\_analytics.py — SC2-specific analytics plots and flags](#test_sc2_analyticspy--sc2-specific-analytics-plots-and-flags)
+  - [test\_sc2\_replay\_bc\_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)](#test_sc2_replay_bc_realmodulespy--sc2-replay-bc-with-the-real-pysc2-issue-592)
   - [test\_sc2\_replay\_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)](#test_sc2_replay_bcpy--sc2-replay-bc-dataset-fit-run-and---bc-cli-issues-351354)
   - [test\_sc2\_bc\_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)](#test_sc2_bc_adapterpy--sc2-bc-adapter--framework-integration-issue-394)
 - [Framework BC seam](#framework-bc-seam)
@@ -113,6 +139,7 @@
   - [test\_minerl\_adapter.py — MineRL game adapter](#test_minerl_adapterpy--minerl-game-adapter)
   - [test\_minerl\_reward.py — MineRL reward config and calculator](#test_minerl_rewardpy--minerl-reward-config-and-calculator)
   - [test\_minerl\_env.py — MineRL env wrapper (mocked minerl)](#test_minerl_envpy--minerl-env-wrapper-mocked-minerl)
+  - [test\_minerl\_actions.py — every MineRL policy reaches every action (issue #682)](#test_minerl_actionspy--every-minerl-policy-reaches-every-action-issue-682)
 - [Gymnasium classic control](#gymnasium-classic-control)
   - [test\_gym\_support.py — shared Gymnasium helpers (`GymActionCodec`, `GymnasiumEnv`, …)](#test_gym_supportpy--shared-gymnasium-helpers-gymactioncodec-gymnasiumenv-)
   - [test\_gym\_classic\_obs\_spec.py — per-env observation specs + env-spec table](#test_gym_classic_obs_specpy--per-env-observation-specs--env-spec-table)
@@ -130,6 +157,7 @@
   - [test\_rocket\_league\_obs\_spec.py — Rocket League observation spec (142-dim)](#test_rocket_league_obs_specpy--rocket-league-observation-spec-142-dim)
   - [test\_rocket\_league\_reward.py — Rocket League reward calc](#test_rocket_league_rewardpy--rocket-league-reward-calc)
   - [test\_rocket\_league\_env.py — Rocket League env wrapper (mocked rlgym)](#test_rocket_league_envpy--rocket-league-env-wrapper-mocked-rlgym)
+  - [test\_rocket\_league\_actions.py — every Rocket League policy uses the whole action space (issue #682)](#test_rocket_league_actionspy--every-rocket-league-policy-uses-the-whole-action-space-issue-682)
 - [CLI / misc](#cli--misc)
   - [cli/test\_game\_flag.py — `--game` CLI flag in `main.py`](#clitest_game_flagpy----game-cli-flag-in-mainpy)
   - [assetto\_corsa/test\_smoke.py — Assetto Corsa smoke tests (against fake client)](#assetto_corsatest_smokepy--assetto-corsa-smoke-tests-against-fake-client)
@@ -171,7 +199,8 @@ Game-agnostic plumbing under `framework/`, `distributed/`, `config/`,
 `analytics.py`, `grid_search.py`, the train_rl entry point, and shared utility
 modules.
 
-**Tested.** `CMAESDistribution` pure-math (initialisation invariants,
+**Tested.** Experiment lookup by name or directory and the promoted top-level
+keys across entry points; `CMAESDistribution` pure-math (initialisation invariants,
 sample/update mechanics, convergence on a quadratic, save/load .npz
 round-trips, dimension mismatch guard); framework ↔ TMNF byte-identical
 forward-pass verification for `DQNPolicy`, `REINFORCEPolicy`, and `LSTMCore`
@@ -220,6 +249,13 @@ worker mechanics are unit-tested with a dummy env. (Convergence of the actual
 `train_rl()` loop end-to-end on a real env is now covered by
 `integration/test_convergence_smoke.py` — see the CarRacing section.)
 
+### test_build_minerl_wheel.py — failure classification of the MineRL wheel build script (issue #647)
+- runs `.github/scripts/build_minerl_wheel.sh` with stand-in `pip` / `sha256sum` commands (no download or Gradle build); Linux only, run by `test-framework` in CI
+- download-failure lines copied from failed `minerl-smoke` jobs (and an unknown host): 3 attempts, then the outside-download error
+- Gradle recipe errors (`Could not find method`, `Could not get unknown property`) and a javac error: 1 attempt, then the build-failed error
+- a log with 400 unresolved dependencies still retries and reports (no SIGPIPE exit)
+- not tested: the real Gradle build, the sdist patch, the fat-jar check
+
 ### test_ci_coverage.py — every test file is run by some CI job
 - statically parses the `pytest` calls in `.github/workflows/*.yml` (positional paths/globs, `--ignore`, `--ignore-glob`) and fails if any `tests/**/test_*.py` is run by no job
 - `tests.yml` jobs only: every file a job runs must match that job's `detect-changes` path filter (editing a test triggers the job that runs it)
@@ -258,9 +294,10 @@ fails otherwise):
 
 `tests/test_sb3_policies.py` is registered in `DEP_INSTALLED_BY` as
 `tests.yml:test-sb3`: that job installs CPU-only torch + `stable-baselines3` +
-`sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file. It is
-gated by its own `sb3` path filter in `detect-changes` (`framework/**`, the two
-test files, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
+`sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file (with the
+`car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`). It is
+gated by its own `sb3` path filter in `detect-changes` (`framework/**`, its test
+files, `games/car_racing/**`, `games/gym_classic/**`, game READMEs and adapters, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
 `poetry.lock`, the workflow); `framework/**` rather than a narrow list because
 the SB3 path imports `obs_spec`, `analytics`, `run_config`, etc. and the job
 takes about two minutes. `test-framework` still collects the file and skips it; that is fine
@@ -276,6 +313,22 @@ expression as unsupported. Out of scope for a static guard, not handled:
 a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not detected), `PYTEST_ADDOPTS`, `|| true`, `if: false` on a job or step, and
 `--ignore-glob='./...'`.
 
+### test_readme_policies.py — README policy tables are real (issues #661, #671)
+- every `policy_type` in every game's "Supported policies" table can be constructed for that game, and (except SB3 rows, which have no model until training) takes one action with at least one value per action head
+- SB3 rows skip without SB3; `test-sb3` runs them
+- no engine is started. The gym_mujoco package check and ViZDoom's scenario read are stubbed, so those two adapters' engine calls are not covered
+- every game in `GAME_ADAPTERS` has a table
+- the checked-in `gs_cmaes.yaml` builds a 57-weight, population-32 policy
+- in a fresh interpreter, building the adapter alone registers every listed type, and the four shared policies register whichever `framework` module is imported first
+- Rocket League rejects `lstm`
+- not covered: training, stepping any env
+
+### test_linear_output.py — `bias_term` / `proportional_pedals` of the linear policies (issue #661)
+- defaults keep on/off pedals and the old file keys; proportional clipping and bias; round trip, pickle and mutation keep the options
+- `hill_climbing` / `genetic` / `cmaes` save, resume and reject a weights file written with other options
+- CMA-ES parameter count and initial pedal biases
+- the probe / cold-start phase rejects the two options before the game starts
+
 ### test_cmaes_distribution.py — `CMAESDistribution` pure-math unit tests
 - Init: n / λ / μ=λ/2 / recombination weights sum=1 and decreasing / σ stored / C=I / ps+pc=0 / gen=0 / μ_eff > 1
 - initialize_random: mean set to zero
@@ -283,7 +336,35 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - update: returns (best_r, best_idx) tuple / correct best values / gen increments / mean shifts / σ positive / C symmetric / C positive-definite / multiple generations move mean / wrong reward count raises / no-sample raises
 - Convergence: mean converges toward quadratic minimum after 30 generations
 - Save/load: preserves mean / σ / covariance / generation / dim mismatch raises / evolution continues correctly from loaded state
+- Memory limit: a search space whose estimated peak (9 × 8 × n² bytes) exceeds the memory limit is refused before allocating, with the weight count, sizes and the diagonal setting; no check where the limit is unknown; the lower of installed RAM and cgroup limit counts
+- cgroup limit on fake `/proc/self/cgroup` and `/sys/fs/cgroup` trees: v1, v2, nested levels, path not visible in a container, unlimited, missing and unreadable files; one test on the real machine, skipped where no limit applies. The estimate itself was measured by hand and is not asserted
 - State format: only `C`'s upper triangle stored (no `B`/`D`/`invsqrtC`) / identical next samples for a fixed seed, both with a current decomposition and saved straight after `update()` / old full-matrix files load and are dimension-checked / new file < 40% of the old size
+
+### test_cmaes_diagonal.py — diagonal (sep-CMA-ES) covariance mode (issue #695)
+- learning rates of Ros and Hansen, capped at 1 / one update matches the diagonal formula computed by hand
+- 200-dim separable ellipsoid: reaches 1e-2 within 50,000 evaluations, an isotropic search (covariance left at identity) does not / 10-dim sphere and ellipsoids: at most 1.2 × the evaluations of full covariance
+- n = 40,000: only vectors, bytes linear in n, no memory refusal
+- trainer state: round trip gives the same next population / one variance per weight on disk / the other mode's state (either way, old full format too) is an error and nothing is overwritten, and the message says how to match the config before deleting
+- the step-size path of one update is driven by the weighted mean of z
+- a top-level grid `covariance` is saved under `policy_params`, and the experiment then resumes and evaluates (champion and mean) from that file
+- `cmaes` and `sc2_cmaes`: built from `policy_params`, resume, full is the default, `initial_fn_bias` and pedal biases, `--eval` champion and mean, SC2 behaviour-cloning state, two spawn workers give the result of the serial loop
+- no game binary; no run shows how the mode learns a game
+
+### test_sc2_readme_cmaes_table.py — SC2 weight-count / CMA-ES memory table (issue #695)
+- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate
+- issue #692: the table of the other policies, the weight and memory figures in the text, the preset dims and the `minigame` / `ladder` / `rich` index tables equal the code; the diagonal CMA-ES figure against a measured peak
+- every shipped SC2 grid config needs under 4 GiB for its policies at its real population size (arithmetic; `test_grid_configs.py` builds them at a capped one); the genetic template uses the README's recommended action set and states its own size
+- not tested: run times, and the memory of the SC2 binaries
+
+### test_sc2_loading_gaps.py — SC2 `--play` and behaviour-cloning gaps (issue #694)
+- `--play` uses each step's available functions and keeps the LSTM state between steps
+- the grid's inline clone gets the grid's settings; a grid or saved clone it cannot serve is refused with nothing written
+- `sc2_cnn` clone has one channel per spatial layer; a champion that does not fit is refused, not replaced; one with the old 3,455-output head loads and resumes
+- clones record `agent_race`; a resumed `sc2_lstm` champion keeps the race mask
+- a BC warm start of `sc2_neural_dqn` / `sc2_reinforce` gets the run's hyperparameters and the clone's network, also for a clone saved without the mark, as `--bc` writes it and through the grid's warm start; a trained folder is neither copied over nor marked, and keeps its learning rate and epsilon
+- a saved clone of another `covariance` mode is refused; a grid folder with an unfitting `sc2_cnn` champion is refused with every file unchanged
+- the 65 screen points keep their order, and a champion with the old head keeps its race
+- no game binary and no PySC2: the client and the replay pipeline are stand-ins
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing
 - framework analytics import works without matplotlib
@@ -296,6 +377,17 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - runs without traces / finishes, `redo_analytics` round trip, centerline lookup, personal-best and speed-binning helpers
 - SB3 `_TraceSampler`: bounded count, keeps the best episode, clears buffers, no-op without positions
 - Not tested: how legible the figures are (checked by eye)
+
+### test_tmnf_plot_projection.py — top-down plots are seen from above (issue #739)
+- a path with a known left turn is drawn as a left turn, measured in screen coordinates, in every top-down plot: probe paths, cold-start and greedy best run, grid comparison paths, trajectory overlay (all panels), speed map, dashboard, best-lap trace
+- the control case (plain x/z axes) comes out mirrored; `view_from_above` is idempotent
+- Not tested: a real track's recorded path
+
+### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
+- the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; the personal-best label moves off a medal line
+- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the lap-time note
+- the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
+- Not tested: how the lines and legend look
 
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
 - new fields default to `None`; finish_time / lateral_offset / reward_components stored
@@ -324,6 +416,19 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
 - `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
 - Not tested: each game's own `save_experiment_results` wiring beyond the SC2/Atari/MineRL reports already covered by `test_game_analytics_declaration.py`
+
+### test_compare_eval.py — paired comparison of per-episode files (issue #724)
+
+`framework/compare_eval.py` on hand-written files; no game.
+
+- means, sample standard deviations, paired difference, standard error and higher / same / lower against a hand-computed case with ties
+- rows are matched by seed, not order; identical files give a standard error of 0 and no SE-unit value
+- `--threshold-se` gives PASS or FAIL; there is no verdict without it
+- different seed sets (extra seeds on either side), repeated seeds and mixed settings within a file are refused
+- differing settings are refused and named; `--allow-different` allows each by name
+- the CarRacing `--eval` shape compares `standard_score`; files without recorded settings warn
+- different games are refused; shaped `reward` only with `--score-key`
+- the command prints and writes the same JSON, never overwrites, and exits 1 on FAIL, 2 on unusable input
 
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)
 - `compute_canonical_score`: full clean lap ≈1500; half-lap crash at 2m offset; `finished` flag adds a flat +500; lateral-offset penalty is quadratic; all-zero inputs → 0
@@ -366,6 +471,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - single experiment: regenerates results.md / greedy_rewards.png; no summary without `--summary-name`; summary produced when `--summary-name` given; missing dir skipped without crash; `--no-individual` without summary raises ValueError
 - multiple experiments: summary.md written; contains experiment names; individual results regenerated; `--no-individual` skips results.md but writes summary; summary dir inferred from common parent; default summary name is 'combined'; missing experiment skipped; SC2 auto-detected and run without crash; summary varied-params include reward-config differences; duplicate experiment names no longer collide in varied-key detection; malformed/unreadable reward configs are tolerated
 
+### test_sim_weights_memory.py — per-episode weights and resume of the online learners (issue #714)
+- `_sim_weights`: small snapshots are returned unchanged; the 2,000-number limit; large lists and arrays are dropped
+- 500 q-learning episodes each of a MoveToBeacon-sized `sc2_neural_dqn` and `sc2_reinforce`: no record keeps weights, the chunk data is under 1 MB; SC2 analytics run and the data loads back; `sc2_lstm`'s record holds no network
+- TMNF / TORCS weight-evolution plots skip with one log line; old data with large weights still loads
+- `sc2_neural_dqn` and `sc2_reinforce` saved and rebuilt mid-run train to the same weights as an uninterrupted run (random stream handed over); each replay array is read once and the buffer loads unchanged
+- Fake environment; no run of StarCraft II or of `scripts/long_run.py`
+
 ### test_curiosity.py — ICM/RND curiosity bonuses
 - ICM: reward decreases on repeat / non-negative / dim mismatch raises / β raises / η scales
 - RND: reward decreases / target frozen / non-negative
@@ -373,6 +485,21 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_discretize_obs.py — continuous→discrete obs binning
 - zero→middle bin; clipped high→max; clipped low→min; symmetry; tuple-of-int return; length matches obs_dim
+
+### test_qtable_binning.py — how Q-table states are formed, and refusal of older tables (issue #679)
+- bins cover -scale..+scale; even `n_bins` keeps the sign; 0..1 features are told apart; synthetic SC2 minigame and TMNF observations give many states but not one per step; `max_states` bounds all three tables; `n_bins` < 2 rejected
+- a table without the state encoding (older versions, converted pickles) or built with another `n_bins` is refused; through `main.py` the refusal changes no file, and `--re-initialize` keeps the old table in `discarded/`
+- grid BC: an unusable warm-start table is refused before any combo; inline BC uses the grid's `n_bins`
+- the default `max_states` falls with the feature count (3,395 included), policies and BC take it, and an explicit value that cannot fit is refused; the per-state estimate covers the traced save and load peaks, and a loaded table shares its keys
+- a saved table larger than the derived cap is refused and loads with `max_states` set; one built with other features or scales is refused (also under `resume/`), one without a record loads; an odd `n_bins` warns
+- grid: re-running over an old folder (`.npz` or `.pkl`) changes no file, locally, with `--distribute`, with a BC warm start and in a single combo's setup (as a worker does); inline BC builds the table at the grid's `n_bins` and refuses a swept one before it starts
+- a BC warm-start table is checked against every combination's observation, on every map, before any folder is written, with `--re-initialize` too (local and `--distribute`); a good one still runs; a staged table refused in a run is reported under the real directory; a fully refused distributed grid ends with its reasons; inline BC refuses combinations with another observation (a swept `enable_belief`) before it runs
+- not tested: SC2 or TMNF observations from the games themselves, and how well either policy learns
+
+### test_gym_classic_qtable.py / test_atari_qtable.py / test_car_racing_qtable.py — states on the real envs (issue #679)
+- random play on CartPole, MountainCar, Acrobot, Pendulum, LunarLander (needs Box2D) and CarRacing visits a bounded, non-trivial number of states; `test-gym-classic` and `integration-tests.yml:car-racing` run them
+- a short `epsilon_greedy` / `ucb_q` training run on Pong and Breakout visits more than 10 states (skipped without ale-py; runs in `test-atari`)
+- not tested: learning
 
 ### test_distributed.py — coordinator/worker protocol + HTTP server
 - ComboSpec round-trip + JSON serialisable; ResultPayload round-trip + valid JSON
@@ -389,7 +516,14 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - ComboSpec.game defaults to 'tmnf'; explicit game values round-trip correctly
 - failure handling (#535): `POST /fail` re-queues until `max_attempts` then records the combo as failed and sets the done event; unknown/not-in-progress and malformed bodies; error text truncated; one failed combo does not block the others; `/status` and monitor report `failed`; repeated heartbeat time-outs give up after `max_attempts`; `/skip` does not consume an attempt; a late result clears the failure record and the queued copy; `max_attempts < 1` rejected
 - stale `/fail` from a previous dispatch ignored (attempt number); dispatch carries `run_id`, `/status` exposes it
-- worker robustness (#535): saved results kept on 403/404, discarded on 400 or a different coordinator run; pending file names do not collide and the dir is bounded; 403 raises `PermissionError`; wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried
+- worker robustness (#535): saved results kept on 403/404, discarded on 400 or a different coordinator run; pending file names do not collide and the dir is bounded; 403 raises `PermissionError`; wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried; BC warm start: a worker without `--bc-warmstart-dir`, or with a missing or different directory, reports the combo failed with the flag named and stops after one attempt, and another then runs it; a grid without BC ignores the flag and sends no new field; the CLI hands the flag on and exits 1 on refusal
+
+### test_distributed_map_name.py — track/map of a distributed run (issue #728)
+
+- a real coordinator, worker (in a thread, with a bounded wait) and `train_rl`, against a fake SC2 client: the env gets `MoveToBeacon`, not `sc2_MoveToBeacon`; the observation preset is the minigame one; folders are those of a local grid; `data.track` and the monitor show the label
+- a CartPole grid lands in the same folders locally and distributed
+- for every registered game, with and without a track override: the worker passes its adapter the same override as the coordinator side does, so the same folder (the run stops before the game is built)
+- the monitor label is not among the fields sent to workers
 
 ### test_early_stopping.py — early-stop logic in greedy + Q loops
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded
@@ -460,9 +594,18 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - step returns the 5-tuple shape and seeds `info["native_reward"]` / `info["action_index"]`
 - episode terminates when the underlying fake env signals `terminated`
 - `n_legal_actions` mirrors the underlying env's `Discrete(N).n`
-- action mapping: continuous `[-1, +1]` → linear scale over `[0, N_legal-1]`; discrete index passthrough in range; out-of-range discrete index clamps to NOOP
+- action mapping: continuous `[-1, +1]` → equal bins over `[0, N_legal-1]`; with `row_actions=True`, index passthrough in range and out-of-range clamps to NOOP
 - RAM extraction (`_build_obs`): exact-128 unchanged; oversized raw truncated to 128; undersized raw zero-padded; batched `(1, 128)` flattened — all coerced to float32
 - env-id resolution: bare `Pong-v5` gets the `ALE/` prefix; already-qualified ids pass through
+
+### test_atari_actions.py — Atari action mapping and saved-weight refusal (issue #688)
+- every policy the README lists reaches every action of a 4-, 6- and 18-action stand-in game (random weights and RAM); `ppo`, `a2c`, `qr_dqn` on 6 actions (skipped without SB3)
+- continuous heads: each output, exactly -1 / 1 included, is sent as its equal-width bin; rows of the row-emitting policies are indices, missing rows NOOP; integer actions are indices
+- `build_game_spec` picks mapping and `io_encoding` from `policy_type`
+- the row and continuous policy lists match sets written out in the test and hold every registered policy type Atari accepts; an unlisted type raises `ValueError`, a rejected one with its own reason
+- untagged or unrecorded saved weights of continuous-head policies are refused by `train_rl` (before the env is built), `load_saved_policy`, `eval_atari` and `warm_start_from`; row-policy folders as `main` wrote them still load; `--re-initialize` moves old weights aside and tags the record
+- real ALE (Breakout, Pong, Seaquest; skipped without ale-py): random linear policies reach every action through their bins
+- runs in the `test-atari` CI job (with ale-py) and, for the SB3 cases, in `test-sb3`; not tested: how well any policy learns
 
 ### test_atari_reward.py — Atari reward calculator
 - defaults: `native_reward_scale=1.0`, `clip_sign=False`, `step_penalty=0.0`
@@ -536,19 +679,44 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - pyirsdk and a running iRacing client are mocked via a fake `irsdk.IRSDK`, so it runs on the cross-platform suite
 
 ### test_sc2_map_access_gate.py — Cross-process SC2 map-access serialiser (issue #254)
-- single-process: first call returns 0 wait / second call within gap waits remainder / second call after gap waits 0 / `gap_s=0` short-circuits with no I/O / negative `gap_s` treated as disabled / corrupt or empty timestamp file treated as "no prior access" / future timestamp clamped to now (clock-skew robustness)
+- single-process: first call returns 0 wait / second call within gap waits remainder / second call after gap waits 0 / `gap_s=0` short-circuits with no I/O / negative `gap_s` treated as disabled / corrupt or empty timestamp file treated as "no prior access" / future timestamp clamped to now (e.g. left over from before a reboot) / the default clock is monotonic, so a wall-clock step cannot shorten the gap / a caller delayed after the gate returns observes a shorter gap than the one between grants (issue #610)
 - env-var configuration: `GAMER_AI_SC2_MAP_LOCK_PATH` overrides lock path / `GAMER_AI_SC2_MAP_GAP_S` overrides gap / invalid value falls back to default with warning / negative value falls back to default / `0` disables the gate
-- multi-process: three concurrent fork()-spawned workers are serialised so each consecutive grant is ≥ `gap_s` apart (POSIX-only)
-- real-clock integration: a single end-to-end call against the real `time.sleep` / `time.time` confirms the test-seam wiring matches actual behaviour
+- multi-process: three concurrent fork()-spawned workers are serialised so each consecutive grant, timed by the gate's own clock reading, is ≥ `gap_s` apart and no worker returns before its slot (POSIX-only)
+- real-clock integration: a single end-to-end call against the real `time.sleep` / `time.monotonic` confirms the test-seam wiring matches actual behaviour
 
 ### test_obs_fingerprint.py — observation-scale record next to weights (issue #602)
-- silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to `discarded/` and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / `train_rl` checks before connecting to the game
+- silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to a `discarded/<timestamp>/` set and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move raises and keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / `train_rl` checks before connecting to the game
+
+### test_reinitialize.py — `--re-initialize` keeps the old champion (issue #700)
+- through `main.main()` on Gymnasium classic control: `genetic`, `cmaes` (mean file, trainer state), `neural_dqn`, `epsilon_greedy` and `hill_climbing` champions end up byte-identical in `discarded/<timestamp>/`, moved before the new run's first episode; the linear policy's construction leaves the old file alone
+- nothing is moved when the run is refused: env construction, `champion_confirm_episodes`, CMA-ES memory, game compatibility, `policy_params` keys, SB3 model construction, cold-start probes that fail
+- `--bc`, with and without `--re-initialize`: a fitted policy replaces a champion that is kept in a set, named in a warning (a stale trainer state goes with it); a failed validation, import, fit or unsupported target moves nothing (stub BC adapter)
+- grid BC warm start (issue #704): a new folder is built from a staged copy of the BC weights; a folder with progress of its own is resumed and logged; with `--re-initialize` the champion goes into a set, named in a warning, and the BC files are in place before the first episode (also when the BC weights are in a set that the move prunes); a warm-start folder without weights moves nothing; a warm-start directory that is the run's own folder (also through a link) is ignored and the folder resumed (the warning names a gradient clone without the `bc_clone` mark); with `--re-initialize` a grid of several combinations is refused, locally and with `--distribute`, leaving all of `experiments/` unchanged (issue #728)
+- a refused grid warm start (unknown `policy_params` key, game compatibility, env construction, `champion_confirm_episodes`, memory), with and without a champion and `--re-initialize`, leaves every file but the rewritten configs unchanged and makes no set
+- three budgeted chunks with a warm start reach the target, and a relaunch after a crash (budgeted or not) resumes; neither makes a set
+- `--distribute` leaves the folders to the workers, puts the BC files' hashes in the combos, passes local workers `--bc-warmstart-dir` and `--re-initialize` and prints the flag; a real coordinator and worker build the BC policy; the staged copy is removed
+- `<timestamp>-leftovers` sets (issue #717): only the newest is kept, neither kind of set counts against or removes the other, and a renamed one stays
+- issue #705: a symlinked weights file, trainer state, `resume/` or file in it is refused by `--re-initialize` and `--bc` before an episode, with every file unchanged, by a grid warm start (also a dangling link), by `discard_saved_policy` itself, and by `--restore-discarded` for the current policy; the best-score record moves with the model; a refused `--re-initialize` exits with the message; a normal resume and an empty linked `resume/` are unaffected; `--restore-discarded` on a folder without `training_params.yaml` names that file
+- `--restore-discarded` / `restore_discarded`: a restored set is resumed, restoring twice loses and mixes nothing (sets lacking files included), a move that fails halfway and an unknown name change nothing; a grid folder is restored by its directory; no set is deleted; a symlinked set, file or `resume/` inside a set is refused
+- for every policy type a game lists, a run started over a recognisable old policy sends the same actions as a seeded run in an empty folder (and a resumed one does not); an Atari SB3 folder refused for its encoding is not loaded and counts from step 0
+- a sixth `--re-initialize` removes the oldest set; under a run budget a flagged run counts from 0
+- a failed move stops the run, exits with the message and leaves every file in place / progress record, ES centre and `resume/` move too / the observation record alone makes no set
+- bounds: 5 sets by default; renamed sets, loose files and symlinks are neither counted nor removed; the set just written survives later timestamps; two moves in the same instant get separate directories
+- SB3 (PPO; SAC with replay buffer): a model without a checkpoint is moved; a current crash checkpoint is resumed and nothing moves (also Atari and MineRL); an Atari or MineRL folder refused for its encoding is moved whole; a checkpoint left by another policy type is moved. The SB3 cases skip without SB3; `test-sb3` runs them. Atari and MineRL use a stub env
+- not covered: the distributed worker, AlphaZero, and a move interrupted by a killed process
+
+### test_grid_configs.py — shipped grid configs build (issue #683)
+- every combination of every shipped grid config (all games, `_template` excepted) goes through `grid_search._run_local` and `train_rl` until its policy is constructed; a first `hill_climbing` run is stopped at the probe phase and repeated as a resumed one
+- no engine is started: the env factory is replaced, and the gym_mujoco package check and ViZDoom's scenario read are stubbed. Populations are capped at 6. Training, env construction and reward-config loading are not covered
+- SB3 configs skip without SB3; `test-sb3` runs them
 
 ### test_grid_search.py — Cartesian-product expansion + naming
+- every experiment-name abbreviation belongs to one key only
+- a top-level `mutation_scale` is kept out of `policy_params` only for a hill-climbing policy without that parameter (the training loop reads it); a `mutation_scale` / `mutation_share` that nothing reads is still refused; a nested one is passed through
 - expansion: no variation / single training axis / single reward axis / cartesian product / fixed params preserved
 - flat dict: contains varied / no-flat-key when not varied
 - naming: no varied / single varied / negative-float `n` prefix / multiple varied / unknown key passthrough / split `<base>__<params>` into nested folder components
-- local distributed helpers: launching expected `distributed.worker` subprocess commands (including custom coordinator host wiring) / cascading start-stagger between consecutive worker spawns (issue #254; first immediate, subsequent wait `start_stagger_s` each) / no stagger sleep when `start_stagger_s=0` / launch-failure cleanup for already-started workers / best-effort worker shutdown (graceful terminate + timeout kill) / non-negative integer parsing used for `--local-workers` and `distribute.local_workers`
+- local distributed helpers: launching expected `distributed.worker` subprocess commands (including custom coordinator host wiring and `--bc-warmstart-dir`) / cascading start-stagger between consecutive worker spawns (issue #254; first immediate, subsequent wait `start_stagger_s` each) / no stagger sleep when `start_stagger_s=0` / launch-failure cleanup for already-started workers / best-effort worker shutdown (graceful terminate + timeout kill) / non-negative integer parsing used for `--local-workers` and `distribute.local_workers`
 - abbreviation coverage: every default game `training_params.yaml` + `reward_config.yaml` key has a short folder-name abbreviation; all promoted top-level policy params do too
 - nested policy_params: passthrough / top-level promoted / top-level overrides nested / all keys mapped / correct names
 - promoted-keys: no params returns empty / lstm hidden_size / reinforce baseline / genetic mutation_scale + mutation_share / keys in map with correct names
@@ -560,6 +728,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - BC weight copy (`_copy_bc_weights`): copies `policy_weights.yaml` / copies `policy_weights.npz` (sc2_cnn) / copies `trainer_state.npz` when present / copies `policy_weights_qtable.npz` when present / silently skips absent optional files / copies the observation-scale record and removes a stale one (issue #602) / raises `FileNotFoundError` when no weight files at all / never copies `bc_summary.json`
 - multi-map axis (`_extract_map_axis`): `map_name` list returns key+values / `track` list returns key+values / scalar `map_name` returns `(None, None)` / no map key returns `(None, None)` / `_MAP_AXIS_KEYS` contains expected keys / after extraction, inner `_expand_grid` does not include the map key in `varied_keys` / two maps × two inner values → 2 independent combo sets of 2 each / both map-axis keys list-valued raises `ValueError` / empty map-axis list raises `ValueError`
 - continuous-game templates (issue #446): each `gs_genetic` / `gs_cmaes` / `gs_hill_climbing` template for car_racing, beamng, iracing and assetto_corsa parses through `_load_grid_config`, expands to the combo count documented in its header, and sweeps ≥1 axis / every `reward_params` key is a valid field of that game's RewardConfig dataclass
+- list-valued settings (#673): a flat `screen_layers` / `minimap_layers` list is a value and a list of lists is a sweep; `gs_sc2_cnn_template.yaml` expands to 6 runs that each use all its layers, all names known to the SC2 client
 - sc2_neural_net template: every `reward_params` key in `gs_sc2_neural_net_template.yaml` is a valid `SC2RewardConfig` field (tuning values intentionally not pinned — they change between runs)
 - TMNF long-horizon SAC templates (issue #489, both files): parse and expand to one A03 combo, build a `RunConfig` (they need `n_sims`), use only master reward keys and accepted `sac` params; the headless one has no LIDAR rays or wall penalty and ends stuck episodes (600 / 1000 ticks)
 - TMNF headless SAC reward (issue #489): on synthetic steps, including the clipped finish-time penalty, the resolved config pays exactly 0.2 x the unscaled weights; every `RewardConfig` field must be classified as weight or not
@@ -640,6 +809,10 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - synthetic poses on a straight centreline, through `StateData`, `RLClient._compute_yaw_error` and `TMNFEnv._build_obs`: signs of `yaw_error_rad` (car turned left / right) and `lateral_offset_m` (left / right of the line), and `SimplePolicy` / `PDHeadingController` steering back towards the track
 - lookahead signs on a bending centreline: `_yaw` positive for a left turn, `_lat` positive for a waypoint to the right
 
+### test_tmnf_simple_policy.py — TMNF `SimplePolicy` response and model-car laps (issue #609)
+- heading and lateral response: sign, size and saturation at full steer (`PDHeadingController` too); constructor overrides; throttle / coast / brake around the speed cap
+- closed loop on the shipped A01, A02, A03 and A05 centrelines with a kinematic car (curvature estimated from the replays, delayed action): the defaults finish within 10 m of the line; the old gain at full throttle leaves it on A03. Not the game: no slip, slopes or walls
+
 ### test_version.py — git-tag version + `code_version()` reporting
 - `FALLBACK_VERSION` and `package_version()` are SemVer-shaped
 - with a `vX.Y.Z` tag (real throwaway git repo): `package_version()` is the highest tag, `code_version()` is `<tag>+g<sha7>`; commits after the tag keep the tag version; a dirty tree appends `.dirty`
@@ -665,6 +838,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - Each registered class maps to the correct concrete class
 - Each registered class has `LOOP_TYPE` in `{"hill_climbing", "q_learning", "cmaes", "genetic", "sb3", "alphazero"}`
 - `_validate_params` raises on unknown keys when `VALID_POLICY_PARAMS` is non-empty
+- every policy registered by a game package (modules found by scanning `games/` for `register_policy`) refuses every other game
 - `_validate_params` is a no-op when `VALID_POLICY_PARAMS` is empty
 - `_validate_params` accepts all valid keys without raising
 - `_make_policy("hill_climbing", ...)` returns a `WeightedLinearPolicy` via the registry path
@@ -673,6 +847,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - SC2-native registry policies (`sc2_genetic`/`sc2_neural_net`/`sc2_neural_dqn`/`sc2_cnn`) require `game_name=="sc2"` and reject non-SC2 game names with an explicit hint
 - every registered policy with a non-empty `VALID_POLICY_PARAMS` rejects a bogus key
 - SC2 policies (after importing every game's policy module): the three Phase-D-migrated types (`sc2_cnn`, `sc2_neural_net`, `sc2_neural_dqn`) are registered with the expected `LOOP_TYPE`; per-type `VALID_POLICY_PARAMS` rejects unknown keys (sc2_genetic/sc2_neural_net/sc2_cmaes/sc2_lstm/sc2_reinforce/sc2_neural_dqn/cmaes) and accepts valid + empty params — replaces the SC2 `build_extras` validation cases removed from test_game_adapter.py
+- the old `games.tmnf.policies` / `games.atari.policies` names are the registered `framework/` classes (issue #671)
 
 ### test_sc2_legacy_names_rejected.py — SC2 bare legacy policy names rejected
 - `_make_policy(..., game_name="sc2")` rejects TMNF bare-name `cmaes`/`reinforce`/`lstm`/`neural_dqn` with a "not compatible" ValueError
@@ -696,10 +871,15 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - unknown `policy_params` rejected; `total_timesteps` resolution (explicit vs `n_sims × steps_per_sim`)
 - `NormalizeObsWrapper` (regression coverage for the SB3 loop training on raw, unnormalised observations — see `framework/sb3_support.py`): divides raw observations by `ObsSpec.scales`, matching the convention numpy-native policies apply internally; an end-to-end `train_rl()` run through a non-unit-scale `ObsSpec` completes without shape/wiring errors
 - end-to-end training on a dummy Gym env (continuous `a2c`/`ppo` and discrete `qr_dqn`): episodes recorded, `*_sb3_model.zip` saved, resume + predict
+- the best-reward model across resumes (issue #703; `sac` and `ppo` on an env with scripted episode rewards): worse episodes leave the file byte-identical and a better one replaces it; a folder without a score record takes the score from the checkpoint's episode history; one whose score cannot be found keeps its model until it is moved away; the score carries between runs with and without a run budget, and the first budgeted resume of an unbudgeted folder keeps the better model; the highest of the score record, the history and `run_progress.json` counts (a stale progress or score record does not hide a better model; a kill between saving a best model and the next checkpoint, then two resumes, keeps it, with and without a budget; a reset is not undone by an older progress record); the progress record counts when the history cannot say; moving the best model away voids the recorded best with and without a budget; a model saved before any episode finished is replaced
+- leftover records and the kill window (issue #717): a fresh start without a model moves a leftover `run_progress.json`, score record and replay buffer into `discarded/<timestamp>-leftovers/` untouched and saves its own first best, with and without a run budget; a run killed after its first best and before its first checkpoint has no leftover buffer to load; a `warm_start_from` run into a folder with leftover records does not inherit their best and only reads its source; a fresh start also moves a TMNF best lap, so the new run records its own; a budgeted run cut before or after the model's serialisation, the progress record, the rename of the model or the score-record removal (an injected exception, which skips every later write) never has a saved new best replaced by a worse episode, and loses nothing to the record until the record is written
 - crash-safe resume (issue #483): off-policy (`sac`) run leaves `*_sb3_checkpoint.zip` + `*_sb3_replay_buffer.pkl`; on-policy (`ppo`) checkpoints the model but never writes a replay buffer; resuming loads the checkpoint and continues the cumulative `num_timesteps` count (with a non-empty restored replay buffer) instead of restarting; re-running once the `total_timesteps` target is already reached is a no-op that leaves the best-reward `*_sb3_model.zip` byte-identical (no clobber from the resumed checkpoint state); checkpoint/replay-buffer/best-model writes never leave a `.tmp` sibling behind (atomic save)
 - the SB3 loop copies `info["termination_reason"]` from the terminal step into `GreedySimResult.termination_reason` (`ppo` on a dummy env that classifies its terminal step records `"timeout"`) and leaves it `None` when the env sets none (added with `gym_mujoco`)
 - the SB3 loop copies track telemetry (progress, finish time, canonical score) into `GreedySimResult` and records a trace with speeds (issue #560)
 - `--re-initialize` is ignored (with a resume instead) when a crash-safe checkpoint already exists — a checkpoint's whole purpose is being resumed after an interruption, so honoring the flag there would silently discard in-progress training on the routine relaunch that follows a crash/restart; `test_re_initialize_is_ignored_when_a_checkpoint_exists` re-runs `re_initialize=True` against an experiment dir that already has a checkpoint and asserts it still resumes (continues the cumulative timestep count, non-empty replay buffer) rather than restarting
+- graceful stop (issue #662, POSIX): an env that signals its own process mid-episode under a run budget (SIGTERM, SIGINT, SIGINT ignored as in a background job) leaves a checkpoint and replay buffer at exactly that step, records the last logged step, restores the signal handlers, and the next run resumes at the same step; without a budget (`sac`, `ppo`) the state is saved and `KeyboardInterrupt` is then raised
+- warm start (issue #657): for all six algorithms a new experiment acts exactly like the source at step 0, with an empty replay buffer and fresh optimisers (SAC keeps the entropy coefficient, QR-DQN skips the 1.0 epsilon), and the source folder stays byte-identical; the warm-up is filled by the policy, not random actions, without updates; a resume ignores `warm_start_from` (source deleted); `best`/`final`/file selection and the opt-in buffer copy; mismatched scales, observation space, action bounds, algorithm or `hidden_sizes` and bad config values are refused; across PPO/A2C (and with another QR-DQN `batch_size`) the new run's own optimiser settings apply
+- two signals during the save: under a run budget everything is still saved, without one `KeyboardInterrupt` gives up; a save cut short between model and buffer resumes from the model's step and says so
 
 ### test_alphazero_mcts.py — AlphaZero-style model-based MCTS
 - `alphazero_mcts` registered with `LOOP_TYPE == "alphazero"`; gated off non-cloneable games, allowed on a cloneable game name
@@ -708,8 +888,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ## TMNF policies
 
-Trackmania-Nations-Forever-specific code under `games/tmnf/`. Policies live
-in `games/tmnf/policies.py`; the bridge to the live game is in
+Trackmania-Nations-Forever-specific code under `games/tmnf/`. The TMNF policy
+variants live in `games/tmnf/policies.py`; the bridge to the live game is in
 `games/tmnf/clients/`.
 
 **Tested.** Every policy listed in `docs/policies/README.md` (`WeightedLinearPolicy`,
@@ -769,7 +949,7 @@ real driving on the `a03_centerline` track.
 - `save_qtable_npz` / `load_qtable_npz` round-trip (q, n_sa, n_s), including an empty table
 - saved file contains no object arrays; loader refuses a pickled `.npz`
 - `scripts/migrate_qtable_pkl.py` converts a legacy `.pkl` into a loadable `.npz`
-- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment logs a WARNING naming the migration script (pkl is not read)
+- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment is refused (pkl is not read)
 
 ### test_qtable_bound.py — Q-table size cap and LRU eviction (#536)
 - filling past `max_states` keeps all three tables at the cap and in sync; the warning is logged once; `n_evictions` counts drops
@@ -839,6 +1019,27 @@ game itself are mocked.
 - `export_scripts` manifest, config parsing (off by default)
 - Not tested: tick timing and replay fidelity in a real TMNF/TMInterface
 
+### test_tmnf_best_lap.py — the tracked best lap (issue #723)
+- a faster lap replaces `best_lap_trace.json.gz`, a slower or equal one does not, also after a resume; file schema; size of a 20 s lap
+- a write cut short (kill or full disk) leaves the old file; a lap over the sample cap is dropped with one log line; a restarted race starts over
+- `RLClient` + `TMNFEnv` on the fake game with `record_episodes` off: every lap of an episode is considered, one row per tick with the input in effect at that time (action windows of 1 and 3), counters saved per episode
+- the adapter passes `track_best_lap` to the env
+- part of the saved policy for `discarded/` and essential in snapshots; read by the race trace
+- Not tested: a running game
+
+### test_tmnf_lap_trace.py — controls in traces and the best-lap race trace (issue #723)
+- `TMNFEnv` on the fake game: `info["applied_inputs"]` is what the game is driven with (action windows of 1 and 3), with the race time
+- SB3 trace sampler: controls and times at the sampled steps, `throttle_counts` over every step, buffers cleared per episode, nothing extra for games without the hooks, thinning keeps the first and fastest lap
+- framework loop records `time_ms`; old saved traces load and new fields survive JSON round trips
+- `lap_trace`: cut at respawns, the last race of an episode at 98%, derived timing without sample times, unfinished episodes are no lap, sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
+- Not tested: how the figure looks; a real track's lap in TMNF
+
+### test_tmnf_eval_laps.py — `main.py --eval` for TMNF (issue #723)
+- real CLI, env and client on a fake game lapping the A03 centre line: SAC training records controls and times, then `--eval` records every episode and writes results and figure under `eval_laps/`, leaving every existing file of the experiment byte-identical (also for a `hill_climbing` champion)
+- `--re-initialize` on `hill_climbing` moves the old best lap and its counters to `discarded/` untouched by the probe laps, faster or slower than the old one, and starts a new file; a failed and a successful `--bc` record no demonstrator lap
+- the SAC case needs stable-baselines3: skipped without it, run by the `test-sb3` CI job
+- Not tested: recording in a running game, or under Wine
+
 ### test_tmnf_missed_finish.py — finishes around a restart (issues #577, #587)
 - `RLClient` + `TMNFEnv` driven by a fake game: an auto-respawned finish is rewarded, timed, counted and recorded exactly once at any reader lag, with action windows of 1 and 3 ticks
 - a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
@@ -855,8 +1056,10 @@ game itself are mocked.
 - `RLClient` + `TMNFEnv` driven by a fake game: the game's last-checkpoint report ends the lap on the next tick with the checkpoint's time, in the reward, `finish_time_s` and the recording, with action windows of 1 and 3 ticks
 - the time is read before `prevent_simulation_finish()`; an unusable checkpoint time falls back to the crossing tick's race clock, with a warning
 - the finish stays on the states until a lagging reader gets it; earlier checkpoints and a report during a restart are no finish
-- both signals for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after a threshold finish is not read
-- without a report, the 0.98 progress threshold still finishes the lap, timed on that tick
+- the best-lap trace takes the game's time, not that of the tick that saw the report
+- report and 0.98 progress for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after a fallback finish is not read
+- as on A02 (line past 0.98): the race runs on without a restart until the report; a lap cut off by the episode limit past 0.98 is no finish, also as the second lap
+- fallback: a car past the end of the centre line counts only after 2 s of race time without a report, timed where it passed the end, with a warning, and is not saved as best lap; a report within the wait decides; a restart forgets it
 - Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
@@ -920,10 +1123,37 @@ files are written without crashing).
 - lookahead `lat` features are across-track with the same sign convention
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
+### test_car_racing_evaluate.py — CarRacing standard score and held-out evaluation (issue #655)
+- held-out seeds are a fixed list that a longer run extends; a training `seed` in the reserved range is rejected for seeded-eval games only, and by `train_rl` before an env is built; a non-standard episode length is noted
+- `episode_metrics` reach `game_extras` and the log line; a greedy record without them still loads; `summarise` mean / std / median / share at 900 / lap rate / lap time
+- real env (needs `gymnasium[box2d]`, else skipped): `native_return` equals the reward sum of a raw `CarRacing-v3` replay of the same seed and actions; shaped = native + step penalty x steps; the off-track crash charges the steps not run to `standard_score` and marks it an estimate; a second episode on one env starts from zero; evaluation's `standard_score` equals a plain `CarRacing-v3` rollout of the same actions that leaves the track, its `reward` equals the training env's, and the training estimate differs; tile 0 is visited at reset, one missing tile does not finish the lap, all tiles do (lap time, finish bonus)
+- `--eval` on a tiny champion and (with `stable-baselines3`) a tiny SAC checkpoint gives byte-identical JSON twice; the SAC rewards and actions match a hand-written loop using `model.predict(obs / scales, deterministic=True)`; `--eval-model` rejected for champion policies and for a missing file. CI: the `car-racing` job in `integration-tests.yml` runs it with Box2D (the SB3 case skips there), `test-sb3` in `tests.yml` runs it with Box2D and SB3, and `test-framework` skips the real-env classes
+- not tested: a lap actually driven to the finish, evaluation quality of a trained model, GPU determinism
+
+### test_car_racing_policies.py — CarRacing policies train on the real env (issue #661)
+- needs Box2D (`car-racing` job); the `ppo` / `sac` cases also need SB3 (`test-sb3` job)
+- two short generations / episodes for every non-SB3 README policy, one short SB3 run for `ppo` and `sac`
+- `cmaes` on 2 spawned workers with shared seeds and champion confirmation, then held-out evaluation of its champion
+- `set_episode_seed`: same seed gives the same track, used for one reset only; a seed in the held-out range is moved out
+- with 2 workers and shared seeds every candidate drives the same tracks
+- a grid rerun with incompatible linear weights leaves the old folder byte-identical and evaluable
+- `cmaes` `--eval-model mean` loads and evaluates the search mean
+- not tested: that any policy learns to drive
+
+### test_episode_metrics_records.py — evolutionary records with `episode_metrics` (issue #655)
+- in both the genetic and the CMA-ES loop, a generation record's `episode_metrics`, termination reason and reward come from the best individual, not the last one evaluated (scripted fake env, no game)
+
+### test_car_racing_render_skip.py — stepping CarRacing without drawing the image (issue #656)
+- Real CarRacing-v3, so it needs `gymnasium[box2d]` (skipped at collection without it); run by the `car-racing` job in `integration-tests.yml`
+- an env with the skip and one without it, stepped side by side, are exactly equal at every step (vector observation bytes, reward, terminated, truncated, info, hull and wheel state, tile count) over full episodes: completed laps (2 seeds), off-track crash (2), playfield exit (1), timeout with skids and grass (2)
+- the library guard: the installed Gymnasium's source matches a checked fingerprint (fails on a release that changed it); a changed `step` or `reset`, a re-indented line or a missing method does not match, while trailing whitespace does not matter; an unknown fingerprint renders normally and logs a warning
+- pixels: `rgb_array` drawing is unchanged, a `render_mode` on the env or registering `car_racing` as a pixel-observation game draws the observation, `renders_observation_image` says which, `skip_state_render=False` draws it, and `make_env` / the adapter pass the setting through (default on)
+- not covered: `render_mode="human"` in a real window; `domain_randomize=True` (the wrapper never enables it)
+
 ### test_car_racing_analytics.py — CarRacing-specific analytics plots and report (issues #482, #461)
 - CI: run by `test-framework` (without Box2D, where the real-env `TestEnvOffTrackCounters` class is skipped) and again by the `car-racing` job in `integration-tests.yml` (its own un-marked pytest step, in that job's `detect-changes` filter), which has Box2D and actually runs those tests
-- `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing-v2's published "solved" benchmark (900 reward / 100 episodes)
-- `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; reports "solved" vs "not yet solved" against the threshold; section omitted when there are no greedy sims
+- `SOLVED_REWARD_THRESHOLD` / `SOLVED_WINDOW_EPISODES` match CarRacing's published "solved" line (standard score 900 / 100 episodes); the standard-score section judges it from `standard_score` only and says "not recorded" for data without it
+- `save_experiment_results` includes a "Reward Moving Average" section + `reward_moving_average.png` whenever `greedy_sims` is non-empty; of the shaped reward, with no "solved" line (that is judged in the standard-score section); section omitted when there are no greedy sims
 - issue #461: report includes `greedy_action_dist.png` / `greedy_best_run.png` / `termination_reasons.png` (reused from `games/torcs/analytics.py`, which only touch generic `ExperimentData`/`RunTrace` fields) plus the two new CarRacing plots `action_histograms.png` (gas/brake/steer value histograms of the best run) and `speed_trace.png` (best-run speed over time); these and `greedy_best_run.png` are gated on the best sim having a populated `trace`/`speed_trace` and omitted from the report (no crash, no file, no broken link) when that data is absent
 
 - issue #461 (off-track): the report shows the share of episodes that went off track and the mean off-track step fraction from `game_extras`, and labels the env's crash termination "Crash (off track / left playfield)"; a real-env test checks that steps farther than `crash_threshold_m` from the centreline are counted, including a full-gas no-steer drive that leaves the road (fails on a dead signal) and that counters reset between episodes (skipped without box2d)
@@ -940,6 +1170,9 @@ files are written without crashing).
 - `throttle_state` entries are now `(accel, brake, steer)` 3-tuples (previously `(accel, brake)`) — steer is read from `action_stats[0]`, same source already used for the turning-rate counter
 - `speed_trace` is sampled from `info["speed_ms"]` at the same cadence as `pos_x`/`pos_z` (every `_TRACE_SAMPLE_EVERY` steps); stays empty for games that never report `speed_ms` (mirrors the `track_progress` gating pattern)
 
+### test_training_warmup_episode_start.py — `on_episode_start` and warm-up (issue #593)
+- `_run_episode` calls `on_episode_start` exactly once, before the first policy action: with the reset info when there is no warm-up, with the last warm-up step's info when there is one, including an episode that ends inside the warm-up
+
 ## SC2
 
 `games/sc2/` — the StarCraft 2 integration via PySC2. Largest per-game
@@ -947,8 +1180,10 @@ section because both the minigame and Simple64 ladder paths,
 plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
-**Tested.** All three observation specs (15-dim minigame, 46-dim ladder,
-103-dim rich) and the get-spec dispatch; the minimap enemy centroid
+**Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
+84-dim move_attack_split, 94-dim move_attack_targets, 96-dim move_attack_spread, 323-dim rich) and the get-spec dispatch; the `select_slot_*` and
+`*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
+split with them); the `spread_line` sequence, mask and resets against a fake game (not its score in the game); the shard-map attack mask, the no-`no_op` tie break and `initial_fn_bias`; the minimap enemy centroid
 (`minimap_enemy_cx/cy`) that enables the policy to locate the beacon even
 when it is off the current camera view (beacon-idling fix); the `_action_to_call`
 no-spam fix (blocked Move_screen issues select_army once, then no_op on
@@ -978,7 +1213,9 @@ from both parents, evolution, champion YAML round-trip, `from_cfg` defaulting
 missing features to zero); the masked DQN with action-availability masking,
 including a regression test that an illegal action is never bootstrapped from;
 the CNN encoder + CMA-ES variant with spatial obs; the `play_sc2.py` script's
-policy loading, episode loop, lifecycle hooks and outcome handling; a
+policy loading, episode loop, lifecycle hooks and outcome handling; that a
+champion of every loadable `policy_type` reloads through the one loader of
+`--eval`, `--play` and the benchmark to identical actions; a
 Simple64-specific integration suite that runs every supported policy through one
 training-loop iteration against a mocked env, plus trainer-state save/load
 round-trips for cmaes and neural_dqn; and the SC2-specific analytics module
@@ -992,7 +1229,9 @@ The offline replay-reader and BC fit modules (`games/sc2/replay_bc.py`, issues
 #351–#354) are covered in `test_sc2_replay_bc.py`: the full PySC2 replay API
 (run_config, controller, features) is replaced by lightweight fakes injected
 into `sys.modules` before import, so the suite runs with no SC2 binary or
-PySC2 package installed. `validate_replay_dir` (issue #352) is tested against
+PySC2 package installed. `test_sc2_replay_bc_realmodules.py` (issue #592) runs
+the same reader, and `run` up to the saved weights, with the real PySC2 and
+`s2clientprotocol` and only the SC2 process faked. `validate_replay_dir` (issue #352) is tested against
 real temp-dir fixtures — no fakes needed since it only touches the filesystem.
 `fit_bc` (MLP and linear paths), `run` (full pipeline), and the `main.py --bc`
 entry point are all unit-tested with synthetic numpy datasets and mocked
@@ -1007,13 +1246,89 @@ unknown target names.
 fog-of-war belief machinery beyond the standalone `test_belief.py`
 encoder; long-horizon RL convergence on Simple64 (loops are run for a
 handful of iterations only); reading real `.SC2Replay` files end-to-end
-(no integration test exists yet for `replay_bc`).
+with the SC2 binary.
+
+### test_sc2_headless_install.py — headless SC2 install script (issue #711)
+
+The stub tests (x86_64 Linux only) run `install.sh` with `--no-smoke-test` in a temporary
+prefix, with fake `curl`, `unzip`, `df`, `uv` and `apt-get` and a sparse file for the archive.
+Not tested: a real download, unpack, virtual environment or smoke test (they need about 10 GB
+and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
+
+- `test_script_parses` — `install.sh` and `env.sh` pass `bash -n`.
+- `test_refuses_without_licence_acceptance` — without `--accept-eula` / `SC2_ACCEPT_EULA=1`
+  the script exits non-zero, names the licence and creates nothing.
+- `test_env_sh_fails_without_an_install` — sourcing `env.sh` with no install says what to run.
+- `test_pins_satisfy_the_poetry_groups` — `requirements.txt` holds exact pins that satisfy the
+  core and `sc2` Poetry dependencies.
+- `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
+  free disk fetches and unpacks nothing.
+- `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
+  (game binary already executable, so only the missing stamp marks it unfinished) passes a disk
+  check that only fits with the partial game counted, and unpacks again without downloading.
+- `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
+  never credited beyond the game's size.
+- `test_disk_check_refuses_a_non_numeric_du`, `test_disk_check_refuses_a_non_numeric_df` — a size
+  that is not all digits (letters, `-`, empty) stops the install before any download.
+- `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
+- `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
+  installing `curl` and `unzip`, and the install is still tried if the update fails.
+- `test_missing_tool_without_apt_or_root_says_what_to_install` — without `apt-get` or root the
+  script names the package.
+- `test_refused_github_redirect_names_both_hosts`,
+  `test_failing_uv_names_the_python_download_hosts` — the error messages list every host.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
-- minigame dim (15); ladder dim (46); rich dim (103 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
+- minigame dim (15); ladder dim (46); rich dim (323 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims
 - minimap_enemy_cx/cy present in all presets (minigame, ladder, rich)
 - rich spec contains new rich-only feature names (selected_avg_shields/energy, screen_visibility_frac, screen_unit_density_aa_mean, self_weapon_cooldown_mean); not present in ladder
 - alert_count present in ladder and rich; absent from minigame
+
+### test_sc2_unit_slots.py — `move_attack` preset (issue #637)
+
+- preset has 74 unique dims, no economy inputs, and is no map's default
+- own units: 0, 1, 10 and 25; a unit at the top-left corner differs from an empty slot; 25 units give 10 cluster centroids by closeness; clustering ignores input order and keeps total health; coincident units
+- slot stability: a slot follows its unit when x order swaps; deaths leave other slots; a new unit takes the free slot; clusters keep slots; reset forgets; a tight 3x3 block and tight clusters walking 3 px per step keep slots by tag; going from 10 to 11 units and back
+- unit tags: taken from the on-screen `raw_units` rows; cargo rows and mismatched lists get none
+- only `move_attack` asks PySC2 for `raw_units` (skipped without `pysc2`); the replay path's request is checked in `test_sc2_replay_bc_realmodules.py`
+- targets: Baneling and Zergling flags; nearest measured to any own unit; five individual shards; neutrals only on beacon / shard maps; no own units
+- client: beacon and unit reach the observation, replay extraction gives the same vector, reset clears slots; neutral maps read from replay info
+- `--play` passes the experiment's `obs_spec_preset` to the policy loader and the client
+- PySC2's own `feature_units` transform (skipped without `pysc2`)
+
+### test_sc2_slot_select.py — `select_slot_*` actions (issue #641)
+
+- slot functions are outside `FUNCTION_IDS` / `all`; `minigame_split` resolves; `move_attack_split` is `move_attack` plus ten selected flags
+- availability: only occupied slots, none with no units, a cluster needs `select_rect`; the policy never picks an empty slot
+- translation (stand-in `pysc2`): a lone unit is clicked, a cluster is boxed, a one-pixel cluster is widened, an empty slot is `no_op`; a self-play opponent selects from its own slots; selected share per slot
+- CMA-ES and genetic members save and reload with the subset; `all` weights have no slot rows; slot actions are rejected without slots in the observation; `SC2Env` steps a slot action; `--play` refreshes the mask
+- with the real PySC2 (skipped without it): `feature_units` to slot to `select_point` / `select_rect` protobuf; a recorded click still maps to `select_point`
+
+### test_sc2_target_orders.py — `move_target_*` / `attack_target_*` actions (issue #649)
+
+- the functions are outside `FUNCTION_IDS` / `all`; `minigame_targets` resolves; `move_attack_targets` is `move_attack_split` plus ten busy flags; other presets reject the functions
+- targets are ranked from the selected units (any own unit with all or none selected), live and in replay extraction; `move_attack_split` keeps its ranking
+- availability: only targets that exist and orders PySC2 lists; the policy never picks an absent one
+- translation (stand-in `pysc2`): move and attack click the target's pixel and ignore `x` / `y`; absent target is `no_op`; targets forgotten between episodes; a self-play opponent uses its own
+- splitting: a scripted `SC2Env` sequence sends two marines to two shards, with reward shaping seeing the real order and click; hand-set linear weights produce that sequence and send a marine on again after its shard is taken; episode action names and categories
+- CMA-ES and genetic save and resume with the subset; `--play` refreshes the mask
+- with the real PySC2 (skipped without it): two marines click two shards through `transform_obs` / `transform_action`, and `order_length` sets the busy flag
+
+### test_sc2_neutral_attack_mask.py — attack mask and the start of a search (issue #667)
+
+- attack orders and `attack_target_j` are masked on `CollectMineralShards` only (`MoveToBeacon` still sends them): not offered, also with unit types known and from the cache, never sampled by extreme-random, sent as `no_op` if they arrive, no selection made for them
+- an exact tie never goes to `no_op`; CMA-ES's saved initial mean orders both marines to a shard; a champion that preferred attack moves instead
+- `initial_fn_bias` (values of `gs_cmaes_shard_targets.yaml`): off by default and bit-identical; sampled CMA-ES candidates and the genetic population play `move_target_0` on over 90% of seeded stand-in states; a resume keeps the saved weights; bad names, values and presets are rejected
+- the adapter rejects a subset with no order besides attacks and a bias on a masked action, and warns about listed masked actions and shards without `move_target_*`
+
+### test_sc2_spread_line.py — `spread_line` action (issue #691)
+
+- `spread_line` is outside `all` and the older action sets; `minigame_spread` resolves; `move_attack_spread` is `move_attack_targets` plus two inputs; other presets reject the action
+- sequence (fake game): select then move, unit by unit in their order along the line, at the computed points; observation, mask, `action_fn_idx` and click; waits while units have orders, reselects the army, then masked; `hold: false`; configured distances; another order between select and move selects again; a dead unit is skipped; a linear policy with two biases plays "spread when available, else attack"
+- stall rule: orders that move nothing stop being waited for, a unit firing in place is waited for, idle steps do not count, the count is cleared by a new wave and a new episode
+- resets: a new wave plans again, a rise of 3 or fewer enemies does not; cleared between episodes; queue no longer than the units on screen; units without a tag are not planned
+- no spread state or info under other presets; self-play players have their own state
+- `spread_line_params` validation; the adapter passes them on and rejects maps without enemies; `long_cmaes_dzb_spread.yaml` is one combination, builds a 480-weight CMA-ES policy and resumes
 
 ### test_sc2_actions.py — discrete action grid + race gating
 - `TestSC2Actions`: shape (`_N_SPATIAL × N² + _N_NON_SPATIAL` rows, 4 cols) / dtype float32 / x+y in unit square
@@ -1030,7 +1345,7 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 - `TestBuildingPrereqsMet`: no-prereq buildings always buildable; Terran chain (Barracks needs SupplyDepot; FusionCore needs Starport); Zerg OR-set semantics (Spire requires Lair OR Hive)
 - `TestFnIdxSatisfiedTerran`: Build_FusionCore_screen blocked when only CC + SCV visible; unlocked once Starport exists (regression for the issue body); Build_SupplyDepot only needs a worker selected; Train_Marine needs Barracks selected (SCV selection rejected); Train_Marauder needs BarracksTechLab; Train_Battlecruiser chain (Starport + StarportTechLab + FusionCore); Effect_Stim needs Stim upgrade and Marine/Marauder selected (SCV rejected)
 - `TestFnIdxSatisfiedProtoss`: Carrier needs FleetBeacon; Stalker accepts Gateway OR WarpGate selection
-- `TestFnIdxSatisfiedZerg`: Morph_Hive needs Lair selected + InfestationPit exists; Train_Lurker needs Hydralisk selected + LurkerDenMP; Train_Baneling needs Zergling selected + BanelingNest (Roach rejected); Morph_Overseer needs Overlord selected + Lair OR Hive (Zergling rejected); Morph_Lair needs Hatchery selected + SpawningPool; Train_BroodLord needs Corruptor selected + GreaterSpire
+- `TestFnIdxSatisfiedZerg`: Morph_Hive needs Lair selected + InfestationPit exists; Train_Lurker needs Hydralisk selected + LurkerDen; Train_Baneling needs Zergling selected + BanelingNest (Roach rejected); Morph_Overseer needs Overlord selected + Lair OR Hive (Zergling rejected); Morph_Lair needs Hatchery selected + SpawningPool; Train_BroodLord needs Corruptor selected + GreaterSpire
 - `TestMorphsFullyIntegrated`: morph fn_ids route through UNIT_PRODUCERS via `_train()`; Morph_Archon accepts HighTemplar OR DarkTemplar (Zealot rejected); Morph_SiegeMode needs SiegeTank + FactoryTechLab; Morph_Unsiege needs SiegeTankSieged
 - `TestUniversalActions`: no_op / select_army / select_point always satisfied; Move_screen requires any unit selected
 - `TestResourceCostFilter` (issue #357): insufficient minerals blocks build/train actions (0 minerals blocks SupplyDepot); boundary condition — exactly at cost is allowed, one below is not; vespene cost gates actions independently; battlecruiser double-cost (400 minerals + 300 vespene) requires both; universal no-cost actions (no_op, select_army, Move_screen) pass with zero resources; morph-only mode-change actions (SiegeMode, Unsiege) have no resource cost and pass with zero minerals; backwards-compatible call without minerals/vespene args defaults to infinity (all existing callers unaffected); every fn_idx in RESOURCE_COSTS is a known PRECONDITIONS key; Zerg morph cost (Morph_Lair: 150 minerals + 100 vespene)
@@ -1065,7 +1380,8 @@ handful of iterations only); reading real `.SC2Replay` files end-to-end
 ### test_sc2_client.py — PySC2 client wrapper
 - neutral-target info keys: `target_count` / `target_cx` / `target_cy` on the neutral-target minigames only (issue #583)
 - minigame flat obs shape; score-delta threading; player_relative centroid; terminal outcome recorded
-- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*`, except an any-unit action when the resolver has nothing to select; a chosen action PySC2 does not offer is replaced with `no_op`
+- partial id map (#581): with a `FUNCTIONS` that raises `KeyError` for unknown names the other names are still mapped and the skipped ones are logged once; an unavailable action is masked out when the selection is already satisfied and kept when it still needs a `select_*` that the resolver can make (an any-unit action with something to select, a `Train_*` with its producer on screen); a chosen action PySC2 does not offer is replaced with `no_op`
+- renamed functions (#593): the four names PySC2 spells differently are mapped; `Morph_BroodLord_quick` maps back to fn_idx 115 only, and 106 and 115 are offered together; a `LurkerDen` in `feature_units` offers fn_idx 109
 - shared obs extraction (#350): the per-block extractors (`_player_features`, `_score_features`, …) and `_timestep_to_obs_info`'s flat-obs half are now thin wrappers over the module-level `extract_flat_obs` / free extractor functions in `games/sc2/client.py` (single code path shared with the offline replay reader). These tests exercise the instance-method API unchanged, so they also cover the module-level functions by delegation; flat-obs values and info-dict contents are asserted identical to before the refactor.
 - ladder flat obs shape; visibility tracking; fogged ≠ visible; ladder terminal outcome; non-terminal = None
 - info dict includes unit-aware `self_attack_range_px` derived from visible friendly `feature_units` (uses max friendly range from curated PySC2 unit-range table)
@@ -1146,6 +1462,16 @@ No SC2 binary. Training on the game with a subset is not tested.
 
 **Not tested.** That SC2 itself replays an episode for a seed (checked by hand on SC2 4.10 `MoveToBeacon`; no test needs the binary).
 
+### test_champion_confirm.py — confirming a new champion (issue #612)
+- genetic and CMA-ES loops, serial and parallel, with and without common seeds: a challenger that is lucky on its ranking episodes does not take the title or overwrite the saved champion, and one that also wins the confirmation does
+- off by default: no extra episodes, the lucky challenger wins as before
+- a fresh run saves its first champion, even when the genetic loop's random placeholder would win or tie the confirmation; a champion loaded from file without a reward is still defended
+- both sides play the same confirmation episodes from a seed apart from the generation's; a tie or a failed worker keeps the champion; a champion that out-scores itself does not raise the unseeded bar
+- the CMA-ES distribution mean is written to `*_mean.yaml` and loads back
+- `train_rl` passes `champion_confirm_episodes` to the loop; negative values and loops without a champion rule are rejected
+
+**Not tested.** How often confirmation rejects a really better challenger, or its cost, on a real game.
+
 ### test_sc2_cmaes_policy.py — `SC2CMAESPolicy` (CMA-ES over multi-head linear policy)
 - Dimension: θ = (N_FUNCTION_IDS + N_SPATIAL_ROWS) × obs_dim for minigame and ladder obs specs
 - Sample population: count matches λ / all individuals are SC2MultiHeadLinearPolicy
@@ -1153,6 +1479,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Call: raises before first generation / returns valid 4-vec after one generation
 - Masking: restricts fn_idx to available set / fallback to no_op when set empty / updated via update() kwargs / no masking when None
 - Serialisation: champion YAML round-trip lossless / trainer-state npz round-trip / dim mismatch raises / initialize_from_champion sets mean / initialize_random zeros mean
+- construction fails with the weight count when the covariance matrices exceed installed RAM
 
 ### test_sc2_lstm_policy.py — `SC2LSTMPolicy` + `SC2LSTMEvolutionPolicy`
 - Structure: hidden state zero at init / W_out shape = (N_FUNCTION_IDS+N_LSTM_SPATIAL_CELLS, hidden_size) / flat_dim formula matches both minigame and ladder / to_flat length correct / with_flat round-trip / wrong size raises
@@ -1212,19 +1539,42 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Gradient: weights change after update / direction improves expected action
 - Available-actions masking: illegal fn_idx masked out / mask updates from info kwarg
 - Serialisation: cfg keys / policy_type / from_cfg roundtrip / save+reload / wrong obs dim raises
+- Gradient check: analytic vs numerical for function head, Gaussian spatial head and trunk, with steps with and without a coordinate
+- Toy task: one-step episodes rewarded by click distance to a target in the obs; the mean click learns it
+- Spatial sampling: sampled and clipped / mean when sampling is off / no spatial update without a coordinate or without sampling / non-positive std raises
+- Grid template: at `gs_reinforce_template.yaml`'s settings, a reward unrelated to the click does not drive the mean click to the screen edge, at two seeds
+- Multi-step toy: 60-step episodes at the default `gamma` 0.995 learn the click with the value head (issue #658)
+- Value head: learns the discounted return past a time limit, gives a won or lost game and an episode ending with no own units no future, weights later steps by `gae_lambda`, clips to the largest possible return, warns when an older baseline is resumed, clears its episode buffers, round-trips, is absent from older files (which keep their baseline), and is the default
+- `spatial_std`: saved value wins on resume / weights without it load and take the config value / new policy takes it from params
 
 ### test_sc2_eval.py — `--eval` evaluation mode
 - CLI validation (real main.py parser): num_episodes 0/negative rejected; 1 accepted; eval_speed 0 rejected; positive accepted; --play/--eval mutually exclusive; cheater_easy/elite rejected; valid names accepted
 - _print_action_breakdown: fn names present; 70/30% correct; substitution line shown when nonzero / hidden when zero; zero total_steps no divide-by-zero
 - _print_aggregate_summary: 66.7% win rate for 2/3 wins; 100% all wins; single episode no crash
 - _run_episode: policy called each step; step count matches env steps; on_episode_start(info=<dict>) — info kwarg present with available_fn_ids; update(prev_obs, action, reward, next_obs, done, info=info) — shapes, available_fn_ids, done=True on last step; outcome from terminal info; substitution counted when executed≠requested; no substitution when match; cumulative reward summed
+- Evaluation does not train (issue #658): `sc2_reinforce` and `sc2_neural_dqn` champions have bit-identical weights and learner state after an `--eval` and a benchmark episode; the same episode does change them when not frozen
+- Evaluation is greedy (issue #666): a `sc2_neural_dqn` champion saved at epsilon 1.0 gives one action for one observation; `--eval` prints the action selection
+
+### test_greedy_evaluation.py — no exploration during evaluation (issue #666)
+- DQN (plain and action-masked, epsilon 1.0) takes the highest-Q action and keeps its saved epsilon; `sc2_neural_dqn` likewise gives one action
+- `epsilon_greedy`: greedy action; no update, no new table state for an unseen observation (row 0), no epsilon decay
+- `ucb_q`: the UCB bonus prefers an untried action in training and is dropped in evaluation; row 0 for an unseen state
+- every registered SB3 policy (including `qr_dqn`) calls `predict(deterministic=True)` (stub model, no SB3 needed); held-out `--eval` records `action_selection`
+- `eval_atari` on saved `epsilon_greedy` and `neural_dqn` champions plays one action on a constant observation and prints it; the SC2 benchmark score file records `action_selection` (fake envs)
+- `reinforce` and `sc2_lstm` report that they sample; a frozen `reinforce` records nothing
+- not tested: a real game, or how greedy play scores
 
 ### test_sc2_play.py — `play_sc2.py` script
-- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; unknown → SC2Linear
+- Missing weights raises; loads sc2_multi_head for sc2_genetic / correct weights / sc2_neural_dqn / sc2_reinforce (clicks at the mean) / sc2_lstm; legacy bare-name reinforce/lstm weight formats fail fast; cmaes no policy_type → SC2Linear; a file with an unknown `policy_type` or no readable weights is refused; every SC2 policy type loads as its own class (`sc2_cnn` is refused); `epsilon_greedy` / `ucb_q` play their saved table and are refused without it; `--play` prints the action selection
 - Outcome handling: win / loss / draw / none
 - Episode loop: calls policy each step / client until done / on_episode_start(info=<dict>)+end / works without lifecycle hooks
 - Play-mode flag: stored / default false; `make_sc2_env` lazy on reset
 - Game loop: present in info / value extracted from obs
+
+### test_sc2_champion_reload.py — reloaded champions play as trained (issue #684)
+- Every loadable SC2 `policy_type`, built with a non-default race and settings, trained a little, saved and reloaded: identical actions on 300 seeded observations (including an `fn_subset` with belief observations and `initial_fn_bias`); a new SC2 policy type without a case fails
+- The comparison notices a lost race mask; a weights file without a `race` key takes the config's; a configured `fn_subset` that does not fit the file is refused
+- `--eval`, `--play` and the benchmark pass the experiment's `training_params` to the loader; `--play` refuses an `enable_belief` champion
 
 ### test_sc2_simple64_training.py — Simple64 ladder integration
 - Obs: 21 dim; reset shape; step 5-tuple
@@ -1262,6 +1612,9 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `save_grid_summary`: forwards config-normalized rewards **and per-component contributions** using `v / max(abs(weight), 1.0)` — weights ≥ 1.0 are divided (making large-weight components comparable across grid-search runs), weights < 1.0 use the raw value (which already encodes the weight, so dividing would amplify by ×1000); wires SC2 extra-plot hook into framework summary generation; covers no-components fallback, multi-sim normalization, malformed YAML fallback, non-mapping YAML fallback, non-numeric weight fallback, allow-listed `scout` component (belief intrinsic reward, no unmapped-key warning) and the reward calculator's normally-scaled `scout_explore` map-exploration component (also no unmapped-key warning), step_penalty with sub-1.0 weight passes through raw (-0.5 not -500), idle_penalty with sub-1.0 weight passes through raw, any sub-1.0 weight (0.0001 or 0.001) both use scale=1.0, the new `unit_loss` / `damage_taken` / `passive_under_fire` components normalize through their config weights without unmapped-key warnings, realistic positive reward stays positive after normalization (313.5 ✓), and emits SC2 cross-run charts + summary links; passes `task_metric_fn`, `task_metric_fmt` (percentage formatter) to framework; `attack_bonus` mapped to `attack_bonus` config key in normalisation
 - `_sc2_task_metric`: empty sims → 0.0; win+finish counted as success; loss/timeout/None/other not counted; all-wins → 1.0; `_GS_SUCCESS_REASONS` constant contains win+finish, excludes loss+timeout
 
+### test_sc2_replay_bc_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)
+- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action with a warning and a count in `bc_summary.json`, and `run` writes the weights; checks the interface options, the map data and that a relative replay path is made absolute. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
+
 ### test_sc2_replay_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)
 - `TestValidateReplayDir`: nonexistent folder raises `ValueError`; file path raises `ValueError`; empty
   folder raises with "No .SC2Replay files found"; returns only `.SC2Replay` files sorted; race filter warning
@@ -1283,7 +1636,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `TestReadOneReplay`: race match returns `(True, player_race, pairs)`; race mismatch returns `(False, ..., [])`;
   no race filter processes all; race filter drops replay → `start_replay` not called; `player_race` always
   returned even when filter drops replay
-- `TestBuildDataset` (mocks `_read_one_replay`): single replay writes correct NPZ with `n_episodes=1`;
+- `TestBuildDataset` (mocks `_read_one_replay`): unreversible actions are summed over replays into `meta`; single replay writes correct NPZ with `n_episodes=1`;
   `obs`/`actions` shapes correct; episode boundaries for two replays (`episode_starts`, `episode_lengths`,
   `episode_id`); temporal order preserved within episode; meta JSON round-trip (`player_id`, `step_mul`,
   `screen_size`, `source_filenames`); all replays dropped by race filter raises `ValueError` with race name
@@ -1332,6 +1685,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `TestBugFixes354`: tabular Q-values sum to exactly 1.0 per state (not per-action count-divided);
   DQN terminal transitions store a zero-vector `next_obs` (not the next episode's first obs);
   `sc2_lstm` raises `ValueError` with "episode_starts" in the message when those keys are absent
+- `sc2_neural_dqn` takes `hidden_sizes` (PR #686)
 
 ### test_sc2_bc_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)
 - Protocol surface: `name="sc2"`, `default_target="sc2_reinforce"`, all nine
@@ -1348,6 +1702,9 @@ No SC2 binary. Training on the game with a subset is not tested.
   per-target fitter added to `games.sc2.replay_bc.fit_bc` without the
   corresponding adapter entry fails this test rather than silently being
   unreachable from `--bc`
+- `hidden_sizes`, `n_bins` and `hidden_size` are read from `policy_params`, which
+  wins over the top level; top-level values and `bc_lstm_hidden_size` still work
+  (issue #677)
 
 ## Framework BC seam
 
@@ -1442,7 +1799,7 @@ log inventory); the reward calculator (native reward scaling, step penalty,
 finish bonus, reset clears episode accumulator); the game adapter (registered
 in `GAME_ADAPTERS`, experiment dir layout, track label with slash sanitisation,
 build_game_spec wires the correct obs_spec / head_names / discrete_actions);
-and the `MineRLEnv` wrapper mocked without a real `minerl` install (reset shape,
+action coverage for every listed policy and the refusal of older saved weights; and the `MineRLEnv` wrapper mocked without a real `minerl` install (reset shape,
 obs values, step count, truncation, close delegation, time-limit get/set, and
 ImportError when `minerl` is absent).
 
@@ -1459,9 +1816,22 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 - config defaults; `from_yaml` loads fields and ignores unknown keys; `compute` scales native reward, applies step penalty, adds finish bonus on termination only; missing `native_reward` defaults to 0.0; `reset()` clears `_total_native_reward` accumulator
 
 ### test_minerl_env.py — MineRL env wrapper (mocked minerl)
-- reset returns float32 array of shape (3,); obs values normalised by scale; reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent; legacy-`gym` fallback (adapter normalises reset/step, `_make_inner_env` falls back when the id is not in Gymnasium)
+- reset returns float32 array of shape (3,); obs values returned raw (policies apply the scales); reset clears step count; step returns correct obs shape/dtype; step increments step count; truncates at max_episode_steps; all 9 action indices accepted; info contains `native_reward`; close propagates; `get_episode_time_limit()` matches constructor; `set_episode_time_limit()` updates `_max_episode_steps`; ImportError raised when `minerl` is absent; legacy-`gym` fallback (adapter normalises reset/step, `_make_inner_env` falls back when the id is not in Gymnasium)
+
+### test_minerl_actions.py — every MineRL policy reaches every action (issue #682)
+- for each policy in the README table, randomly weighted individuals on random observations make the env send all nine actions (`lstm` with `initial_sigma: 0.3`); the SB3 rows skip without SB3 and run in `test-sb3`
+- table rows and integer `Discrete(9)` actions decode to their own row; the master config acts on all-zero observations
+- weights saved under the old encoding are refused, and `--re-initialize` moves them aside
+- a `warm_start_from` source without the tag is refused (PPO through `train_rl`), as is `--eval` loading; an untagged game (CarRacing spec, stub env) warm-starts from a record without a tag, or with none, as before
+- not covered: the real MineRL env, learning
 
 ## Gymnasium classic control
+
+### test_gym_classic_evaluate.py — `--eval` settings (issue #724)
+
+Real CartPole with a random linear champion.
+
+- `--eval` records the track and the resolved step cap; two spellings of the same cap compare, different caps are refused by `compare_eval`
 
 `games/gym_classic/` (issue #216) plus the shared `framework/gym_support.py`
 it is built on.
@@ -1513,7 +1883,7 @@ need torch, which the CI jobs do not install).
 - unsupported env raises at spec-build; LunarLander without Box2D raises `ImportError` at spec-build
 - `make_env_fn` builds a working env; `max_episode_steps` reaches the env
 - episode length: the master config (`use_env_episode_length: true`) gives every env its native Gymnasium step limit instead of `in_game_episode_s`; `false` honours `in_game_episode_s` (×50 steps/s); `max_episode_steps` beats both
-- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered policy accepts `gym_classic` except `alphazero_mcts` (no `clone()`) and the pixel-only `cnn` / `cnn_discrete` (need dict observations), which are gated off
+- building a spec registers `cmaes`/`neural_dqn`/`reinforce`/`lstm`; every registered framework policy accepts `gym_classic` (other games' policies in the process-wide registry are left out, so the result does not depend on test order) except `alphazero_mcts` (no `clone()`) and the pixel-only `cnn` / `cnn_discrete` (need dict observations), which are gated off
 
 ### test_gym_classic_analytics.py — analytics plots and report
 - report contains the "Gym Classic Metrics" table, outcome counts (one episode per simulation), the solved-threshold line for CartPole, and all five plots on disk
@@ -1582,7 +1952,7 @@ shaping, one-shot touch bonus that resets each episode, goal-scored /
 goal-conceded sparse rewards, step penalty, combined additive total); and the
 env wrapper (obs/action spaces, episode time-limit get/set, step 5-tuple, info
 dict keys, boost detection from action[6], timeout truncation, close delegation,
-tick_skip forwarding incl. `team_size=3`)
+tick_skip forwarding incl. `team_size=3`), plus action coverage for every listed policy
 — all exercised against a mocked `rlgym` so no Rocket League install is required.
 
 **Not tested.** The actual RLGym + Bakkesmod + Rocket League binary plumbing;
@@ -1606,6 +1976,13 @@ real episode rollouts and goal-detection signals from the game process.
 - discrete actions shape (≥9, 8-dim); probe count=6, shape; warmup shape; action bounds respected
 - `episode_obs_averages` (issue #466): terminal-step info carries per-episode means (boost, dist_to_ball, vel_towards_ball) plus the `ball_touches` step count; absent on non-terminal steps; accumulators reset between episodes
 
+### test_rocket_league_actions.py — every Rocket League policy uses the whole action space (issue #682)
+- for each policy in the README table, the env sends both signs of throttle/steer/pitch/yaw/roll and both states of jump/boost/handbrake
+- the master config steers with intermediate values; 12 policy heads decode to the eight-value action (per agent too), table rows round-trip
+- `train_rl` refuses Rocket League and MineRL weights saved before the change, without starting the game
+- the `lstm` rejection names the real reason
+- not covered: RLGym or the running game
+
 ### test_rocket_league_analytics.py — Rocket League match analytics plots and report (issue #466)
 - `plot_match_results`: writes `rl_match_results.png` (win/loss/draw from `termination_reason` — episodes end on the first goal, so the reason is the result); sims with no/unknown reason are left out of the breakdown (not draws); skipped when no sim has a recorded result
 - `plot_ball_touches` / `plot_boost_usage`: per-episode touch counts / mean boost from `obs_averages`; skipped without obs_averages
@@ -1614,6 +1991,19 @@ real episode rollouts and goal-detection signals from the game process.
 - `save_experiment_results`: report contains the "Rocket League Plots" section with all four plots when data present; match-results plot still fires without obs_averages (termination_reason is always recorded); section omitted entirely without greedy sims
 
 ## CLI / misc
+
+### test_experiment_lookup.py — one experiment folder for every entry point (issues #697, #701)
+
+- a grid folder resumed through `main.py` builds the same policy as through `grid_search.py` (same `policy_params`, same state and next population with fixed seeds), for each numpy policy family on CarRacing / CartPole / SC2, both as saved now and as saved before (top-level keys only); the file is not rewritten
+- SB3 policies get the top-level settings when there is no checkpoint (no torch needed)
+- a key in both places is saved as trained; a loop key of a master copy is not given to a policy without it; every shipped grid config saves only added `policy_params` and the marker, and its pre-marker dump is not taken for a `main.py` copy
+- folders written before `settings_format`: settled by `experiment_data.json` / chunk records, else refused (bytes unchanged) when the two readings differ; the refusal's lines settle it; agreeing readings pass; a hand value that loses to a record, and a record a master copy overrides, are warned about; `main.py`-made SC2 folders keep 0.1 / 0.3 with and without a record, and comment-less ones are never given the top-level values
+- every version of every master config in git history (`fixtures/master_config_history.json.xz`), untouched, edited and re-saved: what `main.py` built, or refused; new copies are marked and follow `policy_params` edits
+- the decorated reward config is staged and written only once `train_rl` is sure to start (the TMNF adapter passes the staged file to `make_env`, which loads it instead of the experiment's; `--bc` stages it too); an unchanged one is not rewritten; edits during a failing run survive
+- a champion without `training_params.yaml`, a missing `reward_config.yaml`, another game's directory and a refused run change nothing; symlinked duplicates count once; read-only modes refuse unknown names; continuing another `policy_type` warns
+- lookup by name and directory of a non-default `policy_type`; several matches, grid base folders and missing paths refused; `--track` narrowing and the track a folder was made on
+- `--eval` (real CartPole, Atari `neural_dqn` with a fake env), SC2 `--eval` / `--play`, `--restore-discarded`, `--bc` overwrite refusal
+- `long_run.py` / `run_supervised.py` open the folder `main.py` opens; a `--grid-config` resume keeps its folder and writes the same bytes
 
 ### test_run_budget.py — bounded training chunks (issue #558)
 
@@ -1625,6 +2015,7 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_q_learning_keeps_champion_and_latest_learner_apart` — best weights and resume state are separate files.
 - `test_crash_after_a_new_best_...` / `test_es_search_centre_survives_a_chunk_boundary` — the champion score and the ES centre survive.
 - `test_empty_replay_buffer_defers_updates_without_compounding` — SB3 off-policy resume (fake algorithm).
+- `test_note_step_records_the_logged_step_without_moving_the_saved_one` — `last_step` in the progress file (issue #662).
 
 ### test_snapshot.py — git snapshot branch (issue #558, local bare repos)
 
@@ -1637,6 +2028,25 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_progress_record_is_staged_before_the_weights`, `test_replace_retries_a_briefly_locked_target`, `test_interrupted_sc2_save_keeps_the_old_weights`.
 - `test_snapshot_objects_stay_out_of_the_working_repository`, `test_remote_that_looks_like_an_option_is_rejected`.
 - `test_stale_runner_cannot_overwrite` / `test_refuses_branches_that_are_not_run_snapshots` / `test_unreachable_remote_...` — safety checks.
+
+### test_long_run_restore.py — restoring a long run on another machine (issue #707)
+
+Temporary copies of the code as "machines", the real `long_run.py`, a local bare repository. Each starting
+snapshot is trained once per module with `gym_classic` / `genetic` and copied per test (one by name, one by
+`--grid-config`, one without `--track`). The real trainer runs on a second machine once per form; elsewhere it
+is a no-op that notes its command line, which is asserted exactly. `--runner` restores (TMNF under Wine) and a
+push to GitHub are not tested.
+
+- `test_fresh_machine_restores_to_the_recorded_folder_and_trains_it` — name and `--grid-config`, with and without `--track` (the omitted cases train), another master `policy_type`; `--status` matches the first machine's.
+- `test_both_machines_hold_the_same_files_after_a_restore`, `test_directory_form_restores_without_game_or_track`.
+- `test_conflicting_arguments_...`, `test_grid_config_that_means_another_folder_...`, `test_another_run_of_the_same_name_elsewhere_...` — refused, nothing written.
+- `test_part_of_a_nested_name_is_refused` — `x`, `foo` and `bar/foo/x` for a run recorded as `foo/x`.
+- `test_every_spelling_of_the_name_trains_in_the_recorded_folder` — `foo/x`, trailing and doubled slashes, and the directory written three ways.
+- `test_another_run_in_the_destination_is_not_overwritten` — a local folder never pushed to the branch, and a folder of `runs/x` called with `--branch runs/y`.
+- `test_old_snapshot_gets_folder_and_track_from_its_chunk_data`, `..._without_a_finished_chunk_needs_the_track` —
+  a snapshot without the recorded folder and track is read from its chunk data; before the first finished chunk
+  it is refused without `--track` (nothing written or pushed) and restored with it.
+- `test_the_first_snapshot_of_a_run_records_its_folder_and_track` — the commit pushed before training has both.
 
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 
@@ -1656,9 +2066,12 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_overrunning_runner_is_asked_to_stop_with_sigterm`, `test_orphaned_runner_is_stopped_through_its_leader_only` (POSIX).
 - `test_tmnf_root_is_claimed_once_and_freed_by_a_dead_or_zombie_owner`, `test_budget_variables_reach_the_windows_python_but_the_webhook_does_not` — shell functions of `scripts/tmnf_headless/common.sh` (no Wine).
 
-Not tested here: SB3 resume through the harness (needs `deep_rl`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
+- `test_trainer_takes_sigint_although_the_harness_ignores_it` (POSIX) and `test_warns_when_the_saved_state_is_behind_the_last_logged_step` (issue #662).
+
+Not tested here: SB3 resume through the harness (needs `deep_rl`; stop and resume of `train_rl` itself are in `test_sb3_policies.py`), pushing to GitHub, and `run.sh` itself (needs the Wine install): its launch, stop and freeze paths were checked by hand (PR for #574).
 
 ### test_run_supervised.py — long-run supervisor, alerts, Azure self-deallocate (issue #489)
+- a grid config with a one-value list is refused (a map list is not); the refusal says to put a list-valued setting such as `hidden_sizes` under `policy_params`, and the SC2 REINFORCE template is accepted; top-level `screen_layers` / `minimap_layers` lists are accepted; `gs_cmaes.yaml` is one unswept combination (`test_grid_search.py`); a distributed worker reports a refused experiment folder (`test_distributed.py`)
 
 - `test_supervise_restarts_until_clean_exit` — non-zero exits restart; clean exit stops.
 - `test_supervise_gives_up_after_max_restarts` — `max_restarts` bounds restarts.
@@ -1723,8 +2136,9 @@ Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only
 
 ### test_sc2_benchmark.py — SC2 benchmark scoring/report and PySC2 3.11+ shim (issue #486)
 
-Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are not tested.
+Fake env and policy, or the real `SC2Env` around a fake client; no SC2 binary or PySC2 install. Real scoring episodes are not tested, nor whether a real seeded game replays.
 
+- the report marks a score of an exploring policy that has no `action_selection`
 - `test_fixed_shuffle_matches_pre_311_shuffle_with_half`: the shim's shuffle reproduces `random.shuffle(x, lambda: 0.5)`
 - `test_references_cite_a_source_for_every_score`: each reference source has a URL and metric; the Reaver values from issue #486 are present
 - `test_summarise`: mean / population std / min / max
@@ -1734,8 +2148,17 @@ Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are n
 - `test_status_reports_configured_budget_and_random_floor`: partial / complete budget labels and the at-or-below-random flag
 - `test_score_continues_past_a_failing_directory`: the rest are still scored and the command exits non-zero
 - `test_collect_results_reads_each_file_once`: overlapping roots don't double count
-- `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned
+- `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned, and the policy starts on the warm-up step's info (#593)
 - `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs
+- `--seeds` rows (issue #724): every seed reaches `set_episode_seed`; each row has seed, score, env steps, action hash, the weights file's SHA-256, code version and settings; no `benchmark_score.json` is written
+- the same seeds give identical rows again and other seeds other episodes; `--seed-start` moves them; `compare_eval` reads the files
+- an existing `--out` or `.partial` file is never overwritten
+- `--verify` fails on a policy that does not replay and leaves only the `.partial` file
+- a sampling champion (`sc2_lstm`) replays because its generator is seeded from the episode seed
+- `--eval-model mean` plays and hashes `policy_weights_mean.yaml`; unseeded, it writes a file `report` ignores
+- an `epsilon_greedy` champion is loaded with its `.npz` table, which the hash covers, and replays
+- without `--seeds`, no seed is set and the score file is as before
+- bad argument combinations exit with a usage error
 
 ## Integration tests (`tests/integration/`)
 

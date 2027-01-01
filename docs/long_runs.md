@@ -11,6 +11,9 @@ game that can run on the machine: in a headless Linux cloud session that should 
 Wine: see [TMNF on headless Linux](#tmnf-on-headless-linux). The same command works
 on a Windows box.
 
+What a run's report must show, and the operating rules (how many runs, thread settings), are in
+["Status board and long-run reports" in CLAUDE.md](../CLAUDE.md#status-board-and-long-run-reports).
+
 ## Not yet verified
 
 The harness has been exercised in short chunks, mostly against local bare repositories, on
@@ -28,8 +31,12 @@ Do a short chunk of your own run first and check its `STATUS.md`.
 1. Install the dependencies in the session, e.g. `poetry install --with deep_rl,car_racing`, or
    with pip: `pip install numpy gymnasium pyyaml matplotlib` (add `stable-baselines3 sb3-contrib`
    for the SB3 policies).
-2. Describe the run in a single-combination grid config (this is how to pick a policy without
-   editing the master config). `n_sims` (or `policy_params.total_timesteps` for SB3) is the
+   For `sc2`, run `scripts/sc2_headless/install.sh --accept-eula`, `source
+   scripts/sc2_headless/env.sh` and use `"$SC2_PYTHON"` as `python` below (see
+   [the SC2 README](../games/sc2/README.md#headless-linux-one-script)).
+2. Describe the run in a single-combination grid config with plain values, no one-value lists (this is how to pick a policy without
+   editing the master config). A setting that is itself a list, such as `hidden_sizes`, goes under
+   `policy_params`; `screen_layers` / `minimap_layers` stay at the top level as plain lists. `n_sims` (or `policy_params.total_timesteps` for SB3) is the
    **total** for the whole run, not per chunk, so set it high:
 
    ```yaml
@@ -56,8 +63,8 @@ Do a short chunk of your own run first and check its `STATUS.md`.
        --run-name pendulum-sac --max-minutes 50
    ```
 
-   With the master config's policy, `python scripts/long_run.py <experiment> --game <game> ...`
-   works too.
+   `python scripts/long_run.py <experiment> --game <game> ...` works too: a name or a directory,
+   looked up as `main.py` does it.
 
 To keep a run going unattended, schedule the same command (a scheduled cloud-session task, or
 cron), e.g. hourly with `--max-minutes 50`. A run that has reached its target writes
@@ -130,8 +137,8 @@ TMNF_MAP=A03-Race python scripts/long_run.py --grid-config my_tmnf.yaml --game t
   kills `run.sh` only 60 s after that, then pushes the final snapshot. Further Ctrl+C or SIGTERM
   while stopping is ignored.
 - **What an interrupt saves.** The greedy loops of `genetic`, `cmaes`, `q_learning` and
-  `hill_climbing` (and `neural_net`) catch it and save. SB3 does not: it goes back to its last
-  periodic checkpoint. `hill_climbing`'s probe and cold-start do not either, and do not look at
+  `hill_climbing` (and `neural_net`) catch it and save, and so does SB3 (see
+  [Stopping an SB3 run](#stopping-an-sb3-run)). `hill_climbing`'s probe and cold-start do not either, and do not look at
   the budget, so there `--max-minutes` plus `--grace-minutes` should cover the whole cold start.
 - A chunk stopped for overrunning that finished no iteration is `failed`, with an alert.
 - **After `kill -9` of the harness** the trainer keeps running. The next call with `--takeover`
@@ -153,6 +160,18 @@ and gets paths relative to it. It must pass the run-budget variables
 trainer, stop it gracefully on SIGTERM within `GAMER_AI_STOP_WAIT_S` seconds, and exit with the
 trainer's status (non-zero to be relaunched).
 
+**Recording laps with the trained model.** After (or between) chunks, with no trainer using the
+install, drive the saved model with recording on. The experiment needs its model files, so run this
+in a checkout that holds them (e.g. of the `runs/<name>` branch):
+
+```bash
+TMNF_MAP=A03-Race OMP_NUM_THREADS=1 scripts/tmnf_headless/run.sh \
+    main.py <experiment directory> --game tmnf --eval --num-episodes 3
+```
+
+It changes nothing of the run and writes `<experiment>/eval_laps/<UTC time>/`; see
+[Laps from a saved model](../games/tmnf/README.md#laps-from-a-saved-model).
+
 ## Monitor
 
 Open `STATUS.md` on the `runs/<run-name>` branch on GitHub, or run
@@ -161,13 +180,61 @@ the state (`running`, `paused`, `complete`, `failed`), progress against the targ
 last checkpoint time, code version, recent chunks and any file that was not stored.
 `--alert-webhook` (or `GAMER_AI_ALERT_WEBHOOK`) posts a message on completion or failure.
 
-## Resume after a lost container
+## Continue on another machine
 
-Check out the repository, install the dependencies and run the same command. The experiment
-directory is restored before training. If the machine disappeared mid-chunk, the status still
-says `running`; a new call refuses for about two snapshot intervals (default 22 minutes) in case
-the old runner is alive. Pass `--takeover` to skip the wait. If two runners do overlap, only one
-can push: the other stops with exit code 3.
+This also covers a lost container. The snapshot records the game, the experiment folder
+(`experiments/<game>/<policy_type>/<track>/<name>`) and the `--track` override, and the run is
+restored to exactly that folder, whatever the new machine's master config says.
+
+**Same code version.** For a run started by name (`<experiment>`, not `--grid-config`), put every
+machine that shares its run branch on the same code version. Alternating old and new harness code
+on one branch has only been tested for `--grid-config` runs.
+
+1. Check out the repository and install the dependencies (step 1 of [Start a run](#start-a-run)).
+2. If you use a grid config, have the same file there (commit it, or copy it over).
+3. Check where the run stands. This reads the branch only and writes nothing:
+
+   ```bash
+   python scripts/long_run.py myrun --game gym_classic --status
+   ```
+
+4. Run a chunk with the same command as before:
+
+   ```bash
+   python scripts/long_run.py myrun --game gym_classic --max-minutes 50
+   ```
+
+   With a grid config: `python scripts/long_run.py --grid-config my_run.yaml --game gym_classic
+   --run-name pendulum-sac --max-minutes 50`.
+
+**What to pass.** The branch is `runs/<run-name>`, and the default run name is
+`<game>-<experiment>` (`<game>-<config file stem>` for a grid config). So pass `--game` as
+before, or `--run-name` / `--branch`; without either, the call looks for a `tmnf` run and, finding
+no branch, starts a new one. `--track` may be left out: the recorded one is used.
+
+**Refused, with exit code 2, before anything is restored or written:**
+
+- a `--game` or `--track` that differs from the recorded one;
+- a grid config, directory or name that means another folder than the recorded one;
+- a folder at that path which was never restored from or pushed to this branch (for example made
+  by `main.py` on the new machine), or, for a name, another folder of the same name that the
+  lookup would pick. Move the folder away to restore the snapshot. To train the local folder
+  instead, pass another `--run-name`. (Do not delete the branch for this: it may hold the only
+  copy of the other run.)
+
+**Snapshots made before the folder and `--track` were recorded** restore from what their last
+finished chunk recorded, and `--track` may still be left out. With no finished chunk there is no
+record of the track, so a call without `--track` is refused (exit code 2, nothing written or
+pushed), also on the machine that made the snapshot. Pass the track the run was started with, or,
+if it was started without one, the track or map its settings name (for `torcs`, `beamng`,
+`car_racing` and `rocket_league`: the track folder in the experiment path). The value is taken on
+trust: nothing in such a snapshot can check it. The next snapshot records it. A run started with
+current code records both in its first snapshot, before it trains.
+
+If the old machine disappeared mid-chunk, the status still says `running`; a new call refuses for
+about two snapshot intervals (default 22 minutes) in case the old runner is alive. Pass
+`--takeover` to skip the wait. If two runners do overlap, only one can push: the other stops with
+exit code 3.
 
 What a loss costs: whatever happened since the last snapshot (`--snapshot-interval-min`,
 default 10), plus for SB3 the steps since the last `checkpoint_freq` checkpoint.
@@ -187,11 +254,29 @@ the file if the process is unrelated). A push whose outcome was never learnt (dr
 connection) is recognised as this run's own. Local resume files that no longer read back are
 replaced by the snapshot's (the old directory is kept as `*.pre-restore-*`).
 
+## Stopping an SB3 run
+
+On Linux and macOS, and through a `--runner` script, every graceful stop (`--max-minutes`,
+`--max-iterations`, SIGINT or SIGTERM to the harness, a `--grace-minutes` overrun) saves model, optimiser state, replay buffer and
+timestep count, and the harness waits for the trainer before the final snapshot: 120 s, or
+`--stop-wait` + 60 s with `--runner`. The time includes writing the chunk's results. The log
+line `[sb3] saved ... at N timesteps` gives the step. If the saved state is more than 1,000 steps
+behind the last finished episode, because the trainer was killed, the harness warns and puts it
+in the status note. A warm-started run ([warm start](policies/README.md#warm-start)) needs its
+source experiment on the machine when it first starts.
+
+**Native Windows** (no `--runner`): only the budget stops (`--max-minutes`, `--max-iterations`)
+save. Stopping the harness, and a grace overrun, end the trainer with `proc.terminate()`, which
+runs no Python handler, so everything since the last checkpoint is lost. Rely on the budget, keep
+`--grace-minutes` generous, and keep `checkpoint_freq` as small as what you can afford to lose.
+A proper fix would start the trainer in its own process group, send it `CTRL_BREAK_EVENT` and
+handle `SIGBREAK` like SIGINT.
+
 ## What each policy family keeps
 
 | Policy family | Restored on resume | Lost at a chunk boundary |
 |---|---|---|
-| SB3 (`sac`, `td3`, `ppo`, `a2c`, `qr_dqn`, `recurrent_ppo`) | model, optimiser, timestep count | replay buffer (see below); the unfinished episode |
+| SB3 (`sac`, `td3`, `ppo`, `a2c`, `qr_dqn`, `recurrent_ppo`) | model, optimiser, timestep count (as of the stop; after a kill, of the last checkpoint) | replay buffer (see below); the unfinished episode; for `ppo`, `a2c` and `recurrent_ppo` also the unfinished rollout, whose steps are counted but never trained on (up to `n_steps`, 2,048 by default for PPO) |
 | Q-learning family and `reinforce` (`epsilon_greedy`, `ucb_q`, `neural_dqn`, ...) | latest table or network and trainer state (under `resume/`), saved on a timer, on a new best and at the end of a chunk; `policy_weights.yaml` stays the best-scoring one | nothing significant after a clean stop |
 | `cmaes`, `lstm`, CNN evolution | champion, search distribution, best score | the unfinished generation |
 | `genetic` | champion, best score, mutation scale | population diversity: it is re-seeded from the champion |
@@ -242,8 +327,9 @@ sessions only allow pushes to certain branch names; if `runs/...` is refused, tr
 
 ## Exit codes
 
-`0` chunk finished or nothing to do, `1` training failed, `2` snapshot branch unreadable
-(nothing was started, so a network error never restarts a run from scratch), `3` another runner
+`0` chunk finished or nothing to do, `1` training failed, `2` nothing was started: the snapshot
+branch is unreadable (so a network error never restarts a run from scratch), or the arguments or
+the local folder [conflict with it](#continue-on-another-machine), `3` another runner
 owns the run, `4` push failed.
 
 See also `scripts/run_supervised.py` for a persistent VM with a durable disk; `long_run.py`

@@ -56,9 +56,10 @@ Online learners (Q-learning, DQN) implement the Bellman update here.
 
 ### `on_episode_start(**kwargs)` / `on_episode_end()` — optional
 
-Lifecycle hooks, both no-ops by default. `on_episode_start` is called
-before the first step of each episode and is forwarded the `info` dict
-from `env.reset()` as `info=` when available — override to reset
+Lifecycle hooks, both no-ops by default. `on_episode_start` is called once
+per episode, before the first action the policy chooses, and is forwarded
+the `info` dict from `env.reset()` (after a warm-up, the one from the last
+warm-up step) as `info=` when available — override to reset
 episode-scoped hidden state (e.g. an LSTM's `h`/`c`) or prime an
 available-actions mask. `on_episode_end` is called once after the episode.
 
@@ -77,6 +78,18 @@ weights — the CMA-ES distribution (mean, σ, covariance), a DQN replay
 buffer, etc. Both are no-ops by default. The framework calls these so a
 run can resume mid-training. The path is `trainer_state.npz` in the
 experiment directory.
+
+### `set_evaluation()` — optional
+
+Switches a loaded champion to evaluation: **no exploration, no learning**. It
+is called by `--eval`, `--play` and the SC2 benchmark, never in training, and
+is one way. It returns a description of how actions are chosen, which those
+commands state in their output, or `None` (the default) when there is nothing
+to switch off. Saved settings such as `epsilon` are left unchanged.
+
+A policy that explores while it acts (epsilon, a UCB bonus, action noise)
+must override it. So must one that stays stochastic in evaluation (it samples
+its action): it returns a line that says so.
 
 ## How loading works (there is no `load()` method)
 
@@ -121,7 +134,7 @@ brake_weights:
 - Other policy types serialise differently: `NeuralNetPolicy` dumps nested
   weight/bias lists; tabular policies (`epsilon_greedy`, `ucb_q`) write
   hyperparameters to YAML **and** store the Q-table in a sibling
-  pickle-free `*_qtable.npz` (legacy `.pkl` files: `scripts/migrate_qtable_pkl.py`); the table is capped at `max_states` (default 500,000) with
+  pickle-free `*_qtable.npz` (with the state encoding and `n_bins` it was built with: other tables, legacy `.pkl` files included, are refused); the table is capped at `max_states` (derived from the observation size unless set, at most 500,000) with
   least-recently-used eviction, so what is saved is always the bounded table;
   `GeneticPolicy.save()` writes its champion in the
   `WeightedLinearPolicy` YAML format so analytics and inference work

@@ -9,14 +9,18 @@
 #
 # obs_spec_preset for tabular policies
 # --------------------------------------
-# n_bins=3 max states by preset:
-#   ladder (43 dims):  3^43 ≈ 10^20  — intractable; included for diagnostic comparison
-#   rich   (95 dims):  3^95 ≈ 10^45  — deeply intractable
+# States are formed as in docs/policies/hyperparameters.md.  Most SC2 features are
+# never negative, so they use two of the 4 bins (an odd or smaller n_bins makes
+# them coarser or constant, and loses the sign of the signed ones).  n_bins=4 max
+# states by preset:
+#   ladder (46 dims):  4^46 ≈ 10^28   — intractable; included for diagnostic comparison
+#   rich   (323 dims): 4^323 ≈ 10^194 — deeply intractable
 # In practice the Q-table only stores visited states (~72 000 max for 300
-# episodes).  The problem isn't table size but generalisation: with 43–95 dims,
+# episodes).  The problem isn't table size but generalisation: with 46–323 dims,
 # almost every state is unique so ε-greedy never transfers value from one visit
 # to another nearby state.  Expect slower convergence than the minigame default.
-# Increasing n_bins beyond 3 is counterproductive at these obs dims.
+# The sweep's n_bins=6 gives a third level to non-negative features; expect it to
+# revisit states less often than 4.
 #
 # Good first sweep: alpha × epsilon_decay.
 # alpha (learning rate) and epsilon_decay jointly control speed vs. stability:
@@ -25,8 +29,9 @@
 #
 # Belief system: NOT compatible with tabular policies
 # ---------------------------------------------------
-# enable_belief is fixed to false.  Belief adds 192 dims on top of 43–95, giving
-# 3^235–3^287 ≈ 10^112 possible states — no state is ever revisited.  Use
+# enable_belief is swept [false, true]; the true runs are diagnostic.
+# Belief adds 3,072 dims on top of 15–323 obs dims, giving 4^3087–4^3395
+# ≈ 10^1858–10^2044 possible states: no state is ever revisited.  Use
 # neural_dqn (gs_neural_dqn_template.yaml) for belief + Q-learning.
 
 base_name: "gs_sc2_eps_greedy_v2"
@@ -47,7 +52,7 @@ training_params:
   epsilon_decay: [0.99, 0.995]
   alpha: [0.05, 0.1, 0.2]
   #policy_params:
-  n_bins: [2, 3, 4]
+  n_bins: [4, 6]
   epsilon: 1.0
   epsilon_min: 0.05
   gamma: 0.99

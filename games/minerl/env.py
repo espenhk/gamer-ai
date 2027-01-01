@@ -36,7 +36,7 @@ except ImportError as _exc:
 from gymnasium import spaces
 
 from framework.base_env import BaseGameEnv
-from games.minerl.actions import _ACTION_OVERRIDES, N_ACTIONS
+from games.minerl.actions import _ACTION_OVERRIDES, ACTION_CODEC, N_ACTIONS
 from games.minerl.obs_spec import BASE_OBS_DIM
 from games.minerl.reward import MineRLRewardCalculator, MineRLRewardConfig
 
@@ -157,9 +157,7 @@ class MineRLEnv(BaseGameEnv):
         return self._flatten_obs(obs_dict), info
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
-        action_idx = int(round(float(action[0]) if hasattr(action, "__len__") else float(action)))
-        action_idx = max(0, min(action_idx, N_ACTIONS - 1))
-        minerl_action = self._decode_action(action_idx)
+        minerl_action = self._decode_action(self._action_to_index(action))
 
         result = self._env.step(minerl_action)
         # Handle both gymnasium 5-tuple and legacy MineRL 4-tuple returns.
@@ -227,6 +225,17 @@ class MineRLEnv(BaseGameEnv):
             "nearbySmelt": "none",
         }
 
+    def _action_to_index(self, action: Any) -> int:
+        """Row of the action table chosen by *action*.
+
+        An integer is a row index (``Discrete(9)``, what SB3 sends); a float is
+        a policy value in [-1, 1].
+        """
+        arr = np.asarray(action).reshape(-1)
+        if np.issubdtype(arr.dtype, np.integer):
+            return max(0, min(int(arr[0]), N_ACTIONS - 1))
+        return ACTION_CODEC.decode_index(arr)
+
     def _decode_action(self, action_idx: int) -> dict:
         """Convert a discrete action index to a MineRL action dict."""
         act = dict(self._noop_action)
@@ -237,13 +246,16 @@ class MineRLEnv(BaseGameEnv):
         return act
 
     def _flatten_obs(self, obs_dict: dict) -> np.ndarray:
-        """Flatten MineRL obs dict into a float32 array matching MINERL_OBS_SPEC."""
+        """Flatten MineRL obs dict into a float32 array matching MINERL_OBS_SPEC.
+
+        Raw values: policies divide by the spec's scales themselves.
+        """
         compass = float(obs_dict.get("compassAngle", 0.0))
         inv = obs_dict.get("inventory", {})
         inv_dirt = float(inv.get("dirt", 0))
         inv_log = float(inv.get("log", 0))
         return np.array(
-            [compass / 180.0, inv_dirt / 64.0, inv_log / 64.0],
+            [compass, inv_dirt, inv_log],
             dtype=np.float32,
         )
 

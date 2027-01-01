@@ -38,7 +38,15 @@ STATE_FILE = ".long_run_state.json"  # local bookkeeping, never stored
 _GZIP_ABOVE = 1_000_000
 _REPLAY_SUFFIX = "_sb3_replay_buffer.pkl"
 # Resume needs these: they are never dropped to make room.
-_ESSENTIAL_NAMES = ("run_progress.json", "es_theta.npy", "training_params.yaml", "reward_config.yaml", "RUN_COMPLETE")
+_ESSENTIAL_NAMES = (
+    "run_progress.json",
+    "es_theta.npy",
+    "training_params.yaml",
+    "reward_config.yaml",
+    "RUN_COMPLETE",
+    "best_lap_trace.json.gz",
+    "best_lap_state.json",
+)
 _ESSENTIAL_PREFIXES = ("policy_weights", "trainer_state")
 # Over the total cap, the other files are kept in this order of top-level directory.
 _KEEP_ORDER = {"chunks": 0, "results": 1, "recordings": 3, "replays": 4}
@@ -234,8 +242,10 @@ class GitSnapshotStore:
         found: list[dict] = []  # entry, stored path, stored size, blob (reused), priority
         excluded: list[dict] = []
         sources = (p for p in exp_dir.rglob("*") if p.is_file() and not p.is_symlink())
-        # The progress record is copied first: a new best landing mid-way then
-        # pairs newer weights with an older score, never the reverse.
+        # The progress record is copied first: a new best landing mid-way then pairs
+        # newer weights with an older score.  The reverse needs both to be read between
+        # an SB3 run's score write and the rename of its model that follows at once; a
+        # resume then only waits for a better episode than that score.
         for source in sorted(sources, key=lambda p: (p != exp_dir / "run_progress.json", p)):
             rel = source.relative_to(exp_dir).as_posix()
             if source.name == STATE_FILE or source.suffix in (".tmp", ".lock") or ".tmp" in source.suffixes[:-1]:

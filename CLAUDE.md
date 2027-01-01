@@ -68,7 +68,7 @@ policy-gradient methods. The project began as a Trackmania Nations Forever
 **Runtime per game** (select with `--game`; default `tmnf`):
 - TMNF: Windows (`pywin32`, `mss` window grab, `tminterface` bind to live game process), or headless Linux under Wine via `scripts/tmnf_headless/`.
 - TORCS: Linux/Windows via `gym_torcs`.
-- SC2: Linux/Windows/Mac via PySC2; runs headless on Linux against the Blizzard SC2 binary.
+- SC2: Linux/Windows/Mac via PySC2; runs headless on Linux against the Blizzard SC2 binary (`scripts/sc2_headless/install.sh --accept-eula` installs it with its Python environment).
 - CarRacing: cross-platform; Gymnasium `CarRacing-v3`, pure-Python (needs `gymnasium[box2d]`, no separate game binary).
 - BeamNG: BeamNG.drive (commercial) via the `beamng_gym` TCP API.
 - Assetto Corsa: Assetto Corsa (commercial) via the `assetto-corsa-rl` shared-memory wrapper; launched through its own entry point (`--game assetto`).
@@ -120,12 +120,13 @@ gamer-ai/
 ├── param_explorer.py       # Interactive weight/param exploration tool
 ├── batch_run.sh            # Run multiple experiments back-to-back
 ├── setup_and_run.ps1       # Windows bootstrap script
-├── scripts/                # Dev scripts (release.py, long_run.py, run_supervised.py, launch_assetto.*, show_replay_maps.py)
+├── scripts/                # Dev scripts (release.py, long_run.py, run_supervised.py, launch_assetto.*, show_replay_maps.py, sc2_headless/, tmnf_headless/)
 ├── CHANGELOG.md            # Running log of user/developer-visible changes
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml
 ├── framework/              # Game-agnostic training loop, obs spec, analytics, base policies,
-│                           #   game_adapter registry, parallel_eval, version, gym_support (shared Gymnasium-family helpers)
+│                           #   game_adapter registry, experiment (folder lookup, promoted keys),
+│                           #   parallel_eval, version, gym_support (shared Gymnasium-family helpers)
 ├── games/                  # Per-game integrations; each holds its own config/ master files
 │   ├── tmnf/               # TMNF-specific env, reward, lidar, steering, policies, clients/, tracks/, replays/, runs/, tools/
 │   ├── torcs/              # TORCS racing simulator integration
@@ -172,17 +173,44 @@ python grid_search.py games/sc2/config/grid_search_template.yaml [--no-interrupt
 python -m pytest tests/
 ```
 
+Every entry point that takes an experiment takes a name or a directory
+(`framework/experiment.py::find_experiment`). A name is looked up under every
+`policy_type` and track of the game: one match is used (and logged), several or
+a grid-search base folder are refused and listed, none starts a new run under the
+master config's `policy_type`. Saved experiments hold top-level policy settings
+(`POLICY_PARAM_MAP`) under `policy_params` too and are marked
+`settings_format: 2` (`policy_params` is all the policy gets). For older folders
+`load_training_params` takes only positive evidence (master-config comments mean a
+`main.py` copy; a recorded run), and refuses when the two readings would differ;
+never infer from a file's formatting. Entry points take the result from
+`find_experiment(...).params`. Never write to a found folder before every check
+that can refuse the run has passed: a decorated `reward_config.yaml` is staged and
+written by `train_rl` through `GameSpec.before_first_write`.
+
 First run with new name: `experiments/<track>/<name>/` created, both
 master configs copied in from `games/<game>/config/`. Edit experiment
-copies to tune without affecting others. `--re-initialize` ignores
-existing weights file, re-runs probe + cold-start.
+copies to tune without affecting others. `--re-initialize` starts over
+(probe + cold-start again for `hill_climbing`): `train_rl` first moves the saved
+policy into `<experiment>/discarded/<timestamp>/` (`framework/discard.py`,
+newest 5 kept), only once the run is about to write (`start_over()`; put new
+refusals before it). `--bc` uses the same move before writing BC weights, with or
+without the flag. A grid search's BC warm start goes through `GameSpec.warm_start`
+(the policy is built from a staged copy; `train_rl` moves and installs in
+`start_over()`), and only for a folder with no progress of its own unless
+`re_initialize`. A symlinked policy file or
+`resume/` is refused (`check_movable`). Never delete it elsewhere, and add any new saved-state file
+to `saved_policy_paths`. An SB3 crash checkpoint is resumed even with the flag,
+unless its encoding is refused. `--restore-discarded <set>` swaps one back.
 
 Other useful flags: `--track <name>` overrides the config's track/map
 (e.g. `aalborg`, `CollectMineralShards`); `--workers N` overrides
 `n_workers` for SC2 intra-run parallel evaluation; `--log-level` sets
 verbosity (`DEBUG` / `INFO` / `WARNING` / `ERROR`, default `INFO`).
-SC2-only modes `--play` and `--eval` are covered in the StarCraft 2
-section.
+`--play` is SC2-only (see the StarCraft 2 section). `--eval` evaluates a saved policy without
+training: SC2 and Atari have their own modes; `car_racing`, `gym_classic` and `gym_mujoco` play
+fixed held-out seeds (`framework/evaluate.py`, reserved from training) and write a JSON summary.
+Games can add scalar per-episode results to `GreedySimResult.game_extras` through
+`info["episode_metrics"]` (CarRacing: the standard, unshaped score).
 
 **Behaviour cloning (`--bc`).** Any game whose `GameAdapter` exposes a
 `BCAdapter` can pre-train a policy from demonstration data before the RL
@@ -199,8 +227,9 @@ python main.py myrun --game tmnf
 ```
 
 `--bc` writes `policy_weights.yaml` (+ optional `trainer_state.npz`) and
-`bc_summary.json` into the experiment directory; the normal training run
-picks them up automatically.  Mutually exclusive with `--play` and `--eval`.
+`bc_summary.json` into the experiment directory, moving a policy already saved
+there into `discarded/` first; the normal training run
+picks the new weights up automatically.  Mutually exclusive with `--play` and `--eval`.
 See [`docs/framework/bc_adapter.md`](docs/framework/bc_adapter.md) for the
 per-game extension contract, and the per-game READMEs for game-specific
 workflow details.
@@ -328,7 +357,10 @@ code, release steps, SemVer rules): [`docs/releases.md`](docs/releases.md).
 Framework policies live in `framework/policies.py` (plus `framework/sb3_policies.py`,
 `framework/alphazero.py`, `framework/cnn_policy.py`) with game-specific ones under
 `games/<name>/`; all inherit `BasePolicy`, and the active one is `policy_type` in
-`training_params.yaml`. Reference material, moved out of this file:
+`training_params.yaml`. `cmaes`, `neural_dqn`, `reinforce` and `lstm` are registered at the end of their
+algorithm modules (`framework/{cmaes,dqn,reinforce,lstm}.py`). Everything in `framework/` is registered for every
+game; a game that cannot drive one rejects it with `register_continuous_action_incompatible()`.
+`tests/test_readme_policies.py` constructs every policy listed in each game README. Reference material, moved out of this file:
 
 - [`docs/policies/README.md`](docs/policies/README.md) — `policy_type` tables (including the
   SB3-backed gradient policies and crash-safe resume), "Choosing a policy", "Sizing a run".
@@ -357,6 +389,69 @@ Up to `cold_restarts` rounds of random-init hill-climbing, `cold_sims` simulatio
 With `training_params.common_episode_seeds: true` (genetic / CMA-ES loops; SC2 minigames only) every candidate and
 the champion play the same episodes, new each generation, through the env's `set_episode_seed()`, and the champion
 is re-scored each generation; `adaptive_mutation` is then off. See [`games/sc2/README.md`](games/sc2/README.md).
+
+`training_params.champion_confirm_episodes` (genetic / CMA-ES loops, default 0 = off) makes a challenger win that many
+further episodes before it replaces the champion. See [`docs/policies/README.md`](docs/policies/README.md).
+
+---
+
+## Status board and long-run reports
+
+The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. Three
+tools exist: the seeded StarCraft II scorer (`python -m games.sc2.benchmark score <dir> --seeds 100 --out <file>`), the
+paired difference, standard error and higher / same / lower count (`python -m framework.compare_eval <a> <b>`), and
+recording a TMNF lap with a saved model (`main.py <experiment> --game tmnf --eval`). No tool in the repository yet does
+these, so write them for the report: the StarCraft II episode recorder and replay viewer (SC2 saves no replay of
+`set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's ANIMATED race trace with
+controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
+
+**Every long run's report**
+- What ran and why, parameters that differ from the master config, start and finish (UTC).
+- One headline figure in the game's own score, never the shaped training reward; from the evaluation command where one
+  exists (`--eval`). StarCraft II minigames use the seeded evaluation below (`games.sc2.benchmark score --seeds`; without
+  `--seeds` it gives an unseeded, unpaired score).
+- Against a baseline (untrained, random play or an earlier run) and a level that counts as good (solved threshold or
+  reference score). Label which is which; never present a baseline as a target.
+- One small chart per question, a curve over training, caveats (what was not verified, what flatters the number).
+- Policies are compared on the same episodes: paired difference, standard error, count scored higher, same and lower.
+
+**Trackmania (TMNF)**
+- Best lap time is mandatory, against the track's bronze, silver, gold and author times
+  ([table](games/tmnf/README.md#medal-times)). Also laps finished, and median lap time over training.
+- Lap times are the game's own finish times (a lap the game did not report is timed at the end of the centre line and
+  logged as `FINISH DETECTED by fallback`: say how many). Times from runs before #599 were taken at 98% centre-line
+  progress, late or early by track, and a medal comparison with them must say so.
+- Throttle and brake application, and an ANIMATED race trace of the best lap: XY (world x/z) from above against the
+  centre line (`games/tmnf/tracks/aNN.npy` for track `aNN_centerline`), a car moving along it coloured by speed, with
+  steering, throttle and brake as they were at each point, sideways distance along the lap and the first finished lap.
+- Controls of the best lap: `<experiment>/best_lap_trace.json.gz` (every tick; kept by all training runs since #723).
+  Otherwise a recording (`record_episodes: true`, off by default, or `main.py <experiment> --game tmnf --eval` on the
+  saved model) or the training traces (`throttle_state`, `time_ms`; SB3 runs saved before #723 have none).
+  Without recorded controls show only values derived from the motion (speeding up or slowing, turning), labelled as
+  derived.
+- After a finish the car respawns and the episode runs on (unless it crashes or stalls) to its time limit, one race per
+  lap: cut each trace at the race's `finish_time_ms`.
+
+**CarRacing**
+- From `--eval` (100 held-out tracks, default 20 s episode): mean score against 900 (solved), share of laps completed,
+  median lap time against the run's target. Compare runs on these three and over training. `--eval` takes the SB3
+  policies, `hill_climbing`, `genetic`, `neural_net` and `cmaes` only.
+
+**StarCraft II minigames**
+- Mean game score over 100 episodes on a fixed seed set (`benchmark score --seeds 100`, default start 100000), against the start policy or random play, and a reference for the map (a hand-written script, or a figure from
+  `games/sc2/config/benchmark_references.yaml`, named as such).
+- A replay viewer of four episodes (best, worst, median, typical), trained policy and baseline from the same seed: unit
+  positions, the order at each step, one scrubber. Both playfields, their captions and order strips and the Play control
+  fit on one phone screen; keep the episode picker, captions and legend compact or folded. Show a recording only if it
+  reproduces the scored episode exactly.
+
+**Other games**
+- Its standard score, plus any threshold or reference in its README. Add a subsection at its first long run.
+
+**Operating rules for long runs**
+- At most three training runs at a time, across all games.
+- Runs sharing a machine get `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1`.
+- Start them through `scripts/long_run.py` ([runbook](docs/long_runs.md)); status pages read its `runs/<run-name>`.
 
 ---
 

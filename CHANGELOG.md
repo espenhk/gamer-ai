@@ -17,21 +17,667 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
-### Changed — TMNF finishes and lap times come from the game (issue #599)
+### Changed — TMNF finishes and lap times come from the game (issues #599, #745)
 
 - A TMNF lap now ends when the game reports the finish line, and is timed with the game's own
-  finish time. Before, it ended when centreline progress reached 0.98 (about 0.36 s later on
-  A05), which stays only as a fallback for a finish the game has not reported.
-- Behaviour change: on tracks where the line comes before 0.98 progress, `finish_time_s`,
-  recorded `finish_time_ms` and the `finish_time` reward term use the shorter time. A finished
-  lap also has fewer ticks and earns progress only up to the line, so its total reward is
-  **lower**: on A05, by about 285 per finished lap with the master weights and 57 with the
-  headless long-horizon weights (estimated from recorded ticks, not a measured run). Per 60 s
-  episode the loss is smaller, because the saved time goes to the next lap.
-- A lap the game reports but which ended before 0.98 progress now counts, so the finish rate
-  can rise slightly.
+  finish time. Before, it ended when centreline progress reached 0.98: 0.36 to 1.3 s late on A03
+  and A05, and 0.2 to 0.4 s early on A02, where a lap restarted before the line could count.
+- Track progress alone no longer ends a lap. Fallback: a car past the end of the centreline with no
+  report 2 s of race time later is counted as a finish (timed where it passed the end, logged as a
+  warning, never saved as best lap).
+- Behaviour change: `finish_time_s`, recorded `finish_time_ms`, the best-lap trace, `--eval` lap
+  times and the `finish_time` reward term use the game's time. Progress is earned up to the line, so
+  on A05 (line at 0.96) a finished lap's total reward is **lower**, by about 285 with the master
+  weights and 57 with the headless long-horizon weights (estimated from recorded ticks).
 - Do not compare times or rewards directly with earlier runs, and do not update an off-policy
   run (such as SAC) that is in progress: its replay buffer keeps the old rewards.
+- The lap-time notes on the finish-time plots, in the best-lap and `--eval` files and in the docs
+  say this.
+
+### Fixed — distributed grid search: workers resolve the track/map as a local grid does (issue #728)
+
+- The coordinator sent each worker the track *label* in place of the track override. An SC2 worker
+  took `sc2_MoveToBeacon` for the map name (wrong map, ladder observation preset unless
+  `obs_spec_preset` was set, weights under `experiments/sc2/<policy_type>/sc2_<Map>/`), and an Atari
+  map id with a `/` arrived with a `_`. Workers now get the override itself, usually none. The
+  coordinator alone needs updating; restart it.
+- A grid search whose `--bc-warmstart-dir` is a combination's own folder no longer marks the model in
+  it as a clone and warm-starts it again (which restarted DQN epsilon): the folder is resumed, and
+  with `--re-initialize` the grid is refused before any folder is written.
+- `docs/distributed.md` lists `bc_summary.json` among the files to copy to another machine.
+
+### Fixed — SB3 best-model records: leftover files and a kill window (issue #717)
+
+- An SB3 run that starts without a model (no checkpoint, no `*_sb3_model.zip`; also a
+  `warm_start_from` run) no longer inherits a leftover `run_progress.json`, `*_sb3_best.json`,
+  replay buffer or TMNF best lap: they are moved, untouched, into
+  `discarded/<timestamp>-leftovers/`. Only the newest such set is kept, counted apart from the
+  policy sets. Before, a leftover score could stop a better model from being saved, and a run
+  killed before its first checkpoint resumed with the leftover buffer. A budgeted such run counts
+  its episodes from 0.
+- The score of a new best SB3 model is now written after the model is serialised and just before it
+  is renamed into place. Under a run budget a kill could let a worse episode replace the new best.
+
+### Fixed (long_run.py old snapshots without a recorded track, #738)
+- A snapshot made before `long_run.py` recorded the folder and `--track`, holding no finished chunk, is now
+  refused (exit 2, nothing written or pushed) unless `--track` is given, instead of training the config's
+  default track after a warning. This includes calls on the machine that made it, so add `--track` to a
+  scheduled command that hits this. Snapshots with a finished chunk, and runs started now, are not affected.
+- `docs/long_runs.md`: machines sharing the branch of a run started by name should be on the same code version.
+
+### Fixed (SC2 headless install disk check, #736)
+- `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
+  Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`
+  got past the disk check.
+
+### Fixed (TMNF top-down plots, #739)
+- `probe_paths.png`, `cold_start_best_run.png`, `greedy_best_run.png`, `comparison_paths.png`,
+  `trajectory_overlay.png`, `speed_map.png` and the dashboard's path panel were mirror images of the
+  track (left turns drawn as right turns). World x now increases to the left, as seen from above.
+  **Figures saved before this are mirrored**; `redo_analytics.py` redraws the per-experiment ones.
+
+### Added (TMNF medal times, #726)
+- `games/tmnf/tracks/registry.yaml` holds each shipped track's medal times (`medal_times_s`, read from
+  the replays by `python -m games.tmnf.tools.medal_times`), and the finish-time plots draw them, with
+  a note on how laps are timed.
+- The registry's `source_replay` paths for a01, a02, a04 and a05 now name the files that exist.
+
+### Fixed (docs, #726)
+- The CarRacing README names `reinforce`, `lstm`, `neural_dqn` and the Q-table policies as not
+  supported by `--eval`.
+
+### Added (TMNF run reports, #723)
+- TMNF training keeps the fastest finished lap so far, with position, speed, steering, throttle and
+  brake at every game tick, in `<experiment>/best_lap_trace.json.gz` (new `training_params.yaml` key
+  `track_best_lap`, default `true`; independent of `record_episodes`). It survives resumes and run
+  snapshots and moves to `discarded/` with the policy.
+- `main.py <experiment> --game tmnf --eval` drives the saved policy (SB3, `hill_climbing`, `genetic`,
+  `neural_net`, `cmaes`) with episode recording on and writes recordings, lap times and a race trace
+  figure into a new `<experiment>/eval_laps/<UTC time>/`; no existing file of the experiment is changed.
+- SB3 runs now fill `throttle_counts` and record in each trace the throttle, brake and steering the
+  game applied. TMNF traces of all loops carry the race time of each sample (`RunTrace.time_ms`), and
+  SB3 runs keep the traces of the first finished and the fastest lap. About 4 KB more per traced
+  1,500-step episode in the gzipped chunk data.
+- `best_lap_trace.png` in TMNF results: the fastest finished lap against the centre line, coloured by
+  speed, with sideways distance, speed and controls along the lap.
+
+### Fixed — a long run restored on another machine goes to its own folder and track (issue #707)
+
+- `scripts/long_run.py` records the experiment folder and the `--track` override in the snapshot's
+  `status.json` (also shown in `STATUS.md`) and restores to exactly that folder. Before, a fresh
+  machine used the master config's `policy_type` for a name, and lost `--track` for a name or a
+  `--grid-config`, then trained the wrong track. Older `runs/*` snapshots are read from their
+  chunk data.
+- A `--game`, `--track`, grid config, directory or name that disagrees with the snapshot is refused
+  (exit code 2) before anything is written, and so is a local folder that holds another run (before,
+  it was renamed to `*.pre-restore-*` and replaced). `--track` may be left out, and `--game` too
+  when `--run-name` or `--branch` names the run.
+
+### Fixed — headless StarCraft II install: re-runs on a small disk, bare containers (issue #715)
+
+- After an interrupted unpack, `scripts/sc2_headless/install.sh` counts the partly unpacked game as
+  already on disk, so a re-run that fits is no longer refused.
+- It runs `apt-get update` once before installing a missing `curl` or `unzip`.
+- The messages for a refused host name every host: GitHub downloads redirect to
+  `release-assets.githubusercontent.com`, and `uv` fetches Python from `releases.astral.sh` first.
+
+### Added — seeded StarCraft II evaluation and paired comparison (issue #724)
+
+- `python -m games.sc2.benchmark score <dir> --seeds N --out <file>` plays the fixed episode seeds from
+  `--seed-start` (default 100000) and writes one JSON line per episode; `--verify K` replays the first K and fails
+  on any difference. Without `--seeds` it scores fresh unseeded episodes as before.
+- `score --eval-model mean` scores the search mean (`policy_weights_mean.yaml`).
+- `python -m framework.compare_eval <a> <b>` compares two per-episode files (these, or `--eval` results) on the
+  same seeds: means, standard deviations, paired difference, standard error and higher / same / lower counts.
+- `--eval` results now record `settings` (the track or map, and the episode step cap).
+- On the real game seeded StarCraft II episodes scored lower than unseeded ones (MoveToBeacon, one `sc2_cmaes`
+  search centre, 240 each: 13.84 against 16.08, difference -2.23, SE 0.68; cause unknown). Compare a seeded score
+  only with another seeded score on the same seeds.
+
+### Added — long-run config for `sc2_neural_dqn` on MoveToBeacon (issue #712)
+
+- `games/sc2/config/long_dqn_mtb.yaml`: one `sc2_neural_dqn` run for `scripts/long_run.py` (`hidden_sizes: [32, 32]`,
+  20,000 episodes, `epsilon_decay_steps: 300000`), with the map, observation and reward of `long_cmaes_mtb.yaml`.
+  Described under "Long single runs" in `games/sc2/README.md`.
+
+### Fixed — memory and resume time of long runs with large networks (issue #714)
+
+- `GreedySimResult.weights` is kept only for a weight snapshot of at most 2,000 numbers
+  (`framework.training.MAX_SIM_WEIGHT_VALUES`), in every training loop; above that it is `null`.
+  Before, each episode held a full copy of the network: about 8 MB per episode and a 50 MB
+  per-chunk data file after 24 episodes for `sc2_neural_dqn` on MoveToBeacon (`sc2_reinforce`:
+  0.2 MB and 55 KB per episode). Linear policies
+  below the limit, and the TMNF / TORCS weight-evolution plots, are unchanged; a run without the
+  snapshots logs that the plot is skipped. Default-size `neural_dqn` networks, and `sc2_reinforce`
+  and `sc2_neural_dqn` on MoveToBeacon, are above the limit.
+  Old `experiment_data.json` files load as before.
+- Loading DQN trainer state (`neural_dqn`, `sc2_neural_dqn`) read each whole replay array once per
+  stored transition, so resume time grew with the square of the buffer (78 s at 5,760
+  transitions). Each array is now read once.
+
+### Fixed — StarCraft II `--play` and behaviour-cloning gaps (issue #694)
+
+- `--play` now gives the champion each step's available functions. Before, action sets without
+  slot or target actions were limited to what was available at the start of the game.
+- The inline `bc:` clone of `grid_search.py` is built with the grid's `hidden_sizes`, `n_bins`,
+  `hidden_size`, `covariance`, `agent_race` and spatial layer count. A grid that varies one of
+  these, or a saved clone of another size (also with `--bc-warmstart-dir`), is refused.
+  `gs_neural_dqn_bc_template.yaml` swept `hidden_sizes` and now uses one size.
+- A BC warm start of `sc2_reinforce` or `sc2_neural_dqn` takes only the network from the clone.
+  Before, the clone's file supplied every hyperparameter, so swept or configured values
+  (`learning_rate`, `epsilon_*`, `gamma`, `replay_buffer_size`, ...) had no effect. The DQN clone
+  honours `replay_buffer_size` and `dueling`.
+- A saved CMA-ES clone of another `covariance` mode, and a grid-search folder whose `sc2_cnn`
+  champion does not fit the combination's layers, are refused before any file is written.
+- `--bc --bc-target sc2_cnn` builds one input channel per spatial layer, not always one. An
+  `sc2_cnn` champion that does not fit the run is now refused; before, the run warned, started
+  from random weights and saved over it.
+- `--bc` champions of `sc2_reinforce`, `sc2_neural_net` and `sc2_neural_dqn` record `agent_race`,
+  and a resumed `sc2_lstm` champion keeps the race mask.
+- `sc2_cnn`: the spatial head has one output per screen point (65) instead of one per action row
+  (3,455), 871,230 weights fewer. Saved champions keep their own head and load unchanged.
+
+### Fixed — SC2 genetic grid template and quoted weight / memory sizes (issue #692)
+
+- `gs_genetic_template.yaml` is now a run that can be made: `DefeatZerglingsAndBanelings` with
+  `move_attack_spread` / `minigame_spread` (480 weights), 6 combinations of 3,000 episodes
+  (was `Simple64` with 400,610 weights, 18 combinations and up to 20,000 episodes each).
+- The SC2 README's weight counts and memory figures are corrected (the `rich` index table, the
+  `sc2_cnn` totals, the diagonal CMA-ES figure: under 0.4 GiB, not 0.3), gained a table for the
+  other policies, and are checked against the code. Out-of-date figures are gone from the SC2
+  config comments.
+
+### Added — what a long run's report must show (issue #718)
+
+- `CLAUDE.md` has a "Status board and long-run reports" section: requirements for every report, per-game
+  specifics (TMNF, CarRacing, StarCraft II) and operating rules for long runs. `docs/long_runs.md` links to it.
+- The TMNF README lists the medal times of A01 to A05.
+
+### Changed — `patience` on a resumed SB3 run, and grid BC warm starts (issues #703, #704)
+
+- A resumed SB3 run without a run budget now counts `patience` against the best score of the earlier
+  runs, as a budgeted one does. Such a run can stop earlier than before.
+- A grid search with a BC warm start no longer copies the BC weights over a combination that has
+  training progress of its own: it resumes it, and says so in the log. `--re-initialize` starts it
+  again from the BC weights.
+- A distributed worker of a grid with a BC warm start needs `--bc-warmstart-dir` (local workers are
+  given it) with the same files as the coordinator's directory, and refuses the combination otherwise.
+
+### Fixed — saved policies that were overwritten or mishandled (issues #704, #703, #705)
+
+- `--bc` wrote over a saved policy. It is now moved into `discarded/<timestamp>/` first, with a
+  warning naming the set.
+- A grid search with a BC warm start wrote over a saved policy, on every relaunch and every chunk of a
+  budgeted run. It resumes it now.
+- A grid search with a BC warm start and `--re-initialize` ignored the BC weights and started from
+  scratch. It now moves the old policy into `discarded/`, once nothing can refuse the run, and starts
+  from the BC weights.
+- A resumed SB3 run without a run budget overwrote `*_sb3_model.zip`, the best-reward model, with its
+  first episode. Only a better episode replaces it now. Such runs record its score in
+  `*_sb3_best.json`. A resume takes the highest score that this record, the checkpoint's history
+  and `run_progress.json` give; for a folder where none says, the model is left unchanged until you move it away. Moving it
+  away voids the recorded score, also under a run budget.
+- `--re-initialize`, `--bc` and `--restore-discarded` refuse, before anything moves, to move a symbolic
+  link or files out of a linked `resume/` folder. They exit with the message, without a traceback.
+- Removing the oldest `discarded/` set is logged as a warning.
+- Naming a folder that has no `training_params.yaml` now says that the file is missing, not that
+  there is no such directory.
+
+### Added — one-script headless StarCraft II install for Linux (issue #711)
+
+- `scripts/sc2_headless/install.sh --accept-eula` installs SC2 4.10, the minigame maps and a
+  Python 3.11 environment with pinned packages, ends with a short MoveToBeacon smoke test and
+  writes an `env.sh` to source. Re-running it skips finished steps.
+
+### Changed — Q-table policies bin over the `ObsSpec` range; old Q-tables are refused (issue #679)
+
+- `epsilon_greedy` and `ucb_q` binned every feature over a fixed -3..3, while scaled observations
+  lie in about -1..1. At `n_bins: 3` only the sign was left, and features that are never negative
+  were constant: Atari RAM was one state, MountainCar two. Bins now cover -scale..+scale, and the
+  default `n_bins` is 4 (was 3), which keeps each feature's sign.
+- **Breaking:** a saved Q-table now records its state encoding and `n_bins`. Resuming, `--eval`,
+  `--play` or a BC warm start with a table from an older version (or a legacy `.pkl`), or with
+  another `n_bins`, is refused before anything is written. Train under a new experiment name, or
+  pass `--re-initialize` (the old policy is moved to `discarded/`). For a BC warm-start directory,
+  delete it so BC runs again.
+- `n_bins` below 2 is rejected. Inline grid BC takes `n_bins` from the grid's own value when
+  `bc.n_bins` is not set.
+- The tables can now hold many states where they held one, so the default cap follows the size of a
+  state: `max_states` is derived to keep the table, saving included, around 1 GB (at most 500,000;
+  about 340,000 on Atari, 146,000 on SC2's `rich` preset, 18,000 with belief; measured peaks
+  while saving 0.9 GB, files 0.3-0.4 GB). An explicit `max_states` is refused when its estimated
+  peak exceeds the memory the process may use; for `rich` that is about 6.7 KB per state while
+  saving (3.5 KB held), and about 55 KB per state with belief. Saving and loading now take less
+  memory: bin numbers are stored in two bytes and the three tables share their keys.
+- A Q-table built with other observation features or scales is refused too, and a re-run grid
+  refuses an old table before it rewrites the folder's config files. Inline BC refuses, before it
+  starts, a grid that sweeps `n_bins` with a tabular target, or whose combinations do not all have
+  the observation BC builds the table for (for example a swept `enable_belief`). A BC warm-start
+  table is checked against every combination before any folder is written, with `--re-initialize`
+  too. A distributed grid in which every combination fails now ends with their reasons.
+- An odd `n_bins` logs a warning (small values lose their sign). The Rocket League, SC2 and TMNF
+  Q-table grid templates now use even values.
+
+### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
+
+- A policy setting written at the top level of a grid config (`population_size`, `eval_episodes`,
+  `elite_k`, `alpha`, `n_bins`, `hidden_size`, ...) was used by `grid_search.py` but not when the
+  folder was continued with `main.py`, which used the defaults. Saved `training_params.yaml` files
+  now hold the value under `policy_params` as well and are marked `settings_format: 2`. For folders
+  written before, a copy of the master config (by its comments) is read as `main.py` read it, else
+  the value comes from the run's own record; the file is not rewritten. A `cmaes` or `lstm` run that was already continued with the defaults is read
+  with the folder's own settings again.
+- `main.py <name>` (training, `--eval`, `--play`, `--bc`, `--restore-discarded`), Atari's and
+  SC2's modes, `scripts/long_run.py` and `scripts/run_supervised.py` find the folder of that name
+  under any `policy_type` and track, and take a directory. Before, training a name that existed
+  under another `policy_type` silently started a new run of the default one.
+- A folder made with `main.py --track` is resumed and evaluated on that track.
+
+**Changed**
+
+- A name with folders under several policy types or tracks is refused and listed, instead of
+  meaning the master config's.
+- After changing the master config's `policy_type`, reusing a name (for example `smoke`) continues
+  the old run of the old type, with a warning, where it used to start one of the new type. For a
+  new run use another name; `--re-initialize` starts the folder over with its own type.
+- `--track X` is refused when the name exists only on another track under another `policy_type`.
+- An older folder whose trained settings cannot be established is refused, with the keys, both
+  values and the lines that settle it. This includes a grid folder without a record (interrupted
+  first run, or a distributed worker's folder).
+- `main.py` writes the game's keys (TMNF: `centerline_path`, ...) into an experiment's
+  `reward_config.yaml` only once the run is sure to start, and only when they change it; a config
+  with nothing to add is no longer rewritten, so its comments stay.
+- A directory of another game's experiment is refused; `--bc` refuses to overwrite another policy
+  type's champion with a format it cannot read; a champion without `training_params.yaml` outside
+  the master config's path is refused.
+
+### Fixed — data loss: `--re-initialize` deleted the old champion (issue #700)
+
+- `python main.py <name> --re-initialize` removed `policy_weights.yaml` and `trainer_state.npz`
+  before anything could keep them, although error messages promised they were moved to `discarded/`.
+  The whole saved policy (weights, CMA-ES mean, trainer state, ES centre, `resume/`, SB3 zips,
+  replay buffer, progress record, observation-scale record) is now moved to
+  `<experiment>/discarded/<UTC timestamp>/` by `train_rl`, for every entry point. The newest 5 sets
+  are kept. If a file cannot be moved, the run stops and everything stays. See
+  "Starting over" in the README.
+- Champions already deleted this way cannot be recovered by this fix.
+- Nothing is moved until the run is about to write: a refused run (bad config, missing dependency,
+  env that will not start, CMA-ES memory refusal, bad `--bc` input or a failed BC fit) leaves the
+  old policy in place.
+- New `python main.py <name or experiment directory> --restore-discarded <set>`: swaps a discarded
+  set back, moving the current policy into a new set. Without `<set>` it lists the sets. It never
+  deletes a set.
+- `grid_search.py --re-initialize` with a BC warm-start no longer copies the BC weights (a
+  re-initialized run never loads them) over the champion. `main.py --bc --re-initialize` moves
+  the saved policy aside once the BC policy is fitted.
+- An SB3 folder refused for its encoding (Atari, MineRL, Rocket League) is now started over by
+  `--re-initialize`, checkpoint included. Any other SB3 folder with a crash checkpoint still
+  resumes it.
+
+### Fixed — Atari: a saturated policy output was sent as the wrong action (issue #688)
+
+- Continuous-head policies on Atari (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`,
+  `ppo`, `a2c`, `sac`, `td3`, `recurrent_ppo`) now split their [-1, 1] output into one equal bin per
+  legal action of the game. Before, exactly 1.0 was sent as action 1 and 0.0 as action 0, so most
+  steps of the linear policies were action 0 or 1.
+- **Breaking:** saved Atari runs of those policies are refused with a `ValueError` (resume,
+  `--eval`, `warm_start_from`). Train under a new experiment name or pass `--re-initialize`.
+- **Scores of linear and LSTM policies (and the other policies above) on Atari from before this
+  change are not comparable with scores from after it.**
+- `epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce` and `qr_dqn` behave as before and their saved
+  runs still load.
+
+### Added — CMA-ES: diagonal covariance, and a refusal that counts the real memory (issue #695)
+
+- New `policy_params.covariance` for `cmaes` and `sc2_cmaes`: `diagonal` keeps one variance per
+  weight (sep-CMA-ES, Ros and Hansen 2008), so memory and time per update are linear in the weight
+  count. The default `full` is unchanged, including its saved state. A `trainer_state.npz` of one
+  mode is refused by the other.
+- The full mode's refusal now counts its peak memory (9 × 8 × weights² bytes, not the three
+  matrices) and compares it with the lower of installed RAM and the process's cgroup limit (v1 and
+  v2). Runs above about 14,000 weights on a 16 GB machine that used to start now fail at
+  construction, with a message naming the diagonal mode.
+- The SC2 README lists weight count and CMA-ES memory per observation preset and action set, and no
+  longer says that belief adds about 192 inputs (3,072 with the shipped 32×32 grid).
+
+### Added — SC2 `spread_line` action (issue #691)
+
+- One action that sends the own units to a line in front of the enemy, one order
+  per use (select, move, wait while units have orders, reselect the army). It
+  plans again for every new wave. Orders that move nothing (units blocking each
+  other) stop being waited for after 5 observations.
+- New action set `minigame_spread` (`Move_screen`, `attack_target_0`,
+  `spread_line`), new observation preset `move_attack_spread` (96 inputs) and new
+  key `training_params.spread_line_params` (`standoff_px`, `gap_px`, `hold`).
+- New grid config `games/sc2/config/long_cmaes_dzb_spread.yaml`.
+- Opt-in: existing action sets, presets and saved policies are unchanged.
+- In the game (SC2 4.10, `DefeatZerglingsAndBanelings`), "`spread_line` when
+  offered, else `attack_target_0`" scored 129.2 ± 49.3 over 20 episodes, the
+  same as the spread script; with `hold: false` 81.0 ± 19.7 over 10 episodes
+  (138.9 with `hold` on the same seeds).
+
+### Fixed — SC2: one champion loader for `--eval`, `--play` and the benchmark (issue #684)
+
+- All three now build the champion from the experiment's `training_params.yaml`
+  (`agent_race`, `obs_spec_preset`, `enable_belief`, and `policy_params` keys
+  the weights file does not record). Before, the reloaded policy could lack the
+  race mask (`--eval` and `--play`; the benchmark for `sc2_hierarchical`,
+  `sc2_lstm` and belief champions).
+- **Existing scores stand**: in a game `SC2Client` masks the same functions for
+  the configured `agent_race` and passes that to the policy, so the champion
+  played the same. The difference showed only when the policy was called without
+  that information. Training is unchanged.
+- `--eval` and `--play` take `fn_subset` from the experiment's
+  `training_params.yaml`, as the benchmark and training do, and refuse a weights
+  file that does not match it (before, they followed the file).
+- `--play` refuses a champion trained with `enable_belief: true`: the play
+  session has no belief observations.
+
+### Fixed — SC2: `--bc` ignored settings under `policy_params` (issue #677)
+
+- `--bc` reads `hidden_sizes`, `n_bins` and (for `sc2_lstm`) `hidden_size` from
+  `policy_params`, which wins over the top level of `training_params`. Before,
+  they were read from the top level only, so the clone could have another
+  network shape than the training run that follows.
+- Docs: corrected the `sc2_cnn` parameter counts (about 1.28M with the
+  template's `rich` preset, not 290K), the `rich` preset's size (323
+  observations, not 103) and moved a paragraph in `docs/grid_search.md`.
+- `--bc` now uses `hidden_sizes` for the `sc2_neural_dqn` target too.
+
+### Fixed — MineRL and Rocket League: policies could not use the controls (issue #682)
+
+- **MineRL:** the linear, MLP and LSTM policies could only reach "noop" and
+  "forward". Their value in [-1, 1] is now split into nine equal bins, one per
+  action. The env also divided observations by the spec's scales before the
+  policies divided by them again, which left every input near zero; it now
+  returns raw values. The master config sets `bias_term: true`.
+- **Rocket League:** the linear and MLP policies could not steer left (or pitch,
+  yaw or roll negatively). They now have 12 heads, a positive and a negative one
+  per signed control. The discrete table gained six rows for pitch, yaw and roll
+  (`neural_dqn`, `reinforce`, `epsilon_greedy`, `ucb_q` could not use those). The
+  master config and linear grid templates set `proportional_pedals: true`.
+- **Breaking:** every MineRL and Rocket League model saved before this change is
+  refused with a `ValueError` on the next training run, because it would not
+  behave as trained and its best reward could no longer be reproduced. Use a new
+  experiment name or `--re-initialize`. Such a run is also refused as a
+  `warm_start_from` source. Other games are unaffected. New optional
+  `GameSpec.io_encoding` field.
+- Rocket League's `lstm` rejection now gives the real reason (three outputs).
+- Doc fixes: SC2 master-config policy comment, Assetto Corsa action docstring,
+  `framework/README.md` SC2 paragraph, class names in `docs/policies/README.md`.
+
+### Fixed — shipped grid configs that could not build their policy (issue #683)
+
+- `grid_search.py` (and distributed workers) no longer copy a top-level
+  `mutation_scale` into `policy_params` for a hill-climbing policy without that
+  parameter (`neural_net`, `sc2_neural_net`): the training loop reads it. TMNF
+  `gs_neural_net.yaml` and Rocket League `gs_neural_net_template.yaml` stopped
+  with "keys that have no effect"; the latter also loses its unread
+  `mutation_share`. TMNF `gs_epsilon_greedy.yaml` loses its unread
+  `mutation_scale`, `cold_restarts` and `cold_sims`. A key that nothing reads
+  is still refused.
+- SC2 `gs_cmaes_template.yaml` needed a 400,610-weight covariance matrix
+  (over 1 TiB). It now uses the SC2 README's recommendation for its map,
+  `move_attack_spread` with `fn_subset: minigame_spread` and the spread
+  starting prior (480 weights), and its `base_name` is `gs_sc2_cmaes_v3`.
+- `cmaes` and `sc2_cmaes` now refuse at construction, with the weight count and
+  the size needed, a search space whose covariance matrices exceed the
+  machine's memory (not checked on Windows).
+- `sc2_cmaes` now refuses games other than `sc2`, like the other SC2 policies.
+- New `tests/test_grid_configs.py` builds the policy for every combination of
+  every shipped grid config, without starting a game.
+
+### Fixed — two settings shared one experiment-name abbreviation (issue #672)
+
+- `centerline_path` is now abbreviated `cpath`; `concede_penalty` keeps `cp`.
+  **Run folder names change for a grid that sweeps `centerline_path`**, and a
+  rerun of such a grid does not find the old `cp...` folders. No shipped grid
+  sweeps it, and TMNF overwrites the value from the track.
+
+### Fixed — saved champions were scored while still exploring (issue #666)
+
+- `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,
+  `sc2_neural_dqn`) and Q-table (`epsilon_greedy`, `ucb_q`) champions greedily:
+  epsilon 0, no UCB bonus, nothing learned. Before, a champion saved at a high
+  `epsilon` was scored as mostly random play. SB3 policies were already
+  deterministic. `reinforce`, `sc2_reinforce` (function) and `sc2_lstm` are
+  stochastic by design and still sample. The output states the action choice;
+  `benchmark_score.json` and the SB3 `eval_*.json` record it as
+  `action_selection`. Atari `--eval` also prints the share of steps in states
+  a Q-table never visited.
+- SC2 `--eval`, `--play` and the benchmark now load `epsilon_greedy`, `ucb_q`
+  and `sc2_hierarchical` champions. Before, the first two were played as a
+  linear policy with all-zero weights, and the third without its meta head. A
+  champion file the loader cannot read is now refused.
+- **Scores are not comparable across this change**: re-score SC2 benchmark runs
+  of `sc2_neural_dqn`, `epsilon_greedy`, `ucb_q` (the report marks old score
+  files) and `sc2_hierarchical` (it does not). Training is unchanged.
+- New `BasePolicy.set_evaluation()` (default: does nothing) for policies that
+  explore.
+
+### Fixed — SC2: attack orders stranded the marines, and a zero policy idled (issue #667)
+
+- **Behaviour change.** On `CollectMineralShards`, `Attack_screen`,
+  `Attack_minimap` and `attack_target_j` are masked for every policy and sent as
+  `no_op` if one arrives. Weight files load unchanged, but a saved policy that
+  attack-ordered there now takes its next-best function; re-score it before
+  comparing with old runs. Other maps, `MoveToBeacon` included, are unaffected.
+- **Behaviour change.** `SC2MultiHeadLinearPolicy` (`sc2_genetic`, `sc2_cmaes`)
+  no longer picks `no_op` on an exact tie, so CMA-ES's all-zero mean issues
+  orders. This holds on every map: a `--bc` policy whose never-demonstrated
+  (all-zero) rows tie `no_op` for the top score now orders instead of idling.
+- New `policy_params.initial_fn_bias` for `sc2_genetic` / `sc2_cmaes`: start a
+  new run from a preference for some functions (off by default). New grid config
+  `gs_cmaes_shard_targets.yaml` uses it.
+- Startup warns about masked actions listed in `fn_subset`, and about
+  `CollectMineralShards` without `move_target_*`. A recommended action set per
+  minigame is in `games/sc2/README.md`.
+
+### Changed: game-agnostic policies moved to `framework/` (issue #671)
+
+- `cmaes`, `neural_dqn`, `reinforce` and `lstm` are now registered by `framework/` for every game. Before, only TMNF,
+  Atari (not `cmaes`), CarRacing, `gym_classic` and `gym_mujoco` had them, so TORCS, BeamNG, Assetto Corsa, iRacing,
+  Rocket League and MineRL stopped with "Unknown policy_type". Algorithms, defaults and file formats are unchanged.
+- The old names in `games/tmnf/policies.py` and `games/atari/policies.py` still import.
+  `games/car_racing/policies.py` and `games/gym_classic/policies.py` are removed.
+- Rocket League rejects `lstm`, whose three fixed outputs do not fit its eight-value action.
+- Every game README's "Supported policies" table now lists only policies that can be constructed (`mcts` is `ucb_q`;
+  the bare `cmaes` / `neural_dqn` / `reinforce` / `lstm` rows are gone from SC2); TMNF and Rocket League gained one.
+- `gs_mcts.yaml` (TMNF) and `gs_mcts_template.yaml` (Rocket League) use `policy_type: ucb_q`; `mcts` no longer exists.
+
+### Grid configs: list-valued settings (#673)
+
+- In a grid config, a plain list for `screen_layers` / `minimap_layers` is now one set of layers;
+  it used to sweep over the single names, and each run got an all-zero input. A list of lists still
+  sweeps. This also lets `long_run.py` / `run_supervised.py` accept `sc2_cnn` grid configs.
+- `gs_sc2_cnn_template.yaml` expands to 6 runs (was 108), and four layer names that PySC2 does not
+  have are corrected (`unit_hit_points`, `unit_shields`, `unit_energy`, `visibility_map`).
+- `gs_reinforce_template.yaml` has `hidden_sizes` under `policy_params`, so the long-run scripts
+  accept it. **It now trains in `.../DefeatRoaches/v2/`**, not `v2/hs[16, 256, 256, 256, 16]/`.
+  To continue an earlier run, move the files from that sub-folder up into `v2/`.
+- The long-run scripts' refusal message now says where a list-valued setting goes.
+
+### Added — start an SB3 experiment from another's saved model (issue #657)
+
+- `policy_params.warm_start_from` (an experiment directory or model `.zip`),
+  `warm_start_model` (`final` / `best`) and, for off-policy algorithms,
+  `warm_start_replay_buffer`. Networks and SAC's entropy coefficient are copied;
+  optimisers, replay buffer and step counter start fresh, and the loaded policy
+  (not random actions) fills the warm-up. Mismatched observations, actions or
+  networks are refused; the source is only read. See `docs/policies/README.md`.
+
+### Fixed — stopping an SB3 run lost the steps since the last checkpoint (issue #662)
+
+- SIGINT and SIGTERM now stop SB3 training between env steps and save model,
+  replay buffer and optimiser state. Before, the signal unwound `learn()` without
+  saving; and under a `long_run.py` started as a background job the trainer
+  ignored SIGINT and was killed after 120 s.
+- `long_run.py` warns, also in the status note, when the saved state is more than
+  1,000 steps behind the last logged one; `run_progress.json` gains `last_step`.
+
+### Fixed — CarRacing: `cmaes` and other listed policies were not registered (issue #661)
+
+- `cmaes`, `neural_dqn`, `reinforce` and `lstm` now work with `--game car_racing`; the README's `mcts` row is now
+  `ucb_q`. `tests/test_readme_policies.py` checks the CarRacing and `gym_classic` README policy tables.
+
+### Added — proportional pedals, bias term and shared track seeds for CarRacing (issue #661)
+
+- `policy_params.bias_term` and `proportional_pedals` for `hill_climbing`, `genetic` and `cmaes` (off by default,
+  other games unchanged). CarRacing's master config and grid configs turn them on for **new** experiments.
+- `cmaes` also takes `initial_accel_bias` / `initial_brake_bias`.
+- CarRacing supports `common_episode_seeds` and `n_workers > 1`, and `--eval` accepts `cmaes`; `--eval-model mean`
+  scores its search mean.
+- The CarRacing `genetic` and `hill_climbing` grids have new `_v2` names, so reruns do not land in old folders. A grid
+  rerun whose saved linear weights do not fit the new options now stops before overwriting that folder's configs.
+- `games/car_racing/config/gs_cmaes.yaml` is now a single long-run config (was a 4-combo sweep).
+- `scripts/long_run.py` and `scripts/run_supervised.py` refuse a grid config with a one-value list (map / track lists
+  excepted): `grid_search.py` trains such a run in a sub-folder they did not watch, losing per-chunk history.
+
+### Fixed — `sc2_reinforce` did not learn at the default `gamma` (issue #658)
+
+- New default `baseline: value` for `sc2_reinforce`: a linear value head on the trunk with
+  generalised advantage estimation (new key `gae_lambda`, default `0.95`). With the old
+  per-episode normalised returns the click did not learn at `gamma` `0.995` on a toy task. The
+  evidence is from toy tasks only; not yet checked in a running game.
+- New runs, including ones started from `--bc`, use it. An existing run keeps the `baseline`
+  saved in its `policy_weights.yaml` (a warning says so); edit that file to switch. Old weight files
+  load unchanged.
+- An episode that ends with no own units left, or in a won or lost game, counts as finished for
+  good; other ends are treated as time limits.
+
+### Fixed — SC2 evaluation no longer trains the policy (issue #658)
+
+- `--eval` and the minigame benchmark applied learning updates in memory (never saved) to
+  `sc2_reinforce` and `sc2_neural_dqn` champions while playing. Champions loaded for play or
+  evaluation are now frozen.
+
+### Fixed — `sc2_reinforce` grid template learning rate too high (issue #658)
+
+- `gs_reinforce_template.yaml` now sets `learning_rate: 0.003` (was `0.1`). **If you have your own
+  `sc2_reinforce` config at `0.01` or higher, lower it to `0.003`:** since the #652 fix, noise alone
+  can push the mean click to the screen edge, where it recovers very slowly. An existing run keeps
+  the `learning_rate` saved in its `policy_weights.yaml`; edit it there before resuming. Lowering
+  the rate does not rescue a run whose clicks are already stuck at the edge (the update there is
+  already tiny); restart such a run with `--re-initialize`.
+
+### Changed — CarRacing no longer draws the image nobody reads (issue #656)
+
+- `CarRacing-v3` draws a 96x96 image on every step, which this project's vector observation
+  discards. It is now skipped by default, with identical physics, rewards, termination and
+  observations. A step is about 26-30x cheaper in CPU time and an evolutionary episode
+  33-46x; a SAC training step only 1.2-1.6x, since the learner dominates it (measured on a
+  loaded 4-core machine).
+- New training param `skip_state_render` (default `true`). Set it to `false` to draw as before.
+  `CarRacingEnv.renders_observation_image` tells a pixel consumer whether the image is real.
+- The skip applies only to Gymnasium source it was checked against (1.0.0, 1.1.1, 1.2.3,
+  1.3.0, 1.4.0); any other renders as before and logs a warning.
+
+### Fixed — `sc2_reinforce` could not learn where to click (issue #652)
+
+- The spatial head's update did not depend on the click: it pushed both outputs up or down with
+  the sign of the advantage. The click is now sampled from a Gaussian around the head's output,
+  with the new `policy_params` key `spatial_std` (default `0.1`), and updated with the matching
+  policy gradient. Only steps whose function takes a point update it.
+- Training now clicks with noise; `--play` and `--eval` click at the mean, as before.
+- Saved weights, including `--bc` output, still load. Spatial weights trained before this fix
+  learned nothing useful; retrain with `--re-initialize`. Not yet checked in a running game.
+
+### Added — CarRacing standard score and held-out evaluation (issue #655)
+
+- CarRacing episodes now record `native_return`, `standard_score`, `tiles_visited`,
+  `tiles_total`, `lap_completed` (in `GreedySimResult.game_extras`) and the lap time
+  (`finish_time_s`), and show them on the training log line and in `results.md`.
+  In training, a score from an episode the off-track cut-off ended is an estimate
+  (`standard_score_estimated`); `--eval` plays without the cut-off, so its scores are exact.
+  Games can report such scalars through `info["episode_metrics"]`.
+- `python main.py <experiment> --game car_racing --eval` (also `gym_classic`,
+  `gym_mujoco`) plays a saved policy on fixed held-out seeds with deterministic
+  actions and writes a JSON summary. New flags `--eval-model {final,best}` (SB3;
+  default `final`) and `--eval-output`. `<experiment>` may be a directory.
+- Seeds `1_000_000_000`-`1_000_009_999` are reserved: training with
+  `policy_params.seed` in that range now fails on these three games.
+
+### Fixed — CarRacing shaped reward was compared with the standard 900 line (issue #655)
+
+- `results.md` no longer marks the shaped training reward as "solved"; the line now
+  applies to the standard score only. Runs recorded before this change have no
+  standard score, and the report says so.
+- For games reporting `episode_metrics` (CarRacing), a `genetic` run's per-generation
+  record (telemetry and trace) now describes the best individual, not the last one.
+
+### Added — SC2 actions that order the selected units onto a target (issue #649)
+
+- New opt-in `fn_subset: minigame_targets` for `sc2_genetic` / `sc2_cmaes`: `minigame_split`
+  plus `move_target_0..4` and `attack_target_0..4`, which send `Move_screen` / `Attack_screen`
+  to the j-th nearest target to the selected units. After `select_slot_i` this lets two units
+  be sent to different targets.
+- It needs the new observation preset `move_attack_targets` (94 dims): `move_attack_split`
+  with the target inputs ranked from the selected units, plus one "has an order" input per
+  own-unit slot.
+- Existing function subsets, presets and saved weights are unchanged. Not yet checked in a
+  running game, and not yet trained.
+
+### Fixed — `minerl-smoke` CI no longer needs the Minecraft maven hosts on every run (issue #647)
+
+- The built `minerl` 0.4.4 wheel is cached with `actions/cache`, keyed on the runner image,
+  Python 3.11 and a hash of the new `.github/scripts/build_minerl_wheel.sh`; Gradle and its
+  downloads run only on a cache miss. A build that fails on a download is retried twice (after
+  60 s and 180 s) and then reported as an outside-download failure, not a test failure. The job
+  timeout is now 75 minutes. The smoke test itself is unchanged.
+
+### Added — SC2 actions that select one own-unit slot (issue #641)
+
+- New opt-in `fn_subset: minigame_split` for `sc2_genetic` / `sc2_cmaes`: `select_slot_0..9`
+  select the unit (`select_point`) or cluster (`select_rect`) in that slot, so the next order
+  moves only those units. Empty slots are masked out. Use it with the new observation preset
+  `move_attack_split` (84 dims): `move_attack` plus one "selected" input per slot. Plain
+  `move_attack` also works, but the policy cannot see which slots are selected.
+- Existing function subsets, `all`, the other presets and saved weights are unchanged. Not yet
+  checked in a running game, and not yet trained.
+
+### Added — SC2 `move_attack` observation preset (issue #637)
+
+- New opt-in `obs_spec_preset: move_attack` (74 dims) for the move-and-attack minigames: 10
+  own-unit slots (one per unit, or closeness clusters above 10) that keep their unit from step
+  to step, the 5 nearest targets with health and a Baneling flag, and a few scalars. No map
+  defaults to it and the other presets are unchanged. Actions cannot yet select one slot (#641).
+
+### Fixed — SC2 `--play` ignored `obs_spec_preset`
+
+- `--play` loaded the champion and built observations with the map's default preset. It now uses
+  the experiment's `obs_spec_preset`, as `--eval` does.
+
+### Fixed — SC2 replay behaviour cloning crashed with the real PySC2 (issue #592)
+
+- `--bc --replay-dir` failed before reading a step: `Size2DI` was looked up in `sc2api_pb2`
+  instead of `common_pb2`, `feature_dimensions` was passed twice to `features_from_game_info`,
+  the interface did not ask for the raw and score data, and `transform_obs` got the
+  observation instead of the whole response.
+- The replay's map data is now sent along when PySC2 finds the map, a relative `--replay-dir`
+  is no longer resolved against SC2's own replay folder, and an action PySC2 cannot reverse
+  is skipped instead of dropping the whole replay. Skipped actions are warned about per replay
+  and counted in `bc_summary.json` as `n_actions_unreversible`.
+- Verified on SC2 4.10 (Base75689) from one `Simple64` replay, cloning player 1: 832
+  state-action pairs and saved weights, 28 `move_camera` steps skipped (not in the action
+  set), no unreversible actions.
+
+### Fixed — SC2 map-access gate test and clock (issue #610)
+
+- The multi-process gate test timed each worker after the gate had returned, so a preempted
+  worker made the next gap look short. It now checks the gate's own grant timestamps, and that
+  no worker returns before its slot.
+- `acquire_map_access_slot` now spaces grants with `time.monotonic()` instead of `time.time()`,
+  so a forward wall-clock step can no longer shorten the gap between SC2 boots. Old and new
+  gates share one lock file by default but use different clocks, so an old-code worker booting
+  after a new-code one does not wait: do not boot SC2 from checkouts on both sides of this change
+  at once, or set different `GAMER_AI_SC2_MAP_LOCK_PATH` values.
+
+### Added — confirm a challenger before it replaces the champion (issue #612)
+
+- `training_params.champion_confirm_episodes` (default `0` = off, unchanged behaviour): in the genetic and CMA-ES
+  training loops a new champion must also beat the old one on that many further episodes before it is saved.
+- CMA-ES runs (`cmaes`, `sc2_cmaes`) now also write the distribution mean to `policy_weights_mean.yaml` after every
+  generation, in the champion's format.
 
 ### Fixed — CarRacing convergence smoke test is now seeded (issue #619)
 
@@ -105,6 +751,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- TMNF `SimplePolicy` (the `--bc` demonstrator): heading gain 5 → 350, a 25 m/s speed cap (it lifts, and brakes above 30 m/s), and constructor arguments for the gains and the cap. Lap completion in the real game is not verified. `--bc` also needs the lap-counting fix (#608, PR #622), and an `in_game_episode_s` of at least 120 (more on A01) so that a lap fits. `games/tmnf/tools/estimate_curvature.py` reproduces the estimate behind the gain (#609).
 - **Behaviour change (TMNF, #603):** curiosity is off by default (`curiosity_type: "none"` in
   `games/tmnf/config/reward_config.yaml`, was `icm`), so new TMNF runs on the default config get no
   intrinsic reward and build no curiosity network. Experiment directories continued with `main.py`
@@ -208,7 +855,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `sc2_cmaes` with `n_workers > 1` no longer crashes with "Cannot select template policy".
 - SC2: the PySC2 `available_actions` filter is now applied on real installs (#581). Four unknown
   function names (`Train_Viking_quick`, `Train_Ravager_quick`, `Train_BroodLord_quick`,
-  `Train_Lurker_quick`) left the whole id map empty; they are now logged once and masked out.
+  `Train_Lurker_quick`) left the whole id map empty; unknown names are now logged once and masked out
+  (those four are mapped, see the next entry).
   Behaviour change for real-SC2 runs, mainly with the full 116-function head: policies and the
   random-exploration phase are no longer offered actions the current selection cannot run (actions
   that still need a `select_*` stay offered and are queued as before, unless any unit would do and
@@ -216,6 +864,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
   filled in: existing `rich` champions still load but may behave differently, so retrain them.
   `function_call_to_action` no longer returns `None` for every call; SC2 replay behaviour cloning
   still does not run on a real install (#592).
+- SC2 action-filter follow-ups (#593):
+  - With a warm-up, `on_episode_start` now gets the info of the last warm-up step instead of the
+    `reset()` info, so after a minigame restart the first action is no longer limited to
+    `no_op` / `select_*`.
+  - fn_idx 38, 100, 106 and 109 now run `Train_VikingFighter_quick`, `Morph_Ravager_quick`,
+    `Morph_BroodLord_quick` (same as 115) and `Morph_Lurker_quick`. Indices are unchanged.
+  - The tech tree calls the Lurker Den `LurkerDen`, as PySC2 does (was `LurkerDenMP`), so it is
+    recognised when owned and fn_idx 109 is offered.
+  - Actions that need a `select_*` the resolver cannot make (mostly `Train_*` with no producer on
+    screen) are no longer offered; they could only run as `no_op`. Existing champions still load
+    but may behave differently on full games.
 - TMNF: `games.tmnf.tools.build_centerline` no longer crashes when it adds the track to the registry
   (#588). It now writes `games/tmnf/tracks/registry.yaml` from any directory, and rebuilding a
   registered track keeps its `default_par_time_s`.

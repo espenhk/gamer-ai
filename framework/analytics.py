@@ -19,6 +19,7 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,10 @@ class RunTrace:
     pos_x / pos_z are world-space coordinates (game units).
     throttle_state entries are (accel_val, brake_val, steer_val) float tuples
     — accel/brake in [0, 1], steer in [-1, 1].
-    speed_trace is speed_ms sampled at the same cadence as pos_x/pos_z.
+    speed_trace is speed_ms sampled at the same cadence as pos_x/pos_z, as is
+    time_ms, the race time of each sample.  throttle_state has one entry per
+    ``throttle_every`` env steps: 1 in the framework loops (every step), the
+    sampling cadence in SB3 runs (one per position, the inputs the game applied).
     These are populated from the step info dict and action arrays; for games
     that don't provide them the lists stay empty.
     """
@@ -86,6 +90,8 @@ class RunTrace:
     mean_lateral_offset_m: float | None = None
     canonical_score: float | None = None
     speed_trace: list = field(default_factory=list)  # speed_ms, sampled every TRACE_SAMPLE_EVERY steps
+    time_ms: list = field(default_factory=list)  # race time in ms, sampled as speed_trace
+    throttle_every: int = 1  # env steps per throttle_state entry
 
 
 @dataclass
@@ -512,12 +518,19 @@ def plot_reward_trajectory(data: ExperimentData, results_dir: str) -> None:
     _save(fig, os.path.join(results_dir, "reward_trajectory.png"))
 
 
-def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: GameAnalytics | None = None) -> None:
+def plot_task_metrics(
+    data: ExperimentData,
+    results_dir: str,
+    analytics: GameAnalytics | None = None,
+    annotate_finish_times: Callable[[Any, float], None] | None = None,
+) -> None:
     """Plot config-independent task metrics for the greedy phase.
 
     Shows finish-time evolution and finish rate in a two-panel figure.
     Runs with no finish data produce only the finish-rate panel.  Skipped when
-    *analytics* declares ``supports_finish_time=False``.
+    *analytics* declares ``supports_finish_time=False``.  A game can add
+    reference lines to the finish-time panel with *annotate_finish_times*,
+    called with its axes and the best finish time.
     """
     if not _HAS_MPL:
         return
@@ -554,6 +567,8 @@ def plot_task_metrics(data: ExperimentData, results_dir: str, analytics: GameAna
         ax_ft.set_title("Finish Time per Sim")
         ax_ft.set_xlabel("Simulation")
         ax_ft.set_ylabel("Finish time (s)")
+        if annotate_finish_times is not None:
+            annotate_finish_times(ax_ft, min(ft_ys))
         ax_ft.legend(fontsize=9)
     else:
         ax_rate = axes[0]

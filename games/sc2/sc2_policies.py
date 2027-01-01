@@ -37,6 +37,7 @@ import numpy as np
 import yaml
 
 from framework.cmaes import CMAESPolicy as _FrameworkCMAES
+from framework.cmaes import CovarianceModeMismatch
 from framework.dqn import DQNPolicy as _FrameworkDQN
 from framework.fsio import atomic_path
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
@@ -47,10 +48,17 @@ from framework.reinforce import (
 )
 from games.sc2.actions import (
     ACTION_CATEGORIES,
+    ALL_FUNCTION_NAMES,
     CATEGORY_NAMES,
     DISCRETE_ACTIONS,
+    EXTRA_FUNCTION_IDS,
     FUNCTION_IDS,
+    MOVE_TARGET_FUNCTION_IDS,
     N_CATEGORIES,
+    SLOT_FUNCTION_IDS,
+    SPATIAL_FN_IDS,
+    SPREAD_LINE_FN_IDX,
+    TARGET_FUNCTION_IDS,
     build_available_actions_mask,
     fn_ids_for_race,
     resolve_fn_subset,
@@ -65,6 +73,9 @@ logger = logging.getLogger(__name__)
 
 #: Number of function IDs exposed by the SC2 action set.
 N_FUNCTION_IDS: int = len(FUNCTION_IDS)
+
+#: The ``fn_subset: all`` default, which leaves the slot selections out.
+_BASE_FN_IDS: tuple[int, ...] = tuple(sorted(FUNCTION_IDS))
 
 #: Number of rows in the spatial (x, y) sigmoid head.
 N_SPATIAL_ROWS: int = 2
@@ -96,8 +107,62 @@ def _sigmoid(x: float) -> float:
 
 
 def _fn_row_mask(fn_ids: tuple[int, ...], race_fn_ids: frozenset[int], available: set[int] | None) -> np.ndarray:
-    """One bool per fn-head row: allowed for the race and currently available."""
-    return np.array([i in race_fn_ids and (available is None or i in available) for i in fn_ids], dtype=bool)
+    """One bool per fn-head row: allowed for the race and currently available.
+
+    The opt-in actions belong to every race.
+    """
+    return np.array(
+        [(i in race_fn_ids or i in EXTRA_FUNCTION_IDS) and (available is None or i in available) for i in fn_ids],
+        dtype=bool,
+    )
+
+
+_MOVE_SCREEN_FN_IDX = next(i for i, name in FUNCTION_IDS.items() if name == "Move_screen")
+#: Who wins a tie against ``no_op``, best first; then the lowest other id.
+_TIE_PREFERENCE: tuple[int, ...] = (min(MOVE_TARGET_FUNCTION_IDS), _MOVE_SCREEN_FN_IDX)
+
+
+def _pick_fn_idx(fn_ids: tuple[int, ...], scores: np.ndarray) -> int:
+    """The fn_idx with the highest score; an exact tie never goes to ``no_op``.
+
+    All-zero weights (CMA-ES's initial mean) tie every row, and plain argmax
+    would then play ``no_op`` for ever (issue #667).  Masked rows are ``-inf``.
+    """
+    best = int(np.argmax(scores))
+    if fn_ids[best] != 0:
+        return fn_ids[best]
+    tied = [fn_ids[k] for k in np.flatnonzero(scores == scores[best]) if fn_ids[k] != 0]
+    if not tied:
+        return 0
+    return next((i for i in _TIE_PREFERENCE if i in tied), tied[0])
+
+
+def _available_from_info(info: dict | None) -> set[int] | None:
+    """The fn_idx values usable this step, or None when the info does not say."""
+    info = info or {}
+    available = info.get("available_fn_ids")
+    if available is None:
+        return None
+    extra = set()
+    for key in ("available_slot_fn_ids", "available_target_fn_ids", "available_spread_fn_ids"):
+        extra |= set(info.get(key) or ())
+    return set(available) | extra
+
+
+def _check_slot_spec(fn_ids: tuple[int, ...], obs_spec: ObsSpec) -> None:
+    """Reject opt-in actions whose observation inputs the preset lacks."""
+    if set(fn_ids) & SLOT_FUNCTION_IDS.keys() and "own_0_count" not in obs_spec.names:
+        raise ValueError(
+            "fn_subset contains select_slot_* actions, which need own-unit slots in the observation. "
+            "Set obs_spec_preset: move_attack_split."
+        )
+    if set(fn_ids) & TARGET_FUNCTION_IDS.keys() and "own_0_busy" not in obs_spec.names:
+        raise ValueError(
+            "fn_subset contains move_target_* / attack_target_* actions, which need targets ranked from the "
+            "selection. Set obs_spec_preset: move_attack_targets."
+        )
+    if SPREAD_LINE_FN_IDX in fn_ids and "spread_unplaced" not in obs_spec.names:
+        raise ValueError("fn_subset contains spread_line. Set obs_spec_preset: move_attack_spread.")
 
 
 def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
@@ -109,7 +174,7 @@ def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
     saved = cfg.get("fn_subset")
     if saved is not None:
         found = resolve_fn_subset(saved)
-    elif len(fn_ids) < N_FUNCTION_IDS:
+    elif fn_ids != _BASE_FN_IDS:
         found = tuple(sorted(int(m.group(1)) for m in map(_FN_ROW_KEY.fullmatch, cfg) if m))
     else:
         return
@@ -122,12 +187,12 @@ def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
 
 
 def _fmt_ids(fn_ids: tuple[int, ...]) -> str:
-    return "all" if len(fn_ids) == N_FUNCTION_IDS else f"ids {list(fn_ids[:12])}{' ...' if len(fn_ids) > 12 else ''}"
+    return "all" if fn_ids == _BASE_FN_IDS else f"ids {list(fn_ids[:12])}{' ...' if len(fn_ids) > 12 else ''}"
 
 
 def _check_race_subset(fn_ids: tuple[int, ...], race: str) -> None:
     """Reject a subset that leaves the race nothing but ``no_op`` to do."""
-    if not (set(fn_ids) & fn_ids_for_race(race)) - {0}:
+    if not (set(fn_ids) & (fn_ids_for_race(race) | EXTRA_FUNCTION_IDS.keys())) - {0}:
         raise ValueError(
             f"fn_subset ({_fmt_ids(fn_ids)}) has no function besides no_op for agent_race {race!r}; "
             "the policy could only ever emit no_op."
@@ -141,6 +206,38 @@ def _check_champion_subset(champion: Any, fn_ids: tuple[int, ...]) -> None:
         raise ValueError(
             f"champion covers {_fmt_ids(found)} but the configured fn_subset is {_fmt_ids(fn_ids)}; they must match."
         )
+
+
+#: Observation input that is always 1 (``no_op`` is always available), so a
+#: weight on it is a bias.  Only the presets with ``available_fn_*`` have it.
+_CONSTANT_INPUT = "available_fn_0"
+
+
+def _prior_weights(value: Any, fn_ids: tuple[int, ...], obs_spec: ObsSpec, race: str) -> np.ndarray | None:
+    """Fn-head weights holding ``initial_fn_bias`` and zeros elsewhere; None when unset."""
+    if value is None or value == {}:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"initial_fn_bias must map function names to numbers, got {value!r}.")
+    if _CONSTANT_INPUT not in obs_spec.names:
+        raise ValueError(
+            f"initial_fn_bias needs the constant input {_CONSTANT_INPUT}, which this observation preset lacks. "
+            "Set obs_spec_preset to move_attack, move_attack_split, move_attack_targets, move_attack_spread or rich."
+        )
+    by_name = {name: fn_idx for fn_idx, name in ALL_FUNCTION_NAMES.items()}
+    race_fn_ids = fn_ids_for_race(race) | EXTRA_FUNCTION_IDS.keys()
+    weights = np.zeros((len(fn_ids), obs_spec.dim), dtype=np.float32)
+    for name, bias in value.items():
+        fn_idx = by_name.get(name, name)
+        if fn_idx not in fn_ids or fn_idx not in race_fn_ids:
+            raise ValueError(
+                f"initial_fn_bias entry {name!r} is not a function of the configured fn_subset "
+                f"({_fmt_ids(fn_ids)}) usable by agent_race {race!r}."
+            )
+        if isinstance(bias, bool) or not isinstance(bias, (int, float)) or not np.isfinite(bias):
+            raise ValueError(f"initial_fn_bias[{name!r}] must be a finite number, got {bias!r}.")
+        weights[fn_ids.index(fn_idx), obs_spec.names.index(_CONSTANT_INPUT)] = bias
+    return weights
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +282,7 @@ class SC2MultiHeadLinearPolicy:
         obs_dim = obs_spec.dim
         rng = np.random.default_rng()
         self._fn_ids: tuple[int, ...] = resolve_fn_subset(fn_ids)
+        _check_slot_spec(self._fn_ids, obs_spec)
 
         if fn_weights is not None and fn_weights.shape != (len(self._fn_ids), obs_dim):
             raise ValueError(
@@ -210,6 +308,14 @@ class SC2MultiHeadLinearPolicy:
         # Per-step cache of fn_ids from the most recent on_episode_start() /
         # update() call.  None means all functions are available.
         self._available_fn_ids: set[int] | None = None
+
+    @property
+    def uses_slot_actions(self) -> bool:
+        """True when the fn head has opt-in rows (``select_slot_*``, ``*_target_*``, ``spread_line``).
+
+        Their availability changes during a game, so ``--play`` refreshes the mask.
+        """
+        return bool(set(self._fn_ids) & EXTRA_FUNCTION_IDS.keys())
 
     # ------------------------------------------------------------------
     # Callable interface
@@ -243,7 +349,7 @@ class SC2MultiHeadLinearPolicy:
         fn_scores[~mask] = -np.inf
         # If all masked (e.g. race set is empty or nothing available), fall
         # back to no_op (idx 0) which is always a valid PySC2 action.
-        fn_idx = self._fn_ids[int(np.argmax(fn_scores))] if mask.any() else 0
+        fn_idx = _pick_fn_idx(self._fn_ids, fn_scores) if mask.any() else 0
         x = _sigmoid(float(sp_scores[0]))
         y = _sigmoid(float(sp_scores[1]))
         return np.array([fn_idx, x, y, 0.0], dtype=np.float32)
@@ -270,7 +376,7 @@ class SC2MultiHeadLinearPolicy:
         """
         names = self._obs_spec.names
         cfg: dict = {}
-        if len(self._fn_ids) < N_FUNCTION_IDS:
+        if self._fn_ids != _BASE_FN_IDS:
             cfg["fn_subset"] = list(self._fn_ids)
         for i, fn_id in enumerate(self._fn_ids):
             cfg[f"fn_idx_{fn_id}_weights"] = {n: float(self._fn_weights[i, j]) for j, n in enumerate(names)}
@@ -407,9 +513,7 @@ class SC2MultiHeadLinearPolicy:
         chosen from the correct set.  If the key is absent the mask is
         cleared (all functions enabled).
         """
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
     def update(
         self, obs: np.ndarray, action: np.ndarray, reward: float, next_obs: np.ndarray, done: bool, **kwargs
@@ -420,9 +524,7 @@ class SC2MultiHeadLinearPolicy:
         loop), not per-step.  This method only caches the available function
         IDs so that the next ``__call__`` can mask unavailable actions.
         """
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +561,10 @@ class SC2GeneticPolicy(GeneticPolicy):
     fn_subset :
         Function ids the action head covers (preset name or list); ``None``
         means all.
+    initial_fn_bias :
+        Function name to bias on the constant input.  When set, a new run's
+        population is that prior (all other weights zero) and mutations of it,
+        instead of random weights.
     """
 
     POLICY_TYPE = "sc2_genetic"
@@ -471,6 +577,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             "mutation_share",
             "eval_episodes",
             "fn_subset",
+            "initial_fn_bias",
         }
     )
 
@@ -493,9 +600,12 @@ class SC2GeneticPolicy(GeneticPolicy):
         eval_episodes: int = 2,
         race: str = "random",
         fn_subset: Any = None,
+        initial_fn_bias: dict | None = None,
     ) -> None:
         self._fn_ids = resolve_fn_subset(fn_subset)
         _check_race_subset(self._fn_ids, race)
+        _check_slot_spec(self._fn_ids, obs_spec)
+        self._prior = _prior_weights(initial_fn_bias, self._fn_ids, obs_spec, race)
         # Pass the flat row-names as head_names so the parent's
         # initialize_random() builds the correct {row_name}_weights keys.
         super().__init__(
@@ -521,6 +631,21 @@ class SC2GeneticPolicy(GeneticPolicy):
         _check_champion_subset(champion, self._fn_ids)
         super().initialize_from_champion(champion)
 
+    def initialize_random(self) -> None:
+        """A random population, or the ``initial_fn_bias`` prior and mutations of it."""
+        if self._prior is None:
+            super().initialize_random()
+            return
+        prior = SC2MultiHeadLinearPolicy(
+            self._obs_spec,
+            self._prior,
+            np.zeros((N_SPATIAL_ROWS, self._obs_spec.dim), dtype=np.float32),
+            race=self._race,
+            fn_ids=self._fn_ids,
+        )
+        self.initialize_from_champion(prior)
+        self._placeholder = prior  # never scored: the first winner takes the title
+
     # ------------------------------------------------------------------
     # Population seed from a saved champion file
     # ------------------------------------------------------------------
@@ -538,7 +663,7 @@ class SC2GeneticPolicy(GeneticPolicy):
     def to_cfg(self) -> dict:
         cfg = super().to_cfg()
         cfg["policy_type"] = "sc2_genetic"
-        if len(self._fn_ids) < N_FUNCTION_IDS:
+        if self._fn_ids != _BASE_FN_IDS:
             cfg["fn_subset"] = list(self._fn_ids)
         return cfg
 
@@ -593,6 +718,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             eval_episodes=int(pp.get("eval_episodes", 2)),
             fn_subset=pp.get("fn_subset"),
             race=pp.get("_agent_race", "random"),
+            initial_fn_bias=pp.get("initial_fn_bias"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy.initialize_from_file(weights_file)
@@ -1284,6 +1410,9 @@ class SC2NeuralDQNPolicy(_FrameworkDQN):
             return False, "This policy is SC2-specific; use game='sc2'."
         return True, None
 
+    #: Set by behaviour cloning: a run that loads the file takes only the network from it.
+    bc_clone = False
+
     def __init__(
         self,
         obs_spec: ObsSpec,
@@ -1340,6 +1469,8 @@ class SC2NeuralDQNPolicy(_FrameworkDQN):
         cfg = super().to_cfg()
         cfg["policy_type"] = "sc2_neural_dqn"
         cfg["race"] = self._race
+        if self.bc_clone:
+            cfg["bc_clone"] = True
         return cfg
 
     @classmethod
@@ -1370,24 +1501,8 @@ class SC2NeuralDQNPolicy(_FrameworkDQN):
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
     ):
         pp = policy_params
-        if os.path.exists(weights_file) and not re_initialize:
-            with open(weights_file) as _f:
-                cfg = yaml.safe_load(_f) or {}
-            if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_neural_dqn":
-                policy = cls.from_cfg(cfg, obs_spec)
-                ts = trainer_state_path(weights_file)
-                if os.path.exists(ts):
-                    try:
-                        policy.load_trainer_state(ts)
-                        logger.info("[SC2NeuralDQNPolicy] loaded trainer state from %s", ts)
-                    except (ValueError, KeyError) as exc:
-                        logger.warning(
-                            "[SC2NeuralDQNPolicy] could not load trainer state — %s; continuing with default state.",
-                            exc,
-                        )
-                return policy
-        return cls(
-            obs_spec=obs_spec,
+        race = pp.get("_agent_race", "random")
+        run = dict(
             hidden_sizes=pp.get("hidden_sizes", [64, 64]),
             replay_buffer_size=pp.get("replay_buffer_size", 50_000),
             batch_size=pp.get("batch_size", 64),
@@ -1403,8 +1518,32 @@ class SC2NeuralDQNPolicy(_FrameworkDQN):
             huber_loss=pp.get("huber_loss", True),
             huber_kappa=pp.get("huber_kappa", 1.0),
             max_grad_norm=pp.get("max_grad_norm", 10.0),
-            race=pp.get("_agent_race", "random"),
         )
+        if os.path.exists(weights_file) and not re_initialize:
+            with open(weights_file) as _f:
+                cfg = yaml.safe_load(_f) or {}
+            if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_neural_dqn":
+                clone = bool(cfg.get("bc_clone"))
+                if clone:
+                    # A BC warm start: the network and its shape are the clone's, the rest is this run's.
+                    shape = {key: cfg[key] for key in ("hidden_sizes", "dueling") if key in cfg}
+                    start = {"epsilon": run["epsilon_start"], "total_steps": 0, "grad_steps": 0, "race": race}
+                    cfg = {**cfg, **run, **shape, **start}
+                policy = cls.from_cfg(cfg, obs_spec)
+                ts = trainer_state_path(weights_file)
+                if os.path.exists(ts):
+                    try:
+                        policy.load_trainer_state(ts)
+                        logger.info("[SC2NeuralDQNPolicy] loaded trainer state from %s", ts)
+                    except (ValueError, KeyError) as exc:
+                        logger.warning(
+                            "[SC2NeuralDQNPolicy] could not load trainer state — %s; continuing with default state.",
+                            exc,
+                        )
+                if clone:
+                    policy._eps = policy._eps_start  # the trainer state holds the clone's
+                return policy
+        return cls(obs_spec=obs_spec, race=race, **run)
 
 
 # ---------------------------------------------------------------------------
@@ -1412,9 +1551,9 @@ class SC2NeuralDQNPolicy(_FrameworkDQN):
 # ---------------------------------------------------------------------------
 
 
-def _sc2_action_fn(fn_idx: int, sp_sig: np.ndarray) -> np.ndarray:
-    """Convert sampled fn_idx and spatial sigmoid outputs to SC2 action vector."""
-    return np.array([fn_idx, float(sp_sig[0]), float(sp_sig[1]), 0.0], dtype=np.float32)
+def _sc2_action_fn(fn_idx: int, coords: np.ndarray) -> np.ndarray:
+    """Convert sampled fn_idx and screen coordinates to SC2 action vector."""
+    return np.array([fn_idx, float(coords[0]), float(coords[1]), 0.0], dtype=np.float32)
 
 
 def _sc2_available_fn_ids_fn(info: dict) -> set[int] | None:
@@ -1427,8 +1566,9 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
     """REINFORCE (Monte Carlo Policy Gradient) with a two-head MLP for SC2.
 
     Thin subclass of :class:`framework.reinforce.TwoHeadREINFORCEPolicy` that
-    pins the SC2 action encoding (``fn_idx`` softmax + sigmoid ``(x, y)``
-    spatial head) and the SC2-specific available-actions hook.
+    pins the SC2 action encoding (``fn_idx`` softmax + Gaussian ``(x, y)``
+    spatial head, updated only for :data:`SPATIAL_FN_IDS`) and the
+    SC2-specific available-actions hook.
 
     All gradient math is inherited unchanged from the framework base class.
     Use ``POLICY_TYPE="sc2_reinforce"`` in ``training_params.yaml``.
@@ -1446,7 +1586,13 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
     entropy_coeff :
         Entropy regularisation weight for the fn head (default ``0.05``).
     baseline :
-        ``"running_mean"`` (EMA of episode returns) or ``"none"``.
+        ``"value"`` (default; linear value head with GAE), ``"running_mean"``
+        (EMA of episode returns) or ``"none"``.
+    gae_lambda :
+        GAE lambda for ``baseline="value"`` (default ``0.95``).
+    spatial_std :
+        Standard deviation of the click position, as a fraction of the screen
+        (default ``0.1``).
     seed :
         Optional RNG seed for reproducibility.
     """
@@ -1460,6 +1606,8 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             "gamma",
             "entropy_coeff",
             "baseline",
+            "gae_lambda",
+            "spatial_std",
         }
     )
 
@@ -1469,6 +1617,9 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             return False, "This policy is SC2-specific; use game='sc2'."
         return True, None
 
+    #: Set by behaviour cloning: a run that loads the file takes only the network from it.
+    bc_clone = False
+
     def __init__(
         self,
         obs_spec: ObsSpec,
@@ -1476,7 +1627,9 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
         learning_rate: float = 0.0003,
         gamma: float = 0.995,
         entropy_coeff: float = 0.05,
-        baseline: str = "running_mean",
+        baseline: str = "value",
+        gae_lambda: float = 0.95,
+        spatial_std: float = 0.1,
         seed: int | None = None,
         race: str = "random",
     ) -> None:
@@ -1490,6 +1643,9 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             gamma=gamma,
             entropy_coeff=entropy_coeff,
             baseline=baseline,
+            gae_lambda=gae_lambda,
+            spatial_std=spatial_std,
+            spatial_fn_ids=SPATIAL_FN_IDS,
             available_fn_ids_fn=_sc2_available_fn_ids_fn,
             seed=seed,
         )
@@ -1507,10 +1663,23 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             mask[0] = True
         return mask
 
+    def _ends_for_good(self, info: dict) -> bool:
+        """A decided ladder game, or an episode that ends with no own units left.
+
+        Minigames report no outcome, and ``terminated`` is also set at a map's
+        own time limit, so unit death is read from the last observation: no
+        army unit and no own pixel on screen.  The army count alone would also
+        match economy maps, which have no army and end on time.
+        """
+        wiped_out = info.get("army_count") == 0 and info.get("screen_self_count") == 0
+        return wiped_out or super()._ends_for_good(info)
+
     def to_cfg(self) -> dict:
         cfg = super().to_cfg()
         cfg["policy_type"] = "sc2_reinforce"
         cfg["race"] = self._race
+        if self.bc_clone:
+            cfg["bc_clone"] = True
         return cfg
 
     @classmethod
@@ -1522,7 +1691,10 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             learning_rate=cfg.get("learning_rate", 0.0003),
             gamma=cfg.get("gamma", 0.995),
             entropy_coeff=cfg.get("entropy_coeff", 0.05),
+            # Files without the key predate "value".
             baseline=cfg.get("baseline", "running_mean"),
+            gae_lambda=cfg.get("gae_lambda", 0.95),
+            spatial_std=cfg.get("spatial_std", 0.1),
             race=cfg.get("race", "random"),
         )
         if "trunk_weights" in cfg:
@@ -1536,6 +1708,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
             obj._sp_b = np.array(cfg["sp_biases"], dtype=np.float32)
         if "baseline_value" in cfg:
             obj._baseline_val = float(cfg["baseline_value"])
+        obj._load_value_weights(cfg)
         return obj
 
     @classmethod
@@ -1543,11 +1716,33 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
     ):
         pp = policy_params
+        race = pp.get("_agent_race", "random")
+        run = dict(
+            learning_rate=pp.get("learning_rate", 0.0003),
+            gamma=pp.get("gamma", 0.995),
+            entropy_coeff=pp.get("entropy_coeff", 0.05),
+            baseline=pp.get("baseline", "value"),
+            gae_lambda=pp.get("gae_lambda", 0.95),
+            spatial_std=pp.get("spatial_std", 0.1),
+        )
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_reinforce":
+                if cfg.get("bc_clone"):
+                    # A BC warm start: the network is the clone's, the rest is this run's.
+                    cfg.update(run, race=race)
+                # Weights saved before spatial_std existed take it from the config.
+                cfg.setdefault("spatial_std", pp.get("spatial_std", 0.1))
+                cfg.setdefault("gae_lambda", pp.get("gae_lambda", 0.95))
                 policy = cls.from_cfg(cfg, obs_spec)
+                if policy._baseline_type != "value" and pp.get("baseline", "value") == "value":
+                    logger.warning(
+                        "[SC2REINFORCEPolicy] resuming with baseline %r, saved in %s, not 'value'. "
+                        "To switch, set 'baseline: value' in that file.",
+                        policy._baseline_type,
+                        weights_file,
+                    )
                 ts = trainer_state_path(weights_file)
                 if os.path.exists(ts):
                     try:
@@ -1556,15 +1751,7 @@ class SC2REINFORCEPolicy(_FrameworkTwoHeadREINFORCE):
                     except (ValueError, KeyError) as exc:
                         logger.warning("[SC2REINFORCEPolicy] could not load trainer state — %s", exc)
                 return policy
-        return cls(
-            obs_spec=obs_spec,
-            hidden_sizes=pp.get("hidden_sizes", [128, 64]),
-            learning_rate=pp.get("learning_rate", 0.0003),
-            gamma=pp.get("gamma", 0.995),
-            entropy_coeff=pp.get("entropy_coeff", 0.05),
-            baseline=pp.get("baseline", "running_mean"),
-            race=pp.get("_agent_race", "random"),
-        )
+        return cls(obs_spec=obs_spec, hidden_sizes=pp.get("hidden_sizes", [128, 64]), race=race, **run)
 
 
 # ---------------------------------------------------------------------------
@@ -1591,7 +1778,15 @@ class SC2CMAESPolicy(_FrameworkCMAES):
 
     POLICY_TYPE = "sc2_cmaes"
     LOOP_TYPE = "cmaes"
-    VALID_POLICY_PARAMS = frozenset({"population_size", "initial_sigma", "eval_episodes", "fn_subset"})
+    VALID_POLICY_PARAMS = frozenset(
+        {"population_size", "initial_sigma", "eval_episodes", "fn_subset", "initial_fn_bias", "covariance"}
+    )
+
+    @classmethod
+    def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
+        if game_name != "sc2":
+            return False, "This policy is SC2-specific; use game='sc2'."
+        return True, None
 
     def __init__(
         self,
@@ -1602,6 +1797,8 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         seed: int | None = None,
         race: str = "random",
         fn_subset: Any = None,
+        initial_fn_bias: dict | None = None,
+        covariance: str = "full",
     ) -> None:
         fn_ids = resolve_fn_subset(fn_subset)
         _check_race_subset(fn_ids, race)
@@ -1618,10 +1815,12 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             initial_sigma=initial_sigma,
             eval_episodes=eval_episodes,
             seed=seed,
+            covariance=covariance,
         )
         # Parallel evaluation (n_workers > 1) rebuilds candidates in the
         # workers via ``_template.with_flat``.
         self._template = SC2MultiHeadLinearPolicy(obs_spec, fn_ids=fn_ids)
+        self._prior = _prior_weights(initial_fn_bias, fn_ids, obs_spec, race)
         self._fn_ids = fn_ids
         self._race: str = race
         self._race_fn_ids: frozenset[int] = fn_ids_for_race(race)
@@ -1630,6 +1829,14 @@ class SC2CMAESPolicy(_FrameworkCMAES):
     def initialize_from_champion(self, champion: SC2MultiHeadLinearPolicy) -> None:
         _check_champion_subset(champion, self._fn_ids)
         super().initialize_from_champion(champion)
+
+    def initialize_random(self) -> None:
+        """Zero search mean, except the ``initial_fn_bias`` prior when configured."""
+        super().initialize_random()
+        if self._prior is not None:
+            spatial = np.zeros((N_SPATIAL_ROWS, self._obs_spec.dim), dtype=np.float32)
+            prior = SC2MultiHeadLinearPolicy(self._obs_spec, self._prior, spatial, fn_ids=self._fn_ids)
+            self._dist._mean = prior.to_flat().astype(np.float64)
 
     def _build_fn_mask(self, available_fn_ids: set[int] | None) -> np.ndarray:
         """Mask over the fn-head rows (the ``fn_subset`` ids), as applied at inference."""
@@ -1641,9 +1848,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         return self._champion._act(obs, self._race_fn_ids, self._available_fn_ids)
 
     def on_episode_start(self, **kwargs) -> None:
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
     def update(
         self,
@@ -1654,9 +1859,7 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         done: bool,
         **kwargs,
     ) -> None:
-        info = kwargs.get("info") or {}
-        available = info.get("available_fn_ids")
-        self._available_fn_ids = set(available) if available is not None else None
+        self._available_fn_ids = _available_from_info(kwargs.get("info"))
 
     def on_episode_end(self) -> None:
         pass
@@ -1669,7 +1872,8 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             "obs_dim": self._obs_spec.dim,
             "eval_episodes": self._eval_episodes,
             "champion_reward": float(self._champion_reward),
-            **({"fn_subset": list(self._fn_ids)} if len(self._fn_ids) < N_FUNCTION_IDS else {}),
+            **({"fn_subset": list(self._fn_ids)} if self._fn_ids != _BASE_FN_IDS else {}),
+            **self._covariance_cfg(),
         }
 
     @classmethod
@@ -1684,6 +1888,8 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             initial_sigma=pp.get("initial_sigma", 0.5),
             eval_episodes=pp.get("eval_episodes", 2),
             race=pp.get("_agent_race", "random"),
+            initial_fn_bias=pp.get("initial_fn_bias"),
+            covariance=pp.get("covariance") or "full",
         )
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as _f:
@@ -1699,8 +1905,10 @@ class SC2CMAESPolicy(_FrameworkCMAES):
                 try:
                     policy.load_trainer_state(ts)
                     logger.info("[SC2CMAESPolicy] loaded trainer state from %s", ts)
+                except CovarianceModeMismatch:
+                    raise  # going on would overwrite the saved distribution
                 except (ValueError, KeyError) as exc:
-                    if isinstance(exc, ValueError) and len(policy._fn_ids) < N_FUNCTION_IDS:
+                    if isinstance(exc, ValueError) and policy._fn_ids != _BASE_FN_IDS:
                         raise ValueError(
                             f"{ts} does not fit the configured fn_subset ({_fmt_ids(policy._fn_ids)}): {exc}"
                         ) from exc
@@ -1869,6 +2077,10 @@ class SC2LSTMPolicy:
     def _reset_hidden_state(self) -> None:
         self._h = np.zeros(self._hidden_size, dtype=np.float32)
         self._c = np.zeros(self._hidden_size, dtype=np.float32)
+
+    def set_evaluation(self) -> str:
+        """Nothing to switch off: the policy is stochastic by design."""
+        return "function and click cell sampled from the policy (not greedy)"
 
     def on_episode_start(self, **kwargs) -> None:
         if self._reset_on_episode:
@@ -2081,7 +2293,7 @@ class SC2LSTMEvolutionPolicy(_FrameworkLSTMEvo):
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_lstm":
-                champion = SC2LSTMPolicy.from_cfg(cfg, obs_spec)
+                champion = SC2LSTMPolicy.from_cfg(cfg, obs_spec, race=pp.get("_agent_race", "random"))
                 policy.initialize_from_champion(champion)
             ts = trainer_state_path(weights_file)
             if os.path.exists(ts):

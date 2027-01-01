@@ -50,8 +50,17 @@ from framework.analytics import (
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
 )
-from games.tmnf.long_run_plots import PLOT_FILES, in_race_time, save_long_run_plots, split_respawns
+from games.tmnf.lap_trace import PLOT_NAME as LAP_TRACE_PLOT
+from games.tmnf.lap_trace import plot_best_lap_trace
+from games.tmnf.long_run_plots import (
+    PLOT_FILES,
+    annotate_finish_times,
+    in_race_time,
+    save_long_run_plots,
+    split_respawns,
+)
 from games.tmnf.obs_spec import OBS_NAMES
+from games.tmnf.topdown import view_from_above
 
 logger = logging.getLogger(__name__)
 
@@ -81,10 +90,11 @@ _THROTTLE_COLORS = ["#c0392b", "#95a5a6", "#27ae60"]
 # ---------------------------------------------------------------------------
 
 
-def _plot_throttle_trace(ax: Axes, throttle_state: list, title: str) -> None:
+def _plot_throttle_trace(ax: Axes, throttle_state: list, title: str, every: int = 1) -> None:
+    """*every*: env steps per ``throttle_state`` entry (``RunTrace.throttle_every``)."""
     if not _HAS_MPL:
         return
-    steps = range(len(throttle_state))
+    steps = range(0, len(throttle_state) * every, every)
     accel = [t[0] for t in throttle_state]
     brake = [t[1] for t in throttle_state]
     ax.plot(steps, accel, color="#27ae60", linewidth=0.8, alpha=0.85, label="accel")
@@ -125,9 +135,10 @@ def _best_run_figure(trace, color: str, analytics: GameAnalytics | None):
         ax_path.set_title("Path (bird's eye)")
         ax_path.set_xlabel("World X")
         ax_path.set_ylabel("World Z")
-        ax_path.set_aspect("equal", adjustable="datalim")
+        view_from_above(ax_path)
     if show_thr:
-        _plot_throttle_trace(axes.pop(0), trace.throttle_state, f"Throttle/brake  (reward {trace.total_reward:+.1f})")
+        title = f"Throttle/brake  (reward {trace.total_reward:+.1f})"
+        _plot_throttle_trace(axes.pop(0), trace.throttle_state, title, trace.throttle_every)
     return fig
 
 
@@ -149,7 +160,7 @@ def plot_probe_paths(data: ExperimentData, results_dir: str, analytics: GameAnal
     ax.set_xlabel("World X")
     ax.set_ylabel("World Z")
     ax.legend(fontsize=8)
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     fig.tight_layout()
     _save(fig, os.path.join(results_dir, "probe_paths.png"))
 
@@ -371,6 +382,8 @@ def plot_weight_evolution(data: ExperimentData, results_dir: str) -> None:
         return
     sims = [s for s in data.greedy_sims if s.weights is not None and "steer_weights" in s.weights]
     if len(sims) < 2:
+        if any(s.weights is None for s in data.greedy_sims):
+            logger.info("Weight-evolution plot skipped: per-episode weights were not kept for this run.")
         return
 
     obs_names = OBS_NAMES
@@ -485,7 +498,7 @@ def plot_gs_comparison_paths(
     ax.set_title("Grid Search — Best-Run Paths (green = higher reward)")
     ax.set_xlabel("World X")
     ax.set_ylabel("World Z")
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     ax.legend(fontsize=6, loc="best", framealpha=0.6)
     fig.tight_layout()
     _save(fig, os.path.join(summary_dir, "comparison_paths.png"))
@@ -609,6 +622,7 @@ def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
             plot_weight_evolution(data, results_dir)
         plot_termination_reasons(data, results_dir)
         save_long_run_plots(data, results_dir)
+        plot_best_lap_trace(data, results_dir)
     plot_weight_heatmap(data, results_dir)
 
 
@@ -652,6 +666,8 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         sections += [
             f"![{title}]({name})\n\n" for title, name in PLOT_FILES if os.path.exists(os.path.join(results_dir, name))
         ]
+        if plot_best_lap_trace(data, results_dir):
+            sections.append(f"![Best lap race trace]({LAP_TRACE_PLOT})\n\n")
         plot_greedy_best_run(data, results_dir)
         plot_termination_reasons(data, results_dir)
         if long_run:
@@ -665,7 +681,11 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
             plot_greedy_progress(data, results_dir)
             plot_greedy_canonical(data, results_dir)
             plot_weight_evolution(data, results_dir)
-            plot_task_metrics(data, results_dir)
+            plot_task_metrics(
+                data,
+                results_dir,
+                annotate_finish_times=lambda ax, best: annotate_finish_times(ax, data.track, best),
+            )
             plot_reward_components(data, results_dir)
             sections.append(_greedy_table_md(data))
             sections.append("\n![Greedy rewards](greedy_rewards.png)\n\n")

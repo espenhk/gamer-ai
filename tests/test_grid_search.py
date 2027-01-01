@@ -6,6 +6,7 @@ import glob
 import os
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from framework.policies import POLICY_REGISTRY
 from framework.run_config import RunConfig
 from framework.sb3_policies import SACPolicy
 from games.tmnf.reward import RewardCalculator, RewardConfig
@@ -178,6 +180,35 @@ class TestBuildPolicyParams:
         pp = _build_policy_params(t)
         assert pp == {}
 
+    @pytest.mark.parametrize("policy_type", ["neural_net", "sc2_neural_net"])
+    def test_mutation_scale_is_not_promoted_to_a_hill_climbing_policy_without_it(self, policy_type):
+        assert _build_policy_params({"policy_type": policy_type, "mutation_scale": 0.1}) == {}
+
+    @pytest.mark.parametrize(
+        ("policy_type", "key"),
+        [
+            ("cmaes", "mutation_scale"),
+            ("epsilon_greedy", "mutation_scale"),
+            ("sc2_cmaes", "mutation_scale"),
+            ("neural_net", "mutation_share"),
+            ("sc2_neural_net", "mutation_share"),
+        ],
+    )
+    def test_a_key_that_nothing_reads_is_still_refused(self, policy_type, key):
+        params = _build_policy_params({"policy_type": policy_type, key: 0.1})
+        assert params == {key: 0.1}
+        with pytest.raises(ValueError, match="no effect"):
+            POLICY_REGISTRY[policy_type]._validate_params(params)
+
+    @pytest.mark.parametrize("policy_type", ["genetic", "sc2_genetic", "hill_climbing"])
+    def test_mutation_keys_are_promoted_to_policies_that_take_them(self, policy_type):
+        t = {"policy_type": policy_type, "mutation_scale": 0.1, "mutation_share": 0.5}
+        assert _build_policy_params(t) == {"mutation_scale": 0.1, "mutation_share": 0.5}
+
+    def test_nested_training_loop_key_is_left_for_the_policy_to_reject(self):
+        t = {"policy_type": "neural_net", "policy_params": {"mutation_scale": 0.1}}
+        assert _build_policy_params(t) == {"mutation_scale": 0.1}
+
     def test_lstm_hidden_size_promoted(self):
         t = {"hidden_size": 64}
         pp = _build_policy_params(t)
@@ -295,6 +326,12 @@ class TestAbbreviationCoverage:
         missing = sorted(k for k in _POLICY_PARAM_MAP if k not in _ABBREV)
         assert missing == []
 
+    def test_every_abbreviation_is_unique(self):
+        # Two keys with one abbreviation give two different grids the same run names.
+        counts = Counter(_ABBREV.values())
+        shared = {a: sorted(k for k, v in _ABBREV.items() if v == a) for a, n in counts.items() if n > 1}
+        assert shared == {}
+
 
 class TestLocalDistributedWorkers:
     def test_launch_local_workers_uses_configured_coordinator_host(self, monkeypatch):
@@ -356,6 +393,26 @@ class TestLocalDistributedWorkers:
             assert "--no-interrupt" in cmd
             assert "--re-initialize" in cmd
             assert f"local-{i}" in cmd
+            assert "--bc-warmstart-dir" not in cmd
+
+    def test_local_workers_are_given_the_bc_warmstart_dir(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr("grid_search.subprocess.Popen", calls.append)
+
+        _launch_local_workers(
+            coordinator_host="127.0.0.1",
+            coordinator_port=5555,
+            token="tok",
+            game_name="sc2",
+            local_workers=1,
+            no_interrupt=True,
+            re_initialize=False,
+            start_stagger_s=0,
+            bc_warmstart_dir="/bc dir",
+        )
+
+        [cmd] = calls
+        assert cmd[cmd.index("--bc-warmstart-dir") + 1] == "/bc dir"
 
     def test_launch_local_workers_cascading_stagger_between_spawns(self, monkeypatch):
         """Issue #254: each worker after the first waits ``start_stagger_s``
@@ -617,6 +674,33 @@ class TestSc2NeuralNetTemplate:
         assert not unknown, f"unknown SC2RewardConfig keys in template: {sorted(unknown)}"
 
 
+class TestSpatialLayerLists:
+    """screen_layers / minimap_layers are sets of layers, not sweeps (#673)."""
+
+    def test_flat_list_is_a_value_and_list_of_lists_is_a_sweep(self):
+        layers = ["player_relative", "selected"]
+        combos, varied = _expand_grid({"screen_layers": layers, "minimap_layers": []}, {})
+        assert varied == []
+        assert combos == [{"training_params": {"screen_layers": layers, "minimap_layers": []}, "reward_params": {}}]
+
+        combos, varied = _expand_grid({"screen_layers": [["player_relative"], layers]}, {})
+        assert varied == ["screen_layers"]
+        assert [c["training_params"]["screen_layers"] for c in combos] == [["player_relative"], layers]
+
+    def test_sc2_cnn_template_trains_every_listed_layer_together(self):
+        from games.sc2.client import _LAYER_SCALE
+
+        *_, training, reward, _d, _b = _load_grid_config("games/sc2/config/gs_sc2_cnn_template.yaml")
+        combos, varied = _expand_grid(training, reward)
+        assert varied == ["population_size", "initial_sigma"]
+        assert len(combos) == 6
+        for combo in combos:
+            t = combo["training_params"]
+            assert len(t["screen_layers"]) == 9 and len(t["minimap_layers"]) == 2
+            # A name the client does not know would silently become an all-zero channel.
+            assert set(t["screen_layers"] + t["minimap_layers"]) <= set(_LAYER_SCALE)
+
+
 class TestLoadGridConfigBcSection:
     """_load_grid_config returns bc_cfg as the 7th element."""
 
@@ -847,7 +931,6 @@ class TestContinuousGameGridTemplates:
 
     TEMPLATES = [
         ("games/car_racing/config/gs_genetic.yaml", "car_racing", 6),
-        ("games/car_racing/config/gs_cmaes.yaml", "car_racing", 4),
         ("games/car_racing/config/gs_hill_climbing.yaml", "car_racing", 6),
         ("games/beamng/config/gs_genetic.yaml", "beamng", 6),
         ("games/beamng/config/gs_cmaes.yaml", "beamng", 6),
@@ -864,6 +947,9 @@ class TestContinuousGameGridTemplates:
         ("games/gym_mujoco/config/gs_sac.yaml", "gym_mujoco", 4),
         ("games/gym_mujoco/config/gs_ppo.yaml", "gym_mujoco", 4),
     ]
+
+    #: Configs for one long run: no axis, so scripts/long_run.py can drive them.
+    SINGLE_RUNS = [("games/car_racing/config/gs_cmaes.yaml", "car_racing", 1)]
 
     @staticmethod
     def _header_combo_count(path):
@@ -891,7 +977,15 @@ class TestContinuousGameGridTemplates:
             f"{path} header documents {header_count} combos but the grid expands to {len(combos)}"
         )
 
-    @pytest.mark.parametrize("path,game,n_combos", TEMPLATES)
+    @pytest.mark.parametrize("path,game,n_combos", SINGLE_RUNS)
+    def test_single_run_config_is_one_unswept_combination(self, path, game, n_combos):
+        _, loaded_game, _track, training, reward, _dist, _bc = _load_grid_config(path)
+        assert loaded_game == game
+        combos, varied_keys = _expand_grid(training, reward)
+        assert len(combos) == n_combos == self._header_combo_count(path)
+        assert varied_keys == []
+
+    @pytest.mark.parametrize("path,game,n_combos", TEMPLATES + SINGLE_RUNS)
     def test_template_reward_keys_are_valid_for_game(self, path, game, n_combos):
         """Every reward_params key must be accepted by the game's RewardConfig."""
         import dataclasses

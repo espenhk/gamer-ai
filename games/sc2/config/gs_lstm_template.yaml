@@ -7,13 +7,7 @@
 # (1/5 success rule for σ adaptation).  n_sims = generations;
 # total episodes = n_sims × population_size.
 #
-# Flat parameter counts — 4×(h×(h+obs)+h) + 4×h  where h=hidden_size
-# -----------------------------------------------------------------------
-#                      h=16        h=32
-#   ladder  (43):     3904        9856   params
-#   rich    (95):     7232       16512   params
-#   ladder+belief(235):16192     39936   params
-#   rich+belief  (287):19520     48128   params
+# Weight counts per preset: games/sc2/README.md, "Covariance: full or diagonal".
 #
 # The larger the space, the smaller initial_sigma must be to avoid diverging.
 # Use initial_sigma ≤ 0.03 for the belief combinations; 0.05–0.1 is safe for
@@ -41,7 +35,7 @@ training_params:
   n_sims: 50                  # 50 generations; total episodes = n_sims × population_size
   policy_type: sc2_lstm
   obs_spec_preset: rich
-  enable_belief: true      # false: obs only; true: obs+192 belief dims (up to 48k params)
+  enable_belief: true      # false: obs only; true: adds the belief dims
   hidden_size: 128
   initial_sigma: 0.1
   policy_params:

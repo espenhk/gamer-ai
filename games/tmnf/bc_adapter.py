@@ -303,11 +303,13 @@ def _make_tmnf_env(training_params: dict):
     n_lidar_rays = training_params.get("n_lidar_rays", 0)
     return make_env(
         experiment_dir=experiment_dir,
+        reward_config_file=training_params.get("_bc_reward_config"),
         speed=training_params.get("speed", 1.0),
         in_game_episode_s=training_params.get("in_game_episode_s", 30.0),
         n_lidar_rays=n_lidar_rays,
         decision_offset_pct=training_params.get("decision_offset_pct", 0.75),
         action_window_ticks=training_params.get("action_window_ticks", 1),
+        track_best_lap=False,  # the demonstrator's laps are not the saved policy's
     )
 
 

@@ -99,6 +99,36 @@ scales.
 | 6 | `boost`     | [0, 1]  | Boost button; thresholded at 0.5 → bool |
 | 7 | `handbrake` | [0, 1]  | Powerslide; thresholded at 0.5 → bool |
 
+### How policies drive it
+
+`hill_climbing`, `neural_net`, `genetic` and `cmaes` give a value in `[-1, 1]` on their first output and only `[0, 1]` on the others, so they have 12 heads: `throttle`, then a positive and a negative head for `steer` (`steer_right`, `steer_left`), `pitch` (`pitch_up`, `pitch_down`), `yaw` (`yaw_right`, `yaw_left`) and `roll` (`roll_right`, `roll_left`), then `jump`, `boost`, `handbrake`. The env computes each signed control as positive minus negative, and presses a button when its head is above 0.5. With `proportional_pedals: true` (the master config and the linear grid templates) the four paired controls are continuous; without it, and always for `neural_net`, they are −1, 0 or 1.
+
+`epsilon_greedy`, `ucb_q`, `neural_dqn` and `reinforce` pick one of 21 rows of `DISCRETE_ACTIONS` (rows 15-20 cover pitch, yaw and roll).
+
+**Saved models from before issue #682 are refused.** The heads and the table changed, so training an old experiment again raises a `ValueError`; use a new experiment name or `--re-initialize`, which moves the old policy to `discarded/` ([details](../../README.md#starting-over---re-initialize)).
+
+---
+
+## Supported policies
+
+Set `policy_type` in `games/rocket_league/config/training_params.yaml`. `tests/test_readme_policies.py` checks that every row can be constructed.
+None of them has been checked against the running game by that test.
+
+| `policy_type` | Algorithm | Notes |
+|---|---|---|
+| `hill_climbing` | Mutate-and-keep linear policy | Set `proportional_pedals: true` for continuous steering |
+| `neural_net` | MLP mutate-and-keep | Steer, pitch, yaw and roll are −1, 0 or 1 |
+| `genetic` | Population of linear policies, evolutionary | Master-config default, with continuous steering |
+| `cmaes` | CMA-ES over the linear policy's weights | Set `proportional_pedals: true` for continuous steering |
+| `epsilon_greedy` | Tabular Q-learning, ε-greedy | Picks rows of the discrete action table |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | Picks rows of the discrete action table |
+| `neural_dqn` | Deep Q-network | Picks rows of the discrete action table |
+| `reinforce` | Monte Carlo policy gradient | Picks rows of the discrete action table |
+
+Every listed policy can use both directions of each signed control and both states of each button
+(`tests/test_rocket_league_actions.py`, against a stand-in env). `lstm` has three fixed outputs and is
+rejected for this game; `alphazero_mcts` is rejected because the env cannot be cloned.
+
 ---
 
 ## Rewards
@@ -127,7 +157,7 @@ Configured in `games/rocket_league/config/reward_config.yaml`.
 | `in_game_episode_s` | `300.0` | 5 minutes per episode (RLGym default match length). |
 | `tick_skip` | `8` | Physics frames per `step()` call; 8 ≈ 15 Hz. |
 | `n_sims` | `100` | Greedy generations for genetic/CMA-ES. |
-| `policy_type` | `genetic` | Supported: `hill_climbing`, `neural_net`, `epsilon_greedy`, `mcts`, `genetic`. |
+| `policy_type` | `genetic` | See [Supported policies](#supported-policies). |
 
 ---
 

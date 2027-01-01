@@ -40,7 +40,7 @@ def build_warmup(self, training_params) -> WarmupSpec | None
 | `experiment_dir` | path | The directory for **this** run. Created by `main.py`; receives the copied configs and all results. |
 | `experiment_dir_root` | path | The parent directory all runs of this game/policy/track share. Used by cross-grid reporting. |
 | `track_label` | `str` | Human-readable track/map label used in directory naming. |
-| `decorate_reward_cfg` | `None` | **Mutates** `reward_cfg` in place to inject game-specific keys the master YAML can't carry (e.g. TMNF resolves the `centerline_path` from the track). No-op if you have none. |
+| `decorate_reward_cfg` | `None` | **Mutates** `reward_cfg` in place to inject game-specific keys the master YAML can't carry (e.g. TMNF resolves the `centerline_path` from the track). No-op if you have none. If you add keys, your env must read them from the `reward_cfg_file` given to `build_game_spec`, not from the experiment directory: `main.py` stages the decorated config elsewhere until the run is sure to start. |
 | `build_game_spec` | `GameSpec` | The core wiring — see [`run_config.md`](run_config.md). |
 | `build_probe` | `ProbeSpec` or `None` | Return `None` to skip the probe + cold-start phases (only TMNF uses them today). |
 | `build_warmup` | `WarmupSpec` or `None` | Return `None` to skip forced-action warmup. |

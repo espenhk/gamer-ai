@@ -17,18 +17,123 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, TypeVar
 
 import numpy as np
+import yaml
 
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
-from framework.policies import BasePolicy
+from framework.policies import (
+    LINEAR_OUTPUT_KEYS,
+    BasePolicy,
+    WeightedLinearPolicy,
+    check_continuous_action_compatible,
+    check_linear_output,
+    register_policy,
+    trainer_state_path,
+)
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+
+def _physical_memory_bytes() -> int | None:
+    """Installed RAM, or None where the platform does not say (Windows)."""
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+#: A cgroup v1 group without a limit reads as a number just under 2**63.
+_CGROUP_NO_LIMIT = 2**60
+
+
+def _cgroup_memory_limit_bytes(
+    proc_cgroup: str = "/proc/self/cgroup", cgroup_root: str = "/sys/fs/cgroup"
+) -> int | None:
+    """The tightest cgroup memory limit on this process, or None if there is none.
+
+    Follows the process's own path from *proc_cgroup*, for cgroup v1 and v2, and
+    reads every level up to the mount point, because a parent's limit binds too
+    (inside a container the own path may not exist and only the mount point
+    does).  Missing and unreadable files are skipped, never raised on.
+    """
+    try:
+        lines = Path(proc_cgroup).read_text().splitlines()
+    except (OSError, ValueError):
+        return None
+    limits = []
+    for line in lines:
+        fields = line.split(":", 2)
+        if len(fields) != 3:
+            continue
+        hierarchy, controllers, path = fields
+        if hierarchy == "0" and not controllers:
+            mount, filename = Path(cgroup_root), "memory.max"
+        elif "memory" in controllers.split(","):
+            mount, filename = Path(cgroup_root) / "memory", "memory.limit_in_bytes"
+        else:
+            continue
+        parts = [part for part in path.split("/") if part]
+        if ".." in parts:
+            parts = []
+        for depth in range(len(parts), -1, -1):
+            try:
+                value = int(mount.joinpath(*parts[:depth], filename).read_text())
+            except (OSError, ValueError):  # missing, unreadable, or "max"
+                continue
+            if 0 < value < _CGROUP_NO_LIMIT:
+                limits.append(value)
+    return min(limits, default=None)
+
+
+def _memory_limit_bytes() -> int | None:
+    """Installed RAM or the cgroup limit, whichever is lower; None if unknown."""
+    known = [v for v in (_physical_memory_bytes(), _cgroup_memory_limit_bytes()) if v is not None]
+    return min(known, default=None)
+
+
+#: Peak memory of the full-covariance mode in float64 n×n matrices.  Between
+#: updates C, B and C^-1/2 are held (3).  ``_update_eigen`` then adds, while the
+#: old B and C^-1/2 are still alive, the symmetrised copy of C and ``eigh``'s
+#: input copy, LAPACK work space (about 2) and output (7 in all), and builds the
+#: new C^-1/2 from two temporaries.  Measured peak RSS over the interpreter's,
+#: with sample, update, save and load: 8.2 matrices at n = 2,000 and 7.5 at
+#: n = 3,000, falling with n as fixed overheads shrink.  9 leaves a margin.
+_FULL_PEAK_MATRICES = 9
+
+
+def _full_covariance_bytes(n: int) -> int:
+    """Estimated peak memory of full-covariance CMA-ES over *n* weights."""
+    return _FULL_PEAK_MATRICES * 8 * n * n
+
+
+def _check_covariance_fits(n: int) -> None:
+    """Refuse a search space whose full covariance cannot fit in memory."""
+    needed = _full_covariance_bytes(n)
+    limit = _memory_limit_bytes()
+    if limit is not None and needed > limit:
+        raise ValueError(
+            f"CMA-ES over {n:,} weights needs {needed / 2**30:,.1f} GiB for its covariance matrices "
+            f"and their updates, more than the {limit / 2**30:,.1f} GiB of memory this process may use. "
+            "Set policy_params: {covariance: diagonal} (one variance per weight, memory linear in the "
+            "weight count), or use fewer weights: a smaller observation preset, belief off, or (SC2) "
+            "a fn_subset."
+        )
+
+
+#: Values of ``policy_params.covariance``.
+COVARIANCE_MODES = ("full", "diagonal")
+
+
+class CovarianceModeMismatch(ValueError):
+    """A trainer state saved with one covariance mode was loaded with the other."""
 
 
 # --------------------------------------------------------------------------- #
@@ -42,6 +147,18 @@ class CMAESDistribution:
     Implements step-size adaptation via CSA and full covariance adaptation via
     the rank-1 + rank-μ update (Hansen 2016, Section 3).
 
+    With ``covariance="diagonal"`` it is sep-CMA-ES (R. Ros and N. Hansen,
+    "A Simple Modification in CMA-ES Achieving Linear Time and Space
+    Complexity", PPSN X, 2008; INRIA RR-6498): C is held as its diagonal (one
+    variance per weight), only the diagonal of the rank-1 + rank-μ update is
+    applied (eq. 5'), and the learning rate is ``(n + 2) / 3`` times the
+    paper's default ``c_cov`` (eq. 6, with ``mu_cov = mu_eff``), split into
+    ``c1 = c_cov / mu_cov`` and ``cmu = c_cov * (1 - 1 / mu_cov)`` and capped at
+    1.  The paper changes nothing else, so the mean, step-size and evolution
+    path updates (and the ``h_sigma`` correction) are those of the full mode.
+    Memory and time per update are linear in *n*; correlations between weights
+    are not learned.
+
     Parameters
     ----------
     n :
@@ -52,6 +169,8 @@ class CMAESDistribution:
         Starting step size σ₀.
     seed :
         Optional RNG seed for reproducibility.
+    covariance :
+        ``"full"`` (default) or ``"diagonal"``.
     """
 
     def __init__(
@@ -61,8 +180,14 @@ class CMAESDistribution:
         population_size: int = 20,
         initial_sigma: float = 0.3,
         seed: int | None = None,
+        covariance: str = "full",
     ) -> None:
+        if covariance not in COVARIANCE_MODES:
+            raise ValueError(f"covariance must be one of {COVARIANCE_MODES}, got {covariance!r}")
+        self._diagonal = covariance == "diagonal"
         self._n = int(n)
+        if not self._diagonal:
+            _check_covariance_fits(self._n)
         self._lam = int(population_size)
 
         mu = self._lam // 2
@@ -86,6 +211,14 @@ class CMAESDistribution:
             1.0 - self._c1,
             2.0 * (self._mu_eff - 2 + 1.0 / self._mu_eff) / ((n + 2) ** 2 + self._mu_eff),
         )
+        if self._diagonal:
+            mu_cov = self._mu_eff
+            ccov_default = 2.0 / (mu_cov * (n + math.sqrt(2)) ** 2) + (1 - 1.0 / mu_cov) * min(
+                1.0, (2 * mu_cov - 1) / ((n + 2) ** 2 + mu_cov)
+            )
+            ccov = min(1.0, (n + 2) / 3 * ccov_default)
+            self._c1 = ccov / mu_cov
+            self._cmu = ccov * (1 - 1.0 / mu_cov)
 
         self._rng = np.random.default_rng(seed)
 
@@ -94,10 +227,12 @@ class CMAESDistribution:
         self._sigma = float(initial_sigma)
         self._ps = np.zeros(n, dtype=np.float64)
         self._pc = np.zeros(n, dtype=np.float64)
-        self._C = np.eye(n, dtype=np.float64)
-        self._B = np.eye(n, dtype=np.float64)
+        # Diagonal mode: _C is the vector of variances, _D the standard
+        # deviations, and there is no rotation (_B) or _invsqrtC.
+        self._C = np.ones(n, dtype=np.float64) if self._diagonal else np.eye(n, dtype=np.float64)
+        self._B: Any = None if self._diagonal else np.eye(n, dtype=np.float64)
         self._D = np.ones(n, dtype=np.float64)
-        self._invsqrtC = np.eye(n, dtype=np.float64)
+        self._invsqrtC: Any = None if self._diagonal else np.eye(n, dtype=np.float64)
         self._eigengen = 0
         self._gen = 0
 
@@ -120,14 +255,14 @@ class CMAESDistribution:
     def sample(self) -> list[np.ndarray]:
         """Sample λ offspring from N(mean, σ² · C). Returns flat parameter vectors."""
         n = self._n
-        if self._gen - self._eigengen >= max(1, self._lam // max(1, 10 * n)):
+        if not self._diagonal and self._gen - self._eigengen >= max(1, self._lam // max(1, 10 * n)):
             self._update_eigen()
 
         self._pop_xs = []
         self._pop_ys = []
         for _ in range(self._lam):
             z = self._rng.standard_normal(n)
-            y = self._B @ (self._D * z)
+            y = self._D * z if self._diagonal else self._B @ (self._D * z)
             x = self._mean + self._sigma * y
             self._pop_xs.append(x)
             self._pop_ys.append(y)
@@ -161,7 +296,8 @@ class CMAESDistribution:
         self._mean = self._mean + self._sigma * step
 
         ps_scale = float(np.sqrt(self._cs * (2 - self._cs) * self._mu_eff))
-        self._ps = (1 - self._cs) * self._ps + ps_scale * (self._invsqrtC @ step)
+        whitened = step / self._D if self._diagonal else self._invsqrtC @ step
+        self._ps = (1 - self._cs) * self._ps + ps_scale * whitened
 
         ps_norm = float(np.linalg.norm(self._ps))
         self._sigma = float(
@@ -178,9 +314,16 @@ class CMAESDistribution:
         self._pc = (1 - self._cc) * self._pc + h_sigma * pc_scale * step
 
         delta_h = (1 - h_sigma) * self._cc * (2 - self._cc)
-        rank1 = np.outer(self._pc, self._pc)
-        rank_mu = np.einsum("i,ij,ik->jk", self._weights, elite_ys, elite_ys)
+        if self._diagonal:
+            rank1 = self._pc * self._pc
+            rank_mu = self._weights @ (elite_ys * elite_ys)
+        else:
+            rank1 = np.outer(self._pc, self._pc)
+            rank_mu = np.einsum("i,ij,ik->jk", self._weights, elite_ys, elite_ys)
         self._C = (1 - self._c1 - self._cmu) * self._C + self._c1 * (rank1 + delta_h * self._C) + self._cmu * rank_mu
+        if self._diagonal:
+            self._C = np.maximum(self._C, 1e-20)
+            self._D = np.sqrt(self._C)
 
         self._gen += 1
         return best_r, best_idx
@@ -189,15 +332,16 @@ class CMAESDistribution:
         """Persist the distribution state to a compressed .npz file.
 
         ``B``, ``D`` and ``invsqrtC`` follow from ``C``, and ``C`` is symmetric,
-        so only its upper triangle is stored (``C_triu``, row-major).
+        so only its upper triangle is stored (``C_triu``, row-major).  The
+        diagonal mode stores its variances as ``C_diag``.
         """
-        upper = np.tri(self._n, dtype=bool).T
+        cov = {"C_diag": self._C} if self._diagonal else {"C_triu": self._C[np.tri(self._n, dtype=bool).T]}
         with atomic_path(path) as tmp:
             np.savez_compressed(
                 tmp,
                 mean=self._mean,
                 sigma=np.float64(self._sigma),
-                C_triu=self._C[upper],
+                **cov,
                 ps=self._ps,
                 pc=self._pc,
                 gen=np.int64(self._gen),
@@ -215,10 +359,22 @@ class CMAESDistribution:
         Files that hold the full ``C``, ``B``, ``D`` and ``invsqrtC`` (the old
         format) still load as saved.
 
-        Raises ValueError if the saved dimension does not match.
+        Raises ValueError if the saved dimension does not match, and its subclass
+        :class:`CovarianceModeMismatch` if the state was saved with the other
+        covariance mode.
         """
         with np.load(path) as data:
             n_saved = int(data["n"])
+            other_keys = ("C_triu", "C") if self._diagonal else ("C_diag",)
+            if any(key in data.files for key in other_keys):
+                saved, current = ("full", "diagonal") if self._diagonal else ("diagonal", "full")
+                raise CovarianceModeMismatch(
+                    f"{path} was saved with covariance: {saved}, but this run has covariance: {current}. "
+                    f"Make the config match the saved state: set covariance: {saved} under policy_params in "
+                    "the experiment's training_params.yaml. Only as a last resort delete that file: this "
+                    "discards the trained distribution, and the next run starts a fresh one from the "
+                    "champion weights."
+                )
             if n_saved != self._n:
                 raise ValueError(
                     f"CMAESDistribution: state dimension mismatch — "
@@ -230,7 +386,10 @@ class CMAESDistribution:
             self._ps = data["ps"].astype(np.float64)
             self._pc = data["pc"].astype(np.float64)
             self._gen = int(data["gen"])
-            if "C_triu" in data.files:
+            if self._diagonal:
+                self._C = data["C_diag"].astype(np.float64)
+                self._D = np.sqrt(self._C)
+            elif "C_triu" in data.files:
                 self._C = np.zeros((self._n, self._n), dtype=np.float64)
                 self._C[np.tri(self._n, dtype=bool).T] = data["C_triu"]
                 self._update_eigen()  # mirrors the triangle; sets B, D, invsqrtC, _eigengen
@@ -276,6 +435,9 @@ class CMAESPolicy(BasePolicy):
         Episodes to average per individual (default 1).
     seed :
         Optional RNG seed.
+    covariance :
+        ``"full"`` (default) or ``"diagonal"`` (sep-CMA-ES), see
+        :class:`CMAESDistribution`.
     """
 
     def __init__(
@@ -288,6 +450,7 @@ class CMAESPolicy(BasePolicy):
         initial_sigma: float = 0.3,
         eval_episodes: int = 1,
         seed: int | None = None,
+        covariance: str = "full",
     ) -> None:
         self._obs_spec = obs_spec
         self._policy_factory = policy_factory
@@ -297,6 +460,7 @@ class CMAESPolicy(BasePolicy):
             population_size=population_size,
             initial_sigma=initial_sigma,
             seed=seed,
+            covariance=covariance,
         )
 
         self._champion = None
@@ -336,7 +500,7 @@ class CMAESPolicy(BasePolicy):
         return self._dist._C
 
     @property
-    def _B(self) -> np.ndarray:
+    def _B(self) -> np.ndarray | None:
         return self._dist._B
 
     @property
@@ -344,7 +508,7 @@ class CMAESPolicy(BasePolicy):
         return self._dist._D
 
     @property
-    def _invsqrtC(self) -> np.ndarray:
+    def _invsqrtC(self) -> np.ndarray | None:
         return self._dist._invsqrtC
 
     @property
@@ -447,12 +611,27 @@ class CMAESPolicy(BasePolicy):
             "n_params": self._dist._n,
             "eval_episodes": self._eval_episodes,
             "champion_reward": float(self._champion_reward),
+            **self._covariance_cfg(),
         }
+
+    def _covariance_cfg(self) -> dict:
+        """``to_cfg`` entry for a non-default covariance mode."""
+        return {"covariance": "diagonal"} if self._dist._diagonal else {}
 
     def save(self, path: str) -> None:
         """Save champion weights (must implement save())."""
         if self._champion is not None and hasattr(self._champion, "save"):
             self._champion.save(path)
+
+    def save_mean(self, path: str) -> None:
+        """Save the distribution mean as a policy in the champion's format.
+
+        The mean averages out the luck of single candidates and can beat the
+        champion on fresh episodes.
+        """
+        mean_policy = self._policy_factory(self._dist._mean.copy(), self._obs_spec)
+        if hasattr(mean_policy, "save"):
+            mean_policy.save(path)
 
     def save_trainer_state(self, path: str) -> None:
         """Persist full CMA-ES distribution state to an .npz file."""
@@ -462,9 +641,136 @@ class CMAESPolicy(BasePolicy):
     def load_trainer_state(self, path: str) -> None:
         """Restore CMA-ES distribution state from an .npz file.
 
-        Raises ValueError if the saved dimension does not match.
+        Raises ValueError if the saved dimension or covariance mode does not match.
         """
         self._dist.load_state(path)
         logger.info(
             "[CMAESPolicy] trainer state loaded from %s (gen=%d, sigma=%.4f)", path, self._dist._gen, self._dist._sigma
         )
+
+
+# ---------------------------------------------------------------------------
+# Registered policy type (the generic algorithm bound to a game's GameSpec)
+# ---------------------------------------------------------------------------
+
+
+@register_policy
+class LinearCMAESPolicy(CMAESPolicy):
+    """``cmaes``: CMA-ES over the weights of a WeightedLinearPolicy.
+
+    Inheriting from CMAESPolicy ensures the constructed instance carries
+    LOOP_TYPE='cmaes' so train_rl dispatches to _greedy_loop_cmaes correctly.
+    """
+
+    POLICY_TYPE = "cmaes"
+    LOOP_TYPE = "cmaes"
+    VALID_POLICY_PARAMS = frozenset(
+        {
+            "population_size",
+            "initial_sigma",
+            "eval_episodes",
+            "initial_accel_bias",
+            "initial_brake_bias",
+            "covariance",
+            *LINEAR_OUTPUT_KEYS,
+        }
+    )
+
+    @classmethod
+    def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
+        return check_continuous_action_compatible(game_name, cls.POLICY_TYPE)
+
+    def __init__(
+        self,
+        obs_spec,
+        head_names: list,
+        population_size: int = 20,
+        initial_sigma: float = 0.3,
+        eval_episodes: int = 1,
+        seed=None,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
+        initial_accel_bias: float = 0.0,
+        initial_brake_bias: float = 0.0,
+        covariance: str = "full",
+    ) -> None:
+        _heads = list(head_names)
+        flags = {"bias_term": bool(bias_term), "proportional_pedals": bool(proportional_pedals)}
+        if (initial_accel_bias or initial_brake_bias) and not (bias_term and len(_heads) == 3):
+            raise ValueError("initial_accel_bias / initial_brake_bias need bias_term: true and steer/accel/brake heads")
+
+        def _factory(flat: np.ndarray, spec) -> WeightedLinearPolicy:
+            return WeightedLinearPolicy.from_cfg({}, spec, _heads, **flags).with_flat(flat)
+
+        template = WeightedLinearPolicy.from_cfg({}, obs_spec, _heads, **flags)
+        n_params = len(template.to_flat())
+        super().__init__(
+            obs_spec,
+            _factory,
+            n_params,
+            population_size=population_size,
+            initial_sigma=initial_sigma,
+            eval_episodes=eval_episodes,
+            seed=seed,
+            covariance=covariance,
+        )
+        # Picklable stand-in that parallel evaluation rebuilds candidates from.
+        self._template = template
+        self._initial_bias = {1: float(initial_accel_bias), 2: float(initial_brake_bias)}
+
+    def initialize_random(self) -> None:
+        """Zero search mean, except the pedal biases when configured."""
+        super().initialize_random()
+        head_len = self._n // len(self._template._head_names)
+        for head, value in self._initial_bias.items():
+            if value:  # the bias is the last weight of its head
+                self._dist._mean[(head + 1) * head_len - 1] = value
+                logger.info("[CMAESPolicy] initial mean: head %d bias = %+.2f", head, value)
+
+    def to_cfg(self) -> dict:
+        cfg = super().to_cfg()
+        cfg["policy_type"] = "cmaes"
+        return cfg
+
+    @classmethod
+    def _construct_or_resume(
+        cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
+    ):
+        pp = policy_params
+        _heads = list(head_names)
+        policy = cls(
+            obs_spec=obs_spec,
+            head_names=_heads,
+            population_size=pp.get("population_size", 20),
+            initial_sigma=pp.get("initial_sigma", 0.3),
+            eval_episodes=pp.get("eval_episodes", 1),
+            bias_term=pp.get("bias_term", False),
+            proportional_pedals=pp.get("proportional_pedals", False),
+            initial_accel_bias=pp.get("initial_accel_bias", 0.0),
+            initial_brake_bias=pp.get("initial_brake_bias", 0.0),
+            covariance=pp.get("covariance") or "full",
+        )
+        if os.path.exists(weights_file) and not re_initialize:
+            with open(weights_file) as _f:
+                cfg = yaml.safe_load(_f) or {}
+            flags = {k: bool(pp.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
+            check_linear_output(cfg, **flags, source=weights_file)
+            champion = WeightedLinearPolicy.from_cfg(cfg, obs_spec, _heads, **flags)
+            policy.initialize_from_champion(champion)
+            ts = trainer_state_path(weights_file)
+            if os.path.exists(ts):
+                try:
+                    policy.load_trainer_state(ts)
+                    logger.info("[CMAESPolicy] loaded trainer state from %s", ts)
+                except CovarianceModeMismatch:
+                    raise  # going on would overwrite the saved distribution
+                except (ValueError, KeyError) as exc:
+                    logger.warning(
+                        "[CMAESPolicy] could not load trainer state from %s — %s; "
+                        "continuing with champion weights and default distribution.",
+                        ts,
+                        exc,
+                    )
+        else:
+            policy.initialize_random()
+        return policy

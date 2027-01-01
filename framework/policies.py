@@ -18,20 +18,34 @@ import logging
 import math
 import os
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from typing import Any, ClassVar
 
 import numpy as np
 import yaml
 
 from framework.fsio import atomic_path
+from framework.obs_fingerprint import obs_fingerprint_diffs
 from framework.obs_spec import ObsSpec
 
 logger = logging.getLogger(__name__)
 
 
-# Default cap on distinct states a tabular policy keeps; least-recently-used
-# states are evicted past it (#536).
+# Most distinct states a tabular policy keeps by default; least-recently-used
+# states are evicted past it (#536).  Large observations get fewer: see
+# resolve_max_states.
 _MAX_QTABLE_ENTRIES = 500_000
+
+# What a table under the default cap may take at its peak, saving included (#679).
+_DEFAULT_QTABLE_BYTES = 1_000_000_000
+
+# Default bins per feature for the tabular policies.  Even, so that zero is a bin
+# edge and the sign of every feature is part of the state.
+DEFAULT_N_BINS = 4
+
+# Version of the state keys in ``*_qtable.npz``.  Bump it whenever _discretize_obs
+# maps an observation differently: older tables are then refused, not reinterpreted.
+QTABLE_STATE_ENCODING = 2
 
 
 def _qtable_path(yaml_path: str) -> str:
@@ -39,23 +53,150 @@ def _qtable_path(yaml_path: str) -> str:
     return base + "_qtable.npz"
 
 
-def _pack_table(table: dict, width: int, dtype) -> tuple[np.ndarray, np.ndarray]:
-    """Flatten ``{state_tuple: value}`` into (int32 keys[N, D], values[N, ...])."""
+def _pack_table(table: dict, width: int, dtype, key_dtype) -> tuple[np.ndarray, np.ndarray]:
+    """Flatten ``{state_tuple: value}`` into (integer keys[N, D], values[N, width]).
+
+    Both arrays are filled in place: no intermediate list of the keys or values.
+    """
     if not table:
-        return np.zeros((0, 0), dtype=np.int32), np.zeros((0, width), dtype=dtype)
-    keys = np.asarray(list(table.keys()), dtype=np.int32)
-    vals = np.asarray(list(table.values()), dtype=dtype).reshape(len(table), width)
+        return np.zeros((0, 0), dtype=key_dtype), np.zeros((0, width), dtype=dtype)
+    keys = np.empty((len(table), len(next(iter(table)))), dtype=key_dtype)
+    vals = np.empty((len(table), width), dtype=dtype)
+    for i, (key, value) in enumerate(table.items()):
+        keys[i] = key
+        vals[i] = value
     return keys, vals
 
 
-def save_qtable_npz(path: str, q_table: dict, n_sa: dict, n_s: dict, n_actions: int) -> None:
-    """Write the three tabular-policy tables as a pickle-free ``.npz``."""
-    qk, qv = _pack_table(q_table, n_actions, np.float32)
-    nk, nv = _pack_table(n_sa, n_actions, np.float32)
-    sk, sv = _pack_table({k: [v] for k, v in n_s.items()}, 1, np.int64)
+def save_qtable_npz(
+    path: str, q_table: dict, n_sa: dict, n_s: dict, n_actions: int, *, n_bins: int | None = None
+) -> None:
+    """Write the three tabular-policy tables as a pickle-free ``.npz``.
+
+    *n_bins* says the keys come from :func:`_discretize_obs` with that many bins.
+    Without it the file records no state encoding and the policies refuse it.
+    """
+    # Bin numbers fit in two bytes; tables of unknown origin keep four.
+    key_dtype = np.int16 if n_bins is not None and n_bins <= np.iinfo(np.int16).max else np.int32
+    qk, qv = _pack_table(q_table, n_actions, np.float32, key_dtype)
+    nk, nv = _pack_table(n_sa, n_actions, np.float32, key_dtype)
+    sk, sv = _pack_table(n_s, 1, np.int64, key_dtype)
     tmp = path + ".tmp.npz"  # np.savez appends .npz unless already present
-    np.savez(tmp, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0])
+    binning = {} if n_bins is None else {"state_encoding": QTABLE_STATE_ENCODING, "n_bins": n_bins}
+    np.savez(tmp, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0], **binning)
     os.replace(tmp, path)
+
+
+_REFUSED_TABLE_ADVICE = (
+    "Train under a new experiment name, or pass --re-initialize (the saved policy is moved to "
+    "discarded/<timestamp>/ in the experiment directory). See CHANGELOG.md."
+)
+
+
+class QTableRefused(ValueError):
+    """A saved Q-table that cannot be continued.
+
+    *reason* says why, without the advice on what to do with a run's own table.
+    """
+
+    def __init__(self, reason: str, advice: str = _REFUSED_TABLE_ADVICE) -> None:
+        super().__init__(f"{reason} {advice}".rstrip())
+        self.reason = reason
+
+
+def _state_peak_bytes(dim: int, n_actions: int) -> int:
+    """Estimated peak memory of one stored state while its table is being saved."""
+    # Held: the key tuple, the Q and visit-count arrays and three dict entries.
+    held = 8 * dim + 8 * n_actions + 500
+    # Added by save_qtable_npz: three int16 key arrays, two float32 value arrays, the counts
+    # and np.savez's write buffer (measured: at most 7.4 bytes per feature, rounded up to 8).
+    return held + 8 * dim + 8 * n_actions + 100
+
+
+def resolve_max_states(max_states: int | None, dim: int, n_actions: int) -> int:
+    """The state cap for a table over *dim* features and *n_actions* actions.
+
+    ``None`` derives it from _DEFAULT_QTABLE_BYTES, at most _MAX_QTABLE_ENTRIES.
+    An explicit value is kept, unless its table could not fit in the memory
+    this process may use (ValueError).
+    """
+    per_state = _state_peak_bytes(dim, n_actions)
+    if max_states is None:
+        return max(2, min(_MAX_QTABLE_ENTRIES, _DEFAULT_QTABLE_BYTES // per_state))
+    if max_states < 2:
+        raise ValueError(f"max_states must be >= 2, got {max_states}")
+    from framework import cmaes  # imports this module
+
+    limit = cmaes._memory_limit_bytes()
+    needed = int(max_states) * per_state
+    if limit is not None and needed > limit:
+        raise ValueError(
+            f"A Q-table of max_states={max_states:,} states over {dim:,} features and {n_actions} actions needs "
+            f"about {needed / 2**30:,.1f} GiB while it is saved, more than the {limit / 2**30:,.1f} GiB of memory "
+            "this process may use. Lower policy_params max_states, or leave it out to have it derived from the "
+            "observation size."
+        )
+    return int(max_states)
+
+
+def check_saved_qtable(
+    weights_file: str, obs_spec: ObsSpec, n_actions: int, n_bins: int, max_states: int | None
+) -> None:
+    """Raise ValueError if the table saved next to *weights_file* cannot be continued.
+
+    Reads only, so it can run before anything is written.  A table without an
+    observation-scale record cannot be compared with *obs_spec* and passes.
+    """
+    table_path = _qtable_path(weights_file)
+    if not os.path.exists(table_path):
+        legacy = os.path.splitext(table_path)[0] + ".pkl"
+        if os.path.exists(legacy):
+            raise QTableRefused(
+                f"Cannot load the legacy Q-table {legacy}: its states were formed another way than this version "
+                "forms them."
+            )
+        return
+    check_qtable_binning(table_path, n_bins)
+    # The learner state under resume/ is described by the record beside the champion.
+    parent, name = os.path.split(weights_file)
+    if os.path.basename(parent) == "resume":
+        weights_file = os.path.join(os.path.dirname(parent), name)
+    diffs = obs_fingerprint_diffs(weights_file, obs_spec)
+    if diffs:
+        listed = ", ".join(diffs[:8]) + (f", and {len(diffs) - 8} more" if len(diffs) > 8 else "")
+        raise QTableRefused(
+            f"Cannot load the saved Q-table {table_path}: it was built with other observation features or scales "
+            f"({listed}), so its entries would be looked up under the wrong states."
+        )
+    cap = resolve_max_states(max_states, obs_spec.dim, n_actions)
+    if max_states is None:
+        with np.load(table_path, allow_pickle=False) as data:
+            saved = len(data["q_vals"])
+        if saved > cap:
+            raise QTableRefused(
+                f"The saved Q-table {table_path} holds {saved:,} states, more than the default cap of {cap:,} for "
+                f"this observation. Set policy_params max_states: {saved} to continue it, or a lower value to drop "
+                "the oldest states.",
+                advice="",
+            )
+
+
+def check_qtable_binning(table_path: str, n_bins: int) -> None:
+    """Raise ValueError unless the keys in *table_path* are states as *n_bins* forms them today."""
+    with np.load(table_path, allow_pickle=False) as data:
+        encoding = int(data["state_encoding"]) if "state_encoding" in data.files else 1
+        saved_bins = int(data["n_bins"]) if "n_bins" in data.files else None
+    if encoding != QTABLE_STATE_ENCODING:
+        raise QTableRefused(
+            f"Cannot load the saved Q-table {table_path}: it forms states in another way than this version "
+            f"(state encoding {encoding}, now {QTABLE_STATE_ENCODING}), so its entries would be looked up under "
+            "the wrong states."
+        )
+    if saved_bins != n_bins:
+        raise QTableRefused(
+            f"Cannot load the saved Q-table {table_path}: it was built with n_bins={saved_bins}, but "
+            f"n_bins={n_bins} is configured. Set n_bins: {saved_bins} in policy_params to continue it."
+        )
 
 
 def load_qtable_npz(path: str, n_actions: int | None = None) -> tuple[dict, dict, dict]:
@@ -66,9 +207,16 @@ def load_qtable_npz(path: str, n_actions: int | None = None) -> tuple[dict, dict
     with np.load(path, allow_pickle=False) as data:
         if n_actions is not None and data["q_vals"].shape[1] != n_actions:
             raise ValueError(f"{path}: Q-table has {data['q_vals'].shape[1]} actions, expected {n_actions}")
-        q = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["q_keys"], data["q_vals"])}
-        n_sa = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["n_sa_keys"], data["n_sa_vals"])}
-        n_s = {tuple(int(x) for x in k): int(v) for k, v in zip(data["n_s_keys"], data["n_s_vals"])}
+        # The three tables share one tuple per state, as they do while training.
+        seen: dict[tuple, tuple] = {}
+
+        def keys(name: str) -> Iterator[tuple]:
+            # data[name] is read here, not on first use: a pickled array is refused before anything else.
+            return (seen.setdefault(key, key) for key in (tuple(row.tolist()) for row in data[name]))
+
+        q = {k: v.copy() for k, v in zip(keys("q_keys"), data["q_vals"])}
+        n_sa = {k: v.copy() for k, v in zip(keys("n_sa_keys"), data["n_sa_vals"])}
+        n_s = {k: int(v) for k, v in zip(keys("n_s_keys"), data["n_s_vals"])}
     return q, n_sa, n_s
 
 
@@ -98,17 +246,30 @@ class BasePolicy(ABC):
         """Per-step feedback from the environment.  No-op for non-online policies."""
 
     def on_episode_start(self, **kwargs) -> None:
-        """Called once at the start of each episode, before the first step.
+        """Called once per episode, before the first action the policy chooses.
 
         Override to reset episode-scoped hidden state (e.g. LSTM h/c).
-        The ``info`` dict from ``env.reset()`` is forwarded as ``info=``
-        when available, so policies can prime their internal state (e.g.
-        available-actions masks) before the first action is sampled.
+        The ``info`` dict from ``env.reset()`` (after a warm-up, the one from
+        the last warm-up step) is forwarded as ``info=`` when available, so
+        policies can prime their internal state (e.g. available-actions
+        masks) before the first action is sampled.
         No-op by default.
         """
 
     def on_episode_end(self) -> None:
         """Called once at the end of each episode.  No-op by default."""
+
+    def set_evaluation(self) -> str | None:
+        """Switch this instance to evaluation: no exploration, no learning.
+
+        Called on a saved champion that is scored or watched, never in training,
+        and one way.  Saved settings (``epsilon``, ...) are left as they are.
+
+        Returns a description of the action choice for the evaluation output, or
+        ``None`` (the default) for a policy that acts deterministically anyway.
+        A policy that stays stochastic in evaluation must say so here.
+        """
+        return None
 
     def save(self, path: str) -> None:
         """Write to_cfg() to YAML at path."""
@@ -184,6 +345,13 @@ def register_policy(cls: type[BasePolicy]) -> type[BasePolicy]:
     return cls
 
 
+def start_evaluation(policy: Any) -> str | None:
+    """``policy.set_evaluation()``, or ``None`` for a champion that is not a :class:`BasePolicy`."""
+    set_evaluation = getattr(policy, "set_evaluation", None)
+    note = set_evaluation() if callable(set_evaluation) else None
+    return note if isinstance(note, str) else None
+
+
 def trainer_state_path(weights_file: str) -> str:
     """Canonical path for a policy's trainer-state .npz file."""
     return os.path.join(os.path.dirname(os.path.abspath(weights_file)), "trainer_state.npz")
@@ -199,6 +367,8 @@ def trainer_state_path(weights_file: str) -> str:
 _CONTINUOUS_ACTION_INCOMPATIBLE_GAMES: dict[str, dict[str, str]] = {}
 # Optional per-game restriction of the above to specific policy types (absent = all).
 _CONTINUOUS_ACTION_ONLY: dict[str, frozenset[str]] = {}
+# Optional per-game replacement for the default explanation in the error.
+_CONTINUOUS_ACTION_REASONS: dict[str, str] = {}
 
 
 def register_continuous_action_incompatible(
@@ -206,6 +376,7 @@ def register_continuous_action_incompatible(
     alternatives: dict[str, str] | None = None,
     *,
     only: frozenset[str] | set[str] | None = None,
+    reason: str | None = None,
 ) -> None:
     """Register a game incompatible with continuous steer/accel/brake policies.
 
@@ -217,18 +388,23 @@ def register_continuous_action_incompatible(
     By default every policy that calls :func:`check_continuous_action_compatible`
     is rejected for *game_name*.  Pass ``only`` (a set of policy_type strings) to
     reject just those, leaving the others (e.g. table-based policies that pick
-    rows of ``discrete_actions``) allowed.
+    rows of ``discrete_actions``) allowed.  ``reason`` replaces the default
+    explanation (the steer/accel/brake one) in the error message.
     """
     _CONTINUOUS_ACTION_INCOMPATIBLE_GAMES[game_name] = alternatives or {}
     if only is None:
         _CONTINUOUS_ACTION_ONLY.pop(game_name, None)
     else:
         _CONTINUOUS_ACTION_ONLY[game_name] = frozenset(only)
+    if reason is None:
+        _CONTINUOUS_ACTION_REASONS.pop(game_name, None)
+    else:
+        _CONTINUOUS_ACTION_REASONS[game_name] = reason
 
 
 def _incompatible_continuous_action(game_name: str, alternative: str | None) -> tuple[bool, str]:
     """Return the ``(False, hint)`` pair for a continuous-action policy incompatibility."""
-    msg = (
+    msg = _CONTINUOUS_ACTION_REASONS.get(game_name) or (
         "This policy uses the continuous steer/accel/brake action encoding "
         "(first head clipped to [-1, 1], the rest thresholded to binary), "
         f"which does not match game {game_name!r}'s action space."
@@ -258,6 +434,21 @@ def check_continuous_action_compatible(game_name: str, policy_type: str) -> tupl
 # WeightedLinearPolicy
 # ---------------------------------------------------------------------------
 
+#: ``policy_params`` keys that change what a linear policy's weights mean.  Both
+#: default to off; a weights file written with one on records it (issue #661).
+LINEAR_OUTPUT_KEYS = ("bias_term", "proportional_pedals")
+
+
+def check_linear_output(cfg: dict, bias_term: bool, proportional_pedals: bool, source: str) -> None:
+    """Raise if saved linear weights were written for other output options than asked."""
+    asked = {"bias_term": bias_term, "proportional_pedals": proportional_pedals}
+    saved = {k: bool(cfg.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
+    if saved != asked:
+        raise ValueError(
+            f"{source}: weights were saved with {saved} but policy_params asks for {asked}. "
+            "Set policy_params to match the file, or pass --re-initialize."
+        )
+
 
 @register_policy
 class WeightedLinearPolicy(BasePolicy):
@@ -267,6 +458,10 @@ class WeightedLinearPolicy(BasePolicy):
     Output convention:
         head_names[0]  → clipped to [-1, 1]   (continuous, e.g. steering)
         head_names[1:] → thresholded at 0      (binary on/off, e.g. accel, brake)
+
+    With ``proportional_pedals`` heads 1.. are clipped to [0, 1] instead, and
+    with ``bias_term`` every head gets one more weight (``bias``) added to its
+    score.  Both are off by default.
 
     Weights are stored as {head}_weights in YAML; existing TMNF files
     (steer_weights / accel_weights / brake_weights) are byte-compatible.
@@ -278,7 +473,12 @@ class WeightedLinearPolicy(BasePolicy):
 
     POLICY_TYPE = "hill_climbing"
     LOOP_TYPE = "hill_climbing"
+    # Empty = not validated, so the two output options are read but not listed.
     VALID_POLICY_PARAMS: ClassVar[frozenset[str]] = frozenset()
+
+    # Class defaults so instances built with ``object.__new__`` have them.
+    _bias_term: bool = False
+    _proportional_pedals: bool = False
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -289,7 +489,12 @@ class WeightedLinearPolicy(BasePolicy):
         obs_spec: ObsSpec,
         head_names: list[str],
         weights_file: str | None = None,
+        *,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
     ) -> None:
+        self._bias_term = bool(bias_term)
+        self._proportional_pedals = bool(proportional_pedals)
         self._obs_spec = obs_spec
         self._head_names = list(head_names)
         self._weights_file = weights_file
@@ -306,9 +511,14 @@ class WeightedLinearPolicy(BasePolicy):
         cfg: dict,
         obs_spec: ObsSpec,
         head_names: list[str],
+        *,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
     ) -> WeightedLinearPolicy:
         """Create a policy from a weights dict (not backed by a file)."""
         obj = object.__new__(cls)
+        obj._bias_term = bool(bias_term)
+        obj._proportional_pedals = bool(proportional_pedals)
         obj._weights_file = None
         obj._obs_spec = obs_spec
         obj._head_names = list(head_names)
@@ -320,8 +530,21 @@ class WeightedLinearPolicy(BasePolicy):
     # ------------------------------------------------------------------
 
     def to_cfg(self) -> dict:
-        names = self._obs_spec.names
-        return {f"{h}_weights": {n: float(self._weights[h][i]) for i, n in enumerate(names)} for h in self._head_names}
+        names = self._weight_names()
+        cfg: dict = {
+            f"{h}_weights": {n: float(self._weights[h][i]) for i, n in enumerate(names)} for h in self._head_names
+        }
+        cfg.update(self._output_flags())
+        return cfg
+
+    def _weight_names(self) -> list[str]:
+        """Names of one head's weights: the observation features, then ``bias``."""
+        return [*self._obs_spec.names, *(["bias"] if self._bias_term else [])]
+
+    def _output_flags(self) -> dict:
+        """The output options that are on (none: the file format is unchanged)."""
+        flags = {"bias_term": self._bias_term, "proportional_pedals": self._proportional_pedals}
+        return {k: True for k, v in flags.items() if v}
 
     def save(self, path: str) -> None:
         with atomic_path(path) as tmp, open(tmp, "w") as f:
@@ -337,8 +560,10 @@ class WeightedLinearPolicy(BasePolicy):
 
     def with_flat(self, flat: np.ndarray) -> WeightedLinearPolicy:
         """Return a new policy with weights replaced by a flat vector."""
-        n = self._obs_spec.dim
+        n = self._obs_spec.dim + int(self._bias_term)
         obj = object.__new__(type(self))
+        obj._bias_term = self._bias_term
+        obj._proportional_pedals = self._proportional_pedals
         obj._obs_spec = self._obs_spec
         obj._head_names = self._head_names
         obj._weights_file = self._weights_file
@@ -356,6 +581,8 @@ class WeightedLinearPolicy(BasePolicy):
         """
         rng = np.random.default_rng()
         obj = object.__new__(type(self))
+        obj._bias_term = self._bias_term
+        obj._proportional_pedals = self._proportional_pedals
         obj._obs_spec = self._obs_spec
         obj._head_names = self._head_names
         obj._weights_file = self._weights_file
@@ -377,9 +604,15 @@ class WeightedLinearPolicy(BasePolicy):
         norm_obs = obs / self._obs_spec.scales
         outputs = []
         for i, head in enumerate(self._head_names):
-            score = float(np.dot(self._weights[head], norm_obs))
+            w = self._weights[head]
+            if self._bias_term:
+                score = float(np.dot(w[:-1], norm_obs)) + float(w[-1])
+            else:
+                score = float(np.dot(w, norm_obs))
             if i == 0:
                 outputs.append(float(np.clip(score, -1.0, 1.0)))  # continuous head
+            elif self._proportional_pedals:
+                outputs.append(float(np.clip(score, 0.0, 1.0)))
             else:
                 outputs.append(1.0 if score > 0.0 else 0.0)  # binary head
         return np.array(outputs, dtype=np.float32)
@@ -389,7 +622,7 @@ class WeightedLinearPolicy(BasePolicy):
     # ------------------------------------------------------------------
 
     def _apply_cfg(self, cfg: dict) -> None:
-        names = self._obs_spec.names
+        names = self._weight_names()
         self._weights = {}
         for head in self._head_names:
             key = f"{head}_weights"
@@ -412,8 +645,10 @@ class WeightedLinearPolicy(BasePolicy):
                     type(cfg).__name__,
                 )
                 cfg = {}
+            if cfg:
+                check_linear_output(cfg, self._bias_term, self._proportional_pedals, self._weights_file)
             first_key = f"{self._head_names[0]}_weights"
-            loaded_dim = len(cfg.get(first_key, {}))
+            loaded_dim = len([n for n in cfg.get(first_key, {}) if n != "bias"])
             if loaded_dim != len(names):
                 logger.warning(
                     "[WeightedLinearPolicy] loaded weights dim=%d doesn't match obs_dim=%d; "
@@ -426,9 +661,10 @@ class WeightedLinearPolicy(BasePolicy):
         return self._init_random()
 
     def _init_random(self) -> dict:
-        names = self._obs_spec.names
+        names = self._weight_names()
         rng = np.random.default_rng()
-        cfg = {f"{h}_weights": {n: float(rng.standard_normal()) for n in names} for h in self._head_names}
+        cfg: dict = {f"{h}_weights": {n: float(rng.standard_normal()) for n in names} for h in self._head_names}
+        cfg.update(self._output_flags())
         if self._weights_file is not None:
             with atomic_path(self._weights_file) as tmp, open(tmp, "w") as f:
                 yaml.dump(cfg, f, default_flow_style=False, sort_keys=False)
@@ -439,10 +675,17 @@ class WeightedLinearPolicy(BasePolicy):
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
     ) -> WeightedLinearPolicy:
-        if re_initialize and os.path.exists(weights_file):
-            os.remove(weights_file)
-            logger.info("[WeightedLinearPolicy] removed existing weights file for re-initialization: %s", weights_file)
-        return cls(obs_spec, head_names, weights_file)
+        # Starting over: leave the old file alone (train_rl moves it aside, then saves this policy).
+        hold_back = re_initialize and os.path.exists(weights_file)
+        policy = cls(
+            obs_spec,
+            head_names,
+            None if hold_back else weights_file,
+            bias_term=policy_params.get("bias_term", False),
+            proportional_pedals=policy_params.get("proportional_pedals", False),
+        )
+        policy._weights_file = weights_file
+        return policy
 
 
 # ---------------------------------------------------------------------------
@@ -557,12 +800,12 @@ def _discretize_obs(obs: np.ndarray, scales: np.ndarray, n_bins: int) -> tuple[i
     """
     Map a continuous observation vector to a discrete state key.
 
-    Each feature is normalised by *scales*, clipped to [-3, 3], then
-    mapped to one of *n_bins* integer buckets.  Returns a hashable tuple.
+    Each feature is divided by its ``ObsSpec`` scale, clipped to [-1, 1] (the
+    range the scales describe) and mapped to one of *n_bins* equal-width
+    buckets.  Returns a hashable tuple.
     """
-    norm = obs / scales
-    clipped = np.clip(norm, -3.0, 3.0)
-    bins = ((clipped + 3.0) / 6.0 * (n_bins - 1)).astype(np.int32)
+    clipped = np.clip(obs / scales, -1.0, 1.0)
+    bins = np.minimum((clipped + 1.0) * 0.5 * n_bins, n_bins - 1).astype(np.int32)
     return tuple(bins.tolist())
 
 
@@ -585,12 +828,26 @@ class QTablePolicy(BasePolicy):
         discrete_actions: np.ndarray,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        n_bins: int = 3,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        n_bins: int = DEFAULT_N_BINS,
+        max_states: int | None = None,
     ) -> None:
-        if max_states < 2:
-            raise ValueError(f"max_states must be >= 2, got {max_states}")
-        self._max_states = int(max_states)
+        if n_bins < 2:
+            raise ValueError(f"n_bins must be >= 2, got {n_bins}")
+        self._max_states_param = max_states
+        self._max_states = resolve_max_states(max_states, obs_spec.dim, len(discrete_actions))
+        logger.info(
+            "Q-table: at most %s states (%s; %d features, %d actions)",
+            f"{self._max_states:,}",
+            "derived from the observation size" if max_states is None else "max_states",
+            obs_spec.dim,
+            len(discrete_actions),
+        )
+        if n_bins % 2:
+            logger.warning(
+                "n_bins=%d is odd: small values of either sign fall in the same middle bin, so the state does not "
+                "carry their sign. Use an even n_bins to keep it.",
+                n_bins,
+            )
         self._evictions = 0
         self._obs_spec = obs_spec
         self._discrete_actions = discrete_actions
@@ -604,6 +861,9 @@ class QTablePolicy(BasePolicy):
         self._n_s: dict[tuple, int] = {}
         self._last_obs = None
         self._last_action = None
+        self.frozen = False  # True for evaluation: act greedily on Q, learn nothing
+        self._eval_steps = 0
+        self._eval_unseen = 0  # evaluation steps in states missing from the table
 
     def _q(self, s: tuple) -> np.ndarray:
         row = self._q_table.get(s)
@@ -644,11 +904,30 @@ class QTablePolicy(BasePolicy):
     def __call__(self, obs: np.ndarray) -> np.ndarray:
         s = _discretize_obs(obs, self._scales, self._n_bins)
         self._last_obs = obs
-        action_idx = self._select_action(s)
+        action_idx = self._greedy_action(s) if self.frozen else self._select_action(s)
         self._last_action = action_idx
         return self._discrete_actions[action_idx].copy()
 
+    def _greedy_action(self, state_key: tuple) -> int:
+        """Highest-Q action; 0 for an unseen state.  Does not add the state to the table."""
+        row = self._q_table.get(state_key)
+        self._eval_steps += 1
+        self._eval_unseen += row is None
+        return 0 if row is None else int(np.argmax(row))
+
+    def set_evaluation(self) -> str:
+        self.frozen = True
+        self._eval_steps = self._eval_unseen = 0
+        return "greedy on Q (no exploration)"
+
+    @property
+    def eval_unseen_counts(self) -> tuple[int, int]:
+        """(evaluation steps in states missing from the table, all evaluation steps)."""
+        return self._eval_unseen, self._eval_steps
+
     def update(self, obs: np.ndarray, action, reward: float, next_obs: np.ndarray, done: bool, **kwargs) -> None:
+        if self.frozen:
+            return
         action_idx = int(action) if np.isscalar(action) else self._nearest_action(action)
         s = _discretize_obs(obs, self._scales, self._n_bins)
         s_ = _discretize_obs(next_obs, self._scales, self._n_bins)
@@ -679,32 +958,24 @@ class QTablePolicy(BasePolicy):
     def save(self, path: str) -> None:
         super().save(path)
         table_path = _qtable_path(path)
-        save_qtable_npz(table_path, self._q_table, self._n_sa, self._n_s, self._n_actions)
+        save_qtable_npz(table_path, self._q_table, self._n_sa, self._n_s, self._n_actions, n_bins=self._n_bins)
         logger.info("Q-table saved: %d states → %s", len(self._q_table), table_path)
 
     def _load_table(self, path: str) -> None:
+        check_saved_qtable(path, self._obs_spec, self._n_actions, self._n_bins, self._max_states_param)
         table_path = _qtable_path(path)
-        if os.path.exists(table_path):
-            self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path, self._n_actions)
-            if len(self._q_table) > self._max_states:
-                logger.warning(
-                    "Loaded Q-table has %d states but max_states=%d; dropping the %d oldest-saved states.",
-                    len(self._q_table),
-                    self._max_states,
-                    len(self._q_table) - self._max_states,
-                )
-                self._evict_to(self._max_states)
-            logger.info("Q-table loaded: %d states from %s", len(self._q_table), table_path)
+        if not os.path.exists(table_path):
             return
-        legacy = os.path.splitext(table_path)[0] + ".pkl"
-        if os.path.exists(legacy):
+        self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path, self._n_actions)
+        if len(self._q_table) > self._max_states:
             logger.warning(
-                "Found legacy Q-table %s but no %s; starting with an empty table. "
-                "Convert it once with: python scripts/migrate_qtable_pkl.py %s",
-                legacy,
-                table_path,
-                legacy,
+                "Loaded Q-table has %d states but max_states=%d; dropping the %d oldest-saved states.",
+                len(self._q_table),
+                self._max_states,
+                len(self._q_table) - self._max_states,
             )
+            self._evict_to(self._max_states)
+        logger.info("Q-table loaded: %d states from %s", len(self._q_table), table_path)
 
 
 # ---------------------------------------------------------------------------
@@ -732,13 +1003,13 @@ class EpsilonGreedyPolicy(QTablePolicy):
         self,
         obs_spec: ObsSpec,
         discrete_actions: np.ndarray,
-        n_bins: int = 3,
+        n_bins: int = DEFAULT_N_BINS,
         epsilon: float = 1.0,
         epsilon_decay: float = 0.995,
         epsilon_min: float = 0.05,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins, max_states=max_states)
         self._epsilon = epsilon
@@ -750,8 +1021,14 @@ class EpsilonGreedyPolicy(QTablePolicy):
             return int(np.random.randint(self._n_actions))
         return int(np.argmax(self._q(state_key)))
 
+    def set_evaluation(self) -> str:
+        super().set_evaluation()
+        return f"greedy (epsilon 0 instead of the saved {self._epsilon:.3f})"
+
     def on_episode_end(self) -> None:
         super().on_episode_end()
+        if self.frozen:
+            return
         self._epsilon = max(self._epsilon_min, self._epsilon * self._epsilon_decay)
 
     def to_cfg(self) -> dict:
@@ -780,13 +1057,13 @@ class EpsilonGreedyPolicy(QTablePolicy):
         policy = cls(
             obs_spec=obs_spec,
             discrete_actions=discrete_actions,
-            n_bins=policy_params.get("n_bins", 3),
+            n_bins=policy_params.get("n_bins", DEFAULT_N_BINS),
             epsilon=epsilon,
             epsilon_decay=policy_params.get("epsilon_decay", 0.995),
             epsilon_min=policy_params.get("epsilon_min", 0.05),
             alpha=policy_params.get("alpha", 0.1),
             gamma=policy_params.get("gamma", 0.99),
-            max_states=policy_params.get("max_states", _MAX_QTABLE_ENTRIES),
+            max_states=policy_params.get("max_states"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy._load_table(weights_file)
@@ -824,8 +1101,8 @@ class UCBQPolicy(QTablePolicy):
         c: float = 1.41,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        n_bins: int = 3,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        n_bins: int = DEFAULT_N_BINS,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins, max_states=max_states)
         self._c = c
@@ -836,6 +1113,10 @@ class UCBQPolicy(QTablePolicy):
             return int(np.random.randint(self._n_actions))
         ucb = self._q(state_key) + self._c * np.sqrt(math.log(n_s + 1) / (self._n(state_key) + 1e-8))
         return int(np.argmax(ucb))
+
+    def set_evaluation(self) -> str:
+        super().set_evaluation()
+        return "greedy on Q (no UCB bonus)"
 
     def on_episode_end(self) -> None:
         pass
@@ -861,8 +1142,8 @@ class UCBQPolicy(QTablePolicy):
             c=policy_params.get("c", 1.41),
             alpha=policy_params.get("alpha", 0.1),
             gamma=policy_params.get("gamma", 0.99),
-            n_bins=policy_params.get("n_bins", 3),
-            max_states=policy_params.get("max_states", _MAX_QTABLE_ENTRIES),
+            n_bins=policy_params.get("n_bins", DEFAULT_N_BINS),
+            max_states=policy_params.get("max_states"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy._load_table(weights_file)
@@ -892,8 +1173,12 @@ class GeneticPolicy(BasePolicy):
     POLICY_TYPE = "genetic"
     LOOP_TYPE = "genetic"
     VALID_POLICY_PARAMS: ClassVar[frozenset] = frozenset(
-        {"population_size", "elite_k", "mutation_scale", "mutation_share", "eval_episodes"}
+        {"population_size", "elite_k", "mutation_scale", "mutation_share", "eval_episodes", *LINEAR_OUTPUT_KEYS}
     )
+
+    # Class defaults: the TMNF subclass does not pass the output options.
+    _bias_term: bool = False
+    _proportional_pedals: bool = False
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -908,9 +1193,13 @@ class GeneticPolicy(BasePolicy):
         mutation_scale: float = 0.1,
         mutation_share: float = 1.0,
         eval_episodes: int = 1,
+        bias_term: bool = False,
+        proportional_pedals: bool = False,
     ) -> None:
         self._obs_spec = obs_spec
         self._head_names = list(head_names)
+        self._bias_term = bool(bias_term)
+        self._proportional_pedals = bool(proportional_pedals)
         self._pop_size = population_size
         self._elite_k = min(elite_k, population_size)
         self._mutation_scale = mutation_scale
@@ -919,10 +1208,18 @@ class GeneticPolicy(BasePolicy):
         self._population: list[WeightedLinearPolicy] = []
         self._champion: WeightedLinearPolicy | None = None
         self._champion_reward: float = float("-inf")
+        # The stand-in champion of a random start: never scored, never saved.
+        self._placeholder: WeightedLinearPolicy | None = None
 
     def _make_member(self, cfg: dict) -> WeightedLinearPolicy:
         """Factory for population members.  Subclasses can override."""
-        return WeightedLinearPolicy.from_cfg(cfg, self._obs_spec, self._head_names)
+        return WeightedLinearPolicy.from_cfg(
+            cfg,
+            self._obs_spec,
+            self._head_names,
+            bias_term=self._bias_term,
+            proportional_pedals=self._proportional_pedals,
+        )
 
     @property
     def population(self) -> list[WeightedLinearPolicy]:
@@ -943,14 +1240,14 @@ class GeneticPolicy(BasePolicy):
     def initialize_random(self) -> None:
         """Build a fresh random population."""
         rng = np.random.default_rng()
-        names = self._obs_spec.names
+        names = [*self._obs_spec.names, *(["bias"] if self._bias_term else [])]
         pop = []
         for _ in range(self._pop_size):
             cfg = {f"{h}_weights": {n: float(rng.standard_normal()) for n in names} for h in self._head_names}
             pop.append(self._make_member(cfg))
         self._population = pop
         if self._champion is None:
-            self._champion = pop[0]
+            self._champion = self._placeholder = pop[0]
 
     def initialize_from_champion(self, champion: WeightedLinearPolicy) -> None:
         """Seed the population by mutating the given champion.
@@ -1041,9 +1338,17 @@ class GeneticPolicy(BasePolicy):
             mutation_scale=policy_params.get("mutation_scale", policy_params.get("_mutation_scale_fallback", 0.1)),
             mutation_share=policy_params.get("mutation_share", policy_params.get("_mutation_share_fallback", 1.0)),
             eval_episodes=policy_params.get("eval_episodes", 1),
+            bias_term=policy_params.get("bias_term", False),
+            proportional_pedals=policy_params.get("proportional_pedals", False),
         )
         if os.path.exists(weights_file) and not re_initialize:
-            champion = WeightedLinearPolicy(obs_spec, head_names, weights_file)
+            champion = WeightedLinearPolicy(
+                obs_spec,
+                head_names,
+                weights_file,
+                bias_term=policy._bias_term,
+                proportional_pedals=policy._proportional_pedals,
+            )
             policy.initialize_from_champion(champion)
             logger.info("[GeneticPolicy] seeded population from champion at %s", weights_file)
         else:
@@ -1052,16 +1357,20 @@ class GeneticPolicy(BasePolicy):
         return policy
 
 
-# Register the Stable-Baselines3-backed gradient deep-RL policies (ppo, a2c,
-# sac, td3, qr_dqn, recurrent_ppo).  Imported at the bottom of this module so
-# the side-effect registration runs at framework load, while the heavy
-# SB3 / torch stack stays lazily imported inside the policy methods.
-# ---------------------------------------------------------------------------
-# Register the pure-numpy AlphaZero-style MCTS policy (alphazero_mcts).
+# Register the policies defined in other framework modules:
+#
+# - alphazero_mcts (alphazero.py), pure numpy;
+# - cmaes, neural_dqn, reinforce and lstm, each defined at the end of the module
+#   holding its algorithm.  Those modules import this one, so when one of them is
+#   imported first it is still half-loaded here and registers itself as soon as
+#   this import returns;
+# - cnn, cnn_discrete (cnn_policy.py), which non-SC2 pixel games need registered
+#   at framework load;
+# - the SB3 policies (sb3_policies.py); torch stays lazily imported.
 from framework import alphazero as _alphazero  # noqa: F401
-
-# Register the game-agnostic numpy CNN policies (cnn, cnn_discrete).  Without
-# this, ``policy_type: cnn`` only resolved after games/sc2 happened to import
-# framework.cnn_policy; non-SC2 pixel games need it registered at framework load.
+from framework import cmaes as _cmaes  # noqa: F401
 from framework import cnn_policy as _cnn_policy  # noqa: F401
+from framework import dqn as _dqn  # noqa: F401
+from framework import lstm as _lstm  # noqa: F401
+from framework import reinforce as _reinforce  # noqa: F401
 from framework import sb3_policies as _sb3_policies  # noqa: F401

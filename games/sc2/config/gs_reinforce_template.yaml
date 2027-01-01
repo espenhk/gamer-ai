@@ -3,12 +3,9 @@
 # Usage:
 #   python grid_search.py games/sc2/config/gs_reinforce_template.yaml --game sc2
 #
-# REINFORCE collects full episodes, computes discounted returns, subtracts a
-# running-mean baseline, then updates the softmax MLP via gradient ascent.
-# One gradient update per episode (averaged over all steps in the episode).
-#
-# MoveToBeacon episodes are short and low-variance, so a running-mean baseline
-# helps but normalisation inside on_episode_end() already handles most of it.
+# REINFORCE collects full episodes, scores each step against a learned value
+# head (generalised advantage estimation), then updates the MLP via gradient
+# ascent. One gradient update per episode (averaged over all its steps).
 #
 # Good first sweep: learning_rate × entropy_coeff.
 # learning_rate drives convergence speed; entropy_coeff prevents premature
@@ -18,10 +15,10 @@
 # obs_spec_preset / belief interaction
 # -------------------------------------
 # Input dims and their effect on REINFORCE:
-#   ladder + no belief:  43 dims  — economy + army state, no spatial memory
-#   rich   + no belief:  95 dims  — adds shields, energy, creep, upgrades
-#   ladder + belief:    235 dims  — adds 192-dim spatial belief grid + scout reward
-#   rich   + belief:    287 dims  — full combination
+#   ladder + no belief:    46 dims  — economy + army state, no spatial memory
+#   rich   + no belief:   323 dims  — adds shields, energy, creep, upgrades
+#   ladder + belief:    3,118 dims  — adds 3,072-dim spatial belief grid + scout reward
+#   rich   + belief:    3,395 dims  — full combination
 #
 # Scout reward (when belief=true) is embedded in each step's discounted return.
 # On MoveToBeacon it fires once then fades — likely noise; on Simple64 it
@@ -45,11 +42,13 @@ training_params:
   policy_type: sc2_reinforce
   obs_spec_preset: rich
   enable_belief: true
-  learning_rate: 0.1
+  learning_rate: 0.003        # 0.01 and up can push the clicks to the screen edges (#658)
   entropy_coeff: 0.01
   move_exploration_bonus: 0.005
-  hidden_sizes: [[16, 256, 256, 256, 16]]
   damage_taken_penalty: -0.2   # ablation for damage_taken_penalty
   policy_params:
+    hidden_sizes: [16, 256, 256, 256, 16]   # at the top level a list is a sweep
     gamma: 0.99
-    baseline: running_mean    # "none" disables baseline; rarely better for minigames
+    baseline: value           # "value" | "running_mean" | "none"
+    # gae_lambda: 0.95        # baseline "value" only
+    # spatial_std: 0.1        # std of the click position, fraction of the screen

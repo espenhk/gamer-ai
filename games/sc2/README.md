@@ -16,7 +16,8 @@ StarCraft II (PySC2) integration for the tmnf-ai reinforcement learning framewor
   - [Choosing a preset](#choosing-a-preset)
   - [Preset: `minigame` (15 dims)](#preset-minigame-15-dims)
   - [Preset: `ladder` (46 dims)](#preset-ladder-46-dims)
-  - [Preset: `rich` (103 dims)](#preset-rich-103-dims)
+  - [Preset: `rich` (323 dims)](#preset-rich-323-dims)
+  - [Preset: `move_attack` (74 dims)](#preset-move_attack-74-dims)
   - [Backward compatibility / weight migration](#backward-compatibility--weight-migration)
 - [Action space](#action-space)
 - [Rewards](#rewards)
@@ -40,6 +41,42 @@ StarCraft II (PySC2) integration for the tmnf-ai reinforcement learning framewor
 ---
 
 ## Installation
+
+### Headless Linux: one script
+
+On an x86_64 Linux machine (a cloud session, a VM),
+[`scripts/sc2_headless/install.sh`](../../scripts/sc2_headless/install.sh) does the whole
+installation: StarCraft II 4.10, the minigame maps and a Python 3.11 virtual environment
+with pinned packages ([`requirements.txt`](../../scripts/sc2_headless/requirements.txt)).
+
+```bash
+scripts/sc2_headless/install.sh --accept-eula      # default prefix /opt/sc2-headless
+source scripts/sc2_headless/env.sh                 # SC2PATH, SC2_PYTHON, one math thread
+"$SC2_PYTHON" scripts/long_run.py myrun --game sc2 --max-minutes 50
+```
+
+- `--accept-eula` (or `SC2_ACCEPT_EULA=1`) accepts Blizzard's
+  [AI and Machine Learning License](https://blzdistsc2-a.akamaihd.net/AI_AND_MACHINE_LEARNING_LICENSE.html),
+  which covers the download. Without it nothing is downloaded.
+- `--prefix DIR` installs elsewhere; then `source DIR/env.sh`. `--no-smoke-test` skips the
+  final check (start the game, play a few steps of MoveToBeacon).
+- It needs about 10 GB of free disk at the peak, and `python3.11` or `uv`. Without
+  `python3.11`, `uv` downloads one from `releases.astral.sh`, or else from `github.com`
+  (redirects to `release-assets.githubusercontent.com`).
+- If `curl` or `unzip` is missing and it runs as root, it installs them with `apt-get`,
+  after an `apt-get update`.
+- It downloads from `blzdistsc2-a.akamaihd.net` and PyPI (`pypi.org`,
+  `files.pythonhosted.org`). The game archive ships the minigame maps; only if one is
+  missing does it fetch PySC2's `mini_games.zip` from `github.com` (redirects to
+  `release-assets.githubusercontent.com`).
+- The game tries to send telemetry to `telemetry-in.battle.net`. A network that refuses
+  that host logs the refusals; the game runs all the same.
+- Safe to re-run: finished steps are skipped and an interrupted download resumes.
+- The environment has no torch or Stable-Baselines3; install them into it if a policy needs them.
+- In your own scripts, import `games.sc2` before `pysc2.env.sc2_env`: a bare PySC2 import
+  fails on Python 3.11 (see [Python dependencies](#python-dependencies)).
+
+The sections below are the manual steps, for other systems.
 
 ### SC2 binary
 
@@ -85,14 +122,15 @@ Key config parameters:
 | `screen_size` | `64` | Screen resolution in pixels |
 | `minimap_size` | `64` | Minimap resolution in pixels |
 | `in_game_episode_s` | `120.0` | Wall-clock seconds before truncation (use `600.0` for ladder maps) |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims). Unset = map-name default. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims, never a default), `"move_attack_split"` (84 dims, never a default), `"move_attack_targets"` (94 dims, never a default), `"move_attack_spread"` (96 dims, never a default). Unset = map-name default. |
+| `spread_line_params` | *(see [spread line](#spread-line-issue-691))* | `standoff_px`, `gap_px` and `hold` of the `spread_line` action. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channels for `sc2_cnn`. Concatenated with screen channels; requires `screen_size == minimap_size`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt mutation scale during the greedy phase. |
 | `patience` | `0` | Stop early if no improvement for this many consecutive sims (`0` = run all). |
 | `max_apm` | *(null)* | Actions-per-minute cap via rolling token-bucket. Unset = no limit. |
 | `apm_burst_s` | `2.0` | Token-bucket burst window in seconds (default allows ~2 s of burst). |
-| `enable_belief` | `false` | Activate fog-of-war belief + info-gain observation extension. Adds ~192 dims for default 8×8 grid. |
+| `enable_belief` | `false` | Activate fog-of-war belief + info-gain observation extension. Adds 3,072 dims with the shipped 32×32 grid. |
 
 ---
 
@@ -112,6 +150,45 @@ Default observation preset: `minigame` (15 dims).
 | `CollectMineralsAndGas` | Economy management minigame |
 | `BuildMarines` | Production-chain minigame |
 
+### Recommended action set per minigame
+
+For `sc2_genetic` and `sc2_cmaes` (the policies that take [`fn_subset`](#function-subset-fn_subset)).
+
+| Map | `obs_spec_preset` | `policy_params.fn_subset` | Evidence |
+|---|---|---|---|
+| `MoveToBeacon` | `minigame` | `minigame_move` | trained well above random ([benchmark](#minigame-benchmark-issue-486)) |
+| `CollectMineralShards` | `move_attack_targets` | `[no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]` plus the [starting prior](#starting-prior-initial_fn_bias) | 92 from a hand-set `move_target_0` start; not shown from the default start |
+| `FindAndDefeatZerglings` | `move_attack` | `minigame_move` | untested |
+| `DefeatRoaches` | `move_attack_targets` | `minigame_targets` | untested |
+| `DefeatZerglingsAndBanelings` | `move_attack_spread` | `minigame_spread` plus `initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}` ([spread line](#spread-line-issue-691)) | 129 ± 49 from the start of the search, without training (20 episodes; attacking as one ball scored 36) |
+| `CollectMineralsAndGas` | `minigame` | unset (`all`) | untested |
+| `BuildMarines` | `minigame` | unset (`all`) | untested |
+
+**Attack orders are masked on `CollectMineralShards`** (issue #667). An attack order on a mineral
+shard does not move the marines: hand-set aiming weights scored 96.5 with `Move_screen` and 4.0 with
+`Attack_screen`. There, `Attack_screen`, `Attack_minimap` and `attack_target_j` are left out of
+`info["available_fn_ids"]` / `info["available_target_fn_ids"]` for every policy, and one that arrives
+anyway is sent as `no_op`. Function rows are kept, so saved weights load unchanged, but a saved policy
+that chose an attack now takes its next-best function (which may be `no_op` or `select_army`):
+re-score it. A `--bc` policy cloned from replays that attack-ordered is affected the same way.
+`MoveToBeacon` is **not** masked: an attack order moves the marine to the beacon (scripted
+`Attack_screen` scored 29, `Move_screen` 27, one episode each). A finished `long_cmaes_mtb` champion,
+which plays `Attack_screen` on 239 of 240 steps, scored 13, 24, 21, 16 and 2 (mean 15.2).
+
+**Why target orders on `CollectMineralShards`.** With the `x` / `y` head, `x = sigmoid(k * target_0_x)`
+scored 96.5 at k = 2.4 but 38.8 at 2.0 and 14.8 at 3.0: a click a few pixels short leaves the marines
+short of the shard, the inputs stop changing and the same click repeats. Two CMA-ES arms over `x` / `y`
+scored 6 and 9, random play 13 and a scripted nearest-shard player 95 (30 episodes each). Starting
+such a run logs a warning. `move_target_j` showed no such stuck case in the
+[in-game check on #649](https://github.com/espenhk/gamer-ai/issues/649): 96% of 124 orders collected
+the shard, and no click was repeated without the score changing in 224 consecutive orders.
+
+**Ties.** Where function scores tie, as with CMA-ES's all-zero initial mean, the policy takes
+`move_target_0`, else `Move_screen`, else the first function that is not `no_op` (it used to take
+`no_op` for ever). Only exact ties with `no_op` change. This does not move the start of a search:
+CMA-ES evaluates candidates sampled around the mean, not the mean, and for those use the starting
+prior below.
+
 ### Ladder maps
 
 Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simple64`, `AbyssalReef`) runs the agent against a built-in bot and uses the extended observation that adds economy, score-cumulative and minimap-visibility features.
@@ -120,7 +197,7 @@ Default observation preset: `ladder` (46 dims). Any standard 1v1 map (e.g. `Simp
 
 ## Observation space
 
-The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Three named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), and `rich` (103 dims, opt-in superset).
+The flat observation vector is assembled per step from PySC2's structured fields (`obs.player`, `obs.score_cumulative`, `obs.feature_screen`, `obs.feature_minimap`, `obs.feature_units`, `obs.available_actions`). Seven named **presets** decide which feature blocks land in the vector — `minigame` (15 dims), `ladder` (46 dims, default for non-minigame maps), `rich` (323 dims, opt-in superset), `move_attack` (74 dims, opt-in, for the move-and-attack minigames) and `move_attack_split` (84 dims, `move_attack` plus what is selected, for [slot selection](#slot-selection-issue-641)) `move_attack_targets` (94 dims, for [target orders](#target-orders-issue-649)) and `move_attack_spread` (96 dims, for the [spread line](#spread-line-issue-691)).
 
 ### How a step's observation is built
 
@@ -138,7 +215,11 @@ Set `obs_spec_preset` in `games/sc2/config/training_params.yaml` (or the per-exp
 ```yaml
 # obs_spec_preset: minigame   # 15 dims — default for the 7 minigames
 # obs_spec_preset: ladder     # 46 dims — default for ladder maps
-obs_spec_preset: rich         # 103 dims — research-tier superset
+obs_spec_preset: rich         # 323 dims — research-tier superset
+# obs_spec_preset: move_attack  # 74 dims — unit slots and nearest targets
+# obs_spec_preset: move_attack_split  # 84 dims — the same plus which slots are selected
+# obs_spec_preset: move_attack_targets  # 94 dims — targets ranked from the selection, plus busy flags
+# obs_spec_preset: move_attack_spread  # 96 dims — the same plus the spread_line state
 ```
 
 Leave it unset for the historic map-based default. Setting `rich` explicitly upgrades any map (including minigames) to the full superset.
@@ -210,7 +291,7 @@ Default for non-minigame maps. Adds the supply/economy split, minimap stats, the
 
 **Block view:** minigame (15) + player extras (5) + minimap summary (7) + score-cumulative (13) + screen HP (3) + top-K counts (2) + alerts (1) = 46.
 
-### Preset: `rich` (103 dims)
+### Preset: `rich` (323 dims)
 
 Full superset for research / ablation / CNN-conditioning experiments.
 
@@ -242,38 +323,81 @@ Full superset for research / ablation / CNN-conditioning experiments.
 | 68 | `topk_enemy_0_hp_ratio` | 1 | Top-1 closest enemy: HP / max HP |
 | 69 | `topk_enemy_1_hp_ratio` | 1 | Top-2 closest enemy: HP / max HP |
 | 70 | `topk_enemy_2_hp_ratio` | 1 | Top-3 closest enemy: HP / max HP |
-| 71–76 | `available_fn_{0..5}` | 1 | Binary mask of currently-available SC2 function ids |
-| 77–82 | `last_fn_{0..5}` | 1 | One-hot of the last *executed* fn_idx (post-fallback) |
-| 83 | `enemy_count_Marine` | 50 | Enemy count of unit type Marine |
-| 84 | `enemy_count_SCV` | 50 | Enemy count of unit type SCV |
-| 85 | `enemy_count_Zergling` | 50 | Enemy count of unit type Zergling |
-| 86 | `enemy_count_Drone` | 50 | Enemy count of unit type Drone |
-| 87 | `enemy_count_Probe` | 50 | Enemy count of unit type Probe |
-| 88 | `enemy_count_Stalker` | 50 | Enemy count of unit type Stalker |
-| 89 | `enemy_count_Roach` | 50 | Enemy count of unit type Roach |
-| 90 | `enemy_count_Mutalisk` | 50 | Enemy count of unit type Mutalisk |
-| 91 | `screen_self_shield_mean` | 100 | Mean shield of friendly units on screen |
-| 92 | `screen_enemy_shield_mean` | 100 | Mean shield of enemy units on screen |
-| 93 | `screen_self_energy_mean` | 200 | Mean energy of friendly units on screen |
-| 94 | `minimap_creep_frac` | 1 | Fraction of minimap covered by Zerg creep |
-| 95 | `upgrade_count` | 30 | Number of completed upgrades |
-| 96 | `build_queue_size` | 20 | Units/structures currently under construction |
-| 97 | `cargo_count` | 10 | Units currently in transports |
-| 98 | `selected_avg_shields` | 100 | Mean shield of currently selected units |
-| 99 | `selected_avg_energy` | 200 | Mean energy of currently selected units |
-| 100 | `screen_visibility_frac` | 1 | Fraction of screen tiles currently visible |
-| 101 | `screen_unit_density_aa_mean` | 16 | Mean anti-air unit density across screen |
-| 102 | `self_weapon_cooldown_mean` | 50 | Mean weapon cooldown for friendly units (0 = all ready) |
+| 71–186 | `available_fn_{0..115}` | 1 | Binary mask of currently-available SC2 function ids |
+| 187–302 | `last_fn_{0..115}` | 1 | One-hot of the last *executed* fn_idx (post-fallback) |
+| 303 | `enemy_count_Marine` | 50 | Enemy count of unit type Marine |
+| 304 | `enemy_count_SCV` | 50 | Enemy count of unit type SCV |
+| 305 | `enemy_count_Zergling` | 50 | Enemy count of unit type Zergling |
+| 306 | `enemy_count_Drone` | 50 | Enemy count of unit type Drone |
+| 307 | `enemy_count_Probe` | 50 | Enemy count of unit type Probe |
+| 308 | `enemy_count_Stalker` | 50 | Enemy count of unit type Stalker |
+| 309 | `enemy_count_Roach` | 50 | Enemy count of unit type Roach |
+| 310 | `enemy_count_Mutalisk` | 50 | Enemy count of unit type Mutalisk |
+| 311 | `screen_self_shield_mean` | 100 | Mean shield of friendly units on screen |
+| 312 | `screen_enemy_shield_mean` | 100 | Mean shield of enemy units on screen |
+| 313 | `screen_self_energy_mean` | 200 | Mean energy of friendly units on screen |
+| 314 | `minimap_creep_frac` | 1 | Fraction of minimap covered by Zerg creep |
+| 315 | `upgrade_count` | 30 | Number of completed upgrades |
+| 316 | `build_queue_size` | 20 | Units/structures currently under construction |
+| 317 | `cargo_count` | 10 | Units currently in transports |
+| 318 | `selected_avg_shields` | 100 | Mean shield of currently selected units |
+| 319 | `selected_avg_energy` | 200 | Mean energy of currently selected units |
+| 320 | `screen_visibility_frac` | 1 | Fraction of screen tiles currently visible |
+| 321 | `screen_unit_density_aa_mean` | 16 | Mean anti-air unit density across screen |
+| 322 | `self_weapon_cooldown_mean` | 50 | Mean weapon cooldown for friendly units (0 = all ready) |
 
-**Block view:** ladder (46) + per-unit-type counts (8) + screen quadrants (8) + top-3 closest enemies × {rel_x, rel_y, hp_ratio} (9) + available-actions mask (6) + last-action one-hot (6) + enemy unit-type counts (8) + shield/energy means (3) + creep (1) + economy pipeline (3) + selected extras (2) + screen visibility (1) + anti-air density (1) + weapon cooldown (1) = 103.
+**Block view:** ladder (46) + per-unit-type counts (8) + screen quadrants (8) + top-3 closest enemies × {rel_x, rel_y, hp_ratio} (9) + available-actions mask (116) + last-action one-hot (116) + enemy unit-type counts (8) + shield/energy means (3) + creep (1) + economy pipeline (3) + selected extras (2) + screen visibility (1) + anti-air density (1) + weapon cooldown (1) = 323.
 
 > The unit-type lookup uses `pysc2.lib.units` lazily — when PySC2 isn't installed (e.g. CI), the eight `unit_count_*` and `enemy_count_*` features stay at zero and the rest of the preset still works.
 
 > Before #581 the `available_fn_*` inputs were always 0 on a real install. `rich` champions saved before that fix may behave differently now: retrain them.
 
+### Preset: `move_attack` (74 dims)
+
+For `MoveToBeacon`, `CollectMineralShards`, `DefeatRoaches`, `DefeatZerglingsAndBanelings` and `FindAndDefeatZerglings` (issue #637). Own units are described one by one instead of as one centre point, which pushes a policy to move the army as one ball. It has no economy, supply, upgrade, build-queue or creep inputs. It is never a map default, and it is not a superset of the other presets: weights trained under them do not carry over.
+
+```yaml
+obs_spec_preset: move_attack
+policy_params:
+  fn_subset: minigame_move    # sc2_genetic / sc2_cmaes
+```
+
+| # | Name | Description |
+|---|---|---|
+| 0–39 | `own_{i}_count`, `own_{i}_x`, `own_{i}_y`, `own_{i}_hp` | 10 own-unit slots. `count` is 0 for an empty slot, 1 for a single unit, more for a cluster; `hp` is mean HP / max HP |
+| 40–64 | `target_{i}_present`, `_x`, `_y`, `_hp`, `_baneling` | 5 nearest targets, `target_0` closest |
+| 65 | `selected_count` | Units selected (scale 50) |
+| 66 | `self_weapon_cooldown_mean` | Mean own weapon cooldown (scale 50) |
+| 67 | `screen_visibility_frac` | Fraction of screen tiles currently visible |
+| 68–71 | `available_fn_{0..3}` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` available. `available_fn_0` is always 1, so it also acts as the constant input the linear policies lack |
+| 72–73 | `minimap_enemy_cx`, `minimap_enemy_cy` | As in the other presets (scale 64; neutral objective on `MoveToBeacon` / `CollectMineralShards`) |
+
+All other scales are 1.
+
+**Positions** are screen positions mapped to -1 (left / top) … 1 (right / bottom), 0 at the centre, so `action_x = (obs_x + 1) / 2`. A sigmoid head copies a position roughly with a weight of about 2 on it (`sigmoid(2v)` is within 0.12 of `(v + 1) / 2`). Targets are absolute for the same reason: the click is absolute.
+
+**Own-unit slots.** Own units on screen only (PySC2 `feature_units`).
+
+- Up to 10 units: one slot per unit, at its exact position.
+- More than 10: the two closest groups are merged until 10 are left (centroid linkage); each slot is a cluster centroid. About 0.25 ms per step for 25 units and 8 ms for 200.
+- **Slot order** is kept from step to step by unit tag: a slot keeps its unit, and a cluster takes the slot it shares most units with. When a cluster splits, the larger part keeps the slot, and one anchor member decides ties. A fixed spatial order was rejected because units would change slot every time one passed another.
+- **Clusters still churn.** Above 10 units, marching units change slot in about a fifth to a third of unit-steps in simulation: pixel rounding changes which units get merged, and tags cannot remove that.
+- **Tags** come from PySC2's `raw_units` (`feature_units` has `tag = 0`), which this preset alone requests (`use_raw_units`); the action interface is unchanged. It costs PySC2 about 0.4 ms per step at 30 units and 1.4 ms at 120. Without tags, groups are matched by position, and a tight group that moves several pixels per step mixes its slots up.
+- The tracker stores one position and the member tags per slot and is cleared at episode reset.
+
+**Targets** are enemy units, plus neutral ones on `MoveToBeacon` and `CollectMineralShards`. "Nearest" is the distance to the closest own unit (not to the army's centre), or to the screen centre when no own unit is visible. Five covers all four Banelings of `DefeatZerglingsAndBanelings` when they are the closest; if Zerglings are closer, some Banelings are left out.
+
+**Size.** Weight counts per preset are in the two tables under
+[Covariance: full or diagonal](#covariance-full-or-diagonal). Use `fn_subset: minigame_move` for the
+evolutionary policies: CMA-ES keeps a full covariance matrix, which needs about 14 MiB at 444 weights and 5.1 GiB at 8,732. 444 is still five times the 15-dim search, so expect slower convergence. The tabular policies are not suited to 74 dims. No training run has used this preset yet.
+
+**Actions.** `fn_subset: minigame_move` orders whatever is selected, which after `select_army` is everyone. To order single units or clusters, see [slot selection](#slot-selection-issue-641).
+
+**Camera.** Units and targets off screen are not listed.
+
 ### Backward compatibility / weight migration
 
-- Existing minigame champions (15-dim) keep loading under any preset because the minigame block is the prefix of all three presets and `WeightedLinearPolicy.from_cfg` / `SC2MultiHeadLinearPolicy.from_cfg` default missing weights to zero.
+- Existing minigame champions (15-dim) keep loading under `minigame`, `ladder` and `rich` because the minigame block is the prefix of those three presets and `WeightedLinearPolicy.from_cfg` / `SC2MultiHeadLinearPolicy.from_cfg` default missing weights to zero.
 - Existing pre-#126 ladder champions (21-dim) load against the new 46-dim ladder spec the same way: weights for the new feature names initialise to zero, weights for the original 21 keys load unchanged.
 - Pre-#122 weight files with `spatial_{0..8}_weights` keys are silently ignored; the new `x_weights` / `y_weights` initialise to zero (sigmoid head emits the centre of the screen until training drifts the weights).
 
@@ -300,13 +424,13 @@ Set `enable_belief: true` in `training_params.yaml` to activate the belief + inf
 enable_belief: true
 ```
 
-This adds **~192 extra dims** to the chosen preset (value + confidence per 8×8 minimap cell + staleness per cell, by default). The belief module tracks last-known enemy supply per region and decays confidence exponentially over time. A small intrinsic scouting reward (`scout_drive_weight` in `belief_config.yaml`) incentivises the agent to visit stale regions.
+This adds **three extra dims per minimap cell** to the chosen preset (value, confidence and staleness): 3,072 with the shipped 32×32 `region_grid`. The belief module tracks last-known enemy supply per region and decays confidence exponentially over time. A small intrinsic scouting reward (`scout_drive_weight` in `belief_config.yaml`) incentivises the agent to visit stale regions.
 
 Belief parameters live in `games/sc2/config/belief_config.yaml`:
 
 | Key | Default | Description |
 |---|---|---|
-| `region_grid` | `[8, 8]` | Minimap partition (rows × cols); determines belief vector length |
+| `region_grid` | `[32, 32]` | Minimap partition (rows × cols); determines belief vector length |
 | `decay_tau` | `30.0` | Confidence half-life in seconds |
 | `scout_drive_weight` | `0.1` | Coefficient on intrinsic per-step scouting reward |
 | `scout_horizon_s` | `60.0` | Seconds until a region reaches full staleness |
@@ -328,21 +452,175 @@ Continuous: `Box([0, 0, 0, 0], [5, 1, 1, 1], shape=(4,))`
 
 `SC2MultiHeadLinearPolicy` (the `sc2_genetic` default) emits **continuous** `(x, y)` via a sigmoid head, so it can target any pixel on the screen rather than collapsing onto a fixed grid (issue #122).
 
-Tabular / discrete-output policies (`epsilon_greedy`, `mcts`, `neural_dqn`, `reinforce`, the discrete LSTM head) read from `DISCRETE_ACTIONS` in `games/sc2/actions.py`, which has `2 + N×N` rows (default `N = SCREEN_GRID_RESOLUTION = 8`, so 66 rows):
+Tabular / discrete-output policies (`epsilon_greedy`, `ucb_q`, `sc2_neural_dqn`, the discrete LSTM head) read from `DISCRETE_ACTIONS` in `games/sc2/actions.py`, which has `2 + N×N` rows (default `N = SCREEN_GRID_RESOLUTION = 8`, so 66 rows):
 
 - Row 0: `no_op` (issue #127 — required for "stand still and shoot" tactics)
 - Row 1: `select_army` (also the warmup action; the deferred-action queue described below auto-emits it when a chosen action requires any unit selected and none is)
 - Rows 2…65: `Move_screen` to each cell centre of an 8×8 grid covering the screen at one-cell-per-8-pixels granularity
 
-**Tech-tree-gated mask + deferred-action queue (issue #346).** Every fn_idx has a `Preconditions` record in [`games/sc2/tech_tree.py`](tech_tree.py) with (a) required buildings (OR-sets in DNF form, e.g. `Spire` needs `Lair OR Hive`), (b) required upgrades/research, (c) required selection type (none, any unit, or one of a named set of unit-types). `info["available_fn_ids"]` is now race ∩ PySC2 `available_actions` ∩ tech-tree ∩ selection-filtered, so an action like `Build_FusionCore_screen` is masked off until a Starport actually exists on the map. The PySC2 part describes the current selection only, so it is applied to an action only when its selection requirement is already met; an action that still needs a `select_*` stays in the mask on the tech tree alone and goes through the deferred-action queue (an action that any unit can run is dropped when there is nothing to select). `Train_Viking_quick`, `Train_Ravager_quick`, `Train_BroodLord_quick` and `Train_Lurker_quick` do not exist in PySC2: they are logged once at start-up and always masked out. PySC2's `available_actions` is documented to check unit/ability requirements but **not** building prerequisites or arguments (PySC2 issues [#163](https://github.com/google-deepmind/pysc2/issues/163), [#291](https://github.com/google-deepmind/pysc2/issues/291)) — this hardcoded table closes that gap. Previous race-only filtering (PR #311) and reactive `select_army` substitution (PRs #307, #322) have been removed; their job is now done by the mask plus the queue.
+**Tech-tree-gated mask + deferred-action queue (issue #346).** Every fn_idx has a `Preconditions` record in [`games/sc2/tech_tree.py`](tech_tree.py) with (a) required buildings (OR-sets in DNF form, e.g. `Spire` needs `Lair OR Hive`), (b) required upgrades/research, (c) required selection type (none, any unit, or one of a named set of unit-types). `info["available_fn_ids"]` is now race ∩ PySC2 `available_actions` ∩ tech-tree ∩ selection-filtered, so an action like `Build_FusionCore_screen` is masked off until a Starport actually exists on the map. The PySC2 part describes the current selection only, so it is applied to an action only when its selection requirement is already met; an action that still needs a `select_*` goes through the deferred-action queue and stays in the mask only when that selection can be made (`select_army`, `select_idle_worker`, or a `select_point` on a unit of the right type that is on screen). A producer that is not on screen therefore hides its `Train_*` actions. PySC2 spells four names differently (`Train_Viking_quick` is `Train_VikingFighter_quick`; `Train_Ravager_quick`, `Train_BroodLord_quick` and `Train_Lurker_quick` are `Morph_*`): `PYSC2_NAMES` in [`games/sc2/actions.py`](actions.py) translates them. fn_idx 106 and 115 are both `Morph_BroodLord_quick`. PySC2's `available_actions` is documented to check unit/ability requirements but **not** building prerequisites or arguments (PySC2 issues [#163](https://github.com/google-deepmind/pysc2/issues/163), [#291](https://github.com/google-deepmind/pysc2/issues/291)) — this hardcoded table closes that gap. Previous race-only filtering (PR #311) and reactive `select_army` substitution (PRs #307, #322) have been removed; their job is now done by the mask plus the queue.
 
-When the policy emits an action whose selection requirement is unmet, `SC2Client._resolve_action()` emits the right `select_*` *this* tick and stores the original action in a 1-slot deferred-action FIFO so it replays *next* tick. The selector prefers `select_idle_worker` for Build actions, but falls back to `select_point` on a visible worker when no worker is idle (every SCV is mining/building) — issue #346 specifically required workers that aren't idle to still be selectable. For Train_* and Morph_* the resolver `select_point`s the producing building (Barracks, Stargate, Lair, …) cached from `feature_units` each step. A 1-step `select_army` warmup is still issued at the start of every episode (via `SC2Adapter.build_warmup`).
+When the policy emits an action whose selection requirement is unmet, `SC2Client._resolve_action()` emits the right `select_*` *this* tick and stores the original action in a 1-slot deferred-action FIFO so it replays *next* tick. The selector prefers `select_idle_worker` for Build actions, but falls back to `select_point` on a visible worker when no worker is idle (every SCV is mining/building) — issue #346 specifically required workers that aren't idle to still be selectable. For Train_* and Morph_* the resolver `select_point`s the producing building (Barracks, Stargate, Lair, …) cached from `feature_units` each step; with none on screen the action is not offered. A 1-step `select_army` warmup is still issued at the start of every episode (via `SC2Adapter.build_warmup`).
 
 When DEBUG logging is enabled, `SC2Client` also dumps a readable game-state snapshot every ~10 s of wall-clock time: currently-owned friendly units (counts), currently-owned buildings, completed upgrades/research, currently-selected unit type, and the available action set with the unit/building each action needs selected. This makes it easy to verify the mask is doing the right thing without tailing 22.4 obs/s of raw step logs.
 
 **Refinery target snap (issue #402).** `Build_Refinery_screen`, `Build_Assimilator_screen`, and `Build_Extractor_screen` only succeed when the target pixel sits on a vespene geyser; the policy's continuous `(x, y)` almost never lines up. `SC2Client` tracks every visible neutral vespene geyser each step (`alliance == 3` rows in `feature_units` whose unit-type name is in `GEYSER_NAMES`) and, before issuing the PySC2 call, rewrites the target coordinates of any Refinery-style action to the nearest cached geyser. Geysers with a refinery already on top vanish from the neutral list (the friendly building takes their place), so occupied geysers are implicitly excluded. When no geyser is on screen the action passes through unchanged — PySC2 will then no-op it, identical to the pre-snap behaviour.
 
+### Slot selection (issue #641)
+
+`select_slot_0` … `select_slot_9` select the unit or cluster in that own-unit slot; the next `Move_screen` / `Attack_screen` then orders only those units, and `select_army` goes back to the whole army. Opt-in:
+
+```yaml
+policy_type: sc2_cmaes            # or sc2_genetic
+obs_spec_preset: move_attack_split
+policy_params:
+  fn_subset: minigame_split       # no_op, select_army, Move_screen, Attack_screen, select_slot_0..9
+```
+
+**`move_attack_split` (84 dims)** is `move_attack` (inputs 0–73, unchanged) plus `own_{i}_selected` (inputs 74–83): the share of slot `i`'s units that are selected. It is a separate preset so that weights already saved under `move_attack` keep their shape. Slot actions are rejected with a preset that has no slots. Plain `move_attack` has them, so it is accepted too, but the policy then sees only how many units are selected (`selected_count`), not which slots.
+
+**Translation** (`SC2Client`, from the slot tracker's last observation):
+
+- One unit: `select_point` on the unit's screen position.
+- A cluster: `select_rect` over the bounding box of its members (widened by one pixel each way if they all share one pixel). **The box also selects other own units inside it**, which is likely when clusters interleave. Nothing prevents this; `own_{i}_selected` shows the policy what was actually selected. Clusters only exist above 10 own units.
+- Empty slot: masked out of the policy's action choice (`info["available_slot_fn_ids"]`); if one still arrives it is a `no_op`, never a click.
+- **Overlap.** A click selects one unit. When two units are on the same pixel the game decides which, so one of the two slots may not be selectable on its own. Neither this nor the units a box catches has been checked in a running game.
+
+**Why ten functions rather than one with a slot argument.** The action stays `[fn_idx, x, y, queue]`, each empty slot can be masked on its own, and the existing argmax head needs no change. A single slot output would be a number cut into ten bins, which puts an order on the slots that means nothing and cannot skip empty ones. PySC2 raw actions (`Move_pt` with `unit_tags`) would need no selection step, but `use_raw_actions` replaces the whole screen interface, so it is not used.
+
+**Cost.** Every function row is one weight per input: `minigame_split` is (14 + 2) × 84 = 1,344 weights, against 444 for `move_attack` with `minigame_move`. CMA-ES keeps a 1,344² covariance matrix (about 124 MiB at its peak) and adapts it slowly. A list with only the slots a map can fill is cheaper, e.g. two marines on `CollectMineralShards`: `[no_op, select_army, Move_screen, select_slot_0, select_slot_1]` = 588.
+
+**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit"; [target orders](#target-orders-issue-649) add that. No training run has used these actions yet. The open work (in-game check, slot actions for other policies, an equal-budget comparison) is tracked in [#649](https://github.com/espenhk/gamer-ai/issues/649).
+
+**Other policies.** Only `sc2_genetic` and `sc2_cmaes` take `fn_subset`. The function table, `fn_subset: all` (116 functions), `DISCRETE_ACTIONS` and the rich preset are unchanged, so no other policy can emit a slot action or target order. A replay's `select_point` still clones as `select_point`; no replay action maps to `select_slot_*`, so with `--bc` those rows start at zero.
+
 ---
+
+### Target orders (issue #649)
+
+The linear policies have one `x` / `y` head for all functions, so after [selecting a slot](#slot-selection-issue-641) they cannot say "go to the shard nearest this marine". Ten more opt-in functions can:
+
+| Function | Sends | To |
+|---|---|---|
+| `move_target_0` … `move_target_4` | `Move_screen` | the j-th nearest target to the selected units |
+| `attack_target_0` … `attack_target_4` | `Attack_screen` | the same target |
+
+```yaml
+# training_params.yaml
+obs_spec_preset: move_attack_targets
+policy_params:
+  fn_subset: minigame_targets     # minigame_split plus the ten functions above
+  # or a short list for two marines on CollectMineralShards:
+  # fn_subset: [no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]
+```
+
+So `select_slot_0`, `move_target_0`, `select_slot_1`, `move_target_0` sends two marines to the shard nearest each.
+
+**`move_attack_targets` (94 dims)** has the inputs of `move_attack_split`, in the same order and under the same names, with two differences:
+
+- `target_{j}_*` (and so `move_target_{j}`) ranks targets by distance to the **selected** own units, to the nearest of them if several are selected, and to any own unit if none is. With the whole army selected this is the `move_attack` ranking.
+- It adds `own_{i}_busy` (inputs 84–93): the share of slot `i`'s units that have an order. A linear policy has no memory, so without it nothing says that the selected marine has already been sent and the next one is due.
+
+**Translation** (`SC2Client`): the click is the pixel of target `j` in the last observation; the action's `x` / `y` are ignored. Reward shaping and analytics see what was sent (`action_fn_idx` 2 or 3 and the real click); the action counts keep the function's own name.
+
+**Mask.** A function is offered only while target `j` exists and PySC2 lists `Move_screen` / `Attack_screen` (`info["available_target_fn_ids"]`). `attack_target_j` is never offered on [`CollectMineralShards`](#recommended-action-set-per-minigame). One that arrives anyway, or under another preset, is a `no_op`. The functions are rejected at start-up without this preset, because the other presets rank targets differently.
+
+**Weights** (CMA-ES or genetic, per function row one weight per input, plus the two `x` / `y` rows):
+
+| Choice | Function rows | on 84 inputs | on 94 inputs |
+|---|---:|---:|---:|
+| `minigame_split` (slots only) | 14 | 1,344 | 1,504 |
+| `minigame_targets` | 24 | 2,184 | 2,444 |
+| two marines, list above | 6 | 672 | 752 |
+
+(84 is `move_attack_split`, shown for comparison; target orders need the 94-input preset.)
+
+**Designs not taken.**
+
+- *One compound "slot i: go to its nearest target" function.* 10 rows (20 with an attack form), so no cheaper. It takes two game steps per order, can never pick the second-nearest target, so two units with the same nearest target cannot be told apart, and it writes the greedy split into the action. What would be left to learn is which slot to order and when.
+- *The `x` / `y` head as an offset from the selected slot.* No extra rows, but the offset to a target is a product of "which slot is selected" and positions, which a linear head cannot form. With selection-ranked targets in the observation, the existing absolute head can copy `target_0_x` / `_y` only approximately (a sigmoid is not a straight line), and shards are a few pixels wide.
+
+**What is scripted and what is learned.** `move_target_0` does the pathing: the nearest shard to a selected marine needs no learning. The policy still has to learn which slot to select, when to order and when to leave it, which target rank (two marines can have the same nearest shard, and nothing in the observation says where the other one is heading), move or attack, and, with `Move_screen` still in the subset, where to run from Banelings. Hand-set weights in `tests/test_sc2_target_orders.py` show that a linear policy can express the two-marine split; no run has shown that training finds it.
+
+**Checked in a running game** ([#649](https://github.com/espenhk/gamer-ai/issues/649)): the click on a
+shard and on a roach, `order_length` behind `own_{i}_busy`, and `attack_target_0` on a shard (no
+movement in 12 trials). **Not settled**: whether a move onto a unit follows it once it walks away.
+
+**Other policies.** Only `sc2_genetic` and `sc2_cmaes`. With `--bc`, no replay action maps to a target order, so those rows start at zero.
+
+### Spread line (issue #691)
+
+`spread_line` sends the own units to a line in front of the enemy. A scripted
+player that did this at every wave of `DefeatZerglingsAndBanelings` scored
+129 ± 49, spreading once scored 70 ± 7 and attacking as one ball 36 ± 16
+(20 episodes each, issue #639). "`spread_line` when offered, else
+`attack_target_0`" scores 129.2 ± 49.3 in the game, the same as the script seed
+by seed (SC2 4.10, 20 episodes).
+
+```yaml
+# training_params.yaml
+map_name: DefeatZerglingsAndBanelings
+obs_spec_preset: move_attack_spread
+# spread_line_params: {standoff_px: 18, gap_px: 9, hold: true}
+policy_params:
+  fn_subset: minigame_spread
+  initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}
+```
+
+One action id covers the whole manoeuvre, and each use sends at most one order:
+
+1. For each own unit in turn: select it, then on the next use move it to its
+   point. If another order (not `no_op`) comes in between, the unit is selected
+   again.
+2. While any unit has an order, wait (`no_op`), so that an attack order does not
+   pull the line apart or restart a fight. Between waves it also waits. Units
+   that block each other keep a move order for ever, so after 5 observations in
+   which no own unit moved and none had a weapon cooldown, orders are no longer
+   waited for.
+3. Reselect the army, so that the next order goes to every unit.
+
+Then the action is masked until a unit gets an order again (it waits through it)
+or a new wave appears. A policy that picks `spread_line` whenever it is offered
+and `attack_target_0` otherwise therefore plays the measured script, with one
+difference: the script attacked the nearest baneling first, `attack_target_0`
+attacks the nearest target. In the game this made no difference (10 episodes).
+The bias above starts a search from that policy.
+
+The line stands `standoff_px` short of the enemy centroid, perpendicular to the
+line between the two centroids, with `gap_px` between units, ordered by where
+each unit already stands along it. It is planned at the first use of a wave; a
+wave is new when the visible enemy count rises by more than 3 in one step.
+
+| `spread_line_params` key | Default | Meaning |
+|---|---|---|
+| `standoff_px` | 18 | Distance from the enemy centroid to the line, in pixels of a 64-pixel screen (scaled with `screen_size`) |
+| `gap_px` | 9 | Distance between neighbouring units, same unit |
+| `hold` | true | `false`: no waiting; the army is reselected and the action masked as soon as the last unit is ordered |
+
+The 9-pixel gap and 18-pixel standoff are the measured values. `hold: false`
+scored 81.0 ± 19.7, against 138.9 with `hold` on the same 10 seeds.
+
+The action needs visible enemies. The adapter rejects it on the minigames that
+have none (`MoveToBeacon`, `CollectMineralShards`, `BuildMarines`,
+`CollectMineralsAndGas`). On a map where the enemy is not visible at the start
+(`FindAndDefeatZerglings`) it only waits until an enemy comes on screen, so use
+`hold: false` there or leave it out.
+
+**`move_attack_spread` (96 dims)** is `move_attack_targets` (inputs 0–93,
+unchanged) plus `spread_unplaced` (own units not yet ordered to the line, scaled
+by 10) and `spread_available` (1 while the action is offered).
+
+`minigame_spread` is `Move_screen` (the retreat: the policy chooses the point),
+`attack_target_0` and `spread_line`: 3 functions and 480 weights under
+`sc2_cmaes`, against 2,444 for `minigame_targets`. It needs no `select_army`
+(step 3 reselects) and no `no_op` (step 2 waits). A `Move_screen` while
+`spread_line` is waiting moves only the selected units, which until step 3 is the
+last unit placed.
+
+A ready-made run is in `config/long_cmaes_dzb_spread.yaml`.
+
+Replay extraction for behaviour cloning leaves the two spread inputs at 0, and
+demonstrations never contain the action.
 
 ## Rewards
 
@@ -477,7 +755,7 @@ Both use `n_sims: 100`. Sweep axes are written as top-level `training_params` li
 python grid_search.py games/sc2/config/gs_minigame_benchmark.yaml --game sc2 --no-interrupt
 python grid_search.py games/sc2/config/gs_minigame_benchmark_cmaes.yaml --game sc2 --no-interrupt
 
-# 2. Score each champion over 100 fresh episodes (no weight updates, not real-time, no rendering)
+# 2. Score each champion over 100 fresh, unseeded episodes (no weight updates, not real-time, no rendering)
 python -m games.sc2.benchmark score experiments/sc2/sc2_*/*/gs_sc2_minigame_bench*/*/  # long runs: experiments/sc2/sc2_*/*/long_*/
 
 # 3. Table: best run per map and policy against the published scores
@@ -485,6 +763,61 @@ python -m games.sc2.benchmark report experiments/sc2 --output benchmark_table.md
 ```
 
 `score` writes `results/benchmark_score.json` into each experiment directory; a directory it cannot score is logged and skipped, and the command then exits non-zero. A `long_*` run is one directory: `experiments/sc2/sc2_genetic/MoveToBeacon/long_genetic_mtb`. Use it rather than `--eval` for benchmarking: `--eval` runs in real time (two minutes per episode). `report` marks a row **preliminary** when the run recorded fewer than 2,000 training episodes or was scored over fewer than 100, **partial budget** when it recorded fewer than its `training_params.yaml` asks for, and **no usable result** when its mean is at or below random play. It picks the best run by that same score, so with many runs per map the winner is biased upward a little; re-score it once more before quoting it.
+
+### Seeded evaluation and paired comparison
+
+There are two kinds of score, and they are not interchangeable:
+
+| Command | Episodes | Written to | Use it for |
+|---|---|---|---|
+| `score <dir>...` (default) | `--episodes` (100) fresh, **unseeded** | `results/benchmark_score.json` | the `report` table against published means |
+| `score <dir> --seeds N --out <file>` | the **fixed seeds** `--seed-start` .. `--seed-start + N - 1` (default start 100000) | one JSON line per episode in `<file>` | long-run reports; comparing policies on the same episodes |
+
+```bash
+# 100 seeded episodes of the champion; replay the first 3 and fail on any difference
+python -m games.sc2.benchmark score <experiment_dir> --seeds 100 --out champion.jsonl --verify 3
+python -m games.sc2.benchmark score <experiment_dir> --seeds 100 --out mean.jsonl --eval-model mean
+
+# Paired comparison on the same seeds (B minus A)
+python -m framework.compare_eval champion.jsonl mean.jsonl --out comparison.json
+```
+
+- `--eval-model final` (default) plays the saved champion, `policy_weights.yaml`; `mean` plays the search mean,
+  `policy_weights_mean.yaml`, where the policy saves one. An `sc2_cmaes` experiment from before that file existed has
+  the mean only in `trainer_state.npz`; write the file first (`D` is the experiment directory):
+
+  ```bash
+  python - "$D" <<'PY'
+  import sys, numpy as np, yaml
+  from games.sc2.play import _load_champion_policy
+  d = sys.argv[1]
+  params = yaml.safe_load(open(d + "/training_params.yaml"))
+  champion = _load_champion_policy(d + "/policy_weights.yaml", params["map_name"], params)
+  champion.with_flat(np.load(d + "/trainer_state.npz")["mean"]).save(d + "/policy_weights_mean.yaml")
+  PY
+  ```
+- Each row holds `seed`, `score`, `steps` (env steps, the warm-up included), `action_hash`, `policy_sha256` (of the
+  weights file; of it and its `.npz` companions for `epsilon_greedy`, `ucb_q` and `sc2_cnn`), `model`, `policy_type`,
+  `code_version`, `map_name` and `settings` (what besides weights and seed can change the score: map, step_mul, episode
+  length, screen and minimap size, race, obs preset, action set, APM limit, belief, spread-line parameters).
+- The weights are copied before they are loaded, so a live run overwriting them does not matter.
+- `--out` is never overwritten. Rows go to `<file>.partial` as episodes finish; it is renamed to `<file>` once every
+  seed was played and `--verify` passed. A failed run leaves the `.partial` file; delete it or pick another name.
+- Seeds use [`SC2Env.set_episode_seed`](#common-episode-seeds-minigames): single-agent minigames only. Each new seed
+  creates a game (a few seconds per episode).
+- A policy that samples its actions (`sc2_lstm`, `sc2_reinforce`, a Q-table in an unseen state) has its random
+  generator seeded from the episode seed, and LSTM memory starts empty, so a seed replays.
+- `--verify K` replays in the same process. To check across processes, score twice and compare: `compare_eval` must
+  report every episode as `same`.
+- **Seeded episodes do not score like unseeded ones.** On the real game, MoveToBeacon, the final search centre of one
+  finished `sc2_cmaes` run, 240 episodes of each kind: seeded 13.84 (SE 0.48), unseeded 16.08 (SE 0.48), difference
+  -2.23 (SE 0.68); on 100 each with seeds 100000..100099, 13.76 against 15.92 (difference -2.16, SE 1.09). The cause
+  is unknown: all episodes ran 240 steps, start positions had similar means and spreads, and in 40 traced episodes
+  of each kind the function mix, marine speed, camera and distance between beacons matched. So compare a seeded score
+  only with another seeded score on the same seeds, and never put a seeded mean beside an unseeded or a published
+  one. This is one policy on one map; other maps were not checked.
+
+`compare_eval` is described in [`docs/analytics.md`](../../docs/analytics.md#paired-comparison-frameworkcompare_eval).
 
 **Cost.** Short runs did roughly 0.9–1.6 episodes per second with two workers on two shared CPU cores of a busy machine, so the two grids (192,000 episodes) are roughly 1.5–2.5 days at that throughput. More free cores should shorten it.
 
@@ -500,12 +833,17 @@ The `mtb` configs use [`fn_subset: minigame_move`](#function-subset-fn_subset) (
 - `long_cmaes_mtb`: `population_size: 32`, 625 generations, `initial_sigma: 1.0`. The standard default population for n = 90 is 4 + ⌊3 ln 90⌋ = 17; 32 is about double because a two-episode fitness is noisy and the larger rank-μ update averages that out. Over 625 generations the covariance learning rates (about 0.002 per generation) add up to roughly one time constant, so the covariance does adapt. σ₀ = 1.0 because the spatial head has no bias term (the near-constant `selected_avg_hp` stands in for one) and needs weights of a few units to follow the beacon.
 - `long_genetic_mtb`: population, elites and mutation settings are as before, but `adaptive_mutation` is
   [off under common episode seeds](#common-episode-seeds-minigames). Not yet shown to learn on real SC2.
+- `long_dqn_mtb` (issue #712): `sc2_neural_dqn`, `hidden_sizes: [32, 32]`, 20,000 episodes (about 240 steps each; roughly
+  16 hours of training on one 4-core machine, one game instance), epsilon from 1.0 to 0.05 over the first 300,000 steps.
+  Same map, observation and reward as `long_cmaes_mtb`; no `fn_subset` (the policy picks from `DISCRETE_ACTIONS`) and no
+  common episode seeds. Two short real-game chunks resumed with step count, epsilon and replay buffer intact, also
+  from the snapshot branch alone; the settings themselves are not yet shown to solve the map.
 
 For `long_cmaes_mtb`, check at about 200 generations before spending the rest: score both the champion and the
 distribution mean (they can differ widely, see Results), over 100 fresh episodes each. Continue if the mean is clearly
 above random play (0.68), say 5 or more. If it is still around 1 or below and `sigma` has not dropped from about 0.95,
-stop and change the search. `games.sc2.benchmark score` only plays the champion: to score the mean, save it as the
-weights of a copy of the experiment directory first.
+stop and change the search. Score the mean with `games.sc2.benchmark score
+<experiment_dir> --eval-model mean` (written to `results/benchmark_score_mean.json`, which `report` does not read).
 
 The `cmaes` configs need no extra flags: `trainer_state.npz` is about 12 MB with all functions and tens of kB with the subset, under the harness's default 45 MB per-file cap.
 
@@ -573,9 +911,12 @@ Two other things change with it:
 - `sc2_genetic` turns `adaptive_mutation` off, so `mutation_scale` stays at its configured value. Its 1/5 success
   rule would read "a candidate beat the champion on this generation's two episodes" as success, which noise alone
   achieves in most generations, and drive the scale to its cap.
-- The champion is replaced as soon as one candidate beats it on `eval_episodes` episodes, and `policy_weights.yaml`
-  keeps no earlier copy, so a lucky weaker candidate can take the title for good. There is no confirmation step
-  yet: **score the CMA-ES distribution mean as well as the final champion** (the mean is in `trainer_state.npz`).
+- By default the champion is replaced as soon as one candidate beats it on `eval_episodes` episodes, and
+  `policy_weights.yaml` keeps no earlier copy, so a lucky weaker candidate can take the title for good.
+  `training_params.champion_confirm_episodes` (default 0; see
+  [confirming a new champion](../../docs/policies/README.md#confirming-a-new-champion)) makes the challenger win a
+  second set of episodes first. Either way, **score the CMA-ES distribution mean (`policy_weights_mean.yaml`) as well
+  as the final champion.**
 
 In the training records, a generation's `reward`, info and reward components are those of its best candidate; the
 champion's score on the same episodes is kept beside them as `game_extras["champion_reward"]`.
@@ -611,16 +952,20 @@ SC2-compatible policies are listed below. The framework's generic `hill_climbing
 | `sc2_genetic` | Population of `SC2MultiHeadLinearPolicy`, evolutionary crossover+mutation | **Recommended default.** SC2-native multi-head individuals; separate fn_idx (6×obs_dim) and sigmoid spatial (2×obs_dim) heads |
 | `sc2_hierarchical` | Population of `SC2HierarchicalLinearPolicy`, same evolutionary mechanics | **Hierarchical action space (issue #388).** First selects a meta-category (move/attack/build/train/upgrade), then a specific fn_idx within it; also learns a queue flag. Narrower effective action space at each stage. |
 | `sc2_neural_net` | TMNF-style hill-climbing MLP | Uses `hidden_sizes` list (e.g. `[16, 64, 64, 16]`); outputs SC2-native `[fn_idx, x, y, queue]` |
-| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + sigmoid spatial) | Gradient-trained; recommended over legacy `reinforce` for SC2 |
-| `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | Recommended over legacy `cmaes` for SC2 |
-| `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Recommended over legacy `lstm` for SC2 |
+| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | Gradient-trained |
+| `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | CMA-ES search |
+| `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | Memory across steps |
 | `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES | **Requires `screen_layers` to be non-empty**; processes raw feature-layer pixels; fundamentally different observation pipeline from every other policy |
 | `epsilon_greedy` | Tabular Q-learning, ε-greedy | Classical RL baseline; selects from `DISCRETE_ACTIONS` |
-| `mcts` | UCT-style Q-learning (UCB1 exploration) | More systematic exploration than ε-greedy |
-| `cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2LinearPolicy` weights *(legacy)* | Prefer `sc2_cmaes` |
-| `neural_dqn` | Deep Q-network, experience replay *(legacy)* | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
-| `reinforce` | Monte Carlo policy gradient *(legacy)* | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
-| `lstm` | LSTM + isotropic ES *(legacy)* | Prefer `sc2_lstm` |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | More systematic exploration than ε-greedy |
+| `sc2_neural_dqn` | Deep Q-network, experience replay | Selects from `DISCRETE_ACTIONS`; prefer `sc2_reinforce` |
+
+`--play`, `--eval` and the benchmark load champions of all of these except `sc2_cnn`, whose champion is an `.npz` file they refuse with an error. They also refuse any other file they cannot read, rather than playing a different policy.
+
+All three use one loader, which builds the policy from the experiment's `training_params.yaml`: `agent_race` (the race action mask), `obs_spec_preset`, `enable_belief` and, where the weights file does not record them, `policy_params`. A value recorded in the weights file wins. `initial_fn_bias` only shapes the start of a run and is not applied. `--play` refuses a champion trained with `enable_belief: true`, because the play session has no belief observations.
+
+The bare names `cmaes`, `reinforce`, `lstm` and `neural_dqn` are rejected for SC2 with a pointer to the
+`sc2_` type that replaces them.
 
 Policy-specific hyperparameters go under `policy_params:` in `training_params.yaml`. See the root `README.md` or `games/tmnf/README.md` for full param reference.
 
@@ -654,9 +999,13 @@ Champion weights are saved in `SC2MultiHeadLinearPolicy` YAML format.
 Two-head REINFORCE (Monte Carlo policy gradient) for SC2. A **shared MLP trunk** (default `[128, 64]`) feeds two independent output heads:
 
 - **fn_head** — 6 logits, softmax → `fn_idx ∈ {0…5}`; unavailable function IDs are masked to `−∞` before sampling.
-- **spatial_head** — 2 logits, sigmoid → continuous `(x, y) ∈ [0, 1]²` screen coordinates.
+- **spatial_head** — 2 logits, sigmoid → mean of a Gaussian with standard deviation `spatial_std`; the sampled `(x, y)` is clipped to `[0, 1]²` screen coordinates.
 
-Both heads are trained jointly by REINFORCE with discounted returns and an optional running-mean baseline.
+Both heads are trained together by the policy gradient, once per episode. By default (`baseline: value`) each step is scored with generalised advantage estimation against a linear value head on the trunk; `running_mean` and `none` use normalised discounted returns, which did not learn at `gamma` `0.995` on a toy task (see the [hyperparameter notes](../../docs/policies/hyperparameters.md#sc2-reinforce-sc2_reinforce)). Only steps whose function takes a screen or minimap point update the spatial head.
+
+`--play`, `--eval` and the benchmark click at the mean (the function is still sampled, as before) and do not learn: weights are left unchanged. A `sc2_neural_dqn` champion does not learn there either and plays greedily (epsilon 0, whatever `epsilon` it was saved with). Each command states how actions are chosen, and `benchmark_score.json` records it as `action_selection`. `sc2_lstm` samples its function and click cell there. A `sc2_neural_dqn`, `epsilon_greedy` or `ucb_q` score written without that field was not measured greedily: score the run again before comparing (`report` marks such rows).
+
+Weight files saved before `spatial_std` existed, including those written by `--bc`, load unchanged: their spatial weights become the Gaussian mean and the std comes from `policy_params` (default `0.1`). Spatial weights *trained* before this change were not updated by a policy gradient (issue #652), so retrain with `--re-initialize` for a fair comparison. Spatial weights cloned by `--bc` are a valid starting point.
 
 ```yaml
 policy_type: sc2_reinforce
@@ -664,11 +1013,13 @@ policy_params:
   hidden_sizes: [128, 64]   # shared trunk widths
   learning_rate: 0.0003
   gamma: 0.995
-  entropy_coeff: 0.05       # entropy regularisation for both heads
-  baseline: running_mean    # "running_mean" or "none"
+  entropy_coeff: 0.05       # entropy regularisation for the function head
+  baseline: value           # "value", "running_mean" or "none"
+  gae_lambda: 0.95          # "value" only
+  spatial_std: 0.1          # std of the click position (fraction of the screen)
 ```
 
-Trainer state (network weights + Adam moments) is saved to `trainer_state.npz` and reloaded on restart.
+Network weights, including the value head, are saved to `policy_weights.yaml`; the running-mean baseline and the value head's regression statistics are saved to `trainer_state.npz`. Both are reloaded on restart.
 
 ---
 
@@ -696,7 +1047,7 @@ python grid_search.py games/sc2/config/gs_sc2_neural_net_template.yaml --game sc
 
 ### `sc2_cmaes` — SC2CMAESPolicy
 
-(μ/μ_w, λ)-CMA-ES over the concatenated flat weight vector of `SC2MultiHeadLinearPolicy` — recommended over the legacy `cmaes` type for SC2.
+(μ/μ_w, λ)-CMA-ES over the concatenated flat weight vector of `SC2MultiHeadLinearPolicy` .
 
 ```yaml
 policy_type: sc2_cmaes
@@ -704,11 +1055,72 @@ policy_params:
   population_size: 30   # λ
   initial_sigma: 0.5    # starting step size (adapts automatically)
   eval_episodes: 2
+  # covariance: diagonal  # one variance per weight, see below
 ```
 
 The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`: only the upper
-triangle of the covariance, compressed (about 12 MB on a minigame with all functions, far less with
-an `fn_subset`); the eigendecomposition is recomputed on load.
+triangle of the covariance, compressed (about 12 MiB on a minigame with all functions, far less with
+an `fn_subset`); the eigendecomposition is recomputed on load. With `covariance: diagonal` the
+file holds one variance per weight instead.
+
+#### Covariance: full or diagonal
+
+CMA-ES keeps by default a full covariance matrix, weights × weights. `policy_params.covariance:
+diagonal` replaces it with one variance per weight
+([sep-CMA-ES](../../docs/policies/hyperparameters.md#diagonal-covariance-sep-cma-es), also for
+`cmaes` on other games). Use it
+
+- above a few thousand weights: at the population sizes used here the full covariance barely
+  changes over a whole run (at 5,000 weights and λ = 30 its learning rate is about 6e-7 per
+  generation, against 1e-3 for the diagonal);
+- whenever the full one does not fit, which is somewhere above ten to twenty thousand weights on
+  the machines used here. The run refuses to start and names this setting.
+
+Below that, keep `full`: it learns which weights move together, and the diagonal mode cannot.
+
+Weights per observation preset and action set (`fn_subset`), and the estimated peak memory of the
+full covariance (9 × 8 × weights² bytes). "—": the action set needs inputs the preset lacks.
+Belief "on" is `enable_belief: true` with the shipped `belief_config.yaml`. The diagonal mode needs
+memory linear in the weights: under 0.4 GiB at 400,610 weights and λ = 30.
+
+| `obs_spec_preset` | Belief | Inputs | `all` | `minigame_move` | `minigame_split` | `minigame_targets` | `minigame_spread` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `minigame` | off | 15 | 1,770 / 215 MiB | 90 / <1 MiB | — | — | — |
+| `ladder` | off | 46 | 5,428 / 2.0 GiB | 276 / 5.2 MiB | — | — | — |
+| `rich` | off | 323 | 38,114 / 97 GiB | 1,938 / 258 MiB | — | — | — |
+| `move_attack` | off | 74 | 8,732 / 5.1 GiB | 444 / 14 MiB | 1,184 / 96 MiB | — | — |
+| `move_attack_split` | off | 84 | 9,912 / 6.6 GiB | 504 / 17 MiB | 1,344 / 124 MiB | — | — |
+| `move_attack_targets` | off | 94 | 11,092 / 8.2 GiB | 564 / 22 MiB | 1,504 / 155 MiB | 2,444 / 410 MiB | — |
+| `move_attack_spread` | off | 96 | 11,328 / 8.6 GiB | 576 / 23 MiB | 1,536 / 162 MiB | 2,496 / 428 MiB | 480 / 16 MiB |
+| `minigame` | on | 3,087 | 364,266 / 8.7 TiB | 18,522 / 23 GiB | — | — | — |
+| `ladder` | on | 3,118 | 367,924 / 8.9 TiB | 18,708 / 23 GiB | — | — | — |
+| `rich` | on | 3,395 | 400,610 / 11 TiB | 20,370 / 28 GiB | — | — | — |
+| `move_attack` | on | 3,146 | 371,228 / 9.0 TiB | 18,876 / 24 GiB | 50,336 / 170 GiB | — | — |
+| `move_attack_split` | on | 3,156 | 372,408 / 9.1 TiB | 18,936 / 24 GiB | 50,496 / 171 GiB | — | — |
+| `move_attack_targets` | on | 3,166 | 373,588 / 9.1 TiB | 18,996 / 24 GiB | 50,656 / 172 GiB | 82,316 / 454 GiB | — |
+| `move_attack_spread` | on | 3,168 | 373,824 / 9.2 TiB | 19,008 / 24 GiB | 50,688 / 172 GiB | 82,368 / 455 GiB | 15,840 / 17 GiB |
+
+Weights of the other policies per preset, at their default layer sizes: `hidden_sizes` `[128, 64]`
+(`sc2_reinforce`, without its value head), `[16, 16]` (`sc2_neural_net`) and `[64, 64]`
+(`sc2_neural_dqn`, one of its two networks), `sc2_lstm` at the `hidden_size` in the column head, and
+`sc2_cnn` with two spatial layers. None of them keeps a covariance matrix.
+
+| `obs_spec_preset` | Belief | Inputs | `sc2_reinforce` | `sc2_neural_net` | `sc2_neural_dqn` | `sc2_lstm` 16 | `sc2_lstm` 64 | `sc2_lstm` 128 | `sc2_cnn` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `minigame` | off | 15 | 17,974 | 596 | 229,759 | 4,173 | 28,605 | 89,853 | 331,861 |
+| `ladder` | off | 46 | 21,942 | 1,092 | 231,743 | 6,157 | 36,541 | 105,725 | 339,797 |
+| `rich` | off | 323 | 57,398 | 5,524 | 249,471 | 23,885 | 107,453 | 247,549 | 410,709 |
+| `move_attack` | off | 74 | 25,526 | 1,540 | 233,535 | 7,949 | 43,709 | 120,061 | 346,965 |
+| `move_attack_split` | off | 84 | 26,806 | 1,700 | 234,175 | 8,589 | 46,269 | 125,181 | 349,525 |
+| `move_attack_targets` | off | 94 | 28,086 | 1,860 | 234,815 | 9,229 | 48,829 | 130,301 | 352,085 |
+| `move_attack_spread` | off | 96 | 28,342 | 1,892 | 234,943 | 9,357 | 49,341 | 131,325 | 352,597 |
+| `minigame` | on | 3,087 | 411,190 | 49,748 | 426,367 | 200,781 | 815,037 | 1,662,717 | 1,118,293 |
+| `ladder` | on | 3,118 | 415,158 | 50,244 | 428,351 | 202,765 | 822,973 | 1,678,589 | 1,126,229 |
+| `rich` | on | 3,395 | 450,614 | 54,676 | 446,079 | 220,493 | 893,885 | 1,820,413 | 1,197,141 |
+| `move_attack` | on | 3,146 | 418,742 | 50,692 | 430,143 | 204,557 | 830,141 | 1,692,925 | 1,133,397 |
+| `move_attack_split` | on | 3,156 | 420,022 | 50,852 | 430,783 | 205,197 | 832,701 | 1,698,045 | 1,135,957 |
+| `move_attack_targets` | on | 3,166 | 421,302 | 51,012 | 431,423 | 205,837 | 835,261 | 1,703,165 | 1,138,517 |
+| `move_attack_spread` | on | 3,168 | 421,558 | 51,044 | 431,551 | 205,965 | 835,773 | 1,704,189 | 1,139,029 |
 
 ### Function subset (`fn_subset`)
 
@@ -718,7 +1130,10 @@ functions a map needs. It changes the action head only; observations are unaffec
 | Value | Functions | Parameters (`minigame` obs, 15 dims) |
 |---|---|---|
 | unset or `all` (default) | all 116 | 1,770 |
-| `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` | 90 |
+| `minigame_move` | `no_op`, `select_army`, `Move_screen`, `Attack_screen` (`Attack_screen` is masked on `CollectMineralShards`) | 90 |
+| `minigame_split` | `minigame_move` plus `select_slot_0..9`; needs own-unit slots, use it with `move_attack_split` ([slot selection](#slot-selection-issue-641)) | not usable (needs slots) |
+| `minigame_targets` | `minigame_split` plus `move_target_0..4` and `attack_target_0..4`; needs `move_attack_targets` ([target orders](#target-orders-issue-649)) | not usable (needs slots) |
+| `minigame_spread` | `Move_screen`, `attack_target_0`, `spread_line`; needs `move_attack_spread` ([spread line](#spread-line-issue-691)) | not usable (needs slots) |
 | a list, e.g. `[no_op, Move_screen]` or `[0, 2]` | as listed (ids or names from `games/sc2/actions.py`) | (k + 2) × 15 |
 
 ```yaml
@@ -731,18 +1146,64 @@ policy_params:
 `no_op`, `move_camera` and the `select_*` functions before the marine is selected; after
 `select_army` it adds `Move_*`, `Attack_*`, `Stop_quick`, `HoldPosition_quick`, `Smart_*` and
 `Patrol_*`. The preset keeps one way to select, the two ways to send the marine to a screen point,
-and `no_op`. `CollectMineralShards` can use it too.
+and `no_op`. On `CollectMineralShards` `Attack_screen` is masked
+([why](#recommended-action-set-per-minigame)); a list without it saves its weights.
 
 - Set it under `policy_params`. At the top level of `training_params` the run stops with an error (a list there would be a grid axis).
 - Weights saved with a subset hold only its `fn_idx_{id}` rows plus a `fn_subset` list. Loading
   weights (or a CMA-ES `trainer_state.npz`) that do not match the configured subset raises an
-  error; retrain with `--re-initialize` or set the matching value. `--play` / `--eval` follow the
-  file; `benchmark score` follows the experiment's `training_params.yaml`.
+  error; retrain with `--re-initialize` or set the matching value. `--play`, `--eval` and
+  `benchmark score` follow the experiment's `training_params.yaml` in the same way.
 - `--bc` fits only the subset's rows and drops demonstration steps that use other functions.
-- A subset with nothing but `no_op` for `agent_race` is rejected. If none of the subset is
+- A subset with nothing but `no_op` for `agent_race` (or nothing but `no_op` and masked attack
+  orders for the map) is rejected. If none of the subset is
   available at a given step, the policy emits `no_op`.
 
 ---
+
+### Starting prior (`initial_fn_bias`)
+
+`sc2_cmaes` and `sc2_genetic` can start a new run from a preference for some functions:
+`policy_params.initial_fn_bias` maps function names to a weight on the constant input
+`available_fn_0`, with all other weights zero. It is off by default, and then nothing changes.
+
+```yaml
+obs_spec_preset: move_attack_targets   # or move_attack, move_attack_split, rich
+policy_params:
+  fn_subset: [no_op, select_army, select_slot_0, select_slot_1, move_target_0, move_target_1]
+  initial_fn_bias: {move_target_0: 3.0}
+```
+
+`games/sc2/config/gs_cmaes_shard_targets.yaml` is this setup for `CollectMineralShards`:
+
+```bash
+python grid_search.py games/sc2/config/gs_cmaes_shard_targets.yaml --game sc2 --no-interrupt
+```
+
+- **`sc2_cmaes`**: the initial mean is the prior, so candidates are sampled around it.
+  **`sc2_genetic`**: the first population is the prior and mutations of it, instead of random weights.
+- **Size it against the noise.** Candidates for `CollectMineralShards` with the action set above,
+  `initial_sigma: 0.3`, 24 per bias, one episode each with the same noise and episode seeds (SC2
+  4.10, issue #667):
+
+  | `move_target_0` bias | Mean score | Median | Scored 0 | Scored 60 or more (random play: 60) |
+  |---|---|---|---|---|
+  | none | 8.5 | 0 | 15 | 1 |
+  | 2.0 | 46.7 | 36.5 | 6 | 10 |
+  | 3.0 | 62.2 | 90.5 | 3 | 14 |
+  | 5.0 | 88.2 | 94 | 0 | 22 |
+
+  A larger bias keeps more candidates alive, but at 5.0 nearly all of them just play the prior, so
+  their ranking is mostly episode noise and the search starts far from anything else. 3.0, the
+  shipped value, keeps most alive with a real spread.
+- **This is prior knowledge put in.** `move_target_0` alone scores about 93, so a result near that is
+  the starting point, not something training found.
+- Only a new run (or `--re-initialize`) uses it. A resumed run takes its saved weights, which already
+  contain it.
+- A function that is not in `fn_subset` (or not usable by the race), one masked on the map, or a
+  preset without the constant input (`minigame`, `ladder`) stops the run with an error.
+- The other SC2 evolutionary policies (`sc2_hierarchical`, `sc2_lstm`, `sc2_cnn`) do not take it, nor
+  `fn_subset`, so they have no target orders.
 
 ### `sc2_lstm` — SC2LSTMEvolutionPolicy
 
@@ -765,7 +1226,7 @@ Saved champion weights are incompatible across different `hidden_size` or obs_sp
 
 The CNN policy is **the only SC2 policy that consumes spatial (pixel-level) observations**. All other policies receive a flat `np.ndarray`; `sc2_cnn` receives a `dict` with two keys:
 
-- `obs["flat"]` — the standard flat obs vector (15/46/103 dims, selected by `obs_spec_preset`)
+- `obs["flat"]` — the standard flat obs vector (15/46/323 dims, selected by `obs_spec_preset`)
 - `obs["spatial"]` — a `(C, 64, 64)` float32 array of normalised feature-layer values, where `C = len(screen_layers) + len(minimap_layers)`
 
 This dual-stream input is the **foundational difference** relative to every other policy in the framework. It is what makes the CNN uniquely capable of detecting spatial structure — enemy formations, unit clusters, HP gradients across the map — that flat scalar summaries (enemy centroid, screen pixel counts) necessarily discard.
@@ -785,8 +1246,8 @@ FC(1024 + obs_dim → 256, ReLU)   single shared trunk
     │
   ┌───┴────────┐
 fn_head        spatial_head
-Linear(256→6)  Linear(256→9)
-argmax→fn_idx  argmax→grid cell → (x, y)
+Linear(256→116) Linear(256→65)
+argmax→fn_idx  argmax→screen point (x, y)
 ```
 
 The network is **evolved, not gradient-trained**. Weights are updated by an isotropic Gaussian ES with the 1/5 success rule (same algorithm used by `sc2_lstm`); no backpropagation occurs at any stage. This makes the implementation purely numpy and avoids the need for a deep learning framework.
@@ -799,19 +1260,23 @@ With `C` spatial channels and `obs_dim`-dimensional flat obs:
 CONV1 (weights + biases) : 32 × C × 9 + 32
 CONV2 (weights + biases) : 64 × 32 × 9 + 64    = 18,496  (fixed)
 FC   (weights + biases)  : 256 × (1024 + obs_dim) + 256
-fn_head                  : 6 × 256 + 6           = 1,542   (fixed)
-spatial_head             : 9 × 256 + 9           = 2,313   (fixed)
+fn_head                  : 116 × 256 + 116       = 29,812  (fixed)
+spatial_head             : 65 × 256 + 65           = 16,705  (fixed)
 ```
 
 Example totals:
 
 | C | obs_dim (preset) | Total params |
 |---|---|---|
-| 2 | 15 (minigame) | ~289 K |
-| 2 | 103 (rich) | ~310 K |
-| 4 | 15 (minigame) | ~290 K |
+| 2 | 15 (minigame) | 331,861 |
+| 2 | 323 (rich) | 410,709 |
+| 4 | 15 (minigame) | 332,437 |
 
-The FC layer `256 × (1024 + obs_dim)` dominates (~265 K of ~289 K). This is **~350× the CMA-ES linear space** (~824 params, rich obs) and **17× the LSTM space** (h=32, rich obs: ~17 K params).
+The FC layer `256 × (1024 + obs_dim)` dominates. The spatial head has one output per distinct
+screen point of `DISCRETE_ACTIONS` (an 8×8 grid and the centre). It used to have one per action row
+(3,455 outputs, 871,230 weights more); a champion saved that way still loads and resumes
+training with its own head. For the linear and LSTM search spaces on the same presets, see the
+[weight tables](#covariance-full-or-diagonal).
 
 #### What is fundamentally different from every other SC2 policy
 
@@ -821,7 +1286,7 @@ The FC layer `256 × (1024 + obs_dim)` dominates (~265 K of ~289 K). This is **~
 | **`screen_layers` required** | Ignored (silently set to `[]`) | **Mandatory** — must be non-empty |
 | **Spatial information** | Pre-aggregated scalars (centroid, pixel count) | Raw feature-layer pixels; CNN learns its own aggregation |
 | **Learning mechanism** | Gradient descent **or** ES | Isotropic ES only (no backprop) |
-| **Parameter space** | 640–42 K params | ~289 K params |
+| **Parameter space** | see the [weight tables](#covariance-full-or-diagonal) | 0.33 M params or more (above) |
 | **Champion save format** | YAML (`*_weights` keys) | NumPy `.npz` (`flat`, `n_channels`, `obs_dim`, `flat_dim`) |
 | **Weight loading** | `policy.load_champion(weights_file)` on a `.yaml` path | `policy.load_champion(weights_file.replace(".yaml", ".npz"))` |
 
@@ -852,7 +1317,7 @@ policy_params:
 
 | Param | Default | Range to explore | Notes |
 |---|---|---|---|
-| `population_size` (λ) | 20 | 10–30 | Larger λ reduces fitness-estimate noise per generation; 20 is a reasonable default for ~289 K dims |
+| `population_size` (λ) | 20 | 10–30 | Larger λ reduces fitness-estimate noise per generation; 20 is a reasonable default for ~1.2 M dims |
 | `initial_sigma` | 0.01 | 0.005–0.02 | **Start small.** The 1/5 success rule adapts σ automatically, but σ > 0.05 typically collapses weights before the distribution converges. If σ decays to < 1e-5 after a few generations, try a warm restart with `--re-initialize` |
 | `eval_episodes` | 1 | 1–3 | Averaging over multiple episodes reduces stochastic noise in fitness; doubles/triples episode budget per generation |
 | `n_sims` | 40–60 | — | One sim = one ES generation. With λ=20 and `eval_episodes=1`, 40 sims = 800 episodes |
@@ -866,7 +1331,9 @@ policy_params:
 python grid_search.py games/sc2/config/gs_sc2_cnn_template.yaml --game sc2
 ```
 
-The provided template sweeps `population_size ∈ {10, 20}`, `initial_sigma ∈ {0.005, 0.01}`, and `idle_bonus ∈ {0.0, 0.5}` on DefeatRoaches with the minigame flat-obs preset and two screen channels (`player_relative` + `unit_hit_points`). That is 2 × 2 × 2 = 8 combinations, each running 40 generations.
+The provided template sweeps `population_size ∈ {10, 20, 50}` and `initial_sigma ∈ {0.005, 0.01}` on Simple64 with the `rich` flat-obs preset, nine screen and two minimap channels. That is 3 × 2 = 6 combinations, each running 100 generations.
+
+In a grid config, a plain list for `screen_layers` / `minimap_layers` is one set of channels, not a sweep. To compare sets, give a list of lists, e.g. `screen_layers: [[player_relative], [player_relative, unit_hit_points]]`. Use the PySC2 layer names exactly: an unknown name silently gives an all-zero channel.
 
 Champion weights are saved as `<experiment_dir>/weights.npz`. Trainer state (ES mean vector and current σ) is saved as `<experiment_dir>/trainer_state.npz` and is reloaded automatically on restart.
 
@@ -887,15 +1354,23 @@ python main.py myrun --game sc2
 
 `--bc` is game-agnostic — any game whose `GameAdapter` exposes a
 `BCAdapter` can use it.  The mode flag is mutually exclusive with
-`--play` / `--eval`.  The resulting `policy_weights.yaml` (and optional
+`--play` / `--eval`. `--bc` reads `hidden_sizes`, `n_bins` and `hidden_size` from
+`policy_params`, else from the top level of `training_params`; the BC-only
+`bc_lstm_hidden_size` wins over `hidden_size`.  The resulting `policy_weights.yaml` (and optional
 `trainer_state.npz`) are written to the standard experiment directory;
 the normal SC2 training loop auto-loads them on the next run, so step 2
-is just a regular training run.  The orchestration lives in
+is just a regular training run.  A policy already saved there is moved to `discarded/` first
+([details](../../README.md#behaviour-cloning-over-a-saved-policy)).  The orchestration lives in
 `framework/bc.py` (see
 [`docs/framework/bc_adapter.md`](../../docs/framework/bc_adapter.md)
 for the full contract) and the SC2-specific implementation in
 `games/sc2/bc_adapter.py` — `games/sc2/replay_bc.py` still owns the
 replay parser and per-target fitters.
+
+Replays are read by the installed SC2 binary, so they must come from a build it
+can play. The replay's map is looked up under `$SC2PATH/Maps` and sent with the
+replay when found. Actions PySC2 cannot reverse are skipped, with a warning per
+replay and a total in `bc_summary.json` (`n_actions_unreversible`).
 
 ### Getting replay data
 
@@ -989,6 +1464,34 @@ differs by architecture:
 `sc2_genetic` ↔ `sc2_cmaes` are cross-compatible because both use
 `SC2MultiHeadLinearPolicy` as the underlying weight format. All other pairs are
 incompatible — the weight layout differs.
+
+**What the clone takes from the config.** `hidden_sizes`, `n_bins`, `hidden_size`, `covariance`,
+`fn_subset` and `agent_race` are the training run's own (`agent_race` is recorded in the
+`sc2_reinforce`, `sc2_neural_net` and `sc2_neural_dqn` champions). An `sc2_cnn` clone has one input
+channel per entry of `screen_layers` and `minimap_layers`. An `sc2_cnn` champion that does not fit
+the run's layers or observation settings (such as a one-channel clone made before this) is refused;
+pass `--re-initialize` to start over.
+
+**What the training run takes from the clone.** The network and its shape (`hidden_sizes`,
+`dueling`). For `sc2_reinforce` and `sc2_neural_dqn` every other setting (`learning_rate`,
+`epsilon_*`, `gamma`, `replay_buffer_size`, `min_replay_size`, ...) is the run's own, and so can be
+swept in a grid. The `sc2_neural_dqn` clone's replay buffer holds up to `replay_buffer_size`
+demonstration transitions (the largest of a grid's; each combination keeps the newest that fit).
+For the other targets the run takes more than the network from the clone (`initial_sigma` for
+`sc2_cmaes`, `sc2_lstm` and `sc2_cnn` from the clone's trainer state, `epsilon` for
+`epsilon_greedy` from its weights file), so a sweep of those does nothing.
+A combination that has trained is resumed, not warm-started again. A folder that holds a clone
+that never trained is warm-started again only while the BC directory still holds the same files.
+If the BC directory is the combination's own folder, a grid ignores it and resumes the folder;
+with `--re-initialize` the grid is refused before anything is written, since there is no separate
+clone to start again from.
+
+**Grid search (`bc:` section or `--bc-warmstart-dir`).** One clone serves every combination, so the
+grid may not vary a setting the clone is built with (`hidden_sizes`, `hidden_size`, `n_bins`,
+`covariance`, `dueling`, the number of spatial layers), and `bc:` may not contradict it. Such a grid stops
+before anything is written: run one grid per value, each with its own `base_name`. A clone whose
+sizes differ from a combination's is refused the same way. With differing `agent_race` values the
+inline clone records `random`.
 
 ### Coordinate and resolution caveats
 
@@ -1181,7 +1684,7 @@ The first run creates `experiments/sc2_<map>/<name>/` and copies both master con
 
 `--play` launches a two-player PySC2 session; you control one side via the SC2 UI while the trained champion policy drives the other. No weight updates occur.
 
-`--eval` (SC2 only) loads the champion and runs it against the AI bot for `--num-episodes` episodes, reporting aggregate statistics. `--bot-difficulty` overrides the opponent difficulty and `--eval-speed` overrides `step_mul` for the eval run.
+`--eval` (SC2 only) loads the champion and runs it against the AI bot for `--num-episodes` episodes, reporting aggregate statistics. Nothing is learned during these episodes; a `sc2_neural_dqn` champion plays greedily (epsilon 0). `--bot-difficulty` overrides the opponent difficulty and `--eval-speed` overrides `step_mul` for the eval run.
 
 `--bc` runs SC2 offline behaviour cloning into the experiment directory.
 SC2 reads `.SC2Replay` files (with `--replay-dir`, `--bc-race`,
@@ -1199,7 +1702,8 @@ game-agnostic `--bc` section under **Running** above and in
 | `step_mul` | `1` | Game ticks per env step. `1` = finest granularity; the policy can act every engine tick (22.4 ticks/s). Higher values coarsen control and raise the effective APM ceiling (e.g. `step_mul=8` ≈ 168 game-time APM max). With `step_mul=1`, `max_apm` is the sole throttle on action rate. |
 | `screen_size`, `minimap_size` | `64` | Square feature-layer resolutions. |
 | `in_game_episode_s` | `120.0` | Seconds before truncation; use `600.0` for ladder maps. |
-| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (103 dims). Unset = minigame names → minigame, others → ladder. |
+| `obs_spec_preset` | *(map-based)* | Override observation preset: `"minigame"` (15 dims), `"ladder"` (46 dims), `"rich"` (323 dims), `"move_attack"` (74 dims), `"move_attack_split"` (84 dims), `"move_attack_targets"` (94 dims), `"move_attack_spread"` (96 dims). Unset = minigame names → minigame, others → ladder. |
+| `spread_line_params` | *(see [spread line](#spread-line-issue-691))* | `standoff_px`, `gap_px` and `hold` of the `spread_line` action. |
 | `screen_layers` | `[]` | Spatial feature-layer names for `sc2_cnn` (e.g. `[player_relative, unit_hit_points]`). Ignored by all other policies. |
 | `minimap_layers` | `[]` | Minimap channel names to concatenate with screen channels for `sc2_cnn`. |
 | `adaptive_mutation` | `true` | Apply the 1/5 success rule to adapt `mutation_scale` during the greedy phase. |
@@ -1207,7 +1711,7 @@ game-agnostic `--bc` section under **Running** above and in
 | `log_stats_every_n_sims` | `10` | Log reward-component totals and action-frequency ratios every N sims/generations across all SC2 greedy loops (`0` = disable). |
 | `max_apm` | *(null)* | APM cap using a rolling token-bucket limiter measured in **game time** (`game_loop / 22.4`). `max_apm=300` means exactly 300 in-game actions per in-game minute regardless of training speed. Leave unset for no limit. |
 | `apm_burst_s` | `2.0` | Token-bucket burst window in seconds. |
-| `enable_belief` | `false` | Activate the fog-of-war belief + info-gain observation extension (adds ~192 dims for an 8×8 grid). |
+| `enable_belief` | `false` | Activate the fog-of-war belief + info-gain observation extension (adds 3,072 dims for the shipped 32×32 grid). |
 | `bc_replay_dir` | *(null)* | Directory of `.SC2Replay` files for `--bc` mode. Also settable via `--replay-dir`. |
 | `bc_player_id` | `winner` | Which player to clone: `winner`, `1`, or `2`. |
 | `bc_race` | `any` | Race filter: `terran`, `zerg`, `protoss`, or `any`. |
@@ -1232,7 +1736,7 @@ and thresholds `x`/`y` to binary — use `sc2_genetic` instead.
 |---|---|---|
 | `sc2_genetic` | Evolutionary (population of `SC2MultiHeadLinearPolicy`) | Default; recommended. Separate fn_idx (6×obs_dim) and sigmoid spatial (2×obs_dim) heads. |
 | `sc2_hierarchical` | Evolutionary (population of `SC2HierarchicalLinearPolicy`) | Hierarchical action space (issue #388): first selects meta-category (move/attack/build/train/upgrade), then fn_idx within it, then spatial + queue. |
-| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + sigmoid spatial) | `games/sc2/sc2_policies.py`; gradient-trained per episode |
+| `sc2_reinforce` | Two-head REINFORCE MLP (softmax fn + Gaussian spatial) | `games/sc2/sc2_policies.py`; gradient-trained per episode |
 | `sc2_cmaes` | (μ/μ_w, λ)-CMA-ES over `SC2MultiHeadLinearPolicy` flat weights | `games/sc2/sc2_policies.py` |
 | `sc2_lstm` | LSTM with SC2-native action encoding, trained by isotropic ES | `games/sc2/sc2_policies.py` |
 | `sc2_cnn` | CNN (two conv layers + FC) + isotropic ES; spatial pixel obs | `games/sc2/cnn_policy.py`; requires non-empty `screen_layers` |
@@ -1325,15 +1829,19 @@ Continuous `Box([fn_idx, x, y, queue], shape=(4,))`.  `DISCRETE_ACTIONS` (used b
 
 ### Observation space (issue #126)
 
-Three preset specs, opt-in via the `obs_spec_preset` training param:
+Seven preset specs, opt-in via the `obs_spec_preset` training param:
 
 | Preset | Dim | Default for | Notes |
 |---|---|---|---|
 | `minigame` | 15 | All minigame names | Player totals, selected-unit summary, screen `player_relative` summary, and minimap beacon centroid (`minimap_enemy_cx`/`minimap_enemy_cy`). |
 | `ladder` | 46 | All non-minigame maps | Adds `food_workers`/`food_army`, idle worker / warp gate / larva counts, minimap stats (`minimap_self_count`, `minimap_enemy_count`, `minimap_visible_frac`, `minimap_explored_frac`, `minimap_camera_x/y`, `game_loop`), the 13 PySC2 score-cumulative entries, screen unit-density / mean-HP, top-K enemy counts (`topk_enemy_within_8`, `topk_enemy_within_24`), and `alert_count` (non-zero when under major attack). |
-| `rich`  | 103 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (6), last-action one-hot (6), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
+| `rich`  | 323 | Opt-in only | Adds 8 friendly unit-type counts (Marine…Mutalisk), 8 screen-quadrant counts (NE/NW/SE/SW × self/enemy), top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary mask (116), last-action one-hot (116), 8 enemy unit-type counts, screen shield/energy means (self_shield, enemy_shield, self_energy), minimap creep fraction, economy pipeline (upgrade_count, build_queue_size, cargo_count), selected-unit shield/energy averages, screen visibility fraction, anti-air density, and mean weapon cooldown. |
+| `move_attack` | 74 | Opt-in only | 10 own-unit slots, 5 nearest targets and a few scalars for the move-and-attack minigames; see [the preset](#preset-move_attack-74-dims). |
+| `move_attack_split` | 84 | Opt-in only | `move_attack` plus one "selected" input per own-unit slot; see [slot selection](#slot-selection-issue-641). |
+| `move_attack_targets` | 94 | Opt-in only | `move_attack_split` with targets ranked from the selection, plus one "busy" input per own-unit slot; see [target orders](#target-orders-issue-649). |
+| `move_attack_spread` | 96 | Opt-in only | `move_attack_targets` plus two `spread_line` state inputs; see [spread line](#spread-line-issue-691). |
 
-Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under any preset, and the new feature weights default to zero.
+Set `obs_spec_preset: rich` in `training_params.yaml` to opt into the rich preset on any map.  Existing weight files migrate via the standard "missing key → 0.0" path — old champions can be loaded under `ladder` or `rich`, and the new feature weights default to zero.
 
 ### Intra-run parallel evaluation (issue #229)
 
@@ -1366,7 +1874,7 @@ length per generation.  Budget your `n_workers` accordingly.
 
 **Scope.**  Only the four population-based SC2 policies are eligible.
 Setting `n_workers > 1` for tabular / gradient-based policies
-(`epsilon_greedy`, `ucb_q`, `sc2_reinforce`, `neural_dqn`, `reinforce`)
+(`epsilon_greedy`, `ucb_q`, `sc2_reinforce`, `sc2_neural_dqn`)
 fails fast in `train_rl` before any binary spawns.  This is intra-run
 parallelism; for inter-run parallelism (one experiment per worker)
 keep using `python grid_search.py --local-workers N` (PR #244).

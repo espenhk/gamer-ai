@@ -25,7 +25,7 @@ Minecraft RL integration via [MineRL](https://minerl.readthedocs.io/) — a Gymn
    export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
    ```
 
-2. **MineRL Python package.** Plain `pip install minerl` fails: minerl 0.4.4 is sdist-only, pins `gym<0.20`, and its Gradle build depends on a `MixinGradle` commit that no repository serves any more. Use the recipe below. The source of truth is the "Install dependencies" step of the `minerl-smoke` job in [`.github/workflows/integration-tests.yml`](../../.github/workflows/integration-tests.yml); if the two differ, follow the workflow. It is verified only on `ubuntu-latest` in CI; nobody has run it on Windows or macOS.
+2. **MineRL Python package.** Plain `pip install minerl` fails: minerl 0.4.4 is sdist-only, pins `gym<0.20`, and its Gradle build depends on a `MixinGradle` commit that no repository serves any more. Use the recipe below. The source of truth is [`.github/scripts/build_minerl_wheel.sh`](../../.github/scripts/build_minerl_wheel.sh), which the `minerl-smoke` CI job runs (the job caches the built wheel and only rebuilds when the script, Python version or runner image changes); if the two differ, follow the script. It is verified only on `ubuntu-latest` in CI; nobody has run it on Windows or macOS.
    ```bash
    pip install "pip<24.1" "setuptools<66" "wheel<0.40"
    pip download minerl==0.4.4 --no-deps --no-binary :all: --no-build-isolation -d /tmp/minerl-src
@@ -94,7 +94,7 @@ Phase 1: compact 3-dim `float32` vector derived from the MineRL obs dict.
 | 1 | `inventory_dirt` | 64.0 | Dirt blocks in inventory [0, 64] |
 | 2 | `inventory_log` | 64.0 | Log blocks in inventory [0, 64] |
 
-Each value is divided by its scale before being passed to a policy, so normalised values are roughly in `[-1, 1]`.
+The env returns raw values; each policy divides them by the scales above, so normalised values are roughly in `[-1, 1]`.
 
 The pixel observation (`pov`, 64×64×3) is available from the underlying MineRL env but is not included in Phase 1. A CNN-based Phase 2 is tracked in issue #215.
 
@@ -102,7 +102,7 @@ The pixel observation (`pov`, 64×64×3) is available from the underlying MineRL
 
 ## Action space
 
-`Discrete(9)` — integer index decoded to a MineRL action dict. Indices map to:
+`Discrete(9)`, decoded to a MineRL action dict. Framework policies drive it with one value in `[-1, 1]`, split into nine equal-width bins: row `i` covers `[-1 + 2i/9, -1 + 2(i+1)/9)` (the same rule as the Gymnasium games). The table-based policies emit the bin centres; `ppo` / `a2c` use the `Discrete(9)` space and send the index itself. Rows:
 
 | Index | Label | MineRL keys set |
 |---|---|---|
@@ -117,6 +117,8 @@ The pixel observation (`pov`, 64×64×3) is available from the underlying MineRL
 | 8 | `forward+sprint` | `forward=1, sprint=1` |
 
 All keys not listed default to `0` (or `"none"` for craft/equip/place slots).
+
+**Saved models from before issue #682 are refused.** Both the action bins and the observation scaling changed, so an old champion would not behave as trained. Training it again under the same name raises a `ValueError`; use a new experiment name or `--re-initialize`, which moves the old policy, SB3 checkpoint included, to `discarded/` ([details](../../README.md#starting-over---re-initialize)).
 
 ---
 
@@ -164,26 +166,31 @@ python main.py treechop --game minerl --track MineRLTreechop-v0
 
 ## Supported policies
 
-All framework policies that work with a `Discrete(9)` action space and a 3-dim continuous observation vector are compatible.
+The policies below can all reach all nine actions. That is checked against a stand-in env with random weights and observations (`tests/test_minerl_actions.py`), not against MineRL itself, and says nothing about how well they learn.
 
 | Policy | Recommended? | Notes |
 |---|---|---|
-| `genetic` | ✓ default | Population evolutionary search; good for sparse rewards |
-| `cmaes` | ✓ | CMA-ES over linear policy weights; auto-adapts step size |
-| `hill_climbing` | ✓ | Fastest sanity check; no `policy_params` required |
+| `genetic` | ✓ default | Population evolutionary search; the master config turns `bias_term` on |
+| `cmaes` | ✓ | CMA-ES over linear policy weights; auto-adapts step size. Set `bias_term: true` |
+| `hill_climbing` | ✓ | Fastest sanity check. Set `bias_term: true` |
 | `neural_net` | ✓ | MLP with mutate-and-keep; good for non-linear features |
 | `epsilon_greedy` | ✓ | Tabular Q-learning; practical for coarse binnings |
 | `ucb_q` | ✓ | UCB1 online Q-learning; no ε schedule to tune |
 | `neural_dqn` | ✓ | Deep Q-network with replay buffer; most sample-efficient |
 | `reinforce` | ✓ | Monte Carlo policy gradient |
 | `ppo` / `a2c` | ✓ | SB3 on-policy gradient (requires `poetry install --with deep_rl`) |
-| `lstm` | ○ | Useful if partial observability matters (no inventory memory) |
+| `lstm` | ○ | Useful if partial observability matters. At the default `initial_sigma: 0.05` the first generations stay within rows 2-7; use about `0.3` |
 | `alphazero_mcts` | ✗ | Gated off — MineRL binds to a JVM subprocess and is not cloneable |
+
+**Linear and MLP policies** pick a row by the size of one number, so neighbouring rows are the easiest to switch between; the row order has no meaning in the game. The table-based policies and `ppo` / `a2c` score each action separately.
+
+**`bias_term`** (`hill_climbing`, `genetic`, `cmaes`): without it a linear policy outputs exactly 0 (row 4, `attack`) whenever every observation is zero, which is the case at the start of Treechop until a log is collected. A weights file saved with one setting cannot be loaded with the other.
 
 ---
 
 ## Known limitations
 
+- **No camera actions.** None of the nine actions turns the view; the agent can only walk, strafe, jump and attack along its starting heading.
 - **Phase 1 is vector obs only.** The `pov` pixel observation is not included; a CNN policy is needed for pixel-based training and is tracked in issue #215 (Phase 2).
 - **Java 8 required.** MineRL's bundled Minecraft server does not run under Java 9+.
 - **Slow startup.** The first `env.reset()` in an episode takes several seconds as the Java server launches; subsequent steps are much faster.

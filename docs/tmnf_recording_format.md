@@ -3,6 +3,10 @@
 What `games/tmnf/recording.py` writes during training when `record_episodes: true`
 (issue #561), and how to read it. Schema version 1.
 
+`main.py <experiment> --game tmnf --eval` writes the same format under
+`<experiment>/eval_laps/<UTC time>/recordings/`, with every episode kept
+([README](../games/tmnf/README.md#laps-from-a-saved-model)).
+
 ## Reader API
 
 The module has no Windows-only imports, so recordings can be processed anywhere.
@@ -126,11 +130,52 @@ None of the following could be checked against a running game.
   the next tick. Recordings assume it does.
 - Manual key presses or a manual restart during training are not captured (a
   restart discards what was recorded of that race).
-- `finish_time_ms` is the game's finish time. Only for a finish the game did not
-  report, and in recordings made before issue #599, is it when centreline progress
-  passed the 0.98 threshold, which is not the game's official time. An auto-respawn
-  can then restart the race before the car crosses the line, so replaying such a
-  script may stop just short; the last inputs stay held after the script ends.
+- `finish_time_ms` is the game's finish time. For a finish the game did not report
+  (a warning in the log) it is when the car passed the end of the centreline, and in
+  recordings made before issue #599 when progress passed 0.98; neither is the game's
+  official time. A script recorded before #599 can stop short of the line; the last
+  inputs stay held after the script ends.
 - While recording, the braking phase before an episode sends all three inputs
   (no throttle, brake, straight) instead of the brake alone, so that nothing left
   over from the previous race is applied unrecorded.
+
+## Best-lap trace (`best_lap_trace.json.gz`)
+
+Separate from episode recording: every TMNF training run keeps the fastest lap finished so far,
+with its controls, in `<experiment dir>/best_lap_trace.json.gz`, whatever `record_episodes` says.
+`track_best_lap: false` turns it off. Every lap the game reported, of every episode, counts, in every training
+phase (not the demonstrator's laps of `--bc`, nor the probe laps of a `--re-initialize`, which are
+driven before the old file is moved). The file is replaced (atomically) only by a faster lap, also after a resume. It is part of
+the saved policy: `--re-initialize` and `--bc` move it to `discarded/`, and run snapshots keep it.
+`--eval` writes its own under `eval_laps/<UTC time>/` and leaves the run's alone.
+
+One gzip-compressed JSON object, schema version 1:
+
+| Key | Meaning |
+|---|---|
+| `schema` | `1` |
+| `lap_time_ms` | the game's finish time (before #599: when progress passed 0.98) |
+| `note` | how `lap_time_ms` was taken, as a sentence |
+| `episode` | 0-based count of env episodes finished before this one, since tracking began |
+| `total_steps` | env steps taken when the lap ended, since tracking began |
+| `track`, `code_version`, `game_speed`, `action_window_ticks` | as in the episode recording |
+| `columns` | `["time_ms", "x", "y", "z", "speed_ms", "steer", "throttle", "brake"]` |
+| `samples` | one row per game tick (10 ms of race time) from the start to the finish |
+
+`time_ms` is race time (countdown ticks are left out), `x`/`y`/`z` world metres, `speed_ms` m/s,
+`steer` -1 (full left) to 1, `throttle` and `brake` 0 or 1. The controls in a row are the ones in
+effect at that time, as applied to the game. A tick the game did not report is simply missing.
+
+`episode` and `total_steps` come from `best_lap_state.json`, written beside it after each episode.
+On a run that started on older code both count from the first episode driven with this code, and
+the file holds the best lap driven since then: earlier laps' controls were never recorded.
+
+```python
+from games.tmnf.best_lap import read_best_lap
+
+lap = read_best_lap("experiments/tmnf/sac/a03_centerline/myrun")  # None if there is none
+rows = [dict(zip(lap["columns"], row)) for row in lap["samples"]]
+```
+
+A lap longer than 30,000 ticks (5 minutes) is not considered. A 20 s lap is 2,001 rows, about
+90 KB of JSON and 33 KB on disk.

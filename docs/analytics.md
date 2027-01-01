@@ -2,6 +2,32 @@
 
 Moved from `CLAUDE.md` (#539).
 
+## Paired comparison (`framework.compare_eval`)
+
+Compares two policies on the same evaluation episodes.
+
+```bash
+python -m framework.compare_eval a.jsonl b.jsonl [--out comparison.json] [--threshold-se 2]
+```
+
+A file is either the JSON lines of [`games.sc2.benchmark score --seeds`](../games/sc2/README.md#seeded-evaluation-and-paired-comparison)
+or the `results/eval_*.json` of `main.py <experiment> --eval` (CarRacing and the other seeded-eval games). The score
+compared is `score`, else `standard_score`; never the shaped `reward` unless `--score-key reward` asks for it.
+
+Episodes are matched by seed. The JSON (printed, and written with `--out`, never overwriting) holds both means and
+sample standard deviations, `difference_b_minus_a` (mean of the per-seed differences), `standard_error`
+(their sample standard deviation / √n), `difference_in_se` (`null` when the standard error is 0), and the counts of
+seeds B scored `higher`, the `same` and `lower`.
+
+It refuses, naming the difference, when the seed sets or the score-affecting settings differ. To compare on purpose
+across a setting (two action sets on the same map), name it: `--allow-different fn_subset`; the output lists it.
+`--eval` records the track or map and the episode step cap as `settings`. Files written before that are checked on
+the game and CarRacing's episode-length note only, with a warning: their episode length may differ unnoticed.
+
+There is no verdict by default. `--threshold-se X` adds `verdict`: `PASS` when B − A is more than X standard errors,
+else `FAIL` with exit code 1. Exit code 2 means the files could not be compared. One training run per policy says
+nothing about run-to-run spread, whatever the standard error.
+
 ## Analytics (`framework/analytics.py`)
 
 Called automatically at end of each experiment/grid-search run. Writes plots and summary JSON to `experiments/<track>/<name>/results/`. Skipped phases produce no output files.
@@ -24,6 +50,15 @@ genetic).
 | `speed_map.png` | Speed along the centerline, first vs last fifth of training, and the difference |
 | `reward_components_trend.png`, `action_mix_trend.png` | Reward components; accel / brake share |
 
+Every top-down TMNF plot (`probe_paths`, `cold_start_best_run`, `greedy_best_run`,
+`comparison_paths`, `trajectory_overlay`, `speed_map`, the dashboard's paths and `best_lap_trace`)
+is seen from above: world z up the page and x increasing to the **left** (`games/tmnf/topdown.py`),
+so a left turn looks like a left turn. Figures saved before issue #739 (all but `best_lap_trace`)
+plot x to the right and are mirror images; `redo_analytics.py` redraws them.
+
+The finish-time panels draw the track's medal times from `tracks/registry.yaml` when it has them,
+and say that lap times are the game's finish times.
+
 Finish times are race-clock seconds (TMNF: the game's own finish time; see the
 [TMNF README](../games/tmnf/README.md#termination)). TMNF keeps driving after a finish (auto-respawn), so the env
 reports the episode's best lap as `finish_time_s`; an episode with any completed lap counts as
@@ -40,11 +75,28 @@ Which episodes carry a trajectory (`GreedySimResult.trace`):
 |---|---|
 | hill climbing, Q-learning family | every episode |
 | CMA-ES, genetic | one per generation |
-| SB3 (PPO, SAC, ...) | an evenly thinned sample of at most about 400, plus recent new bests |
+| SB3 (PPO, SAC, ...) | an evenly thinned sample of at most about 400, plus recent new bests; TMNF also keeps the first finished and the fastest lap |
 | AlphaZero | none |
+
+TMNF traces also hold the race time of each sample (`time_ms`). Their `throttle_state` has one
+entry per `throttle_every` env steps: every step in the framework loops; in SB3 runs one per
+position sample, as applied to the game (accel and brake 0/1, steer -1 to 1). SB3 runs saved
+before #723 have no controls.
+
+`best_lap_trace.png` (TMNF) shows the lap of `best_lap_trace.json.gz` when the run has one (every
+tick, real controls), else the fastest traced finished lap, cut at its finish: the path
+against the centre line coloured by speed, sideways distance and speed next to the first finished lap, and
+throttle, brake and steering where recorded. Lap times are the game's finish times (runs from before
+#599: 98% centre-line progress).
 
 The speed map also needs `RunTrace.speed_trace`: TMNF runs saved before #560, and SB3 runs saved
 before it, have none (nor, for SB3, progress or finish times), so those plots are skipped.
+
+**Per-episode weights (#714).** `GreedySimResult.weights` is kept only when the snapshot holds
+at most `framework.training.MAX_SIM_WEIGHT_VALUES` (2,000) numbers, because every episode's
+record stays in memory and in `experiment_data.json`. The TMNF and TORCS weight-evolution plots
+read it and are skipped, with a log line, when it is absent. The champion itself is always saved
+in the weights file.
 
 **Per-game report declaration (#443).** A game's `analytics.py` may define a
 `framework.analytics.GameAnalytics` (greedy-table columns from `GREEDY_COLUMNS`

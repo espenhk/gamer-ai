@@ -32,6 +32,8 @@ except ImportError:
     _HAS_MPL = False
 
 from framework.analytics import ExperimentData, GreedySimResult, RunTrace
+from games.tmnf.tools.medal_times import MEDALS, track_medal_times
+from games.tmnf.topdown import view_from_above
 
 _TRACKS_DIR = os.path.join(os.path.dirname(__file__), "tracks")
 
@@ -54,6 +56,13 @@ _ORANGE = "#E69F00"
 _PURPLE = "#CC79A7"
 _SKY = "#56B4E9"
 _GREY = "#999999"
+
+LAP_TIME_NOTE = "Lap times are the game's finish times; before issue #599, taken at 98% centre-line progress."
+_MEDAL_COLORS = {"bronze": "#8c5a2b", "silver": "#6e6e6e", "gold": "#b8860b", "author": "#1b7837"}
+# How far (as a share of the plotted range) the time axis may grow downwards to show the next medal.
+_MAX_MEDAL_EXTENSION = 0.5
+# Places for the personal-best label (points from its episode to the label's bottom), in order of preference.
+_PB_LABEL_OFFSETS = (-16, -28, 5, 17, -40, 29)
 
 _REASONS = {
     "finish": _GREEN,
@@ -101,6 +110,7 @@ class _Run:
     """Per-episode arrays extracted once from ``ExperimentData``."""
 
     name: str
+    track: str | None
     sims: list
     episode: np.ndarray
     reward: np.ndarray
@@ -122,6 +132,7 @@ def _extract(data: ExperimentData) -> _Run:
     laps = np.array([s.laps_completed or 0 for s in sims], dtype=float)
     return _Run(
         name=data.experiment_name,
+        track=data.track,
         sims=sims,
         episode=np.arange(1, len(sims) + 1),
         reward=np.array([s.reward for s in sims], dtype=float),
@@ -264,6 +275,52 @@ def _draw_finish_rate(ax: Axes, run: _Run) -> None:
     _count_axis(ax)
 
 
+def annotate_finish_times(ax: Axes, track: str | None, best: float) -> None:
+    """Medal lines and the lap-timing note for an axes of lap times whose y limits are set.
+
+    The lines carry their labels; call ``ax.legend()`` afterwards.
+
+    Medals come from the track registry; tracks without any only get the note.
+    A medal inside the plotted range is drawn there.  The range grows only
+    downwards, to the fastest medal step not yet reached by *best*, and only if
+    that is close; every other medal is listed under the axis instead, so the
+    lap times are never squashed.
+    """
+    notes = [LAP_TIME_NOTE]
+    medals = track_medal_times(track or "") or {}
+    if medals:
+        lo, hi = ax.get_ylim()
+        span = hi - lo
+        target = max((t for t in medals.values() if t < best), default=None)
+        if target is not None and lo - _MAX_MEDAL_EXTENSION * span <= target < lo:
+            lo = target - 0.05 * span
+        ax.set_ylim(lo, hi)
+        outside = []
+        for name in (m for m in MEDALS if m in medals):
+            t = medals[name]
+            label = f"{name} {t:.2f} s"
+            if not lo <= t <= hi:
+                outside.append(label)
+                continue
+            # Named in the legend, which stays readable when medals are close together.
+            ax.axhline(t, color=_MEDAL_COLORS[name], linewidth=1.1, linestyle="-.", zorder=1.5, label=label)
+        if outside:
+            notes.append("Medals off this scale: " + ", ".join(outside) + ".")
+    ax.set_xlabel("\n".join([ax.get_xlabel(), *notes]))
+
+
+def _clear_medal_lines(ax: Axes, note, y: float) -> None:
+    """Move the label *note*, anchored at height *y*, off the medal lines (the dash-dotted ones)."""
+    lo, hi = ax.get_ylim()
+    points = ax.bbox.height * 72 / ax.figure.dpi / (hi - lo)  # per unit of y, before final layout
+    lines = [(line.get_ydata()[0] - y) * points for line in ax.get_lines() if line.get_linestyle() == "-."]
+    for bottom in _PB_LABEL_OFFSETS:
+        inside = (y - lo) * points + bottom > 0
+        if inside and not any(bottom - 2 < line < bottom + 12 for line in lines):
+            note.set_position((-8, bottom))
+            return
+
+
 def _draw_finish_times(ax: Axes, run: _Run) -> None:
     done = np.flatnonzero(~np.isnan(run.finish_time))
     ax.set_xlim(1, max(run.n, 2))
@@ -293,21 +350,25 @@ def _draw_finish_times(ax: Axes, run: _Run) -> None:
     marks = _sample(pbs, 40)
     ax.scatter(run.episode[marks], run.finish_time[marks], marker="*", s=80, color=_VERMILLION, zorder=4)
     last = pbs[-1]
-    ax.annotate(
+    note = ax.annotate(
         f"PB {run.finish_time[last]:.2f}s @ ep {run.episode[last]:,}",
         (run.episode[last], run.finish_time[last]),
-        xytext=(-8, -14),
+        xytext=(-8, _PB_LABEL_OFFSETS[0]),
         textcoords="offset points",
         ha="right",
+        va="bottom",
         fontsize=8,
         color=_VERMILLION,
         fontweight="bold",
+        bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none", "pad": 1},
     )
     lo, hi = run.finish_time[last], np.percentile(run.finish_time[done], 99)
     pad = max(0.5, (hi - lo) * 0.15)
     ax.set_ylim(lo - pad, hi + pad)
+    annotate_finish_times(ax, run.track, lo)
+    _clear_medal_lines(ax, note, lo)
     ax.grid(alpha=0.25)
-    ax.legend(fontsize=8, loc="upper right")
+    ax.legend(fontsize=7, loc="upper right", ncol=2)
 
 
 # ---------------------------------------------------------------------------
@@ -367,7 +428,7 @@ def _draw_track(ax: Axes, centerline: np.ndarray | None) -> None:
     if centerline is not None:
         ax.plot(centerline[:, 0], centerline[:, 1], color="#dddddd", linewidth=9, solid_capstyle="round", zorder=1)
         ax.plot(*centerline[0], "s", color="black", markersize=7, zorder=5)
-    ax.set_aspect("equal", adjustable="datalim")
+    view_from_above(ax)
     ax.set_xticks([])
     ax.set_yticks([])
 

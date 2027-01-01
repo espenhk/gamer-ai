@@ -25,6 +25,10 @@ Results are written to experiments/<game>/<policy>/<map>/<base_name>/<params>/.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
+import filecmp
+import hashlib
 import itertools
 import json
 import logging
@@ -32,21 +36,37 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid as _uuid
+from collections.abc import Iterator
+from functools import partial
 from time import sleep
 from typing import Any
 
+import numpy as np
 import yaml
 
+from framework.discard import saved_policy_paths
 from framework.env_loader import load_dotenv
+from framework.experiment import POLICY_PARAM_MAP as _POLICY_PARAM_MAP  # noqa: F401 (re-export)
+from framework.experiment import build_policy_params as _build_policy_params
+from framework.experiment import saved_training_params
 from framework.obs_fingerprint import fingerprint_path
+from framework.policies import (
+    DEFAULT_N_BINS,
+    LINEAR_OUTPUT_KEYS,
+    QTableRefused,
+    check_linear_output,
+    check_saved_qtable,
+)
 
 load_dotenv()
 
 from distributed.coordinator import Coordinator
 from distributed.protocol import ComboSpec
 from framework.game_adapter import GAME_ADAPTERS
-from framework.run_config import RunConfig
+from framework.run_budget import RunBudget
+from framework.run_config import RunConfig, WarmStart
 from framework.training import train_rl
 from framework.version import code_version
 
@@ -87,6 +107,7 @@ _ABBREV = {
     "minimap_size": "mms",
     "minimap_layers": "mml",
     "obs_spec_preset": "osp",
+    "spread_line_params": "spl",
     "enable_belief": "eb",
     "self_play": "slp",
     "max_apm": "apm",
@@ -97,6 +118,7 @@ _ABBREV = {
     "record_trace_every_ticks": "rect",
     "record_chunk_episodes": "recc",
     "record_max_mb": "recmb",
+    "track_best_lap": "tbl",
     "bc_max_demo_steps": "bcmds",
     "bc_max_demo_time_s": "bcmdt",
     "initial_extreme_random_fraction": "ierf",
@@ -106,6 +128,8 @@ _ABBREV = {
     "max_episode_steps": "mes",
     "discrete_levels": "dlv",
     "render_mode": "rmode",
+    # car_racing training params
+    "skip_state_render": "ssr",
     # neural_net policy params
     "hidden_sizes": "hs",
     "hidden_size": "hsize",
@@ -127,9 +151,11 @@ _ABBREV = {
     "elite_k": "ek",
     # cmaes policy params
     "initial_sigma": "sigma",
+    "covariance": "cov",
     # shared genetic/cmaes policy params
     "eval_episodes": "evep",
     "common_episode_seeds": "ces",
+    "champion_confirm_episodes": "cce",
     "episode_seed_base": "esb",
     # epsilon-greedy params
     "epsilon": "eps",
@@ -145,7 +171,7 @@ _ABBREV = {
     "native_reward_scale": "nrs",
     "centerline_weight": "cw",
     "centerline_exp": "ce",
-    "centerline_path": "cp",
+    "centerline_path": "cpath",
     "score_weight": "scw",
     "beacon_distance_weight": "bdw",
     "speed_weight": "sw",
@@ -236,93 +262,10 @@ _ABBREV = {
     "frame_width": "fw",
     "terminal_bonus": "tmb",
     "death_penalty": "dp",
+    "warm_start_from": "wsf",
+    "warm_start_model": "wsm",
+    "warm_start_replay_buffer": "wsrb",
 }
-
-# Top-level training_params keys that should be forwarded into policy_params.
-# Allows grid axes like `epsilon: [0.5, 1.0]` without nesting inside policy_params.
-# mcts_c is renamed to c because that's what MCTSPolicy.from_cfg expects.
-_POLICY_PARAM_MAP = {
-    "hidden_sizes": "hidden_sizes",  # neural_net / reinforce / neural_dqn
-    "hidden_size": "hidden_size",  # lstm
-    "learning_rate": "learning_rate",  # reinforce / neural_dqn
-    "entropy_coeff": "entropy_coeff",  # reinforce
-    "baseline": "baseline",  # reinforce
-    "batch_size": "batch_size",  # neural_dqn
-    "target_update_freq": "target_update_freq",  # neural_dqn
-    "epsilon_decay_steps": "epsilon_decay_steps",  # neural_dqn
-    "double_dqn": "double_dqn",  # neural_dqn (v0.3.1)
-    "dueling": "dueling",  # neural_dqn (v0.3.1)
-    "huber_loss": "huber_loss",  # neural_dqn (v0.3.1)
-    "huber_kappa": "huber_kappa",  # neural_dqn (v0.3.1)
-    "max_grad_norm": "max_grad_norm",  # neural_dqn (v0.3.1)
-    "epsilon": "epsilon",  # epsilon_greedy
-    "epsilon_decay": "epsilon_decay",  # epsilon_greedy
-    "epsilon_min": "epsilon_min",  # epsilon_greedy
-    "alpha": "alpha",  # epsilon_greedy / mcts
-    "gamma": "gamma",  # epsilon_greedy / mcts / neural_dqn / reinforce
-    "n_bins": "n_bins",  # epsilon_greedy / mcts
-    "mcts_c": "c",  # mcts (renamed)
-    "population_size": "population_size",  # genetic / cmaes / lstm
-    "elite_k": "elite_k",  # genetic
-    "mutation_scale": "mutation_scale",  # genetic (sc2_genetic / genetic)
-    "mutation_share": "mutation_share",  # genetic (sc2_genetic / genetic)
-    "initial_sigma": "initial_sigma",  # cmaes
-    "eval_episodes": "eval_episodes",  # genetic / cmaes
-}
-
-# Guard against silent regressions when adding or editing promoted top-level
-# training_params keys. If one of these entries is removed or renamed
-# incorrectly, grid configs can silently fall back to policy defaults.
-_EXPECTED_POLICY_PARAM_MAP = {
-    "hidden_sizes": "hidden_sizes",
-    "hidden_size": "hidden_size",
-    "learning_rate": "learning_rate",
-    "entropy_coeff": "entropy_coeff",
-    "baseline": "baseline",
-    "batch_size": "batch_size",
-    "target_update_freq": "target_update_freq",
-    "epsilon_decay_steps": "epsilon_decay_steps",
-    "epsilon": "epsilon",
-    "epsilon_decay": "epsilon_decay",
-    "epsilon_min": "epsilon_min",
-    "alpha": "alpha",
-    "gamma": "gamma",
-    "n_bins": "n_bins",
-    "mcts_c": "c",
-    "population_size": "population_size",
-    "elite_k": "elite_k",
-    "mutation_scale": "mutation_scale",
-    "mutation_share": "mutation_share",
-    "initial_sigma": "initial_sigma",
-    "eval_episodes": "eval_episodes",
-    "double_dqn": "double_dqn",
-    "dueling": "dueling",
-    "huber_loss": "huber_loss",
-    "huber_kappa": "huber_kappa",
-    "max_grad_norm": "max_grad_norm",
-}
-
-
-def _validate_policy_param_map() -> None:
-    """Fail fast if promoted training_params keys are miswired.
-
-    This provides a lightweight regression check in environments where the
-    pure-logic promotion path is imported without the full training stack.
-    """
-    mismatches = {
-        src: (expected_dst, _POLICY_PARAM_MAP.get(src))
-        for src, expected_dst in _EXPECTED_POLICY_PARAM_MAP.items()
-        if _POLICY_PARAM_MAP.get(src) != expected_dst
-    }
-    if mismatches:
-        details = ", ".join(
-            f"{src}->{actual!r} (expected {expected!r})" for src, (expected, actual) in sorted(mismatches.items())
-        )
-        raise RuntimeError(f"Invalid _POLICY_PARAM_MAP entries: {details}")
-
-
-_validate_policy_param_map()
-
 
 # ---------------------------------------------------------------------------
 # BC warm-start helpers
@@ -342,6 +285,77 @@ _BC_COMPATIBLE_POLICY_TYPES: dict[str, frozenset[str]] = {
     "epsilon_greedy": frozenset({"epsilon_greedy"}),
     "ucb_q": frozenset({"ucb_q"}),
 }
+
+
+# Per bc_target, the policy settings a clone is built with and so every combo it
+# warm-starts must agree on: key -> what a run uses when the key is not set
+# (None: the run takes the size from the clone's file, so only a set value counts).
+_BC_CLONE_SETTINGS: dict[str, dict[str, Any]] = {
+    "sc2_reinforce": {"hidden_sizes": None},
+    "sc2_neural_net": {"hidden_sizes": None},
+    "sc2_neural_dqn": {"hidden_sizes": None, "dueling": False},
+    "sc2_lstm": {"hidden_size": 64},
+    "sc2_cmaes": {"covariance": "full"},
+    "epsilon_greedy": {"n_bins": DEFAULT_N_BINS},
+    "ucb_q": {"n_bins": DEFAULT_N_BINS},
+}
+
+
+def _distinct(values) -> list:
+    """The different values among *values* (which may be lists), without None."""
+    out: list = []
+    for value in values:
+        if value is not None and value not in out:
+            out.append(value)
+    return out
+
+
+def _combo_setting(training_params: dict[str, Any], key: str, default: Any) -> Any:
+    """The value of policy setting *key* that the combo's run gets."""
+    # Only a policy that takes the key is bound by it.
+    if key == "covariance" and training_params.get("policy_type") != "sc2_cmaes":
+        return None
+    value = _build_policy_params(training_params).get(key)
+    return default if value is None else value
+
+
+def _spatial_channels(training_params: dict[str, Any]) -> int:
+    from games.sc2.bc_adapter import spatial_channels
+
+    return spatial_channels(training_params)
+
+
+def _clone_mismatches(bc_warmstart_dir: str, bc_target: str, combos: list, names: list[str]) -> list[str]:
+    """Combos whose settings differ from those the saved clone was built with."""
+    weights = os.path.join(bc_warmstart_dir, "policy_weights.yaml")
+    keys = _BC_CLONE_SETTINGS.get(bc_target, {})
+    saved: dict[str, Any] = {}
+    if keys and os.path.exists(weights):
+        with open(weights) as f:
+            cfg = yaml.safe_load(f) or {}
+        saved = {key: cfg[key] for key in keys if key in cfg}
+    errors = []
+    # The covariance mode is not in the weights file: the trainer state holds one matrix or the other.
+    state = os.path.join(bc_warmstart_dir, "trainer_state.npz")
+    if bc_target == "sc2_cmaes" and os.path.exists(state):
+        with np.load(state) as data:
+            saved["covariance"] = "diagonal" if "C_diag" in data.files else "full"
+    for name, combo in zip(names, combos):
+        for key, value in saved.items():
+            wanted = _combo_setting(combo["training_params"], key, keys[key])
+            if wanted is not None and wanted != value:
+                errors.append(f"  {name}: {key}={wanted!r}, but the clone was built with {key}={value!r}")
+    npz = os.path.join(bc_warmstart_dir, "policy_weights.npz")
+    if bc_target == "sc2_cnn" and os.path.exists(npz):
+        with np.load(npz) as data:
+            channels = int(data["n_channels"]) if "n_channels" in data else None
+        for name, combo in zip(names, combos):
+            wanted = _spatial_channels(combo["training_params"])
+            if channels is not None and wanted != channels:
+                errors.append(
+                    f"  {name}: {wanted} spatial layer(s), but the clone was built with {channels} channel(s)"
+                )
+    return errors
 
 
 def _validate_bc_warmstart_combos(
@@ -388,12 +402,138 @@ def _validate_bc_warmstart_combos(
             f"BC warm-start (target={bc_target!r}) is incompatible with the following "
             "combo(s):\n" + "\n".join(errors) + f"\nCompatible policy_type values: {sorted(compatible)}"
         )
+    errors = _clone_mismatches(bc_warmstart_dir, bc_target, combos, names)
+    if errors:
+        raise ValueError(
+            f"The BC clone in {bc_warmstart_dir!r} does not fit these combo(s):\n"
+            + "\n".join(errors)
+            + "\nGive the grid the clone's settings, or delete that directory (inline 'bc:' section) "
+            "or make another clone (--bc-warmstart-dir)."
+        )
     logger.info(
         "BC warm-start compatibility check passed: target=%s compatible with all %d combo(s).",
         bc_target,
         len(combos),
     )
     return bc_target
+
+
+_TABULAR_POLICY_TYPES = ("epsilon_greedy", "ucb_q")
+
+
+def _experiment_paths(adapter, name: str, t: dict[str, Any], track_override: str | None) -> tuple[str, str, str]:
+    """``(experiment_dir, weights_file, reward_config_file)`` of one combo."""
+    base_name, param_suffix = _split_grid_run_name(name)
+    experiment_dir = adapter.experiment_dir(base_name, t, track_override)
+    if param_suffix:
+        experiment_dir = f"{experiment_dir}/{param_suffix}"
+    return experiment_dir, f"{experiment_dir}/policy_weights.yaml", f"{experiment_dir}/reward_config.yaml"
+
+
+def _check_combo_qtable(adapter, name: str, t: dict[str, Any], track_override: str | None) -> None:
+    """Raise if this combo's folder holds a Q-table that it could not continue.  Writes nothing."""
+    if t.get("policy_type") not in _TABULAR_POLICY_TYPES:
+        return
+    experiment_dir, weights_file, reward_cfg_file = _experiment_paths(adapter, name, t, track_override)
+    if not os.path.exists(weights_file):
+        return
+    params = _build_policy_params(t)
+    spec = adapter.build_game_spec(
+        name, experiment_dir, weights_file, reward_cfg_file, {**t, "policy_params": params}, track_override
+    )
+    check_saved_qtable(
+        weights_file,
+        spec.obs_spec,
+        len(spec.discrete_actions),
+        params.get("n_bins", DEFAULT_N_BINS),
+        params.get("max_states"),
+    )
+
+
+def _map_combos(
+    base_name: str, map_specs: list[dict[str, Any]], reward_spec: dict[str, Any] | None = None
+) -> list[tuple[str, dict[str, Any]]]:
+    """``(name, training_params)`` of every combo of every map's grid.
+
+    Without *reward_spec* the names lack the swept reward params.
+    """
+    out = []
+    for spec in map_specs:
+        combos, varied_keys = _expand_grid(spec, reward_spec or {})
+        for combo in combos:
+            name = _make_experiment_name(base_name, combo.get("_flat", {}), varied_keys)
+            out.append((name, combo["training_params"]))
+    return out
+
+
+def _check_bc_qtable(
+    bc_warmstart_dir: str,
+    adapter: Any,
+    combos: list[tuple[str, dict[str, Any]]],
+    track_override: str | None,
+) -> None:
+    """Refuse a BC Q-table that some combo could not load, before any combo is written.
+
+    Each combo is checked with its own observation spec, action count, ``n_bins``
+    and ``max_states``.  *combos* are ``(name, training_params)``.
+    """
+    weights_file = os.path.join(bc_warmstart_dir, "policy_weights.yaml")
+    if not os.path.exists(os.path.join(bc_warmstart_dir, "policy_weights_qtable.npz")):
+        return
+    refused: dict[str, list[str]] = {}
+    for name, t in combos:
+        if t.get("policy_type") not in _TABULAR_POLICY_TYPES:
+            continue
+        experiment_dir, combo_weights, reward_cfg_file = _experiment_paths(adapter, name, t, track_override)
+        params = _build_policy_params(t)
+        spec = adapter.build_game_spec(
+            name, experiment_dir, combo_weights, reward_cfg_file, {**t, "policy_params": dict(params)}, track_override
+        )
+        try:
+            check_saved_qtable(
+                weights_file,
+                spec.obs_spec,
+                len(spec.discrete_actions),
+                params.get("n_bins", DEFAULT_N_BINS),
+                params.get("max_states"),
+            )
+        except QTableRefused as exc:
+            # The advice for a run's own table (--re-initialize) does not apply to this one.
+            refused.setdefault(exc.reason, []).append(f"{t.get('map_name', '')} {name}")
+    if refused:
+        listed = "\n".join(f"  {', '.join(names)}: {reason}" for reason, names in refused.items())
+        raise ValueError(
+            f"The BC warm-start table in {bc_warmstart_dir} cannot be used by these combo(s):\n{listed}\n"
+            f"To go on, delete {bc_warmstart_dir} to run BC again (inline 'bc:' section) or make another table "
+            "(--bc-warmstart-dir), with the combos' observations and settings."
+        )
+
+
+def _check_bc_observations(
+    bc_obs_spec: Any, bc_target: str, map_specs: list[dict[str, Any]], track_override: str | None
+) -> None:
+    """Refuse a tabular inline BC whose table some combo could not look states up in."""
+    from games.sc2.adapter import _get_obs_spec
+
+    def observation(spec: Any) -> tuple:
+        return tuple(zip(spec.names, spec.scales.tolist()))
+
+    wanted = observation(bc_obs_spec)
+    other: list[str] = []
+    for name, t in _map_combos("combo", map_specs):
+        map_name = track_override or t.get("map_name", "MoveToBeacon")
+        spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), bool(t.get("enable_belief", False)))
+        if observation(spec) != wanted:
+            other.append(
+                f"{map_name} (obs_spec_preset={t.get('obs_spec_preset')}, enable_belief="
+                f"{t.get('enable_belief', False)}: {spec.dim} features)"
+            )
+    if other:
+        raise ValueError(
+            f"BC would build its {bc_target} table over {bc_obs_spec.dim} features, but the grid has combos with "
+            f"another observation: {'; '.join(dict.fromkeys(other))}. A Q-table cannot be continued with another "
+            "observation. Run one grid per observation, each with its own base_name."
+        )
 
 
 def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
@@ -433,6 +573,194 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     logger.debug("BC warm-start: copied %s → %s", copied, experiment_dir)
 
 
+def _mark_bc_clone(bc_warmstart_dir: str, experiment_dir: str) -> None:
+    """Mark a copied SC2 gradient clone, so that the combo trains it with its own hyperparameters.
+
+    Clones made by current code carry the mark already; this covers older ones.
+    Called on the staged copy of a warm start only, never on a folder that is resumed.
+    """
+    summary_path = os.path.join(bc_warmstart_dir, "bc_summary.json")
+    weights = os.path.join(experiment_dir, "policy_weights.yaml")
+    if not (os.path.exists(summary_path) and os.path.exists(weights)):
+        return
+    with open(summary_path) as f:
+        target = json.load(f).get("bc_target")
+    if target not in ("sc2_reinforce", "sc2_neural_dqn"):
+        return
+    with open(weights) as f:
+        if any(line == "bc_clone: true\n" for line in f):
+            return
+    with open(weights, "a") as f:
+        f.write("bc_clone: true\n")
+
+
+def _bc_file_hashes(bc_warmstart_dir: str) -> dict[str, str]:
+    """Name -> SHA-256 of every file a warm start takes from *bc_warmstart_dir*."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _copy_bc_weights(bc_warmstart_dir, tmp)
+        hashes = {}
+        for name in sorted(os.listdir(tmp)):
+            with open(os.path.join(tmp, name), "rb") as f:
+                hashes[name] = hashlib.sha256(f.read()).hexdigest()
+    return hashes
+
+
+def _holds_only(weights_file: str, source_dir: str) -> bool:
+    """True if every saved policy file beside *weights_file* is also in *source_dir*, byte for byte.
+
+    The observation-scale record alone describes no policy, so it is not compared.
+    """
+    root = os.path.dirname(weights_file)
+    record = fingerprint_path(weights_file)
+    for path in saved_policy_paths(weights_file):
+        if path == record or not os.path.lexists(path):
+            continue
+        source = os.path.join(source_dir, os.path.relpath(path, root))
+        if os.path.islink(path) or not os.path.isfile(source) or not filecmp.cmp(path, source, shallow=False):
+            return False
+    return True
+
+
+def _is_own_folder(bc_warmstart_dir: str, experiment_dir: str) -> bool:
+    return os.path.realpath(bc_warmstart_dir) == os.path.realpath(experiment_dir)
+
+
+def _own_folder_refusal(bc_warmstart_dir: str) -> str:
+    return (
+        f"The BC warm-start directory {bc_warmstart_dir} is the folder of a run itself, so --re-initialize "
+        "has no separate clone to start it again from. Use a copy of the clone from another folder, or "
+        "leave out --bc-warmstart-dir to start from scratch."
+    )
+
+
+def _check_bc_own_folder(
+    bc_warmstart_dir: str, adapter: Any, combos: list[tuple[str, dict[str, Any]]], track_override: str | None
+) -> None:
+    """For ``--re-initialize``: refuse a BC directory that is a combo's own folder, before any is written.
+
+    *combos* are ``(name, training_params)``.
+    """
+    for name, t in combos:
+        if _is_own_folder(bc_warmstart_dir, _experiment_paths(adapter, name, t, track_override)[0]):
+            raise ValueError(_own_folder_refusal(bc_warmstart_dir))
+
+
+def _unmarked_gradient_clone(experiment_dir: str) -> bool:
+    """True if the folder may hold an SC2 gradient clone saved without the ``bc_clone`` mark."""
+    summary_path = os.path.join(experiment_dir, "bc_summary.json")
+    weights = os.path.join(experiment_dir, "policy_weights.yaml")
+    if not (os.path.exists(summary_path) and os.path.exists(weights)):
+        return False
+    with open(summary_path) as f:
+        target = json.load(f).get("bc_target")
+    if target not in ("sc2_reinforce", "sc2_neural_dqn"):
+        return False
+    with open(weights) as f:
+        return not any(line == "bc_clone: true\n" for line in f)
+
+
+@contextlib.contextmanager
+def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: bool) -> Iterator[Any]:
+    """*game_spec* for a combination's run, set to start from the BC weights if it should.
+
+    A folder that has training progress of its own (any saved policy file that
+    is not byte for byte one of the BC files) is resumed, not warm-started
+    again, unless *re_initialize*.  Nothing in the folder is touched here:
+    ``train_rl`` builds the policy from a staged copy, and moves the old policy
+    and installs the BC files only once nothing can refuse the run.
+
+    A *bc_warmstart_dir* that is the combination's own folder holds no separate
+    clone: the folder is resumed, and *re_initialize* is refused (issue #728).
+    """
+    if bc_warmstart_dir is None:
+        yield game_spec
+        return
+    weights_file = game_spec.weights_file
+    experiment_dir = os.path.dirname(weights_file)
+    if _is_own_folder(bc_warmstart_dir, experiment_dir):
+        if re_initialize:  # main() has refused it already; a worker started by hand has not
+            raise ValueError(_own_folder_refusal(bc_warmstart_dir))
+        note = ""
+        if _unmarked_gradient_clone(experiment_dir):
+            note = (
+                " Its clone has no bc_clone mark: one made by an older version keeps its own hyperparameters "
+                "(learning rate included) instead of this run's. A copy of the clone in another folder avoids that."
+            )
+        logger.warning(
+            "BC warm start ignored for %s: the directory is this run's own folder, which is resumed as it is.%s",
+            experiment_dir,
+            note,
+        )
+        yield game_spec
+        return
+    with tempfile.TemporaryDirectory(prefix="gamer-ai-bc-") as staged:
+        # A copy: *bc_warmstart_dir* may be inside the combination's own folder.
+        _copy_bc_weights(bc_warmstart_dir, staged)
+        _mark_bc_clone(bc_warmstart_dir, staged)
+        # Progress of its own: neither the clone as copied nor as marked here.
+        untrained = _holds_only(weights_file, staged) or _holds_only(weights_file, bc_warmstart_dir)
+        if not re_initialize and not untrained:
+            # Expected when a run under a budget is continued; otherwise the user may not know.
+            budget = (
+                RunBudget(os.path.join(experiment_dir, "run_progress.json")) if RunBudget.from_env().active else None
+            )
+            logger.log(
+                logging.INFO if budget is not None and budget.done else logging.WARNING,
+                "BC warm start skipped for %s: the run already has progress of its own and is resumed "
+                "(--re-initialize starts it again from the BC weights).",
+                experiment_dir,
+            )
+            yield game_spec
+            return
+        warm_start = WarmStart(
+            os.path.join(staged, "policy_weights.yaml"), partial(_copy_bc_weights, staged, experiment_dir)
+        )
+        try:
+            yield dataclasses.replace(game_spec, warm_start=warm_start)
+        except QTableRefused as exc:
+            # The table was read from the staged copy, which is gone by the time anyone reads this.
+            raise ValueError(
+                f"{exc.reason.replace(staged, bc_warmstart_dir)} This is the BC warm-start table from "
+                f"{bc_warmstart_dir}: make it again with this combination's observation and settings."
+            ) from exc
+
+
+def _inline_clone_settings(bc_cfg: dict[str, Any], bc_target: str, training_spec: dict[str, Any]) -> dict[str, Any]:
+    """The settings to build the inline clone with, taken from the grid's combos.
+
+    There is one clone for the whole grid, so a setting of it that the grid
+    varies, or that ``bc:`` contradicts, is refused.
+    """
+    combos, _ = _expand_grid(training_spec, {})
+    params = [combo["training_params"] for combo in combos]
+    given: dict[str, Any] = {key: bc_cfg.get(key) for key in ("hidden_sizes", "n_bins", "covariance", "dueling")}
+    given["hidden_size"] = (
+        bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size") or bc_cfg.get("hidden_size")
+    )
+    found = {
+        key: _distinct([given[key], *(_combo_setting(t, key, default) for t in params)])
+        for key, default in _BC_CLONE_SETTINGS.get(bc_target, {}).items()
+    }
+    if bc_target == "sc2_cnn":
+        found["n_channels"] = _distinct([bc_cfg.get("n_channels"), *map(_spatial_channels, params)])
+        if found["n_channels"] == [0]:
+            raise ValueError("sc2_cnn requires at least one spatial layer.  Set screen_layers in training_params.")
+    for key, values in found.items():
+        if len(values) > 1:
+            raise ValueError(
+                f"The grid has one BC clone, but {key} differs between its combos or its 'bc:' section: "
+                f"{', '.join(map(repr, values))}. Run one grid per value, each with its own base_name."
+            )
+    settings = {key: values[0] for key, values in found.items() if values}
+    if bc_target == "sc2_neural_dqn":
+        # Each combo keeps the newest demonstrations its own buffer holds: fill the largest.
+        settings["replay_buffer_size"] = max(_combo_setting(t, "replay_buffer_size", 50_000) for t in params)
+    # Recorded in the clone and loaded by every combo, so one race or none.
+    races = _distinct(t.get("agent_race", "random") for t in params)
+    settings["agent_race"] = races[0] if len(races) == 1 else "random"
+    return settings
+
+
 def _run_inline_bc(
     bc_cfg: dict[str, Any],
     adapter: Any,
@@ -440,6 +768,7 @@ def _run_inline_bc(
     training_spec: dict[str, Any],
     track_override: str | None,
     game_name: str,
+    map_specs: list[dict[str, Any]] | None = None,
 ) -> str:
     """Run BC pre-training from the grid config ``bc:`` section.
 
@@ -476,9 +805,9 @@ def _run_inline_bc(
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)
 
     # BC experiment dir is a sibling of the per-combo experiment dirs.
+    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target", "sc2_reinforce")
     summary_root = adapter.experiment_dir_root(training_spec, track_override)
     bc_dir = os.path.join(summary_root, f"{base_name}__bc_warmstart")
-    os.makedirs(bc_dir, exist_ok=True)
 
     # Skip if already completed.  sc2_cnn saves policy_weights.npz instead of
     # policy_weights.yaml, so accept either file alongside bc_summary.json.
@@ -493,8 +822,13 @@ def _run_inline_bc(
         )
         return bc_dir
 
+    # Before anything is written: this refuses a grid that one clone cannot serve.
+    clone = _inline_clone_settings(bc_cfg, bc_target, training_spec)
+    if bc_target in _TABULAR_POLICY_TYPES:
+        _check_bc_observations(obs_spec, bc_target, map_specs or [training_spec], track_override)
+    os.makedirs(bc_dir, exist_ok=True)
+
     # Resolve BC options; bc_cfg keys take precedence over training_spec fallbacks.
-    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target", "sc2_reinforce")
     player_id: str | int = bc_cfg.get("player_id") or bc_cfg.get("bc_player_id", "winner")
     if player_id in ("1", "2"):
         player_id = int(player_id)
@@ -535,10 +869,14 @@ def _run_inline_bc(
         bc_batch_size=bc_batch,
         bc_ignore_noop=bc_ignore_noop,
         seed=bc_cfg.get("seed"),
-        n_channels=bc_cfg.get("n_channels", 1),
-        n_bins=bc_cfg.get("n_bins", 3),
-        bc_lstm_hidden_size=bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size", 64),
-        hidden_sizes=bc_cfg.get("hidden_sizes"),
+        n_channels=clone.get("n_channels", 1),
+        n_bins=clone.get("n_bins", DEFAULT_N_BINS),
+        bc_lstm_hidden_size=clone.get("hidden_size", 64),
+        hidden_sizes=clone.get("hidden_sizes"),
+        covariance=clone.get("covariance", "full"),
+        agent_race=clone["agent_race"],
+        replay_buffer_size=clone.get("replay_buffer_size"),
+        dueling=clone.get("dueling", False),
         fn_subset=(training_spec.get("policy_params") or {}).get("fn_subset"),
     )
     logger.info("=== Inline BC pre-training complete → %s ===", bc_dir)
@@ -604,9 +942,22 @@ def _load_grid_config(
     return base_name, game, track, training_spec, reward_spec, distribute_cfg, bc_cfg
 
 
+# training_params whose value is itself a list, read only from the top level (not
+# from policy_params): a flat list is the value, a list of lists sweeps over sets.
+_LIST_VALUED_KEYS = ("screen_layers", "minimap_layers")
+
+
+def _is_sweep(key: str, val: Any) -> bool:
+    """True if the grid varies *key* over the items of *val*."""
+    if not isinstance(val, list):
+        return False
+    return key not in _LIST_VALUED_KEYS or any(isinstance(v, list) for v in val)
+
+
 def _expand_grid(training_spec: dict[str, Any], reward_spec: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
     """
-    Expand all list-valued params into a Cartesian product.
+    Expand all list-valued params into a Cartesian product
+    (``_LIST_VALUED_KEYS`` only when given a list of lists).
     Each element of the returned list is a flat dict:
         {"training_params": {...}, "reward_params": {...}}
     Also returns the list of varied keys (in order) for name generation.
@@ -614,7 +965,7 @@ def _expand_grid(training_spec: dict[str, Any], reward_spec: dict[str, Any]) -> 
     # Collect axes: (key, [values], "training"|"reward")
     axes = []
     for key, val in training_spec.items():
-        if isinstance(val, list):
+        if _is_sweep(key, val):
             axes.append((key, val, "training"))
     for key, val in reward_spec.items():
         if isinstance(val, list):
@@ -673,31 +1024,42 @@ def _extract_map_axis(training_spec: dict[str, Any]) -> tuple[str | None, list |
 
 
 # ---------------------------------------------------------------------------
-# Policy param helpers
-# ---------------------------------------------------------------------------
-
-
-def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
-    """
-    Build the policy_params dict for train_rl from a training combo.
-
-    Policy-specific hyperparams can be specified in two ways in a grid config:
-      1. Nested:   policy_params: {epsilon: 0.5}  (passes through as-is)
-      2. Top-level: epsilon: 0.5                  (promoted via _POLICY_PARAM_MAP)
-
-    Top-level keys take precedence so that grid search axes like
-    `epsilon: [0.5, 1.0]` work without nesting inside policy_params.
-    """
-    params = dict(t.get("policy_params") or {})
-    for tkey, pkey in _POLICY_PARAM_MAP.items():
-        if tkey in t:
-            params[pkey] = t[tkey]
-    return params
-
-
-# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+
+
+def _check_saved_linear_weights(weights_file: str, t: dict[str, Any]) -> None:
+    """Raise if saved linear weights do not fit this combo's output options."""
+    if t.get("policy_type", "hill_climbing") not in ("hill_climbing", "genetic", "cmaes"):
+        return
+    if not os.path.exists(weights_file):
+        return
+    with open(weights_file) as f:
+        cfg = yaml.safe_load(f)
+    if isinstance(cfg, dict) and cfg:
+        params = _build_policy_params(t)
+        asked = {k: bool(params.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
+        check_linear_output(cfg, **asked, source=weights_file)
+
+
+def _check_saved_cnn_champion(weights_file: str, t: dict[str, Any], track_override: str | None) -> None:
+    """Raise if a saved ``sc2_cnn`` champion does not fit this combo's input layers."""
+    npz = weights_file.replace(".yaml", ".npz")
+    if t.get("policy_type") != "sc2_cnn" or not os.path.exists(npz):
+        return
+    from games.sc2.adapter import _get_obs_spec
+
+    map_name = track_override or t.get("map_name", "MoveToBeacon")
+    spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), t.get("enable_belief", False))
+    with np.load(npz) as data:
+        saved = {key: int(data[key]) for key in ("n_channels", "obs_dim") if key in data.files}
+    asked = {"n_channels": _spatial_channels(t), "obs_dim": spec.dim}
+    wrong = ", ".join(f"{key} {value}, here {asked[key]}" for key, value in saved.items() if asked[key] != value)
+    if wrong:
+        raise ValueError(
+            f"{npz} was saved with {wrong}: it was made with other screen_layers, minimap_layers or observation "
+            "settings than this combo has. Restore those, use another base_name, or pass --re-initialize."
+        )
 
 
 def _setup_experiment_dir(
@@ -706,17 +1068,18 @@ def _setup_experiment_dir(
     t: dict[str, Any],
     r: dict[str, Any],
     track_override: str | None,
+    keep_weights: bool = True,
 ) -> tuple[str, str, str]:
     """Create experiment dir, write config files. Returns (experiment_dir, weights_file, reward_cfg_file)."""
-    base_name, param_suffix = _split_grid_run_name(name)
-    experiment_dir = adapter.experiment_dir(base_name, t, track_override)
-    if param_suffix:
-        experiment_dir = f"{experiment_dir}/{param_suffix}"
-    weights_file = f"{experiment_dir}/policy_weights.yaml"
-    reward_cfg_file = f"{experiment_dir}/reward_config.yaml"
+    experiment_dir, weights_file, reward_cfg_file = _experiment_paths(adapter, name, t, track_override)
     training_params_file = f"{experiment_dir}/training_params.yaml"
 
     os.makedirs(experiment_dir, exist_ok=True)
+    # Before the config files are overwritten: an old folder must stay as it was.
+    if keep_weights:
+        _check_saved_linear_weights(weights_file, t)
+        _check_saved_cnn_champion(weights_file, t, track_override)
+        _check_combo_qtable(adapter, name, t, track_override)
 
     reward_master = os.path.join(adapter.config_dir, "reward_config.yaml")
     with open(reward_master) as f:
@@ -726,7 +1089,7 @@ def _setup_experiment_dir(
     with open(reward_cfg_file, "w") as f:
         yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
     with open(training_params_file, "w") as f:
-        yaml.dump(t, f, default_flow_style=False, sort_keys=False)
+        yaml.dump(saved_training_params(t), f, default_flow_style=False, sort_keys=False)
 
     return experiment_dir, weights_file, reward_cfg_file
 
@@ -750,10 +1113,9 @@ def _run_local(
         r = combo["reward_params"]
         logger.info("=== Run %d/%d: %s ===", i, n, name)
 
-        experiment_dir, weights_file, reward_cfg_file = _setup_experiment_dir(adapter, name, t, r, track_override)
-
-        if bc_warmstart_dir is not None:
-            _copy_bc_weights(bc_warmstart_dir, experiment_dir)
+        experiment_dir, weights_file, reward_cfg_file = _setup_experiment_dir(
+            adapter, name, t, r, track_override, keep_weights=not re_initialize
+        )
 
         # Merge promoted policy params so grid axes like `epsilon: [0.5, 1.0]` work.
         t_with_pp = dict(t)
@@ -767,14 +1129,15 @@ def _run_local(
             t_with_pp,
             track_override,
         )
-        data = train_rl(
-            game=game_spec,
-            config=RunConfig.from_training_params(t_with_pp),
-            probe=adapter.build_probe(t_with_pp),
-            warmup=adapter.build_warmup(t_with_pp),
-            no_interrupt=no_interrupt or i > 1,
-            re_initialize=re_initialize,
-        )
+        with _warm_started(game_spec, bc_warmstart_dir, re_initialize) as spec:
+            data = train_rl(
+                game=spec,
+                config=RunConfig.from_training_params(t_with_pp),
+                probe=adapter.build_probe(t_with_pp),
+                warmup=adapter.build_warmup(t_with_pp),
+                no_interrupt=no_interrupt or i > 1,
+                re_initialize=re_initialize,
+            )
 
         save_experiment_data_json(data, results_dir=f"{experiment_dir}/results")
         all_runs.append((name, data))
@@ -807,23 +1170,33 @@ def _run_distributed(
 ) -> list[tuple[str, Any]]:
     """Start coordinator, write local config files, block until all results arrive."""
 
+    # The workers apply the warm start, each once its own run has passed its checks.
+    bc_files = None
+    if bc_warmstart_dir is not None:
+        bc_files = _bc_file_hashes(bc_warmstart_dir)  # also fails now, not in every worker
+        bc_warmstart_dir = os.path.abspath(bc_warmstart_dir)
+
     # Build ComboSpec list and write local experiment dirs so reward_config_file
     # resolves on this machine when save_grid_summary reads it.
     combo_specs = []
     for combo, name in zip(combos, names):
         t = combo["training_params"]
         r = combo["reward_params"]
-        experiment_dir, _, _ = _setup_experiment_dir(adapter, name, t, r, track_override)
-        if bc_warmstart_dir is not None:
-            _copy_bc_weights(bc_warmstart_dir, experiment_dir)
-        track = adapter.track_label(t, track_override)
+        experiment_dir, _, _ = _setup_experiment_dir(
+            adapter, name, t, r, track_override, keep_weights=not re_initialize
+        )
         combo_specs.append(
             ComboSpec(
                 name=name,
-                track=track,
+                # The override itself, as in _run_local: the worker hands it to the adapter,
+                # which resolves the track/map from it and training_params. A label such as
+                # sc2_<Map> here would be taken for the map's name.
+                track=track_override or "",
+                label=adapter.track_label(t, track_override),
                 training_params=t,
                 reward_params=r,
                 game=game_name,
+                bc_files=bc_files,
             )
         )
 
@@ -852,13 +1225,15 @@ def _run_distributed(
             local_workers=local_workers,
             no_interrupt=no_interrupt,
             re_initialize=re_initialize,
+            bc_warmstart_dir=bc_warmstart_dir,
             start_stagger_s=local_worker_start_stagger_s,
         )
         logger.info(
             "Coordinator ready on port %d — start workers with:\n"
-            "  python -m distributed.worker --coordinator http://<this-host>:%d --token <token>",
+            "  python -m distributed.worker --coordinator http://<this-host>:%d --token <token>%s",
             coord.port,
             coord.port,
+            "" if bc_warmstart_dir is None else f" --bc-warmstart-dir <copy of {bc_warmstart_dir}>",
         )
         raw_runs = coord.wait_for_all()
         for failed_name, reason in coord.failed_runs().items():
@@ -871,6 +1246,13 @@ def _run_distributed(
     finally:
         _stop_local_workers(worker_procs)
         coord.stop()
+
+    failed = coord.failed_runs()
+    if failed and not raw_runs:
+        raise RuntimeError(
+            f"All {len(failed)} combination(s) failed after {max_attempts} attempts each, so there are no "
+            f"results to summarise. Reason(s): {'; '.join(dict.fromkeys(failed.values()))}"
+        )
 
     # Override reward_config_file to the local path written above, then save results.
     all_runs = []
@@ -908,6 +1290,7 @@ def _launch_local_workers(
     no_interrupt: bool,
     re_initialize: bool,
     start_stagger_s: float = 5.0,
+    bc_warmstart_dir: str | None = None,
 ) -> list[subprocess.Popen]:
     """Start local worker subprocesses for distributed mode.
 
@@ -954,6 +1337,8 @@ def _launch_local_workers(
                 cmd.append("--no-interrupt")
             if re_initialize:
                 cmd.append("--re-initialize")
+            if bc_warmstart_dir is not None:
+                cmd += ["--bc-warmstart-dir", bc_warmstart_dir]
             procs.append(subprocess.Popen(cmd))
             if i < local_workers - 1 and start_stagger_s > 0:
                 sleep(start_stagger_s)
@@ -1086,6 +1471,11 @@ def _run_map_grid(
     if bc_warmstart_dir is not None:
         _validate_bc_warmstart_combos(bc_warmstart_dir, combos, names)
         logger.info("BC warm-start directory: %s", bc_warmstart_dir)
+    if not re_initialize:
+        # Every combo before any is written: --distribute sets all folders up in one go.
+        # With a BC warm start too: a folder with progress of its own is resumed.
+        for combo, name in zip(combos, names):
+            _check_combo_qtable(adapter, name, combo["training_params"], track_override)
 
     if distribute:
         all_runs = _run_distributed(
@@ -1406,6 +1796,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # BC warm-start: resolve warmstart dir once (before any map loop).
     # ------------------------------------------------------------------
+    map_specs = [{**training_spec, map_axis_key: v} for v in map_values] if map_axis_key else [training_spec]
     bc_warmstart_dir: str | None = None
     if args.bc_warmstart_dir and bc_cfg:
         logger.warning(
@@ -1419,7 +1810,16 @@ def main() -> None:
         bc_spec = dict(training_spec)
         if map_axis_key is not None:
             bc_spec[map_axis_key] = map_values[0]
-        bc_warmstart_dir = _run_inline_bc(bc_cfg, adapter, base_name, bc_spec, track_override, game_name)
+        bc_warmstart_dir = _run_inline_bc(
+            bc_cfg, adapter, base_name, bc_spec, track_override, game_name, map_specs=map_specs
+        )
+    if bc_warmstart_dir is not None and args.re_initialize:
+        combos = _map_combos(base_name, map_specs, reward_spec)
+        _check_bc_own_folder(bc_warmstart_dir, adapter, combos, track_override)
+    # Every combo of every map, before any folder is written.
+    # --re-initialize too: a combo that starts over starts from the BC weights again.
+    if bc_warmstart_dir is not None:
+        _check_bc_qtable(bc_warmstart_dir, adapter, _map_combos(base_name, map_specs), track_override)
 
     # ------------------------------------------------------------------
     # Distributed mode: resolve all kwargs once before any map loop.

@@ -5,21 +5,18 @@ which ships the MIT-licensed Atari ROMs.  Default obs is the 128-byte
 console RAM exposed as a flat float32 vector — directly consumable by all
 framework flat-observation policies.
 
-The framework's policy contract delivers actions as a 1-D float array; we
-map ``action[0]`` to an integer index in the underlying Discrete action
-space:
+The framework's policy contract delivers actions as a 1-D array; ``action[0]``
+picks an index in the game's legal ``Discrete(N)`` action set (N ≤ 18):
 
-* Tabular policies (``epsilon_greedy``, ``mcts``) emit ``[i]`` rows from
-  ``DISCRETE_ACTIONS`` — i.e. ``i ∈ [0, N_ACTIONS_FULL)`` as a float.  We
-  ``int(round(...))`` and clamp.
 * Continuous policies (``hill_climbing``, ``neural_net``, ``genetic``,
-  ``cmaes``, …) emit a ``tanh``/clip value in ``[-1, 1]``.  We linearly
-  map this to ``[0, N_legal − 1]`` using the env's *legal* action set,
-  which is typically smaller than 18.
+  ``cmaes``, ``ppo``, …) emit a value in ``[-1, 1]``, split into N equal-width
+  bins by :class:`framework.gym_support.GymActionCodec`.
+* With ``row_actions=True`` (the policies in
+  ``games.atari.actions.ROW_POLICY_TYPES``) the value is the index itself, a
+  row of the 18-row ``DISCRETE_ACTIONS``; rows the game does not have are
+  ``NOOP`` (0).
 
-Games whose legal action set is smaller than 18 (e.g. Pong with 6) clamp
-out-of-range full-space indices to ``NOOP`` (0) — a safe fallback that
-keeps ill-trained policies from crashing the env.
+An integer-typed action is always an index.
 """
 
 from __future__ import annotations
@@ -38,6 +35,7 @@ except ImportError as _exc:  # pragma: no cover — exercised only when gym miss
     ) from _exc
 
 from framework.base_env import BaseGameEnv
+from framework.gym_support import GymActionCodec
 from games.atari.actions import N_ACTIONS_FULL
 from games.atari.obs_spec import BASE_OBS_DIM, RAM_SIZE
 from games.atari.reward import AtariRewardCalculator, AtariRewardConfig
@@ -70,6 +68,9 @@ class AtariEnv(BaseGameEnv):
     max_episode_steps :
         Gymnasium episode-step cap; ALE games already have built-in time
         limits, this lets us shorten episodes for fast smoke tests.
+    row_actions :
+        ``True`` when the policy emits action indices instead of values in
+        ``[-1, 1]``; see the module docstring.
     """
 
     metadata = {"render_modes": ["human", "rgb_array"]}
@@ -80,9 +81,12 @@ class AtariEnv(BaseGameEnv):
         reward_config: AtariRewardConfig | None = None,
         max_episode_steps: int = 5000,
         render_mode: str | None = None,
+        *,
+        row_actions: bool = False,
     ) -> None:
         super().__init__()
 
+        self._row_actions = bool(row_actions)
         self._map_name = map_name
         self._reward_config = reward_config or AtariRewardConfig()
         self._reward_calc = AtariRewardCalculator(self._reward_config)
@@ -124,14 +128,17 @@ class AtariEnv(BaseGameEnv):
             shape=(BASE_OBS_DIM,),
             dtype=np.float32,
         )
-        # We accept either a continuous [-1, 1] head or a discrete index in
-        # [0, N_ACTIONS_FULL).  Expose a Box matching the discrete-actions
-        # row width (1) so policies that introspect action_space.shape work.
-        self.action_space = spaces.Box(
-            low=np.array([0.0], dtype=np.float32),
-            high=np.array([float(N_ACTIONS_FULL - 1)], dtype=np.float32),
-            dtype=np.float32,
-        )
+        self._codec = GymActionCodec(spaces.Discrete(self._n_legal_actions))
+        # Rows run over the full 18-action table; continuous heads over [-1, 1].
+        # SB3 builds its continuous-action networks from this space.
+        if self._row_actions:
+            self.action_space = spaces.Box(
+                low=np.array([0.0], dtype=np.float32),
+                high=np.array([float(N_ACTIONS_FULL - 1)], dtype=np.float32),
+                dtype=np.float32,
+            )
+        else:
+            self.action_space = self._codec.normalised_space
 
         self._step_count: int = 0
         self._episode_action_counts: dict[int, int] = {}
@@ -243,28 +250,15 @@ class AtariEnv(BaseGameEnv):
 
     def _action_to_index(self, action: Any) -> int:
         """Map a framework action vector to a legal ALE action index."""
-        arr = np.asarray(action, dtype=np.float32).reshape(-1)
+        arr = np.asarray(action).reshape(-1)
         if arr.size == 0:
             return 0  # NOOP
-        val = float(arr[0])
-
-        # Discrete/tabular policies emit integer-valued indices in [0, N_ACTIONS_FULL).
-        # Detect these first so that discrete indices 0 and 1 are not misread as
-        # continuous [-1, 1] values.
-        _EPS = 1e-4
-        if abs(val - round(val)) < _EPS and val >= 0.0:
-            idx = int(round(val))
-        elif -1.0 <= val <= 1.0 and self._n_legal_actions > 1:
-            # Continuous head ([-1, 1]) → linearly map to [0, n_legal − 1].
-            idx = int(round((val + 1.0) * 0.5 * (self._n_legal_actions - 1)))
-        else:
-            idx = int(round(val))
-
-        # Out-of-range (e.g. tabular DISCRETE_ACTIONS row 12 on a Pong-6
-        # legal set) clamps to NOOP rather than crashing the env.
-        if idx < 0 or idx >= self._n_legal_actions:
-            return 0
-        return idx
+        if self._row_actions or np.issubdtype(arr.dtype, np.integer):
+            # A table row beyond the game's legal set (e.g. row 12 on Pong-6)
+            # is a NOOP rather than crashing the env.
+            idx = int(round(float(arr[0])))
+            return idx if 0 <= idx < self._n_legal_actions else 0
+        return self._codec.decode_index(arr)
 
 
 def make_env(
@@ -272,6 +266,8 @@ def make_env(
     map_name: str = _DEFAULT_MAP_NAME,
     max_episode_time_s: float = 60.0,
     render_mode: str | None = None,
+    *,
+    row_actions: bool = False,
 ) -> AtariEnv:
     """Factory that wires up an AtariEnv from an experiment directory."""
     experiment_dir = Path(experiment_dir)
@@ -286,4 +282,5 @@ def make_env(
         reward_config=reward_config,
         max_episode_steps=max_steps,
         render_mode=render_mode,
+        row_actions=row_actions,
     )

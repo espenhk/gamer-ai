@@ -2,7 +2,21 @@
 
 from __future__ import annotations
 
+from framework.policies import register_continuous_action_incompatible
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
+from games.rocket_league.actions import IO_ENCODING, POLICY_HEADS
+
+# ``lstm`` has three hard-coded outputs (steer / accel / brake); Rocket League
+# needs one per policy head.  The policies that follow ``head_names`` are fine.
+register_continuous_action_incompatible(
+    "rocket_league",
+    {"lstm": "genetic"},
+    only={"lstm"},
+    reason=(
+        "The lstm network has three outputs (steer, accel, brake) and Rocket League's "
+        f"action needs {len(POLICY_HEADS)} policy heads."
+    ),
+)
 
 
 class RocketLeagueAdapter:
@@ -52,7 +66,7 @@ class RocketLeagueAdapter:
         training_params: dict,
         track_override: str | None,
     ) -> GameSpec:
-        from games.rocket_league.actions import DISCRETE_ACTIONS
+        from games.rocket_league.actions import DISCRETE_HEAD_ACTIONS
         from games.rocket_league.analytics import save_experiment_results
         from games.rocket_league.obs_spec import ROCKET_LEAGUE_OBS_SPEC
 
@@ -72,12 +86,13 @@ class RocketLeagueAdapter:
             track=self.track_label(training_params, track_override),
             make_env_fn=_make_env,
             obs_spec=ROCKET_LEAGUE_OBS_SPEC,
-            head_names=["throttle", "steer", "pitch", "yaw", "roll", "jump", "boost", "handbrake"],
-            discrete_actions=DISCRETE_ACTIONS,
+            head_names=list(POLICY_HEADS),
+            discrete_actions=DISCRETE_HEAD_ACTIONS,
             weights_file=weights_file,
             reward_config_file=reward_cfg_file,
             save_results_fn=save_experiment_results,
             game_name=self.name,
+            io_encoding=IO_ENCODING,
         )
 
     def build_probe(self, training_params: dict) -> ProbeSpec | None:

@@ -6,14 +6,14 @@
 # BC pre-training runs ONCE into a shared <base_name>__bc_warmstart directory.
 # If that directory already contains policy_weights.yaml and bc_summary.json the
 # BC step is skipped automatically, so interrupted runs are cheap to restart.
-# Each grid-search combo then gets the BC weights copied in as its starting point.
+# Each grid-search combo then starts from the BC weights, unless its folder already has
+# training progress of its own: that one is resumed (--re-initialize starts it from BC).
 #
 # The bc: section mirrors the --bc CLI flags; replay_dir is required.  Set it to
 # the local path of your .SC2Replay files (e.g. from the AlphaStar dataset).
 #
 # Grid axes (same as gs_neural_dqn_template.yaml):
 #   learning_rate          × epsilon_decay_steps (primary tuning axes)
-#   hidden_sizes                                  (capacity axis)
 #
 # At step_mul=1 a 600 s episode yields ~13 440 steps (22.4 ticks/s × 600 s).
 # n_sims=50 gives ~672 000 total steps; n_sims=200 gives ~2 688 000 total steps.
@@ -24,9 +24,10 @@
 # --------------
 # bc_target must be sc2_neural_dqn — the only policy type compatible with the
 # sc2_neural_dqn training loop (see _BC_COMPATIBLE_POLICY_TYPES in grid_search.py).
-# The hidden_sizes used for BC should match (or be smaller than) the training
-# hidden_sizes so the copied weights load cleanly; the DQN policy pads missing
-# weights with zero when the grid hidden_sizes are larger.
+# A combo takes only the network from the clone; every setting below is its own.
+# There is one clone and every combo loads its network, so hidden_sizes cannot be
+# swept here: a grid that varies it is refused.  Run one grid per network size,
+# each with its own base_name.
 
 base_name: "dqn_bc_v1"
 game: sc2
@@ -66,7 +67,7 @@ training_params:
 
   # Search axes — lists trigger a sweep; scalars are fixed across all combos.
   learning_rate: [0.01, 0.05]
-  hidden_sizes: [[64, 256, 256, 64], [256, 1024, 1024, 1024, 256]]
+  hidden_sizes: [[64, 256, 256, 64]]   # one size: the BC clone has one network
 
   policy_params:
     replay_buffer_size: 15000

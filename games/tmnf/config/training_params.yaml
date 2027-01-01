@@ -33,6 +33,10 @@ record_trace_every_ticks: 10  # car position/rotation sample interval, 100 Hz ti
 record_chunk_episodes: 50     # episodes per compressed file
 record_max_mb: 500            # disk cap; older sampled chunks are thinned out first
 
+# Keep the fastest finished lap with its controls at every tick in
+# <experiment dir>/best_lap_trace.json.gz (independent of record_episodes).
+track_best_lap: true
+
 # Action windowing (issue #65) — act only every X game ticks instead of every tick.
 # Counted in game ticks, independent of `speed`.
 #
@@ -60,8 +64,12 @@ decision_offset_pct: 0.75
 
 
 # Policy algorithm for the greedy training phase.
-# Options: hill_climbing | neural_net | epsilon_greedy | mcts | genetic | neural_dqn | cmaes | reinforce | lstm
+# Options: hill_climbing | neural_net | epsilon_greedy | ucb_q | genetic | neural_dqn | cmaes | reinforce | lstm
 policy_type: genetic
+
+# genetic / cmaes / lstm: extra episodes a challenger and the champion each play
+# before the champion is replaced. 0 = off. See docs/policies/README.md.
+# champion_confirm_episodes: 0
 
 # Type-specific hyperparams.  Only the block matching policy_type is used.
 # Uncomment and edit the relevant section when switching policy_type.
@@ -78,15 +86,15 @@ policy_params:
   #hidden_sizes: [16, 16]   # hidden layer sizes
 
   # epsilon_greedy — tabular Q-learning with epsilon-greedy exploration
-  #n_bins: 3                # discretization buckets per obs feature
+  #n_bins: 4                # discretization buckets per obs feature
   #epsilon: 1.0             # initial exploration rate
   #epsilon_decay: 0.995     # per-episode epsilon multiplier
   #epsilon_min: 0.05        # minimum epsilon
   #alpha: 0.1               # Q-learning rate
   #gamma: 0.99              # reward discount factor
 
-  # mcts — UCT-style online Q-learner (UCB1 action selection)
-  #n_bins: 3                # discretization buckets per obs feature
+  # ucb_q — UCT-style online Q-learner (UCB1 action selection)
+  #n_bins: 4                # discretization buckets per obs feature
   #c: 1.41                  # UCB1 exploration constant (sqrt(2) default)
   #alpha: 0.1               # Q-learning rate
   #gamma: 0.99              # reward discount factor
@@ -111,6 +119,7 @@ policy_params:
   # cmaes — CMA-ES over flat WeightedLinearPolicy weight vector (Hansen 2016)
   #population_size: 20     # λ — offspring sampled each generation
   #initial_sigma: 0.3      # initial step size (adapted automatically)
+  #covariance: full        # full | diagonal (one variance per weight, for large weight counts)
 
   # reinforce — Monte Carlo policy gradient (pure numpy MLP, softmax over 9 discrete actions)
   #hidden_sizes: [64, 64]  # MLP hidden layer sizes

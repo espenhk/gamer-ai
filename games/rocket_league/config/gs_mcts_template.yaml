@@ -12,11 +12,11 @@ training_params:
   in_game_episode_s: 300.0
   tick_skip: 8
   n_sims: 300
-  policy_type: mcts
+  policy_type: ucb_q
   mcts_c: [1.0, 1.41, 2.0]
   alpha: [0.05, 0.1]
   gamma: 0.99
-  n_bins: [3, 5]
+  n_bins: [4, 6]
 
 reward_params:
   vel_to_ball_weight: [0.005, 0.01]

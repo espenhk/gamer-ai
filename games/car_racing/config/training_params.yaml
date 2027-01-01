@@ -3,6 +3,7 @@
 game: car_racing              # game module to use
 speed: 1.0
 in_game_episode_s: 20.0       # CarRacing default is 1000 steps (~20 s at 50 fps)
+skip_state_render: true       # do not draw the unused 96x96 image; identical results, see README.md
 n_sims: 100
 mutation_scale: 0.05
 mutation_share: 1.0
@@ -14,6 +15,9 @@ policy_type: genetic
 policy_params:
   population_size: 20
   elite_k: 3
+  bias_term: true
+  proportional_pedals: true
+  # warm_start_from: experiments/...  # SB3 policy_types only, see docs/policies/README.md#warm-start
 
 # n_lookahead_points: 3      # override the number of lookahead waypoints in the observation
 # lookahead_step_spacing: 10 # track-checkpoint-index spacing between lookahead waypoints

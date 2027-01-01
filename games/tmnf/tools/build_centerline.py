@@ -15,6 +15,8 @@ import numpy as np
 import yaml
 from scipy.interpolate import splev, splprep
 
+from games.tmnf.tools.medal_times import read_medal_times
+
 logger = logging.getLogger(__name__)
 
 TRACK_REGISTRY = Path(__file__).resolve().parents[1] / "tracks" / "registry.yaml"
@@ -66,7 +68,8 @@ def resample_centerline(positions: np.ndarray, spacing: float) -> np.ndarray:
 def update_registry(registry_path: Path, track_name: str, output_path: Path, replay_path: str) -> None:
     """Upsert an entry for *track_name* in *registry_path*.
 
-    A track that already has a ``default_par_time_s`` keeps it.
+    A track that already has a ``default_par_time_s`` keeps it.  Medal times are
+    read from the replay; if it has none, the entry keeps the ones it had.
     """
 
     registry = (yaml.safe_load(registry_path.read_text()) or {}) if registry_path.exists() else {}
@@ -76,6 +79,9 @@ def update_registry(registry_path: Path, track_name: str, output_path: Path, rep
         "default_par_time_s": previous.get("default_par_time_s"),  # None: user fills in manually
         "source_replay": replay_path,
     }
+    medals = read_medal_times(replay_path) or previous.get("medal_times_s")
+    if medals:
+        registry[track_name]["medal_times_s"] = medals
     registry_path.write_text(yaml.dump(registry, sort_keys=True))
     logger.info("Updated registry %s  (track=%r)", registry_path, track_name)
 

@@ -146,9 +146,9 @@ class TestFnIdxSatisfiedZerg(unittest.TestCase):
         self.assertTrue(fn_idx_satisfied(112, frozenset({"InfestationPit"}), frozenset(), _sel("Lair")))
 
     def test_lurker_needs_hydra_den(self):
-        # fn_idx=109 (Train_Lurker_quick) morphs Hydralisk + needs LurkerDenMP.
+        # fn_idx=109 (Train_Lurker_quick) morphs Hydralisk + needs LurkerDen.
         self.assertFalse(fn_idx_satisfied(109, frozenset(), frozenset(), _sel("Hydralisk")))
-        self.assertTrue(fn_idx_satisfied(109, frozenset({"LurkerDenMP"}), frozenset(), _sel("Hydralisk")))
+        self.assertTrue(fn_idx_satisfied(109, frozenset({"LurkerDen"}), frozenset(), _sel("Hydralisk")))
 
     def test_baneling_morph_consumes_zergling(self):
         # fn_idx=98 (Train_Baneling) — needs Zergling selected + BanelingNest exists.

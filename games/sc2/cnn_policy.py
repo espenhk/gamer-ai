@@ -15,7 +15,11 @@ Architecture (per the issue spec)::
         │
       ┌───┴────┐
     fn_head   spatial_head
-      (6,)       (9,)
+     (116,)      (65,)
+
+The spatial head has one output per distinct screen point of
+``DISCRETE_ACTIONS``.  Champions saved before that have one per action row
+(3,455 outputs, most of them repeats); they still load, with their own head.
 
 Weights are evolved by the same isotropic ES used by
 :class:`games.sc2.sc2_policies.SC2LSTMEvolutionPolicy` (sample_population /
@@ -33,6 +37,7 @@ are defined here.
 from __future__ import annotations
 
 import logging
+import os
 
 import numpy as np
 
@@ -42,7 +47,7 @@ from framework.cnn_policy import (
 )
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
-from framework.policies import register_policy
+from framework.policies import register_policy, trainer_state_path
 from games.sc2.actions import DISCRETE_ACTIONS, FUNCTION_IDS, fn_ids_for_race
 
 logger = logging.getLogger(__name__)
@@ -51,13 +56,11 @@ logger = logging.getLogger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 
-_N_FUNCS = len(FUNCTION_IDS)  # 6
-_N_SPATIAL_CELLS = len(DISCRETE_ACTIONS)  # 9
-
-# Pre-build (x, y) coordinates for each grid cell from DISCRETE_ACTIONS.
-_GRID_XY: list[tuple[float, float]] = [
-    (float(DISCRETE_ACTIONS[i, 1]), float(DISCRETE_ACTIONS[i, 2])) for i in range(_N_SPATIAL_CELLS)
-]
+_N_FUNCS = len(FUNCTION_IDS)  # 116
+# (x, y) of every action row, and the distinct points among them in row order.
+_ROW_XY: list[tuple[float, float]] = [(float(row[1]), float(row[2])) for row in DISCRETE_ACTIONS]
+_GRID_XY: list[tuple[float, float]] = list(dict.fromkeys(_ROW_XY))  # 65
+_N_SPATIAL_CELLS = len(_GRID_XY)
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +102,9 @@ class SC2CNNModel:
         obs_spec: ObsSpec,
         seed: int | None = None,
         race: str = "random",
+        grid_xy: list[tuple[float, float]] = _GRID_XY,
     ) -> None:
+        self._grid_xy = grid_xy
         self._n_channels = n_channels
         self._obs_spec = obs_spec
         self._race: str = race
@@ -126,8 +131,8 @@ class SC2CNNModel:
 
         self.W_fn = _he((_N_FUNCS, fc_dim))
         self.b_fn = np.zeros(_N_FUNCS, dtype=np.float32)
-        self.W_sp = _he((_N_SPATIAL_CELLS, fc_dim))
-        self.b_sp = np.zeros(_N_SPATIAL_CELLS, dtype=np.float32)
+        self.W_sp = _he((len(grid_xy), fc_dim))
+        self.b_sp = np.zeros(len(grid_xy), dtype=np.float32)
         self._available_fn_ids: set[int] | None = None
 
     # Pass-through properties so callers (including tests and replay_bc.py) can
@@ -187,7 +192,8 @@ class SC2CNNModel:
     @property
     def flat_dim(self) -> int:
         fc_dim = self._FC_DIM
-        return self._backbone.param_dim + _N_FUNCS * fc_dim + _N_FUNCS + _N_SPATIAL_CELLS * fc_dim + _N_SPATIAL_CELLS
+        n_cells = len(self._grid_xy)
+        return self._backbone.param_dim + _N_FUNCS * fc_dim + _N_FUNCS + n_cells * fc_dim + n_cells
 
     def to_flat(self) -> np.ndarray:
         return np.concatenate(
@@ -209,6 +215,7 @@ class SC2CNNModel:
         obj._obs_spec = self._obs_spec
         obj._race = self._race
         obj._race_fn_ids = self._race_fn_ids
+        obj._grid_xy = self._grid_xy
 
         n_bb = self._backbone.param_dim
         obj._backbone = self._backbone.with_flat(flat[:n_bb])
@@ -225,8 +232,8 @@ class SC2CNNModel:
 
         obj.W_fn = _take((_N_FUNCS, fc_dim))
         obj.b_fn = _take((_N_FUNCS,))
-        obj.W_sp = _take((_N_SPATIAL_CELLS, fc_dim))
-        obj.b_sp = _take((_N_SPATIAL_CELLS,))
+        obj.W_sp = _take((len(self._grid_xy), fc_dim))
+        obj.b_sp = _take((len(self._grid_xy),))
         obj._available_fn_ids = set(self._available_fn_ids) if self._available_fn_ids is not None else None
         return obj
 
@@ -245,7 +252,7 @@ class SC2CNNModel:
         Returns
         -------
         fn_scores : (N_FUNCS,) logits
-        sp_scores : (N_SPATIAL_CELLS,) logits
+        sp_scores : one logit per point of the spatial head
         """
         h = self._backbone.extract(spatial, flat_obs)
         fn_scores = self.W_fn @ h + self.b_fn
@@ -273,7 +280,7 @@ class SC2CNNModel:
             fn_scores[0] = 0.0
         fn_idx = int(np.argmax(fn_scores))
         cell_idx = int(np.argmax(sp_scores))
-        x, y = _GRID_XY[cell_idx]
+        x, y = self._grid_xy[cell_idx]
         return np.array([fn_idx, x, y, 0.0], dtype=np.float32)
 
     def on_episode_start(self, **kwargs) -> None:
@@ -411,3 +418,54 @@ class SC2CNNEvolutionPolicy(_CNNESBase):
         )
         policy._load_if_exists(weights_file, re_initialize)
         return policy
+
+    # ------------------------------------------------------------------
+    # Loading
+    # ------------------------------------------------------------------
+
+    def _use_saved_head(self, path: str) -> None:
+        """Take the one-output-per-action-row spatial head if *path* was saved with it.
+
+        Only before a champion is loaded or found: it replaces the template.
+        """
+        with np.load(path) as data:
+            saved = int(data["flat_dim"])
+        t = self._template
+        legacy_dim = self._flat_dim + (len(_ROW_XY) - len(t._grid_xy)) * (t._FC_DIM + 1)
+        if saved != legacy_dim or self._champion is not None:
+            return
+        self._template = SC2CNNModel(t._n_channels, t._obs_spec, race=t._race, grid_xy=_ROW_XY)
+        self._flat_dim = self._template.flat_dim
+        self._mean = self._template.to_flat().astype(np.float64)
+        logger.info("[SC2CNNEvolutionPolicy] %s has the %d-output spatial head; keeping it", path, len(_ROW_XY))
+
+    def load_champion(self, path: str) -> None:
+        self._use_saved_head(path)
+        super().load_champion(path)
+
+    def load_trainer_state(self, path: str) -> None:
+        self._use_saved_head(path)
+        super().load_trainer_state(path)
+
+    def _load_if_exists(self, weights_file: str, re_initialize: bool) -> None:
+        """Load champion and trainer state, refusing files that do not fit.
+
+        The shared CNN loader starts from random weights then, and the run's
+        first champion would overwrite the saved one.
+        """
+        champion_path = weights_file.replace(".yaml", ".npz")
+        if re_initialize or not os.path.exists(champion_path):
+            return
+        path = champion_path
+        try:
+            self.load_champion(path)
+            ts = trainer_state_path(weights_file)
+            if os.path.exists(ts):
+                path = ts
+                self.load_trainer_state(path)
+        except (ValueError, KeyError) as exc:
+            raise ValueError(
+                f"Cannot load {path}: {exc}\nIt was made with other screen_layers, minimap_layers or observation "
+                "settings than this run has. Restore those, or pass --re-initialize to start over "
+                "(the saved files are moved into discarded/)."
+            ) from exc

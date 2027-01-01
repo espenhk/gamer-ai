@@ -89,6 +89,16 @@ after each BC run:
 `grid_search.py` reads `bc_target` from `bc_summary.json` when validating
 warm-start compatibility — keep the key name stable.
 
+## A saved policy in the experiment
+
+An adapter does not have to care about it. Once `fit_bc` has returned,
+`framework.bc.run` calls `before_save`, where `main.py --bc` moves whatever
+policy the experiment holds into `discarded/<timestamp>/` and logs a warning
+naming the set, with or without `--re-initialize`; only then is anything
+written. A grid search's BC warm start never moves a policy without
+`--re-initialize`: a combination with progress of its own is resumed instead. See
+[Behaviour cloning over a saved policy](../../README.md#behaviour-cloning-over-a-saved-policy).
+
 ## Wiring the adapter
 
 Expose your adapter on the game's `GameAdapter` via the `bc` attribute:
@@ -194,6 +204,10 @@ to the caller.
 |---|---|---|---|
 | SC2 | `games/sc2/bc_adapter.py` | `.SC2Replay` files (requires `--replay-dir`) | `sc2_reinforce`, `sc2_genetic`, `sc2_cmaes`, `sc2_neural_net`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, `epsilon_greedy`, `ucb_q` |
 | TMNF | `games/tmnf/bc_adapter.py` | In-game `SimplePolicy` live demos (no `--replay-dir` needed) | `hill_climbing` |
+
+A grid search warm-starts every combination from one clone, so `grid_search.py` refuses a grid
+whose combinations differ in a setting the clone is built with (SC2: see
+"Running behaviour cloning" in `games/sc2/README.md`).
 
 See the per-game READMEs (`games/sc2/README.md`, `games/tmnf/README.md`)
 for game-specific workflow details and CLI examples.

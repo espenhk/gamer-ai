@@ -6,14 +6,13 @@
 #                     too slow (0.999) → still mostly random by episode 200.
 #                     With 200 episodes: 0.99^200 ≈ 0.13, 0.995^200 ≈ 0.37,
 #                     0.999^200 ≈ 0.82 — spans the full useful range.
-#   n_bins          — observation discretisation. With 15 features, n_bins=4
-#                     produces 4^15 ≈ 1B possible states (extremely sparse).
-#                     n_bins=2 gives 2^15 = 32768 (feasible), n_bins=3 gives
-#                     14M (borderline). This axis is likely the deciding factor.
+#   n_bins          — observation discretisation, even so that the sign of every
+#                     feature is kept.  With 15 features, n_bins=2 gives
+#                     2^15 = 32768 states at most, 4 about 1B and 6 about 470B
+#                     (extremely sparse).  This axis is likely the deciding factor.
 #
 # n_sims=200: each sim is one online episode (not a hill-climbing trial), so
 # many more are needed. This gives the Q-table enough data to converge.
-# cold_restarts/cold_sims are required fields but unused by Q-learning policies.
 #
 # Combos: 3 x 3 = 9
 
@@ -24,10 +23,7 @@ training_params:
   speed: 5.0
   n_sims: 200
   in_game_episode_s: 100.0
-  mutation_scale: 0.05   # unused for Q-learning but required by grid_search.py
   probe_s: 8.0
-  cold_restarts: 1       # unused for Q-learning but required by grid_search.py
-  cold_sims: 1           # unused for Q-learning but required by grid_search.py
   n_lidar_rays: 8
   policy_type: epsilon_greedy
 
@@ -39,7 +35,7 @@ training_params:
 
   # --- Search axes ---
   epsilon_decay: [0.995, 0.999]
-  n_bins: [2, 3, 4]
+  n_bins: [2, 4, 6]
 
 reward_params:
   progress_weight: 20000.0

@@ -98,10 +98,15 @@ def _make_fake_s2api():
 
     api_mod.InterfaceOptions = _ProtoStub
     api_mod.SpatialCameraSetup = _ProtoStub
-    api_mod.Size2DI = _ProtoStub
     api_mod.RequestStartReplay = _ProtoStub
 
+    # Size2DI lives in common_pb2, not sc2api_pb2 (issue #592).
+    common_mod = types.ModuleType("s2clientprotocol.common_pb2")
+    common_mod.Size2DI = _ProtoStub
+
     s2_mod.sc2api_pb2 = api_mod
+    s2_mod.common_pb2 = common_mod
+    sys.modules["s2clientprotocol.common_pb2"] = common_mod
     sys.modules["s2clientprotocol"] = s2_mod
     sys.modules["s2clientprotocol.sc2api_pb2"] = api_mod
     return s2_mod, api_mod
@@ -212,13 +217,13 @@ def _build_mock_controller(
 def _build_mock_features() -> MagicMock:
     """Build a mock Features object.
 
-    ``transform_obs`` returns its argument unchanged (the obs dict is already
-    in the right format for ``extract_flat_obs``).
+    ``transform_obs`` takes the whole response, as PySC2's does, and returns its
+    ``observation`` (already in the right format for ``extract_flat_obs``).
     ``reverse_action`` returns its argument unchanged (FakeFunctionCall
     already has the right interface).
     """
     feat = MagicMock()
-    feat.transform_obs.side_effect = lambda obs_dict: obs_dict
+    feat.transform_obs.side_effect = lambda response: response.observation
     feat.reverse_action.side_effect = lambda a: a
     return feat
 
@@ -735,6 +740,24 @@ class TestBuildDataset(unittest.TestCase):
             "games.sc2.replay_bc._read_one_replay",
             side_effect=lambda *a, **kw: next(side_effects),
         )
+
+    def test_unreversible_actions_summed_into_meta(self):
+        import tempfile
+        from unittest.mock import patch
+
+        pairs = [(np.zeros(_OBS_DIM, dtype=np.float32), np.zeros(4, dtype=np.float32))]
+
+        def _read(*_args, stats, **_kwargs):
+            stats["n_actions_unreversible"] += 2
+            return True, "terran", pairs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            folder = self._setup_folder(tmp, ["a.SC2Replay", "b.SC2Replay"])
+            with patch("games.sc2.replay_bc._read_one_replay", side_effect=_read):
+                meta = build_dataset(folder, tmp / "demos.npz", obs_spec=SC2_MINIGAME_OBS_SPEC)
+
+        self.assertEqual(meta["n_actions_unreversible"], 4)
 
     def test_single_replay_correct_npz(self):
         import tempfile
@@ -1822,6 +1845,17 @@ class TestFitBCDQN(unittest.TestCase):
         self.assertIsInstance(policy, SC2NeuralDQNPolicy)
         self.assertIsInstance(loss, float)
         self.assertGreaterEqual(loss, 0.0)
+
+    def test_hidden_sizes_shape_the_network(self):
+        policy, _ = fit_bc(
+            self._make_dataset(n=10),
+            SC2_MINIGAME_OBS_SPEC,
+            target="sc2_neural_dqn",
+            hidden_sizes=[24, 12],
+            bc_ignore_noop=False,
+            seed=0,
+        )
+        self.assertEqual(policy.to_cfg()["hidden_sizes"], [24, 12])
 
     def test_replay_buffer_filled(self):
         """Replay buffer should have transitions after BC fill."""

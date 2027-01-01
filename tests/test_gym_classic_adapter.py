@@ -167,8 +167,11 @@ def test_policies_accept_gym_classic_game_name():
     # cnn / cnn_discrete need {"flat", "spatial"} dict observations; gym_classic
     # has vector observations only, so they are correctly gated (checked below).
     pixel_only = ("cnn", "cnn_discrete")
+    # The registry is process-wide: leave out what other tests imported for
+    # other games (the SC2 policies) or registered themselves.
+    ours = ("framework.", "games.gym_classic.")
     for policy_type, cls in POLICY_REGISTRY.items():
-        if policy_type in ("alphazero_mcts", *pixel_only):
+        if not cls.__module__.startswith(ours) or policy_type in ("alphazero_mcts", *pixel_only):
             continue
         ok, hint = cls.compatible_with("gym_classic")
         assert ok, f"{policy_type} unexpectedly incompatible with gym_classic: {hint}"

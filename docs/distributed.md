@@ -28,6 +28,23 @@ explicitly want public/non-LAN clients. The coordinator also defaults to
 `--local-workers 1`, so the driver node contributes one local worker while
 remote workers run on other machines.
 
+**BC warm start.** With `--bc-warmstart-dir` (or an inline `bc:` section) the
+coordinator changes no experiment folder for it: each worker starts its run from
+the BC weights. Local workers are given the directory. A worker that you start
+yourself needs `--bc-warmstart-dir <dir>` as well; on another machine, first copy
+the coordinator's BC directory there (its `policy_weights.yaml` / `.npz`,
+`policy_weights_qtable.npz`, `trainer_state.npz` and
+`policy_weights_obs_scales.json`, whichever exist; an inline `bc:` section writes
+it to `<base_name>__bc_warmstart`). Copy `bc_summary.json` too. Workers do not
+compare it, so nothing reports it missing, but an SC2 gradient clone
+(`sc2_reinforce`, `sc2_neural_dqn`) made by an older version carries its
+`bc_clone` mark only through that file: without it the worker trains the clone
+with the clone's own hyperparameters (learning rate included) instead of the
+combination's. A worker without the flag, or whose files
+differ from the coordinator's, reports the combination as failed with that reason
+and exits; the combination is handed out again, up to `distribute.max_attempts`
+times in all.
+
 **Failures, retries and lost results.** A worker whose `train_rl()` raises
 reports it with `POST /fail` (carrying the dispatch's attempt number, so a late
 report from a timed-out dispatch is ignored). The coordinator re-queues the

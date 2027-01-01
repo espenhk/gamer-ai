@@ -45,7 +45,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 import yaml
 
-from games.sc2.actions import ACTION_CATEGORIES, CATEGORY_NAMES, FUNCTION_IDS
+from games.sc2.actions import (
+    ACTION_CATEGORIES,
+    ALL_FUNCTION_NAMES,
+    CATEGORY_NAMES,
+    FUNCTION_IDS,
+    SLOT_FUNCTION_IDS,
+    TARGET_FUNCTION_IDS,
+)
 from games.sc2.env import SC2Env
 from games.sc2.reward import SC2RewardConfig
 
@@ -79,29 +86,23 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         ``--track``, ``--num-episodes``, ``--bot-difficulty``,
         ``--eval-speed``.
     """
+    from framework.experiment import ExperimentLookupError, find_experiment
+    from framework.policies import start_evaluation
     from games.sc2.adapter import SC2Adapter
     from games.sc2.play import _load_champion_policy
 
     adapter = SC2Adapter()
-    master_cfg = os.path.join(adapter.config_dir, "training_params.yaml")
-    with open(master_cfg) as f:
-        master_p = yaml.safe_load(f)
-
-    track_override = getattr(args, "track", None)
-    experiment_dir = adapter.experiment_dir(experiment_name, master_p, track_override)
-    training_params_file = os.path.join(experiment_dir, "training_params.yaml")
+    try:
+        found = find_experiment(adapter, experiment_name, getattr(args, "track", None), must_exist=True)
+    except ExperimentLookupError as exc:
+        raise SystemExit(f"{exc}\nTrain the agent first:  python main.py {experiment_name} --game sc2") from exc
+    experiment_dir, track_override = found.path, found.track
     reward_cfg_file = os.path.join(experiment_dir, "reward_config.yaml")
     weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
 
-    if not os.path.isdir(experiment_dir):
-        raise SystemExit(
-            f"Experiment directory not found: {experiment_dir}\n"
-            f"Train the agent first:  python main.py {experiment_name} --game sc2"
-        )
-
-    p = master_p
-    if os.path.exists(training_params_file):
-        with open(training_params_file) as f:
+    p = found.params
+    if p is None:  # only the master config's own folder can lack the file
+        with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
             p = yaml.safe_load(f)
 
     # Load reward config (needed for shaped reward, consistent with training).
@@ -144,12 +145,8 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
 
     num_episodes: int = getattr(args, "num_episodes", 1)
 
-    policy = _load_champion_policy(
-        weights_file,
-        map_name,
-        obs_spec_preset=obs_spec_preset,
-        enable_belief=enable_belief,
-    )
+    policy = _load_champion_policy(weights_file, map_name, p)
+    action_note = start_evaluation(policy)
 
     speed_note = f"{step_mul}  (overriding config={config_step_mul})" if eval_speed is not None else f"{step_mul}"
     print()
@@ -158,6 +155,8 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     print("=" * 62)
     print(f"  Map:            {map_name}")
     print(f"  Weights:        {weights_file}")
+    if action_note:
+        print(f"  Actions:        {action_note}")
     print(f"  Episodes:       {num_episodes}")
     print(f"  Bot difficulty: {bot_difficulty}")
     print(f"  Step mul:       {speed_note}")
@@ -181,6 +180,7 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         screen_layers=screen_layers or None,
         minimap_layers=minimap_layers or None,
         obs_spec_preset=obs_spec_preset,
+        spread_line_params=p.get("spread_line_params"),
         enable_belief=enable_belief,
         max_apm=max_apm,
         apm_burst_s=apm_burst_s,
@@ -231,10 +231,10 @@ def _run_episode(
         prev_obs = obs
         action = policy(obs)
 
-        requested_fn_name = FUNCTION_IDS.get(int(action[0]), "no_op")
+        requested_fn_name = ALL_FUNCTION_NAMES.get(int(action[0]), "no_op")
         obs, reward, terminated, truncated, info = env.step(action)
         done = terminated or truncated
-        executed_fn_name = FUNCTION_IDS.get(env._client.last_fn_idx, "no_op")
+        executed_fn_name = ALL_FUNCTION_NAMES.get(env._client.last_fn_idx, "no_op")
 
         # Let policies that use available_fn_ids masks refresh them.
         # Signature: update(obs, action, reward, next_obs, done, info=...)
@@ -312,7 +312,12 @@ def _print_action_breakdown(
     header = f"  Action breakdown ({label}):" if label else "  Action breakdown:"
     print(header)
     bar_width = 30
-    for category, fn_names in _GROUPED_FN_NAMES:
+    groups = list(_GROUPED_FN_NAMES)
+    if any(action_counts.get(name, 0) for name in SLOT_FUNCTION_IDS.values()):
+        groups.append(("slot", list(SLOT_FUNCTION_IDS.values())))
+    if any(action_counts.get(name, 0) for name in TARGET_FUNCTION_IDS.values()):
+        groups.append(("target", list(TARGET_FUNCTION_IDS.values())))
+    for category, fn_names in groups:
         print(f"  [{category}]")
         for fn_name in fn_names:
             count = action_counts.get(fn_name, 0)

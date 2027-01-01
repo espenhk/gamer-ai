@@ -3,14 +3,116 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
-from framework.cmaes import CMAESDistribution
+from framework.cmaes import CMAESDistribution, _cgroup_memory_limit_bytes, _memory_limit_bytes
 
 
 def _make(n=5, lam=10, sigma=0.3, seed=0) -> CMAESDistribution:
     return CMAESDistribution(n, population_size=lam, initial_sigma=sigma, seed=seed)
+
+
+class TestCovarianceMemoryLimit(unittest.TestCase):
+    def _limit(self, value):
+        return mock.patch("framework.cmaes._memory_limit_bytes", return_value=value)
+
+    def test_too_many_weights_are_refused_before_allocating(self):
+        with self._limit(16 * 2**30), mock.patch("numpy.eye") as eye:
+            with self.assertRaisesRegex(ValueError, r"400,610 weights needs 10,761\.\d GiB .* 16\.0 GiB"):
+                _make(n=400_610)
+        eye.assert_not_called()
+
+    def test_the_message_names_the_diagonal_setting(self):
+        with self._limit(2**20):
+            with self.assertRaisesRegex(ValueError, r"policy_params: \{covariance: diagonal\}"):
+                _make(n=200)
+
+    def test_counts_the_working_memory_not_only_three_matrices(self):
+        three_matrices = 3 * 8 * 200**2
+        with self._limit(2 * three_matrices), self.assertRaisesRegex(ValueError, "covariance matrices"):
+            _make(n=200)
+        with self._limit(9 * 8 * 200**2):
+            self.assertEqual(_make(n=200)._n, 200)
+
+    def test_unknown_memory_size_is_not_checked(self):
+        with self._limit(None):
+            self.assertEqual(_make(n=7)._n, 7)
+
+    def test_the_lower_of_installed_memory_and_cgroup_limit_counts(self):
+        for installed, cgroup, expected in [(100, 40, 40), (30, 40, 30), (100, None, 100), (None, None, None)]:
+            with (
+                mock.patch("framework.cmaes._physical_memory_bytes", return_value=installed),
+                mock.patch("framework.cmaes._cgroup_memory_limit_bytes", return_value=cgroup),
+            ):
+                self.assertEqual(_memory_limit_bytes(), expected)
+
+
+class TestCgroupMemoryLimit(unittest.TestCase):
+    """Fake /proc/self/cgroup and /sys/fs/cgroup trees."""
+
+    V1_NO_LIMIT = "9223372036854771712"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name, "cgroup")
+        self.proc = Path(tmp.name, "proc_cgroup")
+
+    def _limit(self, proc: str, files: dict[str, str]):
+        self.proc.write_text(proc)
+        for name, content in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content + "\n")
+        return _cgroup_memory_limit_bytes(str(self.proc), str(self.root))
+
+    def test_v1_follows_the_process_path(self):
+        proc = "5:devices:/\n4:memory:/api/box/shell\n0::/\n"
+        files = {
+            "memory/memory.limit_in_bytes": self.V1_NO_LIMIT,
+            "memory/api/memory.limit_in_bytes": self.V1_NO_LIMIT,
+            "memory/api/box/shell/memory.limit_in_bytes": "14338285568",
+        }
+        self.assertEqual(self._limit(proc, files), 14338285568)
+
+    def test_v1_controller_listed_with_others(self):
+        files = {"memory/a/memory.limit_in_bytes": "5000"}
+        self.assertEqual(self._limit("4:cpu,memory:/a\n", files), 5000)
+
+    def test_v2(self):
+        files = {"user.slice/run.scope/memory.max": "2000000"}
+        self.assertEqual(self._limit("0::/user.slice/run.scope\n", files), 2000000)
+
+    def test_nested_takes_the_tightest_level(self):
+        files = {"a/memory.max": "3000", "a/b/memory.max": "9000", "a/b/c/memory.max": "max"}
+        self.assertEqual(self._limit("0::/a/b/c\n", files), 3000)
+
+    def test_path_not_visible_in_a_container_falls_back_to_the_mount_point(self):
+        files = {"memory/memory.limit_in_bytes": "7000"}
+        self.assertEqual(self._limit("4:memory:/docker/0123\n", files), 7000)
+
+    def test_path_outside_the_namespace_reads_only_the_mount_point(self):
+        files = {"memory.max": "8000"}
+        self.assertEqual(self._limit("0::/../sibling\n", files), 8000)
+
+    def test_unlimited(self):
+        files = {"memory/x/memory.limit_in_bytes": self.V1_NO_LIMIT, "x/memory.max": "max"}
+        self.assertIsNone(self._limit("4:memory:/x\n0::/x\n", files))
+
+    def test_missing_and_unreadable_files(self):
+        self.assertIsNone(_cgroup_memory_limit_bytes(str(self.proc), str(self.root)))  # no /proc file
+        self.assertIsNone(self._limit("4:memory:/gone\n0::/gone\n", {}))
+        (self.root / "memory.max").mkdir(parents=True)  # reading a directory fails
+        self.assertIsNone(self._limit("0::/\nnot a cgroup line\n", {"memory/memory.limit_in_bytes": "garbage"}))
+
+    @unittest.skipIf(_cgroup_memory_limit_bytes() is None, "no cgroup memory limit applies to this process")
+    def test_this_machine(self):
+        limit = _cgroup_memory_limit_bytes()
+        self.assertGreater(limit, 2**20)
+        self.assertLessEqual(_memory_limit_bytes(), limit)
 
 
 class TestCMAESDistributionInit(unittest.TestCase):

@@ -30,7 +30,7 @@ have identical positional coverage.
 Function-ID encoding
 --------------------
 Names in ``FUNCTION_IDS`` must be valid ``pysc2.lib.actions.FUNCTIONS``
-attribute names.  Unknown names resolve to ``no_op`` gracefully via
+attribute names, or be listed in ``PYSC2_NAMES``.  Unknown names resolve to ``no_op`` gracefully via
 ``getattr(..., no_op)`` — a wrong name is a silent no-op, never a crash.
 
 Action-call encoding by fn_name pattern (see ``action_to_function_call``)
@@ -62,6 +62,7 @@ from typing import Any
 import numpy as np
 
 from framework.run_config import ProbeAction
+from games.sc2.unit_slots import N_OWN_SLOTS, N_TARGETS
 
 # ---------------------------------------------------------------------------
 # Function-id table
@@ -69,8 +70,9 @@ from framework.run_config import ProbeAction
 # Indices are stable; the env client resolves them to PySC2 function ids at
 # call time so we don't need pysc2 imported at framework level.
 #
-# Names must match pysc2.lib.actions.FUNCTIONS attributes exactly.
-# An incorrect name degrades silently to no_op (never a crash).
+# Names must match pysc2.lib.actions.FUNCTIONS attributes exactly, unless
+# PYSC2_NAMES maps them to one.  An incorrect name degrades silently to no_op
+# (never a crash).
 
 FUNCTION_IDS = {
     # --- core ---
@@ -204,6 +206,62 @@ FUNCTION_IDS = {
     114: "Morph_GreaterSpire_quick",
     115: "Morph_BroodLord_quick",
 }
+
+# FUNCTION_IDS names that PySC2 spells differently (#593).  The FUNCTION_IDS
+# names are kept because they label saved analytics.
+PYSC2_NAMES: dict[str, str] = {
+    "Train_Viking_quick": "Train_VikingFighter_quick",
+    "Train_Ravager_quick": "Morph_Ravager_quick",
+    "Train_BroodLord_quick": "Morph_BroodLord_quick",
+    "Train_Lurker_quick": "Morph_Lurker_quick",
+}
+
+# fn_idx → the fn_idx that owns the same PySC2 function.  A PySC2 id maps back
+# to the owner only.
+DUPLICATE_FN_IDS: dict[int, int] = {106: 115}
+
+# ---------------------------------------------------------------------------
+# Slot selection (issue #641)
+# ---------------------------------------------------------------------------
+# ``select_slot_{i}`` selects the unit or cluster in own-unit slot i of the
+# observation.  These are not PySC2 functions: the client turns them into
+# ``select_point`` / ``select_rect`` from the slot tracker.  They are kept out
+# of :data:`FUNCTION_IDS` on purpose, because its size fixes the shape of rich
+# observations and of most policies' weights; only a policy whose
+# ``fn_subset`` names them can emit them.
+
+SLOT_FUNCTION_IDS: dict[int, str] = {len(FUNCTION_IDS) + i: f"select_slot_{i}" for i in range(N_OWN_SLOTS)}
+#: fn_idx of ``select_slot_0``.
+FIRST_SLOT_FN_IDX: int = min(SLOT_FUNCTION_IDS)
+
+# ---------------------------------------------------------------------------
+# Target orders (issue #649)
+# ---------------------------------------------------------------------------
+# ``move_target_{j}`` / ``attack_target_{j}`` order the selected units onto the
+# j-th nearest target to them: the client sends ``Move_screen`` /
+# ``Attack_screen`` at that target's pixel, ignoring the action's x / y.  Opt-in
+# like the slot selections, and only with the ``move_attack_targets`` preset,
+# whose ``target_{j}_*`` inputs describe the same targets in the same order.
+
+MOVE_TARGET_FUNCTION_IDS: dict[int, str] = {
+    len(FUNCTION_IDS) + N_OWN_SLOTS + j: f"move_target_{j}" for j in range(N_TARGETS)
+}
+ATTACK_TARGET_FUNCTION_IDS: dict[int, str] = {
+    len(FUNCTION_IDS) + N_OWN_SLOTS + N_TARGETS + j: f"attack_target_{j}" for j in range(N_TARGETS)
+}
+TARGET_FUNCTION_IDS: dict[int, str] = {**MOVE_TARGET_FUNCTION_IDS, **ATTACK_TARGET_FUNCTION_IDS}
+# ---------------------------------------------------------------------------
+# Spread line (issue #691)
+# ---------------------------------------------------------------------------
+# ``spread_line`` sends the own units to a line in front of the enemy, one PySC2
+# call per use (see :mod:`games.sc2.spread`).  Opt-in, and only with the
+# ``move_attack_spread`` preset.
+#: fn_idx of ``spread_line``.
+SPREAD_LINE_FN_IDX: int = len(FUNCTION_IDS) + N_OWN_SLOTS + 2 * N_TARGETS
+#: The opt-in actions that are not PySC2 functions.
+EXTRA_FUNCTION_IDS: dict[int, str] = {**SLOT_FUNCTION_IDS, **TARGET_FUNCTION_IDS, SPREAD_LINE_FN_IDX: "spread_line"}
+#: Every name a policy action can carry: PySC2 functions plus the opt-in actions.
+ALL_FUNCTION_NAMES: dict[int, str] = {**FUNCTION_IDS, **EXTRA_FUNCTION_IDS}
 
 # ---------------------------------------------------------------------------
 # Spatial fn_id set — actions that take a screen or minimap point argument.
@@ -376,15 +434,24 @@ FN_SUBSET_PRESETS: dict[str, tuple[int, ...]] = {
     # Single-group movement minigames (MoveToBeacon):
     # no_op, select_army, Move_screen, Attack_screen.
     "minigame_move": (0, 1, 2, 3),
+    # The same plus select_slot_0..9, to order single units or clusters.
+    # Needs an observation preset with own-unit slots (move_attack_split).
+    "minigame_split": (0, 1, 2, 3, *SLOT_FUNCTION_IDS),
+    # The same plus move_target_0..4 and attack_target_0..4, to send the
+    # selected units onto a target.  Needs move_attack_targets.
+    "minigame_targets": (0, 1, 2, 3, *SLOT_FUNCTION_IDS, *TARGET_FUNCTION_IDS),
+    # Spread on each wave, else attack the nearest target, or retreat:
+    # Move_screen, attack_target_0, spread_line.  Needs move_attack_spread.
+    "minigame_spread": (2, min(ATTACK_TARGET_FUNCTION_IDS), SPREAD_LINE_FN_IDX),
 }
 
 
 def resolve_fn_subset(value: Any = None) -> tuple[int, ...]:
     """Turn a ``fn_subset`` config value into a sorted tuple of fn_idx values.
 
-    Accepts ``None`` or ``"all"`` (every function), a name from
-    :data:`FN_SUBSET_PRESETS`, or a list of fn_idx values and/or function
-    names from :data:`FUNCTION_IDS`.
+    Accepts ``None`` or ``"all"`` (every function in :data:`FUNCTION_IDS`,
+    without the opt-in actions), a name from :data:`FN_SUBSET_PRESETS`, or a
+    list of fn_idx values and/or names from :data:`ALL_FUNCTION_NAMES`.
     """
     if value is None or value == "all":
         return tuple(sorted(FUNCTION_IDS))
@@ -397,11 +464,11 @@ def resolve_fn_subset(value: Any = None) -> tuple[int, ...]:
         )
     if not isinstance(value, (list, tuple)) or not value:
         raise ValueError(f"fn_subset must be a preset name or a non-empty list, got {value!r}.")
-    by_name = {name: fn_idx for fn_idx, name in FUNCTION_IDS.items()}
+    by_name = {name: fn_idx for fn_idx, name in ALL_FUNCTION_NAMES.items()}
     ids: list[int] = []
     for item in value:
         fn_idx = by_name.get(item) if isinstance(item, str) else item
-        if isinstance(fn_idx, bool) or not isinstance(fn_idx, int) or fn_idx not in FUNCTION_IDS:
+        if isinstance(fn_idx, bool) or not isinstance(fn_idx, int) or fn_idx not in ALL_FUNCTION_NAMES:
             raise ValueError(f"fn_subset entry {item!r} is not a known function id or name.")
         ids.append(fn_idx)
     if len(set(ids)) != len(ids):
@@ -642,13 +709,15 @@ FN_IDX_TO_CATEGORY: dict[int, str] = {fn_idx: cat for cat, fn_idxs in ACTION_CAT
 
 
 def pysc2_function(functions, name: str):
-    """Return ``functions.<name>``, or None when PySC2 has no such function.
+    """Return PySC2's function for *name*, or None when PySC2 has no such function.
+
+    *name* is translated through :data:`PYSC2_NAMES` first.
 
     ``pysc2.lib.actions.FUNCTIONS`` raises KeyError, not AttributeError, for an
     unknown name, so ``getattr(functions, name, None)`` is not enough (#581).
     """
     try:
-        return getattr(functions, name)
+        return getattr(functions, PYSC2_NAMES.get(name, name))
     except (AttributeError, KeyError):
         return None
 
@@ -728,12 +797,12 @@ def action_to_function_call(action: np.ndarray, screen_size: int, minimap_size: 
     functions = actions.FUNCTIONS
     if hasattr(functions, "__getitem__"):
         try:
-            fn = functions[name]
+            fn = functions[PYSC2_NAMES.get(name, name)]
         except KeyError:
             fn = functions.no_op
             name = "no_op"
     else:
-        fn = getattr(functions, name, None)
+        fn = pysc2_function(functions, name)
         if fn is None:
             fn = functions.no_op
             name = "no_op"

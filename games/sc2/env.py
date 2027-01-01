@@ -38,7 +38,17 @@ from gymnasium import spaces
 from framework.base_env import BaseGameEnv
 from framework.belief import EWMABelief
 from framework.info_gain import RegionStalenessTracker
-from games.sc2.actions import DISCRETE_ACTIONS, FN_IDX_TO_CATEGORY, FUNCTION_IDS
+from games.sc2.actions import (
+    ALL_FUNCTION_NAMES,
+    ATTACK_TARGET_FUNCTION_IDS,
+    DISCRETE_ACTIONS,
+    EXTRA_FUNCTION_IDS,
+    FN_IDX_TO_CATEGORY,
+    FUNCTION_IDS,
+    MOVE_TARGET_FUNCTION_IDS,
+    SLOT_FUNCTION_IDS,
+    SPREAD_LINE_FN_IDX,
+)
 from games.sc2.apm_limiter import ApmLimiter
 from games.sc2.client import SC2Client
 from games.sc2.obs_spec import MINIGAME_NAMES, get_spec
@@ -144,6 +154,7 @@ class SC2Env(BaseGameEnv):
         realtime: bool = False,
         self_play: bool = False,
         opponent_policy: Any = None,
+        spread_line_params: dict | None = None,
     ) -> None:
         super().__init__()
 
@@ -225,6 +236,7 @@ class SC2Env(BaseGameEnv):
             extreme_random_run_count=extreme_random_run_count,
             self_play=self_play,
             opponent_policy=opponent_policy,
+            spread_line_params=spread_line_params,
         )
 
         # APM limiter — None when no limit is requested.
@@ -358,6 +370,10 @@ class SC2Env(BaseGameEnv):
         info["action_fn_idx"] = _executed_fn_idx
         info["action_target_x"] = float(np.clip(action[1], 0.0, 1.0)) if len(action) > 1 else 0.5
         info["action_target_y"] = float(np.clip(action[2], 0.0, 1.0)) if len(action) > 2 else 0.5
+        # A target order clicks the target, not the policy's x / y.
+        target_xy = getattr(self._client, "last_target_xy", None)
+        if isinstance(target_xy, tuple):
+            info["action_target_x"], info["action_target_y"] = target_xy
         if self._prev_move_target is not None:
             info["prev_move_target_x"] = float(self._prev_move_target[0])
             info["prev_move_target_y"] = float(self._prev_move_target[1])
@@ -428,8 +444,8 @@ class SC2Env(BaseGameEnv):
             self._ep_action_counts[_fn_idx_requested] = self._ep_action_counts.get(_fn_idx_requested, 0) + 1
         # Track 8×8 spatial-target histogram (analytics 2d).
         if len(action) >= 3:
-            _xi = min(7, int(float(np.clip(action[1], 0.0, 1.0)) * 8))
-            _yi = min(7, int(float(np.clip(action[2], 0.0, 1.0)) * 8))
+            _xi = min(7, int(info["action_target_x"] * 8))
+            _yi = min(7, int(info["action_target_y"] * 8))
             self._ep_xy_hist[_yi, _xi] += 1
         # Track key game-state feature averages (analytics 2c).
         for _feat in (
@@ -478,8 +494,20 @@ class SC2Env(BaseGameEnv):
             info["episode_resource_series"] = self._ep_resource_series
             info["episode_build_order"] = self._ep_build_order
             info["episode_action_counts"] = dict(self._ep_action_counts)
-            info["episode_action_name_map"] = FUNCTION_IDS
-            info["episode_action_category_map"] = FN_IDX_TO_CATEGORY
+            names, categories = FUNCTION_IDS, FN_IDX_TO_CATEGORY
+            if self._ep_action_counts.keys() & EXTRA_FUNCTION_IDS.keys():
+                # Slot selections are listed with select_army, under "move";
+                # target orders with the order they send.
+                names = ALL_FUNCTION_NAMES
+                categories = {
+                    **FN_IDX_TO_CATEGORY,
+                    **dict.fromkeys(SLOT_FUNCTION_IDS, "move"),
+                    SPREAD_LINE_FN_IDX: "move",
+                    **dict.fromkeys(MOVE_TARGET_FUNCTION_IDS, "move"),
+                    **dict.fromkeys(ATTACK_TARGET_FUNCTION_IDS, "attack"),
+                }
+            info["episode_action_name_map"] = names
+            info["episode_action_category_map"] = categories
             info["episode_xy_hist"] = self._ep_xy_hist.tolist()
             info["episode_obs_averages"] = {k: v / self._ep_obs_step_count for k, v in self._ep_obs_sums.items()}
             # Kill stats: score_cumulative counters are cumulative and reset
@@ -648,6 +676,7 @@ def make_env(
     extreme_random_run_count: int = 0,
     self_play: bool = False,
     opponent_policy: Any = None,
+    spread_line_params: dict | None = None,
 ) -> SC2Env:
     """Factory that wires up an :class:`SC2Env` from an experiment directory.
 
@@ -678,4 +707,5 @@ def make_env(
         extreme_random_run_count=extreme_random_run_count,
         self_play=self_play,
         opponent_policy=opponent_policy,
+        spread_line_params=spread_line_params,
     )

@@ -14,6 +14,13 @@ existing weight files when new observation features are added.
 
 **Hyperparams** (in `policy_params`): none.
 
+Two optional output switches, both off by default and shared with `genetic` and
+`cmaes`: `bias_term: true` adds one constant weight (`bias`) to each head, and
+`proportional_pedals: true` clips accel and brake to [0, 1] instead of
+thresholding them. A weights file records the ones that are on and refuses to
+load with other settings. CarRacing's configs turn both on. They are not
+applied by TMNF's probe / cold-start phase, which rejects them.
+
 **Reasonable choices / tune first**: the useful knobs live in
 `training_params.yaml`, not `policy_params`. Start with `mutation_scale` around
 `0.02–0.1`, `mutation_share` around `0.3–1.0`, and `n_sims` around `50–200`.
@@ -46,15 +53,55 @@ set. Exploration decays **per episode**.
 | Param | Default | Description |
 |---|---|---|
 | `epsilon` | `1.0` | Initial exploration rate |
-| `n_bins` | `3` | Observation bins per dimension for state discretisation |
-| `max_states` | `500000` | Cap on stored states; least-recently-used states are evicted (and logged once) past it |
+| `n_bins` | `4` | Observation bins per feature; see [How states are formed](#how-states-are-formed) |
+| `max_states` | `None` | Cap on stored states (`None`: derived from the observation size, at most 500,000); least-recently-used states are evicted (and logged once) past it |
 | `epsilon_decay` | `0.995` | Multiplicative ε decay applied at episode end |
 | `epsilon_min` | `0.05` | Floor on ε after decay |
 | `alpha` | `0.1` | Q-learning step size |
 | `gamma` | `0.99` | Discount factor |
 
+#### How states are formed
+
+Used by `epsilon_greedy` and `ucb_q`. Each observation feature is divided by its
+`ObsSpec` scale, clipped to [-1, 1] and put in one of `n_bins` equal-width bins.
+The table key is the tuple of bin numbers.
+
+- With an even `n_bins`, zero is a bin edge, so the sign of every feature is
+  part of the state. With an odd one, small values of either sign share the
+  middle bin (on MountainCar, `n_bins: 3` puts most steps in one state).
+- `ObsSpec` records no lower bound, so a feature that is never negative (Atari
+  RAM, most SC2 features) uses only the upper half of the bins: two levels at
+  `n_bins: 4`, split at half the scale. At `n_bins: 2` it is constant.
+- A feature that stays far below its scale lands in the same bin all run.
+- The table holds at most `max_states` states. A state costs more the more
+  features and actions it has, so without `max_states` the cap is derived to
+  keep the table, saving included, around 1 GB, at most 500,000 states. The
+  chosen cap is logged.
+
+  | Observation | features, actions | default cap | full table: held / saving / file |
+  |---|---|---|---|
+  | CartPole and other small ones | 4, 2 | 500,000 | about 0.2 / 0.25 GB / 25 MB |
+  | Atari RAM | 128, 18 | about 340,000 | 0.55 / 0.88 / 0.31 GB |
+  | SC2 `rich` | 323, 66 | about 146,000 | 0.53 / 0.91 / 0.36 GB |
+  | SC2 `rich` with belief | 3,395, 66 | about 18,000 | 0.51 / 0.90 / 0.37 GB |
+
+  The last three rows are the process's memory growth measured with a full
+  table; loading one takes less than saving it.
+
+  An explicit `max_states` is kept, but refused when the estimated peak while
+  saving (about `16 x features + 16 x actions + 600` bytes per state) exceeds the
+  memory the process may use (RAM or the cgroup limit). That estimate is per
+  process: `--local-workers N` needs it N times.
+- The saved table records how its states were formed and with which `n_bins`.
+  A table saved by an older version, with another `n_bins`, or with other
+  observation features or scales (as recorded in
+  `policy_weights_obs_scales.json`; without that record they cannot be compared
+  and the table loads) is refused: train under a new experiment name, or pass
+  `--re-initialize`. A table holding more states than the derived cap is refused
+  too, naming the `max_states` to set.
+
 **Reasonable choices / tune first**: tune `n_bins` first because it controls
-whether the table is even usable; `3–7` is the practical range before the state
+whether the table is even usable; `4–6` is the practical range before the state
 space explodes. Then tune exploration: `epsilon: 0.8–1.0`,
 `epsilon_decay: 0.99–0.999`, `epsilon_min: 0.02–0.1`. Keep `alpha` in
 `0.05–0.2` and `gamma` in `0.95–0.995`.
@@ -70,10 +117,12 @@ Tabular online Q-learning with UCB1 action selection instead of ε-greedy.
 | `c` | `1.41` | UCB1 exploration constant |
 | `alpha` | `0.1` | Q-learning step size |
 | `gamma` | `0.99` | Discount factor |
-| `n_bins` | `3` | Observation bins per dimension for state discretisation |
-| `max_states` | `500000` | Cap on stored states; least-recently-used states are evicted (and logged once) past it |
+| `n_bins` | `4` | Observation bins per feature; see [How states are formed](#how-states-are-formed) |
+| `max_states` | `None` | Cap on stored states (`None`: derived from the observation size, at most 500,000); least-recently-used states are evicted (and logged once) past it |
 
-**Reasonable choices / tune first**: again, make sure `n_bins` (`3–7`) keeps
+States are formed as for [`epsilon_greedy`](#how-states-are-formed).
+
+**Reasonable choices / tune first**: again, make sure `n_bins` (`4–6`) keeps
 the table size manageable. Then tune `c`: `0.5–2.0` is the useful range, with
 smaller values exploiting earlier and larger values forcing more coverage.
 `alpha` and `gamma` usually stay in the same `0.05–0.2` / `0.95–0.995` ranges
@@ -96,6 +145,8 @@ inference.
 | `mutation_scale` | `0.1` | Std-dev of Gaussian mutation noise |
 | `mutation_share` | `1.0` | Fraction of weights perturbed per child |
 | `eval_episodes` | `1` | Episodes per individual per generation (averaged for fitness) |
+| `bias_term` | `False` | Add a constant `bias` weight to each head |
+| `proportional_pedals` | `False` | Accel / brake clipped to [0, 1] instead of on/off |
 
 **Reasonable choices / tune first**: tune `population_size` and
 `mutation_scale` first. `population_size: 10–40` is typical; raise it when the
@@ -125,10 +176,37 @@ Implements `(μ/μ_w, λ)-CMA-ES` (Hansen 2016) over the concatenated
 | `population_size` | `20` | λ — offspring sampled per generation |
 | `initial_sigma` | `0.3` | Starting step size (adapts via CSA each generation) |
 | `eval_episodes` | `1` | Episodes per individual per generation (averaged for fitness) |
+| `bias_term` | `False` | Add a constant `bias` weight to each head |
+| `proportional_pedals` | `False` | Accel / brake clipped to [0, 1] instead of on/off |
+| `initial_accel_bias` | `0.0` | Accel bias of the initial search mean (needs `bias_term`) |
+| `initial_brake_bias` | `0.0` | Brake bias of the initial search mean (needs `bias_term`) |
+| `covariance` | `"full"` | `"full"`: a weights × weights covariance matrix. `"diagonal"`: one variance per weight (sep-CMA-ES, below) |
 
 `n_sims` controls generations; total episodes = `n_sims × population_size × eval_episodes`. No `mutation_scale` tuning is needed — σ adapts automatically.
 
 > **Budget note**: `eval_episodes > 1` multiplies total episode count by that factor. For `GeneticPolicy` the same formula applies: `n_sims × population_size × eval_episodes`. Keep `eval_episodes: 1` in grid-search templates unless you are explicitly studying variance reduction vs. episode budget.
+
+#### Diagonal covariance (sep-CMA-ES)
+
+`covariance: diagonal` (for `cmaes` and `sc2_cmaes`) is the separable CMA-ES of R. Ros and
+N. Hansen, "A Simple Modification in CMA-ES Achieving Linear Time and Space Complexity", PPSN X,
+2008 (INRIA RR-6498). The covariance is held as its diagonal, and its learning rate is
+`(n + 2) / 3` times the paper's default (capped at 1); mean and step-size control are unchanged.
+Memory and time per update are linear in the weight count `n`, but it cannot learn that two
+weights should move together.
+
+The full mode needs about `9 × 8 × n²` bytes at its peak (23 MiB at 576 weights, 5 GiB at 8,732)
+and refuses to start when that exceeds the installed memory or the process's cgroup limit (neither
+is read on Windows). Use `diagonal` above a few thousand weights, where the full covariance barely
+adapts at these population sizes anyway, and wherever the full one does not fit (above roughly ten
+to twenty thousand weights). The
+[SC2 README](../../games/sc2/README.md#covariance-full-or-diagonal) lists the weight counts.
+
+The saved `trainer_state.npz` belongs to one mode: resuming it with the other is an error, so keep
+`covariance` as it was. Deleting that file is the only way to switch an experiment; it discards the
+trained distribution and keeps the champion as the starting mean of a fresh one. In a grid config,
+`covariance` can also be a top-level `training_params` key (`covariance: [full, diagonal]` sweeps
+it); the experiment's saved `training_params.yaml` holds it under `policy_params`.
 
 `save()` writes the champion in `WeightedLinearPolicy` YAML format so analytics,
 weight heatmaps, and inference work unchanged.
@@ -272,6 +350,8 @@ SB3-compatible action spaces (for example, TMNF's `Box` action space).
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
 | `n_steps` | `SB3 default` | Rollout length per update |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `n_epochs` | `SB3 default` | Optimisation passes per rollout |
@@ -303,6 +383,8 @@ Stable-Baselines3 A2C. Lighter-weight than PPO, but usually a weaker default.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
 | `n_steps` | `SB3 default` | Rollout length before each synchronous update |
 | `gae_lambda` | `SB3 default` | GAE smoothing |
 | `ent_coef` | `SB3 default` | Entropy-bonus coefficient |
@@ -330,6 +412,9 @@ Stable-Baselines3 Soft Actor-Critic for native continuous `Box` action spaces.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
+| `warm_start_replay_buffer` | `false` | Also copy its replay buffer (rewards in it come from the old reward config) |
 | `buffer_size` | `SB3 default` | Replay-buffer capacity |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `tau` | `SB3 default` | Target-network Polyak averaging factor |
@@ -360,6 +445,9 @@ Stable-Baselines3 Twin Delayed DDPG for native continuous `Box` action spaces.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
+| `warm_start_replay_buffer` | `false` | Also copy its replay buffer (rewards in it come from the old reward config) |
 | `buffer_size` | `SB3 default` | Replay-buffer capacity |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `tau` | `SB3 default` | Target-network Polyak averaging factor |
@@ -391,6 +479,9 @@ function over that discrete set.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
+| `warm_start_replay_buffer` | `false` | Also copy its replay buffer (rewards in it come from the old reward config) |
 | `buffer_size` | `SB3 default` | Replay-buffer capacity |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `learning_starts` | `SB3 default` | Warmup steps before updates start |
@@ -425,6 +516,8 @@ gradient-trained counterpart to the ES-trained `lstm`.
 | `seed` | `null` | RNG seed override |
 | `verbose` | `0` | SB3 logging verbosity |
 | `checkpoint_freq` | `10000` | Env steps between resume checkpoints (model + replay buffer for off-policy algos); `*_sb3_checkpoint.zip` — `0` disables periodic saves (a final checkpoint is still written when training ends) |
+| `warm_start_from` | `unset` | Start a new experiment from another's saved model: its directory or a model `.zip` ([warm start](README.md#warm-start)) |
+| `warm_start_model` | `final` | Which file of that directory: `final` (last checkpoint) or `best` (best training episode) |
 | `n_steps` | `SB3 default` | Rollout length per update |
 | `batch_size` | `SB3 default` | Minibatch size |
 | `n_epochs` | `SB3 default` | Optimisation passes per rollout |
@@ -444,5 +537,47 @@ ranges.
 These take the parameters of `GeneticPolicy` / `CMAESPolicy` above (with their own defaults, see the
 [SC2 README](../../games/sc2/README.md#supported-policies)) plus `fn_subset`, which limits the
 function-id head to a named preset (`minigame_move`) or an explicit list of ids / names; unset means
-all functions. Details and the matching rules for saved weights:
-[Function subset](../../games/sc2/README.md#function-subset-fn_subset).
+all functions. `sc2_cmaes` also takes `covariance`. Details and the matching rules for saved weights:
+[Function subset](../../games/sc2/README.md#function-subset-fn_subset). They also take `initial_fn_bias`
+(function name to starting weight on the constant input, unset by default); see
+[Starting prior](../../games/sc2/README.md#starting-prior-initial_fn_bias).
+
+## SC2 REINFORCE (`sc2_reinforce`)
+
+`hidden_sizes`, `learning_rate`, `gamma` and `entropy_coeff` mean what they do for `reinforce` above
+(defaults `[128, 64]`, `0.0003`, `0.995`, `0.05`), plus:
+
+| Param | Default | Description |
+|---|---|---|
+| `baseline` | `"value"` | `"value"`: a linear value head on the trunk and generalised advantage estimation. `"running_mean"` or `"none"`: discounted returns normalised over the episode, as before |
+| `gae_lambda` | `0.95` | Lambda of the advantage estimate, in `[0, 1]`; used only by `"value"` |
+| `spatial_std` | `0.1` | Standard deviation of the click position, as a fraction of the screen (`0.1` is about 6 px at `screen_size: 64`). Must be positive |
+
+The click is sampled from a Gaussian around the spatial head's sigmoid output and clipped to the
+screen; this is the only exploration in x/y. It stays fixed for the whole run. A smaller value
+clicks more precisely but explores less, and makes each update larger (the gradient scales with
+`1 / spatial_std`). `--play` and `--eval` click at the mean. `entropy_coeff` applies to the
+function head only. Like the other hyperparameters, the value saved in `policy_weights.yaml` wins
+on resume; edit that file to change it for an existing run.
+
+**Baseline.** With `"running_mean"` or `"none"` a step is scored by the whole discounted rest of the
+episode, normalised over the episode. That score falls towards the end of every episode whatever the
+agent does, and at `gamma` `0.995` the trend swamps the effect of a click: on a 60-step toy task the
+click moved away from its target. `"value"` scores a step by how much better things went than the
+value head expected, weighting later steps by `(gamma * gae_lambda)^k`, and learns the same task. The
+value head is a ridge regression on the trunk's output, so it has no learning rate of its own. The
+evidence is from toy tasks only; nothing has been checked in a game.
+
+At a time limit the value of the last step's next observation is added on. An episode that ends
+for good gets nothing added: a won or lost ladder game, or one that ends with no own units left (no
+army unit and no own pixel on screen). Value predictions are clipped to the largest absolute reward
+seen divided by `(1 - gamma)`, which no discounted return can exceed, so the head cannot run away.
+
+A run resumes with the `baseline` saved in its `policy_weights.yaml`, so runs started before
+`"value"` existed keep `"running_mean"`. To switch one, edit that file.
+
+**Learning rate.** The spatial head takes large steps, so a high learning rate can wander away from
+clicks cloned by `--bc`. Keep `learning_rate` at `0.003` or below: in a synthetic check with a reward
+unrelated to the click, `0.01` and above drove the mean click to the screen edge on some seeds, where
+it recovers very slowly. `0.003` is not a guarantee. A run already stuck at the edge does not recover
+by lowering the rate; restart it with `--re-initialize`.

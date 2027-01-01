@@ -10,6 +10,7 @@ Trackmania Nations Forever integration for the tmnf-ai reinforcement learning fr
 - [Example commands](#example-commands)
   - [Single experiment](#single-experiment)
   - [Grid search](#grid-search)
+- [Medal times](#medal-times)
 - [Configuration](#configuration)
 - [Policy Guide](#policy-guide)
 - [Background: What Is a Policy?](#background-what-is-a-policy)
@@ -17,11 +18,12 @@ Trackmania Nations Forever integration for the tmnf-ai reinforcement learning fr
 - [What the Car Can Do (Actions)](#what-the-car-can-do-actions)
 - [Rewards](#rewards)
 - [Episode Warmup](#episode-warmup)
+- [Supported policies](#supported-policies)
 - [Policies](#policies)
   - [1. `hill_climbing` — WeightedLinearPolicy](#1-hill_climbing--weightedlinearpolicy)
   - [2. `neural_net` — NeuralNetPolicy](#2-neural_net--neuralnetpolicy)
   - [3. `epsilon_greedy` — EpsilonGreedyPolicy](#3-epsilon_greedy--epsilongreedypolicy)
-  - [4. `mcts` — MCTSPolicy](#4-mcts--mctspolicy)
+  - [4. `ucb_q` — UCBQPolicy](#4-ucb_q--ucbqpolicy)
   - [5. `genetic` — GeneticPolicy](#5-genetic--geneticpolicy)
   - [6. `cmaes` — CMAESPolicy](#6-cmaes--cmaespolicy)
   - [7. `neural_dqn` — NeuralDQNPolicy](#7-neural_dqn--neuraldqnpolicy)
@@ -166,7 +168,8 @@ python main.py my_experiment
 `SimplePolicy` for `bc_n_demo_laps` laps (default `3`), and least-squares-fit
 a `WeightedLinearPolicy` on the demonstrations.  The resulting
 `policy_weights.yaml` is loaded automatically by the next normal training
-run.
+run. A policy already saved in the experiment is moved to `discarded/` first
+([details](../../README.md#behaviour-cloning-over-a-saved-policy)).
 
 ```bash
 # 1. One-off BC warm-start (no --replay-dir → SimplePolicy live demos)
@@ -176,8 +179,13 @@ python main.py my_experiment --game tmnf --bc
 python main.py my_experiment --game tmnf
 ```
 
-`SimplePolicy` is a weak demonstrator: in the headless check of issue #601
-it did not finish a lap of A01, A02, A03 or A05.
+`--bc` also needs the lap-counting fix of issue #608 (PR #622): without it a
+lap finished under auto-respawn is not counted, whatever the episode length.
+A lap also has to fit inside `in_game_episode_s` (default 30 s).
+`SimplePolicy` caps its speed at 25 m/s, and the model car below needs about
+32 s for A05 and 93 s for A01, so set at least 120 for the BC run, and more on
+A01.  Whether it finishes laps in the real game is not verified (see
+[SimplePolicy](#simplepolicy-hand-written-driver)).
 
 This replaces the legacy `do_pretrain: true` config knob (removed in
 issue #395).  `.Replay.Gbx` replay-file ingest is not currently
@@ -196,6 +204,70 @@ supported):
 If either limit is reached before the laps are done, `--bc` exits with an
 error and writes no weights. A lap only finishes if it fits inside
 `in_game_episode_s`, which spans all the laps of one episode.
+
+### SimplePolicy (hand-written driver)
+
+```
+steer = clip(-(16 * lateral_m + 8 * Δlateral_m + 350 * yaw_error_rad) / 100, -1, 1)
+accel = speed < 25 m/s
+brake = speed > 30 m/s
+```
+
+The policy reads the raw observation (metres, radians, m/s), so observation
+scales do not enter.  `SimplePolicy(lateral_gain=..., derivative_gain=...,
+heading_gain=..., max_speed_ms=...)` overrides the values.
+
+**Heading gain.**  Let `u = -(kψ·ψ + ke·e)` be the steer, with `ke` = 0.16 per
+metre and `kψ` the heading gain per radian, and let `κ` be the path curvature
+(1/m) of the car at full steer.  Then `de/ds = ψ` and `dψ/ds = κ·u` over
+distance `s`, so `e'' + κ·kψ·e' + κ·ke·e = 0`, with damping ratio
+`ζ = (kψ/2)·√(κ/ke)`.  `κ` was estimated from the steering inputs and positions
+in `games/tmnf/replays/` by `python -m games.tmnf.tools.estimate_curvature`
+(needs `pygbx`): per speed bin, a least-squares fit through the origin of path
+curvature on steer duty cycle over 0.3 s windows.  The bins are 8-20, 20-30,
+30-40, 40-50 and 50-90 m/s:
+
+| Speed (m/s) | 15 | 25 | 35 | 45 | 65 |
+|---|---|---|---|---|---|
+| `κ` at full steer (1/m, approx.) | 0.07 | 0.045 | 0.025 | 0.018 | 0.013 |
+
+`ζ = 1/√2` at 35 m/s gives `kψ = √2·√(0.16/0.025)` = 3.6, i.e. a gain of
+about 350 (full steer at 16° of heading error).  It keeps `ζ` between 0.5 and
+1.2 over the table.  The old gain of 5 gave `ζ` below 0.02.
+
+The table is rough: the drivers tapped the keys, so only 12 of 415 windows are
+near full steer (duty above 0.7), and the lowest bin has 6 windows.  With 0.6 s
+or 0.8 s windows (`--window 6` or `8`) the values range from 16% below to 57%
+above the table.
+
+**Speed cap.**  Neither the gain of 350 nor the cap has been driven in the
+game.  The cap rests on a kinematic model of the car built from the table (no
+slip, slopes or walls).  There, "leaves the line" means more than 10 m from the
+centreline; that does not end a lap in the game (`crash_threshold_m` is 25).
+At full throttle the model car leaves the line on A01, A02 and A05 with a gain
+of 100, 350 or 1000; with the cap it stays within 6 m on A01, A02, A03 and A05.
+
+The model can be compared with the game at one setting, gain 100 and full
+throttle (issue #609: 5 episodes per track, 5x speed, 90 s limit):
+
+| | A01 | A02 | A03 | A05 |
+|---|---|---|---|---|
+| Model: progress when 10 m off the line | 0.036 | 0.097 | 0.204 | 0.124 |
+| Game: mean progress | 0.059 | 0.647 | 0.897 | 0.957 |
+| Game: laps finished | 0/5 | 2/5 | 1/5 | 3/5 |
+
+The game finished laps on A02, A03 and A05, so the model is pessimistic there
+and does not show that those tracks need the cap.  A01 is different: the trial
+stopped at 0.058 to 0.059 at every gain, about 140 m in, in the first bends on
+flat ground.  That points to speed rather than gain, although the trial did not
+record speed.
+
+**Real-game check, not yet run.**  On A01, A02, A03 and A05, 5 episodes each,
+at 1x and at the training speed: the default `SimplePolicy`, and gain 350
+without the cap (`SimplePolicy(max_speed_ms=math.inf)`), so that a pass or a
+failure can be put down to one of the two changes.  Use an episode limit of at
+least 120 s, and 180 s on A01.  Record laps finished, largest lateral offset
+and lap time.
 
 ### Grid search
 
@@ -361,6 +433,27 @@ to 4 minutes of launch per chunk. On a quieter machine 20 to 30 steps/s has been
 
 ---
 
+## Medal times
+
+Seconds, from the header XML (`<times>`) of the map embedded in each file of `games/tmnf/replays/`.
+`tracks/registry.yaml` holds the same values as `medal_times_s`; rewrite them from the replays with
+`python -m games.tmnf.tools.medal_times` (`build_centerline` also stores them for a track it adds).
+
+The finish-time plots (`finish_progression.png`, the dashboard and `task_metrics.png`) draw them as
+dash-dotted lines, named in the legend. A medal far outside the run's lap times is listed under the axis instead, so the
+times are not squashed. Lap times are the game's own finish times, so they compare with the medals
+directly ([Termination](#termination)). Times recorded before issue #599 were taken at 98%
+centre-line progress and do not: they are late on A03 and A05 (0.36 to 1.3 s) and early on A02
+(0.2 to 0.4 s).
+
+| Map | Bronze | Silver | Gold | Author |
+|---|---|---|---|---|
+| A01-Race | 38.03 | 29.19 | 25.87 | 24.54 |
+| A02-Race | 24.28 | 19.47 | 17.27 | 16.25 |
+| A03-Race | 28.61 | 22.29 | 19.84 | 18.75 |
+| A04-Acrobatic | 9.62 | 7.15 | 6.36 | 5.95 |
+| A05-Race | 25.43 | 20.26 | 18.05 | 16.91 |
+
 ## Configuration
 
 | File | Purpose |
@@ -384,6 +477,45 @@ reproducibility limits are in
 | `record_trace_every_ticks` | `10` | Position/orientation sample interval in 100 Hz ticks (`10` = 10 Hz, `0` = no trace) |
 | `record_chunk_episodes` | `50` | Episodes per compressed file |
 | `record_max_mb` | `500` | Disk cap. Sampled chunks are thinned first (keeping the spread over the run), then the oldest improvement chunks; if nothing can go, new episodes are not written |
+
+### Best lap
+
+Training keeps the fastest finished lap so far, with position, speed, steering, throttle and brake
+at every game tick, in `<experiment dir>/best_lap_trace.json.gz`, independent of
+`record_episodes`. It is replaced only by a faster lap, also across resumes; only laps the game
+reported count. A trace saved before issue #599 holds a 98% time and is compared as it is: delete
+it to start over
+([format](../../docs/tmnf_recording_format.md#best-lap-trace-best_lap_tracejsongz)).
+
+| Key | Default | Description |
+|---|---|---|
+| `track_best_lap` | `true` | Keep the best-lap trace |
+
+### Laps from a saved model
+
+For a run that trained without recording, drive its saved model again with recording on:
+
+```bash
+# Windows
+python main.py <experiment> --game tmnf --eval
+# headless Linux (use the TMNF_ROOT that has the run's dependencies; --sb3 for SB3 policies)
+TMNF_MAP=A03-Race OMP_NUM_THREADS=1 TMNF_ROOT=/opt/tmnf-headless \
+    scripts/tmnf_headless/run.sh main.py <experiment> --game tmnf --eval --num-episodes 3
+```
+
+`<experiment>` is the experiment's name, or its directory inside the repository. The saved
+policy drives `--num-episodes` episodes (default 3) with deterministic actions and the
+experiment's own settings, except that every episode is recorded. It takes the SB3 policies
+and `hill_climbing`, `genetic`, `neural_net` and `cmaes`; for SB3, `--eval-model best` takes the
+best-reward model instead of the latest checkpoint. Nothing is trained and no existing file
+of the experiment is changed. Each evaluation adds `<experiment>/eval_laps/<UTC time>/` with
+`recordings/` (the format above), `best_lap_trace.json.gz` (the fastest lap of this evaluation), `eval_<model>.json` (lap times; `--eval-output` puts it
+elsewhere) and `best_lap_trace.png`. Lap times are the game's finish times
+([Termination](#termination)). The figure can be redrawn with
+`python -m games.tmnf.lap_trace <experiment>/eval_laps/<UTC time>`.
+
+Only one `run.sh` can use a `TMNF_ROOT` at a time, so this cannot run beside a training run
+on the same install.
 
 ---
 
@@ -458,7 +590,7 @@ Policies that use **continuous actions** (linear, neural net) can produce any st
 
 Configured in `games/tmnf/config/reward_config.yaml`.
 
-A lap ends at the finish line, so `progress` is earned only up to the line: on A05 the line is at about 0.96 of the centreline, and the rest of `progress_weight` is not paid for a game-reported finish.
+A lap ends at the finish line, so `progress` is earned only up to the line. The line is at about 0.96 of the centreline on A05 (the rest of `progress_weight` is not paid) and at about 0.99 on A02.
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -468,7 +600,7 @@ A lap ends at the finish line, so `progress` is earned only up to the line: on A
 | `speed_weight` | 0.042 | Per-step bonus proportional to vehicle speed, scaled by n_ticks. Small enough to be a tie-breaker between otherwise equal trajectories rather than the driving objective. Pre-divided by ~1.2 for the same n_ticks reason as `centerline_weight`. |
 | `step_penalty` | −0.05 | Flat per-step time cost. Discourages spinning in place or looping. |
 | `finish_bonus` | 5000.0 | One-time reward when a lap is finished (see [Termination](#termination)). |
-| `finish_time_weight` | −50.0 | Adds `finish_time_weight × (lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is the game's finish time for that lap (the race clock of the crossing tick on the progress fallback; see [Termination](#termination)). −50 is 1% of the default `finish_bonus` per second, so 10 s faster is worth 10% of finishing at all (−5 was 0.1% per second and barely rewarded faster laps). The penalty is clipped at `−0.5 × finish_bonus` (when `finish_bonus > 0`), so a finishing step always pays at least half the bonus; at the defaults the clip starts 50 s over par, and laps slower than that all score the same. With a negative weight the fast-lap bonus is bounded by `|finish_time_weight| × par_time_s`. |
+| `finish_time_weight` | −50.0 | Adds `finish_time_weight × (lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is the game's finish time for that lap (on the fallback, the race clock where the car passed the end of the centre line; see [Termination](#termination)). −50 is 1% of the default `finish_bonus` per second, so 10 s faster is worth 10% of finishing at all (−5 was 0.1% per second and barely rewarded faster laps). The penalty is clipped at `−0.5 × finish_bonus` (when `finish_bonus > 0`), so a finishing step always pays at least half the bonus; at the defaults the clip starts 50 s over par, and laps slower than that all score the same. With a negative weight the fast-lap bonus is bounded by `|finish_time_weight| × par_time_s`. |
 | `par_time_s` | `null` | Reference lap time in race seconds used by `finish_time_weight`. `null` (or an absent key) takes the track's `default_par_time_s` from `tracks/registry.yaml` (a01 30, a02 30, a03 30, a04 10, a05 25); a track without one gets 60 s and a warning. A number overrides the registry. The resolved number is written into the experiment's `reward_config.yaml`, so a run continued with `main.py` keeps the par it started with even if the registry changes; set it back to `null` to look it up again (for example after changing the experiment's track). Experiment directories created before this default carry `par_time_s: 60.0` and `finish_time_weight: -5.0`; continued with `main.py`, they keep 60 s and −5 on every track. Re-running or resuming a grid search (local or distributed) instead rewrites each experiment's reward config from the master plus the grid file, so it gets the new values (and the registry's current par) unless the grid file pins both `par_time_s` and `finish_time_weight`. |
 | `accel_bonus` | 0.5 | Flat bonus per step when the throttle is pressed. Discourages coasting. |
 | `airborne_penalty` | −0.83 | Applied every step when ≤1 wheel is in contact with the ground AND vertical offset ≤ 0 (airborne below the centreline level). Scaled by n_ticks. Pre-divided by ~1.2 for the same reason as `centerline_weight`. |
@@ -506,6 +638,26 @@ Curiosity trains on observations divided by the `ObsSpec` scales (issue #575); o
 ## Episode Warmup
 
 The first few steps of every episode force the car to accelerate straight, regardless of what the policy says. This covers the braking-start phase where the car is barely moving and most sensors are near-zero — updating policy weights during this phase would teach it nothing useful.
+
+---
+
+## Supported policies
+
+Set `policy_type` in `games/tmnf/config/training_params.yaml`. `tests/test_readme_policies.py` checks that every row can be constructed.
+Each framework policy is described under [Policies](#policies).
+
+| `policy_type` | Algorithm |
+|---|---|
+| `hill_climbing` | Mutate-and-keep linear policy (probe and cold-start phases) |
+| `neural_net` | MLP mutate-and-keep |
+| `epsilon_greedy` | Tabular Q-learning, ε-greedy |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) |
+| `genetic` | Population of linear policies, evolutionary |
+| `cmaes` | CMA-ES over the linear policy's weights |
+| `neural_dqn` | Deep Q-network, experience replay |
+| `reinforce` | Monte Carlo policy gradient |
+| `lstm` | LSTM + isotropic Gaussian ES |
+| `ppo`, `a2c`, `sac`, `td3`, `qr_dqn`, `recurrent_ppo` | Stable-Baselines3; need `--with deep_rl` |
 
 ---
 
@@ -624,15 +776,15 @@ Over many episodes, Q-values converge to accurately reflect how much total rewar
 
 #### Why discretise the observation?
 
-A Q-table can't have an entry for every possible floating-point observation — there are infinitely many. Instead, each continuous observation feature is **binned** into `n_bins` buckets. With 21 features and 3 bins each, there are 3²¹ ≈ 10 billion possible states — too many to populate. In practice, the car only visits a small fraction of them, so the table stays manageable.
+A Q-table can't have an entry for every possible floating-point observation — there are infinitely many. Instead, each continuous observation feature is **binned** into `n_bins` buckets that cover -scale..+scale of the feature ([How states are formed](../../docs/policies/hyperparameters.md#how-states-are-formed)). With 21 features and 4 bins each, there are 4²¹ ≈ 4 trillion possible states — far too many to populate. In practice, the car only visits a small fraction of them, so the table stays manageable.
 
-More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `3`.
+More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `4`.
 
 #### Key hyperparameters
 
 | Parameter | Default | Effect |
 |---|---|---|
-| `n_bins` | `3` | How many buckets per observation dimension. More = finer but table grows exponentially. |
+| `n_bins` | `4` | How many buckets per observation dimension. More = finer but table grows exponentially. Even values keep each feature's sign. |
 | `epsilon` | `1.0` | Starting exploration rate. 1.0 = fully random at first. |
 | `epsilon_decay` | `0.995` | Multiply ε by this after each episode. 0.995 reaches ~0.05 in ~600 episodes. |
 | `epsilon_min` | `0.05` | Minimum ε — always explores at least 5% of the time. |
@@ -647,13 +799,13 @@ More bins = finer resolution but sparser coverage. Start with `n_bins: 2` or `3`
 
 ---
 
-### 4. `mcts` — MCTSPolicy
+### 4. `ucb_q` — UCBQPolicy
 
 **Tabular Q-learning with curiosity-driven exploration.**
 
 #### How it works
 
-MCTS here refers to an **online UCT-style Q-learner** — it's less like the tree-search MCTS used in game-playing AI (AlphaGo) and more like tabular Q-learning with a smarter exploration bonus.
+`ucb_q` (formerly `mcts`) is an **online UCB1 Q-learner**, not tree search: it is tabular Q-learning with a smarter exploration bonus.
 
 Instead of ε-greedy (explore randomly), this policy uses **Upper Confidence Bound for Trees (UCB1)**:
 
@@ -672,7 +824,7 @@ After each step, Q-values are updated the same way as epsilon-greedy (Bellman eq
 | `c` | `1.41` | Exploration constant (≈√2). Higher = explore more aggressively. Lower = exploit sooner. |
 | `alpha` | `0.1` | Q-learning rate. |
 | `gamma` | `0.99` | Discount factor. |
-| `n_bins` | `3` | Observation discretisation bins (same as epsilon_greedy). |
+| `n_bins` | `4` | Observation discretisation bins (same as epsilon_greedy). |
 
 #### When to use it
 
@@ -927,7 +1079,7 @@ Total episodes = `n_sims × population_size`.
 | `hill_climbing` | Linear (3 heads) | Mutate-and-keep | Continuous | None | Very low |
 | `neural_net` | MLP | Mutate-and-keep | Continuous | None | Low |
 | `epsilon_greedy` | Q-table | TD learning | Discrete (9) | None | Low |
-| `mcts` | Q-table | TD + UCB1 | Discrete (9) | None | Low |
+| `ucb_q` | Q-table | TD + UCB1 | Discrete (9) | None | Low |
 | `genetic` | Linear population | Evolutionary crossover | Continuous | None | Medium |
 | `cmaes` | Linear (flat vec) | CMA-ES | Continuous | None | Medium |
 | `neural_dqn` | MLP | DQN + replay + target net | Discrete (9) | None | High |
@@ -946,7 +1098,7 @@ Total episodes = `n_sims × population_size`.
 
 **Believe memory matters?** `lstm` is the only option here. Expect it to need more compute than the others.
 
-**For exploration/research:** `epsilon_greedy` and `mcts` are great for understanding what the car is learning, since Q-table entries can be inspected directly.
+**For exploration/research:** `epsilon_greedy` and `ucb_q` are great for understanding what the car is learning, since Q-table entries can be inspected directly.
 
 ---
 
@@ -964,7 +1116,7 @@ policy_params:
 ```yaml
 policy_type: epsilon_greedy
 policy_params:
-  n_bins: 3
+  n_bins: 4
   epsilon_decay: 0.995
   alpha: 0.1
 ```
@@ -1109,11 +1261,14 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 
 ### Termination
 
-- **Finished:** the game reports the last checkpoint (the finish line). The lap time is the game's finish time, read from that checkpoint (if it cannot be read, the race clock of the tick that crossed the line). Only if the game has not reported a finish does `track_progress >= 0.98` count as one, timed on that tick; how that point lies relative to the line depends on where the track's centreline ends. The log line `FINISH DETECTED by game` or `by progress threshold` says which was used. Times recorded before issue #599 always used the progress threshold, about 0.36 s later than the game's own finish on A05, so they are not directly comparable. The fallback can also pay a lap the game never reported: in one A03 run's log, 45 of 976 threshold finishes had no 2/2 report first (probably a car passing beside the finish gate; inferred, not traced), while another 29 laps were reported by the game but ended before 0.98 and count only now. Paying the fallback is existing behaviour, kept on purpose
+- **Finished:** the game reports the last checkpoint (the finish line). The lap time is the game's finish time, read from that checkpoint (if it cannot be read, the race clock of the tick that crossed the line). `track_progress` does not end a lap: on A02 the line is past 0.98 of the centreline
+- **Finished (fallback):** the car has passed the end of the centreline (`track_progress` ≥ 0.999) and the game has reported no finish 2 s of race time later. The lap is timed where it passed the end, is never saved as the best lap, and is logged as a warning (`FINISH DETECTED by fallback`). On the shipped tracks that were driven the line comes before the end, so this means a lost report or a car that went past beside the finish gate (`crash_threshold_m` allows that; issue #632)
 - **Crashed:** `|lateral_offset| > crash_threshold_m`
 - **Crashed (no progress):** the episode's best `track_progress` not raised by more than 0.77 m for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
 - **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (or `step()` during an auto-respawn) then raises after 120 wall-clock seconds without a new episode (600 for the first one of a session), which ends the run
+
+Times recorded before issue #599 were taken at 98% progress (late on A03 and A05, early on A02, and a lap restarted before the line could count), so they are not directly comparable.
 
 All episode times are read from the game's race clock, so they do not depend on `speed` or on whether the machine reaches it.
 

@@ -10,16 +10,12 @@
 # Good first sweep: mutation_scale × mutation_share.
 # Both interact — large scale + large share overshoots; large scale + small
 # share gives sparse large steps; small scale + large share gives dense small
-# steps.  The sweet spot for the 52-param MoveToBeacon space is usually
-# mutation_scale ~0.1 with mutation_share ~0.3–0.5.
+# steps.  mutation_scale ~0.1 with mutation_share ~0.3–0.5 is a usual starting point.
 #
 # obs_spec_preset / belief interaction
 # -------------------------------------
-# Obs dims grow with each axis:
-#   ladder (43) + no belief  →  43×4 = 172 SC2LinearPolicy params
-#   rich   (95) + no belief  →  95×4 = 380 params
-#   ladder (43) + belief     → 235×4 = 940 params
-#   rich   (95) + belief     → 287×4 = 1148 params
+# Both axes add inputs and so weights; belief adds by far the most.
+# Weight counts per preset: games/sc2/README.md, "Covariance: full or diagonal".
 #
 # On MoveToBeacon the map is tiny and fully revealed quickly, so the scout
 # reward fires once and the staleness dims converge fast.  The comparison is
@@ -45,8 +41,8 @@ training_params:
   agent_race: random
   n_sims: 5
   policy_type: sc2_genetic
-  obs_spec_preset: [ladder, rich]   # 43-dim ladder vs 95-dim rich; minigame (13-dim) excluded
-  enable_belief: [false, true]      # false: obs only; true: obs+192 belief dims + scout reward
+  obs_spec_preset: [ladder, rich]   # minigame excluded
+  enable_belief: [false, true]      # false: obs only; true: adds belief dims + scout reward
   policy_params:
     population_size: 5
     elite_k: 5

@@ -6,6 +6,8 @@ SC2Env and SC2Client are mocked throughout — no PySC2 installation needed.
 import argparse
 import collections
 import io
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -322,6 +324,114 @@ class TestRunEpisode(unittest.TestCase):
         policy = self._make_policy()
         result = _run_episode(env, policy, ep_idx=1, total_episodes=1)
         self.assertAlmostEqual(result["cumulative_reward"], 4.0)
+
+
+# ---------------------------------------------------------------------------
+# Evaluation does not train (issue #658)
+# ---------------------------------------------------------------------------
+
+
+class _ShortEnv:
+    """Twelve-step episodes with a reward on every step."""
+
+    def __init__(self, dim: int) -> None:
+        self._rng = np.random.default_rng(0)
+        self._dim = dim
+        self._steps = 0
+        self._client = MagicMock(last_fn_idx=2)
+
+    def _obs(self) -> np.ndarray:
+        return self._rng.random(self._dim).astype(np.float32)
+
+    def reset(self):
+        self._steps = 0
+        return self._obs(), _make_info()
+
+    def step(self, action):
+        self._steps += 1
+        return self._obs(), 1.0, self._steps >= 12, False, _make_info()
+
+
+def _learned_state(policy) -> dict[str, np.ndarray]:
+    """Copy every array the policy learns, by name."""
+    if hasattr(policy, "_trunk_w"):
+        arrays = [*policy._trunk_w, *policy._trunk_b, policy._fn_w, policy._fn_b, policy._sp_w, policy._sp_b]
+        arrays += [policy._value_w, policy._value_a, policy._value_b, np.array(policy._baseline_val)]
+    else:
+        arrays = [a for net in (policy._online, policy._target) for a in (*net["weights"], *net["biases"])]
+        arrays += [np.array([len(policy._replay), policy._total_steps, policy._eps])]
+    return {str(i): np.array(a, copy=True) for i, a in enumerate(arrays)}
+
+
+class TestEvaluationDoesNotTrain(unittest.TestCase):
+    def _champion(self, policy_type: str):
+        from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+        from games.sc2.play import _load_champion_policy
+        from games.sc2.sc2_policies import SC2NeuralDQNPolicy, SC2REINFORCEPolicy
+
+        if policy_type == "sc2_reinforce":
+            saved = SC2REINFORCEPolicy(SC2_MINIGAME_OBS_SPEC, hidden_sizes=[8], learning_rate=0.1, seed=0)
+        else:
+            saved = SC2NeuralDQNPolicy(SC2_MINIGAME_OBS_SPEC, hidden_sizes=[8], min_replay_size=4, batch_size=4, seed=0)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "policy_weights.yaml")
+            saved.save(path)
+            return _load_champion_policy(path, "MoveToBeacon", {})
+
+    def test_weights_are_identical_after_eval_and_benchmark(self):
+        from games.sc2.benchmark import play_episode
+        from games.sc2.eval import _run_episode
+        from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+
+        for policy_type in ("sc2_reinforce", "sc2_neural_dqn"):
+            with self.subTest(policy_type=policy_type):
+                policy = self._champion(policy_type)
+                before = _learned_state(policy)
+                env = _ShortEnv(SC2_MINIGAME_OBS_SPEC.dim)
+                with patch("sys.stdout", new_callable=io.StringIO):
+                    _run_episode(env, policy, 1, 1)
+                play_episode(env, policy)
+                after = _learned_state(policy)
+                for name, array in before.items():
+                    np.testing.assert_array_equal(array, after[name])
+
+    def test_dqn_champion_saved_while_exploring_plays_greedily(self):
+        """Issue #666: the saved epsilon (1.0 here) must not reach --eval, --play or the benchmark."""
+        policy = self._champion("sc2_neural_dqn")
+        self.assertEqual(policy.to_cfg()["epsilon"], 1.0)
+        obs = np.ones(policy._obs_dim, dtype=np.float32)
+        self.assertEqual(len({policy(obs).tobytes() for _ in range(100)}), 1)
+
+    def test_eval_states_the_action_selection(self):
+        from games.sc2.adapter import SC2Adapter
+        from games.sc2.eval import eval_sc2
+        from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+        from games.sc2.sc2_policies import SC2NeuralDQNPolicy
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "policy_weights.yaml")
+            SC2NeuralDQNPolicy(SC2_MINIGAME_OBS_SPEC, hidden_sizes=[4]).save(path)
+            with (
+                patch.object(SC2Adapter, "experiment_dir", return_value=d),
+                patch("games.sc2.eval.SC2Env", return_value=_ShortEnv(SC2_MINIGAME_OBS_SPEC.dim)),
+                patch.object(_ShortEnv, "close", create=True),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                eval_sc2("x", _make_args())
+        self.assertIn("Actions:        greedy (epsilon 0", out.getvalue())
+
+    def test_the_same_episode_trains_an_unfrozen_policy(self):
+        from games.sc2.benchmark import play_episode
+        from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+
+        for policy_type in ("sc2_reinforce", "sc2_neural_dqn"):
+            with self.subTest(policy_type=policy_type):
+                policy = self._champion(policy_type)
+                policy.frozen = False
+                before = _learned_state(policy)
+                play_episode(_ShortEnv(SC2_MINIGAME_OBS_SPEC.dim), policy)
+                after = _learned_state(policy)
+                self.assertFalse(all(np.array_equal(a, after[n]) for n, a in before.items()))
 
 
 if __name__ == "__main__":

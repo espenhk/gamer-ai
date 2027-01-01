@@ -99,6 +99,10 @@ python main.py my_experiment --game rocket_league  # Rocket League (requires rlg
 python main.py my_experiment --game iracing        # iRacing (requires pyirsdk)
 python main.py my_experiment --game vizdoom        # ViZDoom pixels + CNN policy (requires vizdoom; headless on Linux)
 
+# Evaluate a saved policy on held-out seeds (car_racing, gym_classic, gym_mujoco)
+# See games/car_racing/README.md#held-out-evaluation
+python main.py my_experiment --game car_racing --eval
+
 # Show all available options
 python main.py --help
 
@@ -108,9 +112,129 @@ python grid_search.py config/my_grid.yaml [--no-interrupt] [--live-gui]
 
 Results land in `experiments/<game>/<name>/results/` (TMNF uses `experiments/<track>/<name>/results/`).
 
-`--re-initialize` ignores any existing weights file and reruns probe + cold-start from scratch.
+`--re-initialize` starts the experiment over (probe + cold-start again for `hill_climbing`). The old
+policy is not deleted: see [Starting over](#starting-over---re-initialize).
 `--live-gui` opens a live telemetry window that updates every step with reward-component bars
 (rolling average over the last 5 steps) and observation-value visualizations.
+
+### Naming an experiment
+
+Wherever `main.py` takes an experiment (training and resuming, `--eval`, `--play`, `--bc`,
+`--restore-discarded`), and in `scripts/long_run.py` and `scripts/run_supervised.py`, it is a name
+or a directory.
+
+- **A directory** (one holding `training_params.yaml`) is used as it is.
+- **A name** is looked up under every `policy_type` and track/map of the game. One match is used,
+  with a log line saying which, whatever `policy_type` the master config has. Several matches, or a
+  grid search's base folder, are refused and listed: pass the directory, or `<base_name>/<params>`.
+- **No match** starts a new experiment under the master config's `policy_type` (evaluation and the
+  other read-only modes refuse).
+- `--track` narrows the search to that track/map. If the name exists only on other tracks under
+  another `policy_type`, the run is refused rather than started under the master's.
+- A folder made with `--track` is resumed on that track, although its `training_params.yaml` does
+  not record it. (A map edited in the experiment copy of a folder on the master's track still
+  applies.)
+- A folder found elsewhere than the master config's own path needs its `training_params.yaml` and
+  `reward_config.yaml`; master configs are never copied into it.
+- A directory under `experiments/<another game>/` is refused, naming the `--game` it belongs to.
+- Continuing a run of another `policy_type` than the master config's logs a warning. For a new run
+  use another name (`--re-initialize` starts the folder over with its own `policy_type`).
+- A folder written by an earlier version whose settings cannot be established is refused, with the
+  lines to add; see
+  [Policy settings at the top level](docs/grid_search.md#policy-settings-at-the-top-level).
+- `--bc` refuses to write over the saved policy of another `policy_type` in a format that policy
+  cannot read, unless `--re-initialize` is given. Either way the saved policy is kept: see
+  [Behaviour cloning over a saved policy](#behaviour-cloning-over-a-saved-policy).
+
+### Starting over (`--re-initialize`)
+
+Every file of the saved policy is moved (renamed, not copied) into
+`<experiment>/discarded/<UTC timestamp>/`: the weights (`policy_weights.yaml`, `.npz`, Q-table),
+the CMA-ES mean, `trainer_state.npz`, `es_theta.npy`, `resume/`, SB3 model and checkpoint zips, the
+best-model score record, the replay buffer, `run_progress.json` and the observation-scale record. Your `training_params.yaml`,
+`reward_config.yaml`, `results/` and `replays/` stay where they are.
+
+The move happens just before the new run first writes. A run that is refused before that (a bad
+config key, a missing dependency, an env that will not start, too little memory for CMA-ES, bad
+`--bc` input) leaves the old policy in place. If a file cannot be moved, the run stops and every
+file stays where it was.
+
+A policy file that you replaced with a symbolic link (say, a replay buffer on another disk), or a
+`resume/` folder that is one, is not moved: the run is refused before anything happens, naming the
+link. Replace it with a copy of what it points to, or delete the link (its target stays). The same
+holds for `--bc`, a grid search's BC warm start with `--re-initialize` and `--restore-discarded` (for
+the current policy).
+
+- **SB3 policies with a crash checkpoint** (`*_sb3_checkpoint.zip`, which every finished SB3 run
+  has) resume it even with this flag, and nothing is moved. To start such a run over, move the
+  checkpoint and replay buffer away by hand first. The exception is a folder that is refused for its
+  observation/action encoding (Atari, MineRL, Rocket League): it cannot be resumed, so the flag
+  moves all of it, checkpoint included.
+- **`--re-initialize` keeps the newest 5 sets** and deletes older ones, never the one just written.
+  A set can be as large as the replay buffer (hundreds of MB). Only timestamp-named directories are
+  deleted, so renaming one (for example to `discarded/champion-v1`) protects it for as long as it
+  keeps that name. Restoring a set ends that: its files move back into the experiment, and the next
+  time they are moved aside they get a timestamp name again.
+- **`<timestamp>-leftovers` sets** are what an SB3 run that found no model moved aside (recorded
+  best score, replay buffer, best lap). They do not count towards the 5: only the newest one is kept,
+  unless renamed. They hold no policy, so restoring one leaves the folder without a model.
+- Do not leave `--re-initialize` in a command that is relaunched automatically: each launch that
+  saves something makes a new set and pushes an older one out.
+
+#### Behaviour cloning over a saved policy
+
+BC never writes over a saved policy.
+
+- **`--bc`** moves it into `discarded/` once the fit has succeeded, with or without
+  `--re-initialize`, and logs a warning naming the set; a BC run that fails leaves it in place.
+  `--re-initialize` only adds that the policy may be of another `policy_type`.
+- **A grid search with a BC warm start** starts a combination from the BC weights only if its folder
+  has no training progress of its own. A folder that has (a saved policy that is not just the BC
+  files) is resumed and the log says that the warm start was skipped, so a run that is relaunched,
+  by hand, by `scripts/long_run.py` in chunks or after a crash, carries on where it was.
+- **`--re-initialize` with a BC warm start** starts again from the BC weights, and the old policy
+  goes into `discarded/`. As with any run, nothing is moved if the run is refused.
+- With `--distribute`, each worker applies the warm start. Local workers are given
+  `--bc-warmstart-dir`; give it to workers that you start yourself, with the path on their machine. A
+  worker without it, or with other files, refuses the combination and exits
+  (see [`docs/distributed.md`](docs/distributed.md)).
+- `--re-initialize` on a later training run moves the BC weights aside like any saved policy, and
+  starts from scratch.
+
+Every move makes a set, so the limit of 5 above applies: rename a set that you want to keep.
+
+**To restore a set**, stop any run of the experiment, then:
+
+```bash
+python main.py <experiment> --game <game> --restore-discarded <set>
+```
+
+`<experiment>` is the experiment name or its directory (see
+[Naming an experiment](#naming-an-experiment)); for a grid-search combination that is
+`<base_name>/<params>` or the directory that holds `discarded/`:
+
+```bash
+python main.py experiments/gym_classic/cmaes/CartPole-v1/<base_name>/<params> --game gym_classic --restore-discarded <set>
+```
+
+Leave out `<set>` to list the sets. The current policy moves into a new set and the chosen set's
+files move back, so you can switch between sets without losing either. Either everything moves or
+nothing does, and a restore deletes nothing.
+
+By hand, if the command cannot be used (the subshell stops at the first error, and each use puts the
+current policy in a new `replaced-*` directory):
+
+```bash
+cd experiments/<...>/<name>
+(
+  set -e
+  aside=$(mktemp -d replaced-XXXXXX)
+  for f in policy_weights* trainer_state.npz es_theta.npy run_progress.json resume; do
+    if [ -e "$f" ]; then mv "$f" "$aside"/; fi
+  done
+  mv discarded/<timestamp>/* .
+)
+```
 
 ---
 
@@ -162,8 +286,8 @@ policy_params:
 
 # epsilon_greedy
 policy_params:
-  n_bins: 3
-  max_states: 500000   # LRU cap on the Q-table
+  n_bins: 4
+  # max_states: 100000   # LRU cap on the Q-table; derived from the observation size if unset
   epsilon: 1.0
   epsilon_decay: 0.995
   epsilon_min: 0.05
@@ -172,8 +296,8 @@ policy_params:
 
 # ucb_q  (formerly "mcts")
 policy_params:
-  n_bins: 3
-  max_states: 500000   # LRU cap on the Q-table
+  n_bins: 4
+  # max_states: 100000   # LRU cap on the Q-table; derived from the observation size if unset
   c: 1.41        # UCB1 exploration constant
   alpha: 0.1
   gamma: 0.99
@@ -309,7 +433,7 @@ Useful flags:
 | `--worker-id ID` | hostname | Identifier shown in coordinator logs |
 | `--heartbeat-interval S` | `15` | Seconds between heartbeat POSTs |
 | `--no-interrupt` | off | Skip all "Press Enter" prompts |
-| `--re-initialize` | off | Ignore existing weights files |
+| `--re-initialize` | off | Start over; the saved policy moves to `discarded/` ([details](#starting-over---re-initialize)) |
 | `--post-retries N` | `5` | Attempts (exponential backoff) for `POST /result` before the result is kept on disk and re-posted later |
 | `--log-level LEVEL` | `INFO` | `DEBUG`/`INFO`/`WARNING`/`ERROR` |
 | `--max-attempts N` *(coordinator flag)* | `3` | Dispatches allowed per combo before it is recorded as failed (or `distribute.max_attempts`) |
@@ -627,4 +751,4 @@ tmnf-ai/
 | **Worker never picks up work** | Coordinator is unreachable. Double-check the `--coordinator` URL, any host firewall, and — on Azure — that the coordinator port (5555 by default) is reachable. The current Terraform NSG does **not** open 5555; use the VNet private IP, add an NSG rule, or RDP port-forward while testing. |
 | **`poetry install --with tmnf` on Linux/macOS: TMNF imports fail (`win32api`, `mss`, `tminterface` not found)** | Expected. The `tmnf` group is optional and `pywin32`, `mss` and `tminterface` carry `sys_platform == 'win32'` markers, so on Linux/macOS the install succeeds but skips those three packages (pandas, scipy, opencv-python, tensorboard and pygbx still install). The TMNF game itself needs Windows, or Wine through [`scripts/tmnf_headless/`](games/tmnf/README.md#headless-linux-wine). For unit tests on non-Windows machines, install `--with tmnf-test`. |
 | **No progress after cold-start** | The reward config is likely off. Start with the [Reward & parameter tuning reference](#reward--parameter-tuning-reference) tables — `progress_weight`, `centerline_weight`, and `accel_bonus` are the usual culprits. |
-| **Weights file schema mismatch on load** | `WeightedLinearPolicy` auto-migrates new observation keys, but if load still fails, rerun with `--re-initialize` to discard the stale weights and re-run probe + cold-start. |
+| **Weights file schema mismatch on load** | `WeightedLinearPolicy` auto-migrates new observation keys, but if load still fails, rerun with `--re-initialize` to move the stale weights to `discarded/` and re-run probe + cold-start. |

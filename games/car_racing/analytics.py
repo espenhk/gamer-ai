@@ -16,6 +16,7 @@ import os
 import sys
 
 import matplotlib
+import numpy as np
 
 if "matplotlib.pyplot" not in sys.modules:
     matplotlib.use("Agg")
@@ -24,6 +25,7 @@ import matplotlib.pyplot as plt
 from framework.analytics import (
     ExperimentData,
     GameAnalytics,
+    GreedyColumn,
     GreedySimResult,
     _cold_start_table_md,
     _greedy_table_md,
@@ -39,6 +41,7 @@ from framework.analytics import (
     plot_reward_trajectory,
 )
 from framework.analytics import save_grid_summary as _framework_save_grid_summary
+from games.car_racing.reward import episode_length_note
 from games.torcs.analytics import (
     plot_cold_start_action_dist,
     plot_cold_start_best_run,
@@ -49,24 +52,46 @@ from games.torcs.analytics import (
 
 logger = logging.getLogger(__name__)
 
-# CarRacing-v2's published "solved" benchmark: average reward >= 900 over
-# 100 consecutive episodes (see games/car_racing/config/gs_sac.yaml, issue #482).
+# CarRacing's published "solved" line: average score >= 900 over 100 consecutive
+# episodes.  It applies to the standard score (Gymnasium's own reward), not to
+# the shaped training reward (issue #655).
 SOLVED_REWARD_THRESHOLD = 900.0
 SOLVED_WINDOW_EPISODES = 100
 
 
 def _best_episode_return(data: ExperimentData) -> float:
-    """Headline task metric: best native-reward episode return in the greedy phase."""
+    """Headline task metric: best shaped episode return in the greedy phase."""
     return max((s.reward for s in data.greedy_sims), default=0.0)
 
 
 # CarRacing has gas/brake (throttle plots apply) and an episode-return headline,
 # but its env reports no ``track_progress`` / ``finish_time`` / world position
 # (``pos_x``/``pos_z``), so path and finish-time panels are declared off.
+def _col_standard(s: GreedySimResult) -> str:
+    score = s.extra("standard_score")
+    if score is None:
+        return "—"
+    return f"~{score:+.1f}" if s.extra("standard_score_estimated") else f"{score:+.1f}"
+
+
+def _col_tiles(s: GreedySimResult) -> str:
+    visited, total = s.extra("tiles_visited"), s.extra("tiles_total")
+    return "—" if visited is None or total is None else f"{visited}/{total}"
+
+
+def _col_lap_time(s: GreedySimResult) -> str:
+    return "—" if s.finish_time_s is None else f"{s.finish_time_s:.1f}s"
+
+
 CAR_RACING_ANALYTICS = GameAnalytics(
-    greedy_columns=("steps",),
+    greedy_columns=(
+        "steps",
+        GreedyColumn("Standard", _col_standard),
+        GreedyColumn("Tiles", _col_tiles, 7),
+        GreedyColumn("Lap time", _col_lap_time),
+    ),
     headline_fn=_best_episode_return,
-    headline_label="Best episode return",
+    headline_label="Best episode return (shaped)",
     headline_fmt="{:+.1f}".format,
     supports_throttle=True,
     supports_path=False,
@@ -123,6 +148,76 @@ def _termination_rates_md(data: ExperimentData) -> str:
         f"| Timeout | {counts['timeout'] / n:.1%} ({counts['timeout']}/{n} sims) |\n\n",
     ]
     return "".join(lines)
+
+
+def _standard_sims(data: ExperimentData) -> list[GreedySimResult]:
+    return [s for s in data.greedy_sims if s.extra("standard_score") is not None]
+
+
+def _standard_score_md(data: ExperimentData) -> str:
+    """Standard-score section.  Runs recorded before issue #655 have no such score."""
+    sims = _standard_sims(data)
+    lines = ["## Standard score\n\n"]
+    if not sims:
+        lines.append(
+            "Not recorded for this run. The rewards in this report are shaped by "
+            f'`reward_config.yaml` and are not comparable with the {SOLVED_REWARD_THRESHOLD:g} "solved" line.\n\n'
+        )
+        return "".join(lines)
+    recent = sims[-SOLVED_WINDOW_EPISODES:]
+    scores = [s.extra("standard_score") for s in recent]
+    mean = float(np.mean(scores))
+    times = [s.finish_time_s for s in recent if s.finish_time_s is not None]
+    laps = sum(1 for s in recent if s.extra("lap_completed"))
+    estimated = sum(1 for s in recent if s.extra("standard_score_estimated"))
+    lines += [
+        f"Gymnasium's own reward (an estimate, marked `~` below, for episodes cut off off-track), over the last {len(recent)} recorded training episode(s). "
+        "Training episodes use exploration noise and the training tracks, so this is not the benchmark: "
+        "measure that with `python main.py <experiment> --game car_racing --eval`. "
+        "Population policies (genetic) record one episode per generation, from the best individual.\n\n",
+        "| Metric | Value |\n",
+        "|--------|-------|\n",
+        f"| Estimated episodes (cut off off-track) | {estimated}/{len(recent)} |\n",
+        f"| Mean | {mean:+.1f} |\n",
+        f"| Median | {float(np.median(scores)):+.1f} |\n",
+        f"| Best | {max(scores):+.1f} |\n",
+        f"| Share at {SOLVED_REWARD_THRESHOLD:g} or more | "
+        f"{sum(s >= SOLVED_REWARD_THRESHOLD for s in scores) / len(scores):.1%} |\n",
+        f"| Laps completed | {laps / len(recent):.1%} ({laps}/{len(recent)}) |\n",
+    ]
+    if times:
+        lines.append(f"| Lap time, mean / best | {float(np.mean(times)):.1f}s / {min(times):.1f}s |\n")
+    note = episode_length_note(data.training_params)
+    if note:
+        lines.append(f"\n{note}\n\n")
+    else:
+        status = "solved" if mean >= SOLVED_REWARD_THRESHOLD else "not yet solved"
+        caveat = f" ({estimated} of {len(recent)} scores are estimates)" if estimated else ""
+        lines.append(f"\nMean against the {SOLVED_REWARD_THRESHOLD:g} line: **{status}**{caveat}\n\n")
+    return "".join(lines)
+
+
+def plot_standard_scores(data: ExperimentData, results_dir: str) -> None:
+    """Standard score per recorded episode with its rolling mean and the 900 line."""
+    sims = _standard_sims(data)
+    if not sims:
+        return
+    xs = [s.sim for s in sims]
+    scores = [s.extra("standard_score") for s in sims]
+    w = min(SOLVED_WINDOW_EPISODES, len(scores))
+    cumulative = np.concatenate([[0.0], np.cumsum(scores)])
+    means = [(cumulative[i + 1] - cumulative[max(0, i + 1 - w)]) / min(i + 1, w) for i in range(len(scores))]
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.scatter(xs, scores, color="#95a5a6", s=14, alpha=0.5, label="standard score")
+    ax.plot(xs, means, color="#2980b9", linewidth=2.0, label=f"rolling mean (window={w})")
+    ax.axhline(SOLVED_REWARD_THRESHOLD, color="#27ae60", linestyle="--", label=f"{SOLVED_REWARD_THRESHOLD:g}")
+    ax.set_title(f"{data.experiment_name} — Standard Score")
+    ax.set_xlabel("Episode")
+    ax.set_ylabel("Standard score")
+    ax.legend(fontsize=9)
+    fig.tight_layout()
+    _save(fig, os.path.join(results_dir, "standard_score.png"))
 
 
 def _save(fig, path: str) -> None:
@@ -228,19 +323,14 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         if os.path.exists(os.path.join(results_dir, "speed_trace.png")):
             sections.append("![Speed trace](speed_trace.png)\n\n")
 
-        plot_reward_moving_average(
-            data,
-            results_dir,
-            window=SOLVED_WINDOW_EPISODES,
-            solved_threshold=SOLVED_REWARD_THRESHOLD,
-        )
-        sections.append(
-            _reward_moving_average_md(
-                data,
-                window=SOLVED_WINDOW_EPISODES,
-                solved_threshold=SOLVED_REWARD_THRESHOLD,
-            )
-        )
+        plot_standard_scores(data, results_dir)
+        sections.append(_standard_score_md(data))
+        if os.path.exists(os.path.join(results_dir, "standard_score.png")):
+            sections.append("![Standard score](standard_score.png)\n\n")
+
+        # The shaped reward: no "solved" line, it is on a different scale.
+        plot_reward_moving_average(data, results_dir, window=SOLVED_WINDOW_EPISODES)
+        sections.append(_reward_moving_average_md(data, window=SOLVED_WINDOW_EPISODES))
         sections.append("![Reward moving average](reward_moving_average.png)\n\n")
 
     plot_reward_trajectory(data, results_dir)

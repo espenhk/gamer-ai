@@ -35,7 +35,7 @@ Episode lifecycle
 -----------------
   reset() → respawn car → brake to stop → return initial obs
   step()  → set action, wait for next game tick, compute reward
-  Terminated when: track_progress ≥ 1.0  (finished)
+  Terminated when: the lap is finished (RLClient, "Finish handling")
                or: |lateral_offset| > crash_threshold_m  (crashed)
                or: the episode's best track_progress hasn't been raised for
                    no_progress_patience_ticks consecutive game ticks
@@ -81,7 +81,9 @@ from tminterface.interface import TMInterface
 
 from framework.base_env import BaseGameEnv
 from framework.version import code_version
-from games.tmnf.clients.rl_client import RLClient, StepState
+from games.tmnf.best_lap import BestLapTracker
+from games.tmnf.clients.rl_client import RLClient, StepState, game_inputs
+from games.tmnf.constants import STEER_SCALE
 from games.tmnf.curiosity import make_curiosity
 from games.tmnf.obs_spec import LOOKAHEAD_STEPS, build_tmnf_obs_spec_from_steps
 from games.tmnf.recording import EpisodeRecord, EpisodeWriter, RaceRecorder, RecordingConfig
@@ -127,6 +129,8 @@ class TMNFEnv(BaseGameEnv):
 
     # Episode recording (issue #561); off unless __init__ is given a writer.
     _episode_writer: EpisodeWriter | None = None
+    # The fastest lap on disk (issue #723); off unless __init__ is given a tracker.
+    _best_lap: BestLapTracker | None = None
     _ep_reward: float = 0.0
 
     def __init__(
@@ -141,10 +145,12 @@ class TMNFEnv(BaseGameEnv):
         decision_offset_pct: float = 0.75,
         lookahead_steps: list[int] | None = None,
         episode_writer: EpisodeWriter | None = None,
+        best_lap: BestLapTracker | None = None,
     ) -> None:
         super().__init__()
 
         self._episode_writer = episode_writer
+        self._best_lap = best_lap
         self._speed = speed
 
         self._reward_config = reward_config or RewardConfig.from_yaml(_DEFAULT_REWARD_CONFIG)
@@ -209,6 +215,7 @@ class TMNFEnv(BaseGameEnv):
             lookahead_steps=self._lookahead_steps,
             decision_offset_pct=decision_offset_pct,
             recorder=(RaceRecorder(episode_writer.config.trace_every_ticks) if episode_writer is not None else None),
+            capture_laps=best_lap is not None,
         )
         self._iface = TMInterface()
 
@@ -304,7 +311,7 @@ class TMNFEnv(BaseGameEnv):
         self._last_step = step
 
         data = step.state_data
-        finished = step.finished or (data.track_progress is not None and data.track_progress >= 1.0)
+        finished = step.finished  # the client decides: track progress alone does not end a lap
         crashed = data.lateral_offset is not None and abs(data.lateral_offset) > self._reward_config.crash_threshold_m
         self._track_race_clock(step.race_time_ms)
         lap_s = max(0, step.race_time_ms - self._stale_ms) / 1000.0
@@ -317,6 +324,12 @@ class TMNFEnv(BaseGameEnv):
         finish_lap_s = max(0, finish_ms - self._stale_ms) / 1000.0
         if finished:
             self._note_finish(finish_ms)
+        if self._best_lap is not None:
+            self._best_lap.step()
+            if finished:
+                lap = self._client.take_finished_lap()
+                if lap is not None:
+                    self._best_lap.offer(lap)
 
         # --- skip-event telemetry ---
         n = step.ticks_this_step
@@ -413,6 +426,7 @@ class TMNFEnv(BaseGameEnv):
                 "laps_completed": self._laps_completed,
                 "elapsed_s": self._elapsed_s,
                 "finish_time_s": self._best_lap_time_s,
+                **self._trace_info(init_step, action),
                 "pos_x": init_step.state_data.position.x,
                 "pos_z": init_step.state_data.position.z,
                 "speed_ms": init_step.state_data.velocity.magnitude(),
@@ -460,6 +474,8 @@ class TMNFEnv(BaseGameEnv):
 
         if terminated or truncated:
             self._log_skip_stats()
+            if self._best_lap is not None:
+                self._best_lap.end_episode()
             if self._episode_writer is not None:
                 self._record_episode(step, termination_reason)
 
@@ -481,6 +497,7 @@ class TMNFEnv(BaseGameEnv):
             "laps_completed": self._laps_completed,
             "elapsed_s": self._elapsed_s,
             "finish_time_s": self._best_lap_time_s,
+            **self._trace_info(step, action),
             "pos_x": data.position.x,
             "pos_z": data.position.z,
             "speed_ms": data.velocity.magnitude(),
@@ -506,6 +523,10 @@ class TMNFEnv(BaseGameEnv):
     def close(self) -> None:
         self._client.stop()
         self._iface.close()
+
+    def hold_saved_artifacts(self, held: bool) -> None:
+        if self._best_lap is not None:
+            self._best_lap.hold(held)
 
     # ------------------------------------------------------------------
     # BaseGameEnv episode-time API
@@ -549,6 +570,20 @@ class TMNFEnv(BaseGameEnv):
             lap_s = race_time_ms / 1000.0
             if self._best_lap_time_s is None or lap_s < self._best_lap_time_s:
                 self._best_lap_time_s = lap_s
+
+    @staticmethod
+    def _trace_info(step: StepState, action: np.ndarray) -> dict:
+        """The sample's race time and the inputs the game is driven with (issue #723).
+
+        ``applied_inputs`` is ``(accel, brake, steer)`` with accel and brake 0 or 1
+        and steer in [-1, 1].  *action* stands in when the state does not say.
+        """
+        inputs = step.inputs if isinstance(step.inputs, tuple) else game_inputs(action)
+        accel, brake, steer = inputs
+        info: dict = {"applied_inputs": (int(accel), int(brake), round(steer / STEER_SCALE, 2))}
+        if isinstance(step.race_time_ms, int):
+            info["race_time_ms"] = step.race_time_ms
+        return info
 
     def _record_episode(self, step: StepState, termination_reason: str | None) -> None:
         """Hand the finished episode to the writer (issue #561)."""
@@ -640,21 +675,37 @@ def make_env(
     decision_offset_pct: float = 0.75,
     lookahead_steps: list[int] | None = None,
     recording: RecordingConfig | None = None,
+    recording_root: str | Path | None = None,
+    track_best_lap: bool = True,
+    reward_config_file: str | Path | None = None,
 ) -> TMNFEnv:
     """
     Factory that wires up a TMNFEnv from an experiment directory.
 
-    Loads reward_config.yaml from *experiment_dir*.  *in_game_episode_s* is the
+    Loads *reward_config_file*, by default reward_config.yaml in *experiment_dir*.  *in_game_episode_s* is the
     episode limit in race seconds, whatever *speed* is.
     The centerline path is read from reward_config.centerline_path so that
     different experiments can target different tracks without touching source code.
     *lookahead_steps* (issue #493), when given, overrides the legacy 3-point
     lookahead schedule; see games.tmnf.obs_spec.build_lookahead_steps().
-    *recording* (issue #561) records episodes under *experiment_dir*.
+    *recording* (issue #561) records episodes under *recording_root*, by default *experiment_dir*.
+    *track_best_lap* (issue #723) keeps the fastest finished lap there too.
     """
     experiment_dir = Path(experiment_dir)
-    reward_config = RewardConfig.from_yaml(str(experiment_dir / "reward_config.yaml"))
+    reward_config = RewardConfig.from_yaml(str(reward_config_file or experiment_dir / "reward_config.yaml"))
+    best_lap = None
+    if track_best_lap:
+        best_lap = BestLapTracker(
+            recording_root or experiment_dir,
+            meta={
+                "track": reward_config.track_name,
+                "code_version": code_version(),
+                "game_speed": float(speed),
+                "action_window_ticks": action_window_ticks,
+            },
+        )
     return TMNFEnv(
+        best_lap=best_lap,
         centerline_file=reward_config.centerline_path,
         speed=speed,
         reward_config=reward_config,
@@ -663,5 +714,5 @@ def make_env(
         action_window_ticks=action_window_ticks,
         decision_offset_pct=decision_offset_pct,
         lookahead_steps=lookahead_steps,
-        episode_writer=EpisodeWriter(experiment_dir, recording) if recording is not None else None,
+        episode_writer=(EpisodeWriter(recording_root or experiment_dir, recording) if recording is not None else None),
     )

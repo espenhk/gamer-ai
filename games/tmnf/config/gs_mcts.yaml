@@ -11,7 +11,7 @@
 #             Together, mcts_c and alpha control the explore/learn trade-off
 #             from two complementary angles.
 #
-# n_bins=3 fixed: middle ground from epsilon_greedy findings. Varying it here
+# n_bins=4 fixed: even, so the sign of every feature is part of the state. Varying it here
 # would conflate architecture effects with the UCB-specific axes.
 # n_sims=200 for same reason as epsilon_greedy (online learning, one ep/sim).
 #
@@ -25,10 +25,10 @@ training_params:
   in_game_episode_s: 120.0
   probe_s: 8.0
   n_lidar_rays: 8
-  policy_type: mcts
+  policy_type: ucb_q
 
   # Fixed policy params
-  n_bins: 3
+  n_bins: 4
   gamma: 0.99
 
   # --- Search axes ---

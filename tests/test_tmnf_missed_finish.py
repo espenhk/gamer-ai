@@ -50,7 +50,7 @@ def _drive_to_finish(env, game: _FakeGame) -> None:
         game.tick()
     env.step(_DRIVE)
     game.time_ms, game.progress = 1000, 1.0
-    game.tick()
+    game.cross_line()
 
 
 def _delay_give_up(game: _FakeGame, lag: int) -> None:
@@ -124,7 +124,7 @@ class TestLaggedFinish(unittest.TestCase):
             while not client._episode_ready.is_set():
                 game.tick()
             game.time_ms, game.progress = 1000, 1.0
-            game.tick()  # the finish replaces the unread first state
+            game.cross_line()  # the finish replaces the unread first state
             self.assertTrue(client.wait_episode_ready().finished)
             restarts = len(game.races)
             for _ in range(1000):

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -55,6 +56,13 @@ def _run_one_generation(policy: SC2CMAESPolicy, obs_spec=None) -> None:
 # ---------------------------------------------------------------------------
 # Dimension tests
 # ---------------------------------------------------------------------------
+
+
+class TestCovarianceMemoryLimit(unittest.TestCase):
+    def test_construction_fails_with_the_weight_count(self):
+        with mock.patch("framework.cmaes._physical_memory_bytes", return_value=2**20):
+            with self.assertRaisesRegex(ValueError, "weights needs .* GiB for its covariance matrices"):
+                _make_policy()
 
 
 class TestSC2CMAESPolicyDimension(unittest.TestCase):

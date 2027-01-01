@@ -8,6 +8,7 @@ import yaml
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.path import Path
 
 from games.tmnf.long_run_plots import LAP_TIME_NOTE, annotate_finish_times
 from games.tmnf.tools import medal_times
@@ -56,25 +57,53 @@ def test_damaged_map_body_does_not_stop_the_update(tmp_path):
     assert yaml.safe_load(registry.read_text())["b02"]["medal_times_s"] == _A03
 
 
-def test_pb_label_moves_off_a_medal_line(tmp_path, monkeypatch):
+def _label_and_obstacles(tmp_path, monkeypatch, data, *medals_below_pb):
+    """Draw both figures; yield ``(label box, medal line ys, median path)`` of each finish-time panel."""
     from games.tmnf import long_run_plots
-    from tests.long_run_fixture import make_long_run
 
     kept = []
     close = plt.close
     monkeypatch.setattr(plt, "close", lambda fig=None: kept.append(fig))
-    data = make_long_run(300, trace_every=10)
     best = min(s.finish_time_s for s in data.greedy_sims if s.finish_time_s is not None)
-    # One medal just below the personal best, where the label goes by default.
-    monkeypatch.setattr(long_run_plots, "track_medal_times", lambda track: {"gold": best - 0.6})
+    medals = dict(zip(("gold", "author"), (best - below for below in medals_below_pb)))
+    monkeypatch.setattr(long_run_plots, "track_medal_times", lambda track: medals)
     long_run_plots.plot_finish_progression(data, str(tmp_path))
-    ax = kept[0].axes[1]
-    kept[0].canvas.draw()
-    label = next(t for t in ax.texts if t.get_text().startswith("PB "))
-    box = label.get_window_extent()
-    line_y = ax.transData.transform((1, best - 0.6))[1]
-    assert not box.y0 <= line_y <= box.y1
-    close(kept[0])
+    long_run_plots.plot_long_run_dashboard(data, str(tmp_path))
+    assert len(kept) == 2
+    for fig in kept:
+        ax = next(a for a in fig.axes if any(t.get_text().startswith("PB ") for t in a.texts))
+        fig.canvas.draw()
+        label = next(t for t in ax.texts if t.get_text().startswith("PB "))
+        median = next(line for line in ax.get_lines() if line.get_label() == "median")
+        curve = Path(median.get_transform().transform(median.get_xydata()))
+        yield label.get_window_extent(), [ax.transData.transform((1, t))[1] for t in medals.values()], curve
+        close(fig)
+
+
+def test_pb_label_moves_off_a_medal_line(tmp_path, monkeypatch):
+    from tests.long_run_fixture import make_long_run
+
+    # One medal just below the personal best, where the label goes by default.
+    data = make_long_run(300, trace_every=10)
+    for box, (medal_y,), _curve in _label_and_obstacles(tmp_path, monkeypatch, data, 0.6):
+        assert not box.y0 <= medal_y <= box.y1
+
+
+@pytest.mark.parametrize("above_pb", [1.2, 1.8])
+def test_pb_label_is_clear_of_the_median_curve_and_the_medal_lines(tmp_path, monkeypatch, above_pb):
+    from tests.long_run_fixture import make_long_run
+
+    # Two medals below the personal best push the label above it, where the median runs.
+    # A few slow laps keep the time axis long, so all of this is a few points apart.
+    data = make_long_run(300, trace_every=10)
+    finishes = [s for s in data.greedy_sims if s.finish_time_s is not None]
+    best_sim = min(finishes, key=lambda s: s.finish_time_s)
+    best = best_sim.finish_time_s
+    for i, sim in enumerate(s for s in finishes if s is not best_sim):
+        sim.finish_time_s = best + (30.0 if i % 10 == 0 else above_pb)
+    for box, medal_ys, curve in _label_and_obstacles(tmp_path, monkeypatch, data, 1.0, 3.5):
+        assert not curve.intersects_bbox(box, filled=False)
+        assert not any(box.y0 <= y <= box.y1 for y in medal_ys)
 
 
 def _annotated(track, ylim, best):

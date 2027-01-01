@@ -7,11 +7,13 @@ Usage::
         --check champion.jsonl
 
 SC2 saves no replay of a quickloaded game, which is how episode seeds work, so
-unit positions and orders are logged from the env while it plays.  The policy
-is loaded and played exactly as ``games.sc2.benchmark score --seeds`` does, so
+unit positions and orders are logged from the env while it plays.  The weights
+are loaded and played as ``games.sc2.benchmark score --seeds`` does, so
 a recording has the same score, step count and action hash as the scored
 episode; ``--check`` compares against such a file and ``--verify`` plays every
-seed a second time.  The file format is in :mod:`games.sc2.tools.recording`,
+seed a second time.  The settings are read as ``--eval`` reads them, so an old
+grid folder that ``score`` accepts may be refused until ``settings_format`` is
+settled as the message says.  The file format is in :mod:`games.sc2.tools.recording`,
 the viewer in :mod:`games.sc2.tools.build_viewer`.
 
 Single-agent minigames only.  One game process; nothing is written into the
@@ -187,7 +189,10 @@ def _resolve_policy_files(source: str, map_name: str | None, params_file: str | 
         if "training_params" in loaded:
             params = loaded["training_params"]
         else:
-            params = load_training_params(params_file, master)
+            try:
+                params = load_training_params(params_file, master)
+            except ExperimentLookupError as exc:
+                raise SystemExit(str(exc)) from exc
     params = dict(params)
     if map_name:
         params["map_name"] = map_name

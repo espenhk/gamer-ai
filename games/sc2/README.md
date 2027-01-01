@@ -850,8 +850,10 @@ python -m games.sc2.tools.build_viewer start.json.gz learned.json.gz --fragment 
 | `--verify` | Play every seed a second time and compare. |
 
 Policies are loaded by the same code as `score --seeds` (so a `fn_subset` that does not fit the weights is refused, and
-changed observation scales are warned about) and played the same way. One game process is started. A failed check leaves
-the data in `<out>.partial`. Per step the recording holds every unit in `feature_units` (type, screen position, health),
+changed observation scales are warned about) and played the same way. The settings are read as `--eval` reads them, so an
+old grid folder that `score` accepts may be refused until `settings_format` is settled as the message says. One game
+process is started. A failed check or a crash leaves the data in `<out>.partial`; remove it before the next run with the
+same `--out`. Per step the recording holds every unit in `feature_units` (type, screen position, health),
 the chosen function and its arguments, the function actually sent, the clicked pixel and the score. It is capped at 3000
 steps per episode and 200 units per side per step; play goes on past the caps, so the score is still the episode's, and
 the file says what was cut. `feature_units` covers the screen only, which on the minigames is the whole map except where

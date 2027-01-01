@@ -162,6 +162,11 @@ def viewer_data(recordings: list[dict], labels: list[str] | None = None) -> dict
     ]
     if differing:
         about.append(f"The runs differ in: {', '.join(differing)}.")
+    dropped = sum(e["units_dropped"] for e in used)
+    if dropped:
+        about.append(f"Units over the recording's cap are missing from the map and the counts ({dropped} in all).")
+    if len(health) > len(kinds):
+        about.append(f"{len(health) - len(kinds)} unit kinds past the first {len(kinds)} are not drawn.")
     return {
         "about": " ".join(about),
         "map": recordings[0]["map_name"],

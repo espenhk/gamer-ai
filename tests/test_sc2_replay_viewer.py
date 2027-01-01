@@ -191,6 +191,25 @@ def test_weights_file_with_a_long_run_config(tmp_path):
     assert recording["label"] == "gen 100" and recording["run"] == "copy"
 
 
+def test_unsettled_old_grid_folder_is_refused_without_a_traceback(tmp_path):
+    run = _experiment(tmp_path, "sc2_cmaes")
+    with open(run / "training_params.yaml", "a") as f:
+        f.write("population_size: 12\n")
+    for source in (run, run / "policy_weights.yaml"):
+        with pytest.raises(SystemExit, match="settings_format"):
+            _record(source, tmp_path / "a.json.gz")
+
+
+def test_viewer_says_what_it_leaves_out(tmp_path, recordings):
+    recording = read_recording(recordings[0])
+    assert "missing" not in _data(_build(recordings[:1], tmp_path / "a.html"))["about"]
+    recording["episodes"][0]["units_dropped"] = 7
+    recording["episodes"][0]["frames"][0]["enemy"] = [[1000 + i, 10, 10, 1] for i in range(70)]
+    (tmp_path / "full.json").write_text(json.dumps(recording))
+    about = _data(_build([str(tmp_path / "full.json")], tmp_path / "b.html"))["about"]
+    assert "(7 in all)" in about and "unit kinds past the first 64 are not drawn" in about
+
+
 def test_weights_that_do_not_fit_are_refused(tmp_path):
     run = _experiment(tmp_path, "sc2_genetic")
     params = yaml.safe_load((run / "training_params.yaml").read_text())

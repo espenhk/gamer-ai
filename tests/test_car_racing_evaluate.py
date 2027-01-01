@@ -342,6 +342,7 @@ class TestEvalCommand(unittest.TestCase):
             from stable_baselines3 import SAC
         except ImportError as exc:
             raise unittest.SkipTest(f"stable-baselines3 unavailable: {exc}") from exc
+        from framework.obs_fingerprint import write_obs_fingerprint
         from framework.sb3_support import NormalizeObsWrapper
         from games.car_racing.env import CarRacingEnv
         from games.car_racing.obs_spec import CAR_RACING_OBS_SPEC
@@ -362,6 +363,8 @@ class TestEvalCommand(unittest.TestCase):
             model = SAC("MlpPolicy", env, seed=1, buffer_size=10, device="cpu", policy_kwargs={"net_arch": [8]})
             model.num_timesteps = 7
             model.save(self.dir / "policy_weights_sb3_checkpoint.zip")
+            # As a training run does: a model without this record is read with the former scales (#716).
+            write_obs_fingerprint(str(self.dir / "policy_weights.yaml"), CAR_RACING_OBS_SPEC)
         finally:
             env.close()
         with self.assertRaises(SystemExit):  # no best model saved yet

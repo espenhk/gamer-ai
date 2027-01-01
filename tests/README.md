@@ -1238,9 +1238,12 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
   free disk fetches and unpacks nothing.
 - `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
-  passes a disk check that only fits with the partial game counted, without downloading again.
+  (game binary already executable, so only the missing stamp marks it unfinished) passes a disk
+  check that only fits with the partial game counted, and unpacks again without downloading.
 - `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
   never credited beyond the game's size.
+- `test_disk_check_refuses_a_non_numeric_du`, `test_disk_check_refuses_a_non_numeric_df` — a size
+  that is not all digits (letters, `-`, empty) stops the install before any download.
 - `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
 - `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
   installing `curl` and `unzip`, and the install is still tried if the update fails.

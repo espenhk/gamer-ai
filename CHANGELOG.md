@@ -35,6 +35,32 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - The lap-time notes on the finish-time plots, in the best-lap and `--eval` files and in the docs
   say this.
 
+### Fixed — distributed grid search no longer waits forever (issues #737, #747)
+
+- The coordinator stops when every local worker has exited, combinations are left, nothing is
+  running and no other worker has been connected for 30 s, with each local worker's exit code and
+  last lines of stderr (local workers' stderr now passes through the coordinator). What had finished
+  is saved; `grid_search.py` exits non-zero. Without local workers it waits as before, and logs that
+  it is waiting. New `--worker-idle-timeout` (`distribute.worker_idle_timeout`, off by default).
+- A worker that cannot reach the coordinator gives up after `--max-failed-polls` polls (default 60,
+  about 5 minutes; `0` retries forever) and exits non-zero. Give workers started at boot
+  `--max-failed-polls 0` (the Azure examples now do).
+- A finished grid's coordinator goes on answering for up to 7 s, until the workers that are not
+  local have seen it complete, so that they exit 0.
+- A worker's refusal for missing or different BC warm-start files no longer uses one of the
+  combination's `max_attempts`. If no worker runs anything for `--refusal-timeout`
+  (`distribute.refusal_timeout`, default 600 s) after a refusal, the queued combinations fail,
+  naming the workers and their reasons. Workers of an earlier version get the same treatment.
+
+### Changed — CI keeps the MineRL wheel cache warm; two small display fixes (issues #650, #664)
+
+- `integration-tests.yml` now also runs `minerl-smoke` on `main` on Mondays and Thursdays, so GitHub does not evict
+  the cached minerl wheel. The run on the first Monday of a month, or a manual run with `rebuild_minerl_wheel`,
+  builds the wheel from scratch. Editing `build_minerl_wheel.sh` (a comment fix) rebuilds the cache once.
+- CarRacing `standard_score.png` draws estimated scores (episodes cut off off-track) as crosses with a legend entry.
+- TMNF `finish_progression.png` and the long-run dashboard place the personal-best label clear of the median curve
+  as well as the medal lines, where there is room.
+
 ### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
 
 - A run keeps each episode's trace, weight snapshot and large `game_extras` (`obs_averages`,

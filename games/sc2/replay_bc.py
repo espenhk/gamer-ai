@@ -929,6 +929,7 @@ def _fit_bc_cmaes(
     act_arr: np.ndarray,
     obs_spec: ObsSpec,
     fn_subset: Any = None,
+    covariance: str = "full",
 ) -> tuple[Any, float]:
     """BC warm-start for SC2CMAESPolicy via linear fit + champion seeding.
 
@@ -941,7 +942,7 @@ def _fit_bc_cmaes(
     from games.sc2.sc2_policies import SC2CMAESPolicy
 
     linear_policy, bc_loss = _fit_bc_linear(obs_arr, act_arr, obs_spec, fn_subset)
-    policy = SC2CMAESPolicy(obs_spec=obs_spec, fn_subset=fn_subset)
+    policy = SC2CMAESPolicy(obs_spec=obs_spec, fn_subset=fn_subset, covariance=covariance)
     policy.initialize_from_champion(linear_policy)
     return policy, bc_loss
 
@@ -1437,6 +1438,7 @@ def fit_bc(
     n_bins: int = 3,
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
+    covariance: str = "full",
 ) -> tuple[Any, float]:
     """Pre-train a policy on a demonstration dataset via behaviour cloning.
 
@@ -1497,6 +1499,9 @@ def fit_bc(
     fn_subset :
         Function subset of the action head (``"sc2_genetic"`` / ``"sc2_cmaes"``
         only); demonstration steps outside it are dropped.
+    covariance :
+        CMA-ES covariance mode (``"sc2_cmaes"`` only), so that the trainer
+        state written here loads in the training run.
 
     Returns
     -------
@@ -1561,7 +1566,7 @@ def fit_bc(
         return _fit_bc_linear(obs_arr, act_arr, obs_spec, fn_subset)
 
     if target == "sc2_cmaes":
-        return _fit_bc_cmaes(obs_arr, act_arr, obs_spec, fn_subset)
+        return _fit_bc_cmaes(obs_arr, act_arr, obs_spec, fn_subset, covariance)
 
     if target == "sc2_neural_net":
         return _fit_bc_neural_net(
@@ -1635,6 +1640,7 @@ def run(
     n_bins: int = 3,
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
+    covariance: str = "full",
 ) -> dict:
     """Drive an SC2 BC run end to end.
 
@@ -1687,6 +1693,7 @@ def run(
         n_bins=n_bins,
         bc_lstm_hidden_size=bc_lstm_hidden_size,
         fn_subset=fn_subset,
+        covariance=covariance,
     )
 
     weights_path = str(experiment_dir / "policy_weights.yaml")

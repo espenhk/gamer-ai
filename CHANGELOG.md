@@ -17,6 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — CMA-ES: diagonal covariance, and a refusal that counts the real memory (issue #695)
+
+- New `policy_params.covariance` for `cmaes` and `sc2_cmaes`: `diagonal` keeps one variance per
+  weight (sep-CMA-ES, Ros and Hansen 2008), so memory and time per update are linear in the weight
+  count. The default `full` is unchanged, including its saved state. A `trainer_state.npz` of one
+  mode is refused by the other.
+- The full mode's refusal now counts its peak memory (9 × 8 × weights² bytes, not the three
+  matrices) and compares it with the lower of installed RAM and the process's cgroup limit (v1 and
+  v2). Runs above about 14,000 weights on a 16 GB machine that used to start now fail at
+  construction, with a message naming the diagonal mode.
+- The SC2 README lists weight count and CMA-ES memory per observation preset and action set, and no
+  longer says that belief adds about 192 inputs (3,072 with the shipped 32×32 grid).
+
 ### Added — SC2 `spread_line` action (issue #691)
 
 - One action that sends the own units to a line in front of the enemy, one order

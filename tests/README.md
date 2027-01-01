@@ -5,6 +5,8 @@
   - [test\_ci\_coverage.py — every test file is run by some CI job](#test_ci_coveragepy--every-test-file-is-run-by-some-ci-job)
   - [test\_build\_minerl\_wheel.py — failure classification of the MineRL wheel build script (issue #647)](#test_build_minerl_wheelpy--failure-classification-of-the-minerl-wheel-build-script-issue-647)
   - [test\_cmaes\_distribution.py — `CMAESDistribution` pure-math unit tests](#test_cmaes_distributionpy--cmaesdistribution-pure-math-unit-tests)
+  - [test\_cmaes\_diagonal.py — diagonal (sep-CMA-ES) covariance mode (issue #695)](#test_cmaes_diagonalpy--diagonal-sep-cma-es-covariance-mode-issue-695)
+  - [test\_sc2\_readme\_cmaes\_table.py — SC2 weight-count / CMA-ES memory table (issue #695)](#test_sc2_readme_cmaes_tablepy--sc2-weight-count--cma-es-memory-table-issue-695)
   - [test\_analytics\_no\_matplotlib.py — analytics importable when matplotlib missing](#test_analytics_no_matplotlibpy--analytics-importable-when-matplotlib-missing)
   - [test\_tmnf\_long\_run\_analytics.py — long-run TMNF analytics (issue #560)](#test_tmnf_long_run_analyticspy--long-run-tmnf-analytics-issue-560)
   - [test\_analytics\_task\_metrics.py — `TaskMetrics` dataclass + summary table formatting](#test_analytics_task_metricspy--taskmetrics-dataclass--summary-table-formatting)
@@ -323,8 +325,20 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - update: returns (best_r, best_idx) tuple / correct best values / gen increments / mean shifts / σ positive / C symmetric / C positive-definite / multiple generations move mean / wrong reward count raises / no-sample raises
 - Convergence: mean converges toward quadratic minimum after 30 generations
 - Save/load: preserves mean / σ / covariance / generation / dim mismatch raises / evolution continues correctly from loaded state
-- Memory limit: a search space whose matrices exceed installed RAM is refused before allocating, with the weight count and sizes; no check where RAM is unknown. The real RAM probe and container memory limits are not covered
+- Memory limit: a search space whose estimated peak (9 × 8 × n² bytes) exceeds the memory limit is refused before allocating, with the weight count, sizes and the diagonal setting; no check where the limit is unknown; the lower of installed RAM and cgroup limit counts
+- cgroup limit on fake `/proc/self/cgroup` and `/sys/fs/cgroup` trees: v1, v2, nested levels, path not visible in a container, unlimited, missing and unreadable files; one test on the real machine, skipped where no limit applies. The estimate itself was measured by hand and is not asserted
 - State format: only `C`'s upper triangle stored (no `B`/`D`/`invsqrtC`) / identical next samples for a fixed seed, both with a current decomposition and saved straight after `update()` / old full-matrix files load and are dimension-checked / new file < 40% of the old size
+
+### test_cmaes_diagonal.py — diagonal (sep-CMA-ES) covariance mode (issue #695)
+- learning rates of Ros and Hansen, capped at 1 / one update matches the diagonal formula computed by hand
+- 200-dim separable ellipsoid: reaches 1e-2 within 50,000 evaluations, an isotropic search (covariance left at identity) does not / 10-dim sphere and ellipsoids: at most 1.2 × the evaluations of full covariance
+- n = 40,000: only vectors, bytes linear in n, no memory refusal
+- trainer state: round trip gives the same next population / one variance per weight on disk / the other mode's state (either way, old full format too) is an error and nothing is overwritten
+- `cmaes` and `sc2_cmaes`: built from `policy_params`, resume, full is the default, `initial_fn_bias` and pedal biases, `--eval` champion and mean, SC2 behaviour-cloning state, two spawn workers give the result of the serial loop
+- no game binary; no run shows how the mode learns a game
+
+### test_sc2_readme_cmaes_table.py — SC2 weight-count / CMA-ES memory table (issue #695)
+- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing
 - framework analytics import works without matplotlib

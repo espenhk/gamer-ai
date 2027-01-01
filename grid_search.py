@@ -132,6 +132,7 @@ _ABBREV = {
     "elite_k": "ek",
     # cmaes policy params
     "initial_sigma": "sigma",
+    "covariance": "cov",
     # shared genetic/cmaes policy params
     "eval_episodes": "evep",
     "common_episode_seeds": "ces",
@@ -276,6 +277,7 @@ _POLICY_PARAM_MAP = {
     "mutation_scale": "mutation_scale",  # genetic (sc2_genetic / genetic)
     "mutation_share": "mutation_share",  # genetic (sc2_genetic / genetic)
     "initial_sigma": "initial_sigma",  # cmaes
+    "covariance": "covariance",  # cmaes
     "eval_episodes": "eval_episodes",  # genetic / cmaes
 }
 
@@ -303,6 +305,7 @@ _EXPECTED_POLICY_PARAM_MAP = {
     "mutation_scale": "mutation_scale",
     "mutation_share": "mutation_share",
     "initial_sigma": "initial_sigma",
+    "covariance": "covariance",
     "eval_episodes": "eval_episodes",
     "double_dqn": "double_dqn",
     "dueling": "dueling",

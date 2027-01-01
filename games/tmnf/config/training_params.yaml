@@ -115,6 +115,7 @@ policy_params:
   # cmaes — CMA-ES over flat WeightedLinearPolicy weight vector (Hansen 2016)
   #population_size: 20     # λ — offspring sampled each generation
   #initial_sigma: 0.3      # initial step size (adapted automatically)
+  #covariance: full        # full | diagonal (one variance per weight, for large weight counts)
 
   # reinforce — Monte Carlo policy gradient (pure numpy MLP, softmax over 9 discrete actions)
   #hidden_sizes: [64, 64]  # MLP hidden layer sizes

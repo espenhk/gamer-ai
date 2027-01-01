@@ -67,6 +67,7 @@ _EXPECTED_DEFAULTS = {
         "proportional_pedals": "False",
         "initial_accel_bias": "0.0",
         "initial_brake_bias": "0.0",
+        "covariance": '"full"',
     },
     "NeuralDQNPolicy": {
         "hidden_sizes": "[64, 64]",

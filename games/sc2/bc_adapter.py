@@ -132,6 +132,7 @@ class SC2BCAdapter:
             # The BC-only key, else the sc2_lstm policy's own size.
             bc_lstm_hidden_size=training_params.get("bc_lstm_hidden_size") or settings.get("hidden_size", 64),
             fn_subset=pp.get("fn_subset"),
+            covariance=pp.get("covariance") or "full",
         )
 
 

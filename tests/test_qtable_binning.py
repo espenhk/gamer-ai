@@ -11,6 +11,7 @@ import json
 import shutil
 import socket
 import sys
+import threading
 import tracemalloc
 from pathlib import Path
 
@@ -550,8 +551,21 @@ def test_refusal_of_a_staged_bc_table_names_the_real_directory(in_tmp, monkeypat
 
 def test_fully_refused_distributed_grid_says_why(in_tmp, monkeypatch):
     config = _grid(in_tmp, n_bins=1)
+    errors: list[BaseException] = []
+
+    def run():
+        try:
+            _run_grid(monkeypatch, config, *_distributed(), "--max-attempts", "1")
+        except BaseException as exc:
+            errors.append(exc)
+
+    # The grid needs a live worker: the wait for it is limited here.
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(90.0)
+    assert not thread.is_alive(), "the distributed grid did not finish"
     with pytest.raises(RuntimeError, match=r"All 1 combination\(s\) failed.*n_bins must be >= 2"):
-        _run_grid(monkeypatch, config, *_distributed(), "--max-attempts", "1")
+        raise errors[0]
 
 
 def test_bc_warm_start_table_is_checked_against_every_map(in_tmp, monkeypatch):

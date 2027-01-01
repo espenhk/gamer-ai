@@ -23,7 +23,7 @@
     The Python command to run after setup, e.g.:
         "python main.py my_experiment"
         "python grid_search.py config/gs_cmaes.yaml"
-        "python -m distributed.worker --coordinator http://192.168.1.10:5555 --token mytoken --no-interrupt"
+        "python -m distributed.worker --coordinator http://192.168.1.10:5555 --token mytoken --no-interrupt --max-failed-polls 0"
 
 .PARAMETER Game
     The game to install and whose runtime services to launch before running
@@ -41,7 +41,7 @@
     .\setup_and_run.ps1 -Game tmnf "python main.py my_tmnf_run"
 
     # SC2 distributed worker
-    .\setup_and_run.ps1 -Game sc2 "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token s3cr3t --game sc2 --no-interrupt"
+    .\setup_and_run.ps1 -Game sc2 "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token s3cr3t --game sc2 --no-interrupt --max-failed-polls 0"
 
     # Dry run to inspect what would be installed
     .\setup_and_run.ps1 -Game torcs -DryRun

@@ -31,11 +31,12 @@ the object that hands the framework everything game-specific it needs.
 | `make_env_fn` | `Callable[[], BaseGameEnv]` | Zero-arg factory returning a fresh env. Called by the loop; keep game-SDK imports inside it. See [`base_env.md`](base_env.md). |
 | `obs_spec` | `ObsSpec` | The observation spec instance. See [`obs_spec.md`](obs_spec.md). |
 | `head_names` | `list[str]` | Output-head names, e.g. `["steer", "accel", "brake"]`. Drives `WeightedLinearPolicy` weight keys — see [`policies.md`](policies.md). |
-| `discrete_actions` | `np.ndarray` | Discrete action table for tabular policies. |
+| `discrete_actions` | `np.ndarray` | Discrete action table for tabular policies. Wrapped in `ScoredActions`, the linear, `neural_net` and `lstm` policies choose from it too, with [one output per row](policies.md#score-head-one-output-per-action). |
 | `weights_file` | `str` | Path the champion policy is saved to / loaded from. |
 | `reward_config_file` | `str` | Path to the (already decorated) `reward_config.yaml`. See [`reward.md`](reward.md). |
 | `save_results_fn` | `Callable \| None` | Optional `callable(data, results_dir)` for game-specific analytics. `None` skips it. |
 | `io_encoding` | `str \| None` | Tag for a game that changed how observations or actions reach the policy. It is recorded beside the weights; saved weights and models without the same tag are refused with a `ValueError` (own files, `warm_start_from` sources and `--eval`). `None` (default) does neither. |
+| `former_obs_scales` | `dict[str, float] \| None` | Former scales (name -> scale) of features whose scale the game changed. A saved policy is continued with the scales recorded beside it, or these if it has no record; see [`obs_spec.md`](obs_spec.md#changing-a-scale). `None` (default): saved policies get the current scales, with a warning. |
 | `before_first_write` | `Callable \| None` | Called once by `train_rl` when everything that can refuse the run has passed, before the first policy is written. `main.py` sets it to write a decorated `reward_config.yaml`; adapters leave it `None`. |
 | `warm_start` | `WarmStart \| None` | Weights to start from that are not yet in the experiment folder: `train_rl` builds the policy from `weights_file` there and calls `install` where it first writes. `grid_search.py` and the distributed worker set it for a BC warm start; adapters leave it `None`. |
 

@@ -152,7 +152,9 @@ Every file of the saved policy is moved (renamed, not copied) into
 `<experiment>/discarded/<UTC timestamp>/`: the weights (`policy_weights.yaml`, `.npz`, Q-table),
 the CMA-ES mean, `trainer_state.npz`, `es_theta.npy`, `resume/`, SB3 model and checkpoint zips, the
 best-model score record, the replay buffer, `run_progress.json` and the observation-scale record. Your `training_params.yaml`,
-`reward_config.yaml`, `results/` and `replays/` stay where they are.
+`reward_config.yaml`, `results/` and `replays/` stay where they are. Nothing of the policy is deleted
+(only sets beyond the newest 5 are, see below). The new run writes a new observation-scale record with
+the current scales; restoring a set brings its record back with it.
 
 The move happens just before the new run first writes. A run that is refused before that (a bad
 config key, a missing dependency, an env that will not start, too little memory for CMA-ES, bad
@@ -435,7 +437,10 @@ Useful flags:
 | `--no-interrupt` | off | Skip all "Press Enter" prompts |
 | `--re-initialize` | off | Start over; the saved policy moves to `discarded/` ([details](#starting-over---re-initialize)) |
 | `--post-retries N` | `5` | Attempts (exponential backoff) for `POST /result` before the result is kept on disk and re-posted later |
+| `--max-failed-polls N` | `60` | Consecutive failed polls (5 s apart) before the worker gives up and exits non-zero; `0` never |
 | `--log-level LEVEL` | `INFO` | `DEBUG`/`INFO`/`WARNING`/`ERROR` |
+| `--refusal-timeout S` *(coordinator flag)* | `600` | After a worker refused for missing BC files and none has run anything since, give up on the queue (or `distribute.refusal_timeout`) |
+| `--worker-idle-timeout S` *(coordinator flag)* | `0` (off) | Stop when no worker has been connected for this long and nothing is running (or `distribute.worker_idle_timeout`) |
 | `--max-attempts N` *(coordinator flag)* | `3` | Dispatches allowed per combo before it is recorded as failed (or `distribute.max_attempts`) |
 | `--local-workers N` *(coordinator flag)* | `1` | Auto-launch `N` local worker subprocesses in distributed mode (driver node participates by default) |
 | `--local-worker-stagger S` *(coordinator flag)* | `5.0` | Seconds between consecutive local-worker launches (cascading delay); also `distribute.local_worker_stagger` in the config. Set to `0` to disable. Prevents PySC2 binaries from racing on the same `.SC2Map` file (issue #254). |
@@ -462,7 +467,8 @@ While a worker is running an experiment, it POSTs `/heartbeat` every `--heartbea
 
 ### Failures, retries and lost results
 
-- **Failing combos.** When `train_rl()` raises, the worker reports it with `POST /fail`. The coordinator re-queues the combo until it has been dispatched `--max-attempts` times (default `3`), then records it as failed so `wait_for_all()` returns; failed combos are logged by the driver and are absent from the results. A combo that keeps timing out on heartbeats counts the same way.
+- **Failing combos.** When `train_rl()` raises, the worker reports it with `POST /fail`. The coordinator re-queues the combo until it has been dispatched `--max-attempts` times (default `3`), then records it as failed so `wait_for_all()` returns; failed combos are logged by the driver and are absent from the results. A combo that keeps timing out on heartbeats counts the same way. A worker's refusal for missing or different BC warm-start files does not count.
+- **No workers left.** The coordinator stops, with the local workers' exit codes and last output, once they have all exited and no other worker is connected. A worker stops once it cannot reach the coordinator. The rules are in [`docs/distributed.md`](docs/distributed.md).
 - **Result delivery.** The worker saves each finished result to `experiments/_distributed_pending/` (one file per combo, tagged with the coordinator's run id; at most 50 kept), then retries `POST /result` with exponential backoff (`--post-retries`). If every attempt fails, the file stays and is re-posted at the top of the worker's next loop (or on the next worker start) instead of retraining. The file is deleted once the coordinator acknowledges it or answers `400`; any other status (403, 404, 5xx) keeps it. Files from a different coordinator run are discarded instead of re-posted. `POST /fail` carries the dispatch's attempt number, so a late failure from a worker whose dispatch already timed out is ignored.
 - **Wrong token / refused client.** A `401` or `403` from the coordinator stops the worker with a non-zero exit instead of retrying forever.
 

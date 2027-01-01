@@ -25,14 +25,17 @@ from typing import Any, TypeVar
 import numpy as np
 import yaml
 
+from framework.action_head import action_head_names
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 from framework.policies import (
     LINEAR_OUTPUT_KEYS,
     BasePolicy,
     WeightedLinearPolicy,
+    _score_head_actions,
     check_continuous_action_compatible,
     check_linear_output,
+    check_score_head_weights,
     register_policy,
     trainer_state_path,
 )
@@ -693,16 +696,17 @@ class LinearCMAESPolicy(CMAESPolicy):
         initial_accel_bias: float = 0.0,
         initial_brake_bias: float = 0.0,
         covariance: str = "full",
+        actions: np.ndarray | None = None,
     ) -> None:
-        _heads = list(head_names)
+        _heads = list(head_names) if actions is None else action_head_names(actions)
         flags = {"bias_term": bool(bias_term), "proportional_pedals": bool(proportional_pedals)}
-        if (initial_accel_bias or initial_brake_bias) and not (bias_term and len(_heads) == 3):
+        if (initial_accel_bias or initial_brake_bias) and not (bias_term and len(_heads) == 3 and actions is None):
             raise ValueError("initial_accel_bias / initial_brake_bias need bias_term: true and steer/accel/brake heads")
 
         def _factory(flat: np.ndarray, spec) -> WeightedLinearPolicy:
-            return WeightedLinearPolicy.from_cfg({}, spec, _heads, **flags).with_flat(flat)
+            return WeightedLinearPolicy.from_cfg({}, spec, _heads, actions=actions, **flags).with_flat(flat)
 
-        template = WeightedLinearPolicy.from_cfg({}, obs_spec, _heads, **flags)
+        template = WeightedLinearPolicy.from_cfg({}, obs_spec, _heads, actions=actions, **flags)
         n_params = len(template.to_flat())
         super().__init__(
             obs_spec,
@@ -737,7 +741,8 @@ class LinearCMAESPolicy(CMAESPolicy):
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
     ):
         pp = policy_params
-        _heads = list(head_names)
+        actions = _score_head_actions(discrete_actions, pp)
+        _heads = list(head_names) if actions is None else action_head_names(actions)
         policy = cls(
             obs_spec=obs_spec,
             head_names=_heads,
@@ -749,13 +754,16 @@ class LinearCMAESPolicy(CMAESPolicy):
             initial_accel_bias=pp.get("initial_accel_bias", 0.0),
             initial_brake_bias=pp.get("initial_brake_bias", 0.0),
             covariance=pp.get("covariance") or "full",
+            actions=actions,
         )
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             flags = {k: bool(pp.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
             check_linear_output(cfg, **flags, source=weights_file)
-            champion = WeightedLinearPolicy.from_cfg(cfg, obs_spec, _heads, **flags)
+            if actions is not None:
+                check_score_head_weights(cfg, _heads, weights_file)
+            champion = WeightedLinearPolicy.from_cfg(cfg, obs_spec, _heads, actions=actions, **flags)
             policy.initialize_from_champion(champion)
             ts = trainer_state_path(weights_file)
             if os.path.exists(ts):

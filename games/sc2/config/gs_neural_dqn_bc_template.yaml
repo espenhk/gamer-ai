@@ -23,6 +23,7 @@
 # --------------
 # bc_target must be sc2_neural_dqn — the only policy type compatible with the
 # sc2_neural_dqn training loop (see _BC_COMPATIBLE_POLICY_TYPES in grid_search.py).
+# A combo takes only the network from the clone; every setting below is its own.
 # There is one clone and every combo loads its network, so hidden_sizes cannot be
 # swept here: a grid that varies it is refused.  Run one grid per network size,
 # each with its own base_name.

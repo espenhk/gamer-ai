@@ -277,7 +277,7 @@ _BC_COMPATIBLE_POLICY_TYPES: dict[str, frozenset[str]] = {
 _BC_CLONE_SETTINGS: dict[str, dict[str, Any]] = {
     "sc2_reinforce": {"hidden_sizes": None},
     "sc2_neural_net": {"hidden_sizes": None},
-    "sc2_neural_dqn": {"hidden_sizes": None},
+    "sc2_neural_dqn": {"hidden_sizes": None, "dueling": False},
     "sc2_lstm": {"hidden_size": 64},
     "sc2_cmaes": {"covariance": "full"},
     "epsilon_greedy": {"n_bins": 3},
@@ -319,6 +319,11 @@ def _clone_mismatches(bc_warmstart_dir: str, bc_target: str, combos: list, names
             cfg = yaml.safe_load(f) or {}
         saved = {key: cfg[key] for key in keys if key in cfg}
     errors = []
+    # The covariance mode is not in the weights file: the trainer state holds one matrix or the other.
+    state = os.path.join(bc_warmstart_dir, "trainer_state.npz")
+    if bc_target == "sc2_cmaes" and os.path.exists(state):
+        with np.load(state) as data:
+            saved["covariance"] = "diagonal" if "C_diag" in data.files else "full"
     for name, combo in zip(names, combos):
         for key, value in saved.items():
             wanted = _combo_setting(combo["training_params"], key, keys[key])
@@ -431,7 +436,24 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
         shutil.copy2(src, dst)
     elif os.path.exists(dst):
         os.remove(dst)
+    _mark_bc_clone(bc_warmstart_dir, experiment_dir)
     logger.debug("BC warm-start: copied %s → %s", copied, experiment_dir)
+
+
+def _mark_bc_clone(bc_warmstart_dir: str, experiment_dir: str) -> None:
+    """Mark a copied SC2 gradient clone, so that the combo trains it with its own hyperparameters.
+
+    Clones made by current code carry the mark already; this covers older ones.
+    """
+    summary_path = os.path.join(bc_warmstart_dir, "bc_summary.json")
+    weights = os.path.join(experiment_dir, "policy_weights.yaml")
+    if not (os.path.exists(summary_path) and os.path.exists(weights)):
+        return
+    with open(summary_path) as f:
+        target = json.load(f).get("bc_target")
+    if target in ("sc2_reinforce", "sc2_neural_dqn"):
+        with open(weights, "a") as f:
+            f.write("bc_clone: true\n")  # a repeated key is harmless: the last one counts
 
 
 def _warm_start_combo(bc_warmstart_dir: str, experiment_dir: str, re_initialize: bool) -> None:
@@ -454,7 +476,7 @@ def _inline_clone_settings(bc_cfg: dict[str, Any], bc_target: str, training_spec
     """
     combos, _ = _expand_grid(training_spec, {})
     params = [combo["training_params"] for combo in combos]
-    given: dict[str, Any] = {key: bc_cfg.get(key) for key in ("hidden_sizes", "n_bins", "covariance")}
+    given: dict[str, Any] = {key: bc_cfg.get(key) for key in ("hidden_sizes", "n_bins", "covariance", "dueling")}
     given["hidden_size"] = (
         bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size") or bc_cfg.get("hidden_size")
     )
@@ -473,6 +495,9 @@ def _inline_clone_settings(bc_cfg: dict[str, Any], bc_target: str, training_spec
                 f"{', '.join(map(repr, values))}. Run one grid per value, each with its own base_name."
             )
     settings = {key: values[0] for key, values in found.items() if values}
+    if bc_target == "sc2_neural_dqn":
+        # Each combo keeps the newest demonstrations its own buffer holds: fill the largest.
+        settings["replay_buffer_size"] = max(_combo_setting(t, "replay_buffer_size", 50_000) for t in params)
     # Recorded in the clone and loaded by every combo, so one race or none.
     races = _distinct(t.get("agent_race", "random") for t in params)
     settings["agent_race"] = races[0] if len(races) == 1 else "random"
@@ -590,6 +615,8 @@ def _run_inline_bc(
         hidden_sizes=clone.get("hidden_sizes"),
         covariance=clone.get("covariance", "full"),
         agent_race=clone["agent_race"],
+        replay_buffer_size=clone.get("replay_buffer_size"),
+        dueling=clone.get("dueling", False),
         fn_subset=(training_spec.get("policy_params") or {}).get("fn_subset"),
     )
     logger.info("=== Inline BC pre-training complete → %s ===", bc_dir)
@@ -755,6 +782,26 @@ def _check_saved_linear_weights(weights_file: str, t: dict[str, Any]) -> None:
         check_linear_output(cfg, **asked, source=weights_file)
 
 
+def _check_saved_cnn_champion(weights_file: str, t: dict[str, Any], track_override: str | None) -> None:
+    """Raise if a saved ``sc2_cnn`` champion does not fit this combo's input layers."""
+    npz = weights_file.replace(".yaml", ".npz")
+    if t.get("policy_type") != "sc2_cnn" or not os.path.exists(npz):
+        return
+    from games.sc2.adapter import _get_obs_spec
+
+    map_name = track_override or t.get("map_name", "MoveToBeacon")
+    spec = _get_obs_spec(map_name, t.get("obs_spec_preset"), t.get("enable_belief", False))
+    with np.load(npz) as data:
+        saved = {key: int(data[key]) for key in ("n_channels", "obs_dim") if key in data.files}
+    asked = {"n_channels": _spatial_channels(t), "obs_dim": spec.dim}
+    wrong = ", ".join(f"{key} {value}, here {asked[key]}" for key, value in saved.items() if asked[key] != value)
+    if wrong:
+        raise ValueError(
+            f"{npz} was saved with {wrong}: it was made with other screen_layers, minimap_layers or observation "
+            "settings than this combo has. Restore those, use another base_name, or pass --re-initialize."
+        )
+
+
 def _setup_experiment_dir(
     adapter,
     name: str,
@@ -776,6 +823,7 @@ def _setup_experiment_dir(
     # Before the config files are overwritten: an old folder must stay as it was.
     if keep_weights:
         _check_saved_linear_weights(weights_file, t)
+        _check_saved_cnn_champion(weights_file, t, track_override)
 
     reward_master = os.path.join(adapter.config_dir, "reward_config.yaml")
     with open(reward_master) as f:

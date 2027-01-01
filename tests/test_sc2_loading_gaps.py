@@ -12,7 +12,7 @@ import yaml
 
 from games.sc2.actions import DISCRETE_ACTIONS, fn_ids_for_race
 from games.sc2.adapter import SC2Adapter
-from games.sc2.bc_adapter import SC2BCAdapter
+from games.sc2.bc_adapter import SC2BCAdapter, spatial_channels
 from games.sc2.cnn_policy import _GRID_XY, _ROW_XY, SC2CNNEvolutionPolicy, SC2CNNModel
 from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC as SPEC
 from games.sc2.play import _run_episode
@@ -21,11 +21,15 @@ from games.sc2.sc2_policies import (
     SC2LSTMEvolutionPolicy,
     SC2LSTMPolicy,
     SC2MultiHeadLinearPolicy,
+    SC2NeuralDQNPolicy,
+    SC2REINFORCEPolicy,
 )
 from grid_search import (
+    _copy_bc_weights,
     _inline_clone_settings,
     _load_grid_config,
     _run_inline_bc,
+    _setup_experiment_dir,
     _validate_bc_warmstart_combos,
 )
 
@@ -103,6 +107,14 @@ def _inline_bc(tmp_path: Path, monkeypatch, training: dict, bc: dict | None = No
         ({"policy_type": "sc2_cmaes", "policy_params": {"covariance": "diagonal"}}, "covariance", "diagonal"),
         ({"policy_type": "sc2_cnn", "screen_layers": ["a", "b"]}, "n_channels", 2),
         ({"policy_type": "sc2_reinforce", "agent_race": "terran"}, "agent_race", "terran"),
+        ({"policy_type": "sc2_reinforce", "agent_race": ["terran", "zerg"]}, "agent_race", "random"),
+        ({"policy_type": "sc2_cnn", "screen_layers": ["a"], "minimap_layers": ["b"]}, "n_channels", 2),
+        ({"policy_type": "sc2_neural_dqn", "policy_params": {"dueling": True}}, "dueling", True),
+        (
+            {"policy_type": "sc2_neural_dqn", "policy_params": {"replay_buffer_size": 300}},
+            "replay_buffer_size",
+            300,
+        ),
     ],
 )
 def test_the_inline_clone_is_built_with_the_grids_settings(tmp_path, monkeypatch, training, argument, value):
@@ -230,3 +242,148 @@ def test_a_champion_with_the_old_spatial_head_still_loads_and_resumes(tmp_path):
     policy.save(weights)
     assert os.path.exists(tmp_path / "policy_weights.npz")
     assert _resume_cnn(weights, 1)._champion.W_sp.shape == old.W_sp.shape
+
+
+def test_minimap_layers_are_input_channels():
+    assert spatial_channels({"screen_layers": ["a"], "minimap_layers": ["b", "c"]}) == 3
+
+
+def test_a_saved_cnn_clone_of_another_channel_count_is_refused(tmp_path):
+    (tmp_path / "bc_summary.json").write_text('{"bc_target": "sc2_cnn"}')
+    np.savez(tmp_path / "policy_weights.npz", n_channels=1)
+    combo = {"training_params": {"policy_type": "sc2_cnn", "screen_layers": ["a", "b"]}}
+    with pytest.raises(ValueError, match="built with 1 channel"):
+        _validate_bc_warmstart_combos(str(tmp_path), [combo], ["g"])
+    combo["training_params"]["screen_layers"] = ["a"]
+    _validate_bc_warmstart_combos(str(tmp_path), [combo], ["g"])
+
+
+@pytest.mark.parametrize(("saved", "other"), [("full", "diagonal"), ("diagonal", "full")])
+def test_a_saved_clone_of_another_covariance_mode_is_refused(tmp_path, saved, other):
+    params = {"policy_params": {"fn_subset": "minigame_move", "covariance": saved}}
+    policy, _ = SC2BCAdapter().fit_bc(_demos(), SPEC, target="sc2_cmaes", training_params=params)
+    policy.save_trainer_state(str(tmp_path / "trainer_state.npz"))
+    (tmp_path / "bc_summary.json").write_text('{"bc_target": "sc2_cmaes"}')
+
+    def combo(mode: str) -> dict:
+        return {"training_params": {"policy_type": "sc2_cmaes", "policy_params": {"covariance": mode}}}
+
+    with pytest.raises(ValueError, match=f"covariance='{other}'.*covariance='{saved}'"):
+        _validate_bc_warmstart_combos(str(tmp_path), [combo(saved), combo(other)], ["a", "b"])
+    _validate_bc_warmstart_combos(str(tmp_path), [combo(saved)], ["a"])
+
+
+# -- a warm start takes the network, not the clone's hyperparameters ---------
+
+_RUNS = {
+    "sc2_neural_dqn": (
+        SC2NeuralDQNPolicy,
+        {
+            "learning_rate": 0.05,
+            "epsilon_start": 0.7,
+            "epsilon_decay_steps": 168_000,
+            "gamma": 0.9,
+            "replay_buffer_size": 7,
+            "min_replay_size": 5,
+        },
+    ),
+    "sc2_reinforce": (
+        SC2REINFORCEPolicy,
+        {"learning_rate": 0.05, "gamma": 0.9, "entropy_coeff": 0.2, "gae_lambda": 0.5, "spatial_std": 0.3},
+    ),
+}
+
+
+@pytest.mark.parametrize("target", sorted(_RUNS))
+@pytest.mark.parametrize("marked", [True, False], ids=["new clone", "clone without the mark"])
+def test_a_warm_started_run_has_its_own_hyperparameters(tmp_path, target, marked):
+    cls, wanted = _RUNS[target]
+    params = {"hidden_sizes": [4], "bc_epochs": 1, "seed": 0}
+    clone, _ = SC2BCAdapter().fit_bc(_demos(), SPEC, target=target, training_params=params)
+    if not marked:
+        clone.bc_clone = False
+    bc_dir, run_dir = tmp_path / "bc", tmp_path / "run"
+    bc_dir.mkdir()
+    run_dir.mkdir()
+    clone.save(str(bc_dir / "policy_weights.yaml"))
+    clone.save_trainer_state(str(bc_dir / "trainer_state.npz"))
+    (bc_dir / "bc_summary.json").write_text(f'{{"bc_target": "{target}"}}')
+    _copy_bc_weights(str(bc_dir), str(run_dir))
+
+    def resume() -> object:
+        return cls._construct_or_resume(
+            obs_spec=SPEC,
+            head_names=_HEADS,
+            discrete_actions=DISCRETE_ACTIONS,
+            weights_file=str(run_dir / "policy_weights.yaml"),
+            policy_params={**wanted, "hidden_sizes": [64], "_agent_race": "terran"},
+            re_initialize=False,
+        )
+
+    policy = resume()
+    cfg, cloned = policy.to_cfg(), clone.to_cfg()
+    assert {key: cfg[key] for key in wanted} == wanted
+    assert cfg["race"] == "terran"
+    assert "bc_clone" not in cfg
+    weights = "online_weights" if target == "sc2_neural_dqn" else "trunk_weights"
+    assert cfg["hidden_sizes"] == [4]
+    assert cfg[weights] == cloned[weights]
+    if target == "sc2_neural_dqn":
+        assert cfg["epsilon"] == pytest.approx(0.7)
+        assert len(policy._replay) == 7  # the newest demonstrations that fit
+    # Once the run has saved its own file, that file is resumed as before.
+    policy.save(str(run_dir / "policy_weights.yaml"))
+    assert resume().to_cfg()["learning_rate"] == 0.05
+
+
+def test_the_dqn_clone_fills_the_runs_replay_buffer():
+    params = {"policy_params": {"replay_buffer_size": 5, "hidden_sizes": [4]}}
+    policy, fill = SC2BCAdapter().fit_bc(_demos(), SPEC, target="sc2_neural_dqn", training_params=params)
+    assert (len(policy._replay), fill) == (5, 1.0)
+
+
+# -- a grid folder with an sc2_cnn champion ----------------------------------
+
+
+def test_a_grid_leaves_a_cnn_folder_it_refuses_as_it_was(tmp_path):
+    adapter = SC2Adapter()
+    adapter.experiment_dir = lambda *_: str(tmp_path / "run")
+    training = {"policy_type": "sc2_cnn", "map_name": "MoveToBeacon", "screen_layers": ["a", "b"]}
+    folder, weights, _ = _setup_experiment_dir(adapter, "g", training, {}, None)
+    policy = SC2CNNEvolutionPolicy(2, SPEC, population_size=4, seed=0)
+    policy.update_distribution([float(i) for i in range(len(policy.sample_population()))])
+    policy.save(weights)
+    policy.save_trainer_state(str(Path(folder) / "trainer_state.npz"))
+
+    def contents() -> dict:
+        return {path.name: path.read_bytes() for path in Path(folder).iterdir()}
+
+    before = contents()
+    for change in ({"screen_layers": ["a", "b", "c"]}, {"obs_spec_preset": "ladder"}):
+        with pytest.raises(ValueError, match="--re-initialize"):
+            _setup_experiment_dir(adapter, "g", {**training, **change}, {"score_weight": 2.0}, None)
+        assert contents() == before
+    _setup_experiment_dir(adapter, "g", training, {}, None)
+
+
+# -- the spatial head --------------------------------------------------------
+
+
+def test_the_screen_points_keep_their_order():
+    """Saved 65-output champions name a click by its index."""
+    grid = [((x + 0.5) / 8, (y + 0.5) / 8) for y in range(8) for x in range(8)]
+    assert [(0.5, 0.5), *grid] == _GRID_XY
+
+
+def test_a_champion_with_the_old_head_keeps_the_race_mask(tmp_path):
+    flat = SC2CNNModel(1, SPEC, seed=0, grid_xy=_ROW_XY).to_flat()
+    np.savez(tmp_path / "policy_weights.npz", flat=flat, n_channels=1, obs_dim=SPEC.dim, flat_dim=len(flat))
+    policy = SC2CNNEvolutionPolicy._construct_or_resume(
+        obs_spec=SPEC,
+        head_names=_HEADS,
+        discrete_actions=DISCRETE_ACTIONS,
+        weights_file=str(tmp_path / "policy_weights.yaml"),
+        policy_params={"_n_channels": 1, "population_size": 4, "_agent_race": "terran"},
+        re_initialize=False,
+    )
+    assert policy._champion._race_fn_ids == fn_ids_for_race("terran")

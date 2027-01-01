@@ -1178,8 +1178,8 @@ Example totals:
 
 The FC layer `256 × (1024 + obs_dim)` dominates. The spatial head has one output per distinct
 screen point of `DISCRETE_ACTIONS` (an 8×8 grid and the centre). It used to have one per action row
-(3,455 outputs, 871,230 weights more); a champion saved that way still loads, plays and resumes with
-its own head. For the linear and LSTM search spaces on the same presets, see the
+(3,455 outputs, 871,230 weights more); a champion saved that way still loads and resumes
+training with its own head. For the linear and LSTM search spaces on the same presets, see the
 [weight tables](#covariance-full-or-diagonal).
 
 #### What is fundamentally different from every other SC2 policy
@@ -1375,9 +1375,15 @@ channel per entry of `screen_layers` and `minimap_layers`. An `sc2_cnn` champion
 the run's layers or observation settings (such as a one-channel clone made before this) is refused;
 pass `--re-initialize` to start over.
 
+**What the training run takes from the clone.** The network and its shape (`hidden_sizes`,
+`dueling`). For `sc2_reinforce` and `sc2_neural_dqn` every other setting (`learning_rate`,
+`epsilon_*`, `gamma`, `replay_buffer_size`, `min_replay_size`, ...) is the run's own, and so can be
+swept in a grid. The `sc2_neural_dqn` clone's replay buffer holds up to `replay_buffer_size`
+demonstration transitions (the largest of a grid's; each combination keeps the newest that fit).
+
 **Grid search (`bc:` section or `--bc-warmstart-dir`).** One clone serves every combination, so the
 grid may not vary a setting the clone is built with (`hidden_sizes`, `hidden_size`, `n_bins`,
-`covariance`, the number of spatial layers), and `bc:` may not contradict it. Such a grid stops
+`covariance`, `dueling`, the number of spatial layers), and `bc:` may not contradict it. Such a grid stops
 before anything is written: run one grid per value, each with its own `base_name`. A clone whose
 sizes differ from a combination's is refused the same way. With differing `agent_race` values the
 inline clone records `random`.

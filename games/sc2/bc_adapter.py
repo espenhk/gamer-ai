@@ -133,6 +133,8 @@ class SC2BCAdapter:
             seed=training_params.get("seed"),
             n_channels=n_channels,
             agent_race=training_params.get("agent_race", "random"),
+            replay_buffer_size=settings.get("replay_buffer_size"),
+            dueling=bool(settings.get("dueling", False)),
             n_bins=settings.get("n_bins", 3),
             # The BC-only key, else the sc2_lstm policy's own size.
             bc_lstm_hidden_size=training_params.get("bc_lstm_hidden_size") or settings.get("hidden_size", 64),

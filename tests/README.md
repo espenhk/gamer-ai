@@ -352,6 +352,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - the grid's inline clone gets the grid's settings; a grid or saved clone it cannot serve is refused with nothing written
 - `sc2_cnn` clone has one channel per spatial layer; a champion that does not fit is refused, not replaced; one with the old 3,455-output head loads and resumes
 - clones record `agent_race`; a resumed `sc2_lstm` champion keeps the race mask
+- a BC warm start of `sc2_neural_dqn` / `sc2_reinforce` gets the run's hyperparameters and the clone's network, also for a clone saved without the mark; a saved run keeps its own values
+- a saved clone of another `covariance` mode is refused; a grid folder with an unfitting `sc2_cnn` champion is refused with every file unchanged
+- the 65 screen points keep their order, and a champion with the old head keeps its race
 - no game binary and no PySC2: the client and the replay pipeline are stand-ins
 
 ### test_analytics_no_matplotlib.py — analytics importable when matplotlib missing

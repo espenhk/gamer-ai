@@ -25,6 +25,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `hidden_size`, `covariance`, `agent_race` and spatial layer count. A grid that varies one of
   these, or a saved clone of another size (also with `--bc-warmstart-dir`), is refused.
   `gs_neural_dqn_bc_template.yaml` swept `hidden_sizes` and now uses one size.
+- A BC warm start of `sc2_reinforce` or `sc2_neural_dqn` takes only the network from the clone.
+  Before, the clone's file supplied every hyperparameter, so swept or configured values
+  (`learning_rate`, `epsilon_*`, `gamma`, `replay_buffer_size`, ...) had no effect. The DQN clone
+  honours `replay_buffer_size` and `dueling`.
+- A saved CMA-ES clone of another `covariance` mode, and a grid-search folder whose `sc2_cnn`
+  champion does not fit the combination's layers, are refused before any file is written.
 - `--bc --bc-target sc2_cnn` builds one input channel per spatial layer, not always one. An
   `sc2_cnn` champion that does not fit the run is now refused; before, the run warned, started
   from random weights and saved over it.

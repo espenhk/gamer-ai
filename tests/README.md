@@ -474,6 +474,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - single experiment: regenerates results.md / greedy_rewards.png; no summary without `--summary-name`; summary produced when `--summary-name` given; missing dir skipped without crash; `--no-individual` without summary raises ValueError
 - multiple experiments: summary.md written; contains experiment names; individual results regenerated; `--no-individual` skips results.md but writes summary; summary dir inferred from common parent; default summary name is 'combined'; missing experiment skipped; SC2 auto-detected and run without crash; summary varied-params include reward-config differences; duplicate experiment names no longer collide in varied-key detection; malformed/unreadable reward configs are tolerated
 
+### test_sim_retention.py — bounded per-episode bulk data (issue #729)
+- `SimRetention`: trace, weights and large `game_extras` held for a thinned sample only; best reward, latest improvement, first and fastest finish kept; new bests stay until thinning; `cap=None` keeps all; the slim JSON is unchanged
+- hill climbing, q-learning, genetic and CMA-ES on CartPole through `train_rl`: an unbudgeted run is bounded; a budgeted chunk writes every record in full
+- SB3: the other bulk fields are thinned too, unless the run is budgeted
+- TMNF / TORCS weight-evolution plots work without `plt.cm.get_cmap`; on runs of 900 to 3,500 episodes they draw a sensible number of episodes and every improvement line
+- TMNF, TORCS, SC2, Rocket League, BeamNG, Assetto Corsa and iRacing reports of a 3,000-episode run: the numbers are the same with and without retention, and only the retained one says how many episodes its plots cover
+
 ### test_sim_weights_memory.py — per-episode weights and resume of the online learners (issue #714)
 - `_sim_weights`: small snapshots are returned unchanged; the 2,000-number limit; large lists and arrays are dropped
 - 500 q-learning episodes each of a MoveToBeacon-sized `sc2_neural_dqn` and `sc2_reinforce`: no record keeps weights, the chunk data is under 1 MB; SC2 analytics run and the data loads back; `sc2_lstm`'s record holds no network
@@ -1447,7 +1454,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - `long_{cmaes,genetic}_mtb.yaml` pass the preset through to `policy_params`
 
 ### test_sc2_common_seeds.py — common episode seeds (issue #583)
-- `SC2Client.set_episode_seed` against a mocked PySC2 env: one game created and quicksaved per seed, quickload plus `k × EPISODE_SEED_STRIDE` restarts for episode `k`, `close()` forgets the save; ladder, self-play and human-play games rejected, as is a PySC2 without the internals; `train_rl` rejects ladder and self-play before any worker is spawned
+- `SC2Client.set_episode_seed` against a mocked PySC2 env: one game created and quicksaved per seed, quickload plus `k × EPISODE_SEED_STRIDE` restarts for episode `k` and a seed-fixed number below `EPISODE_SEED_OFFSETS`, which differs between seeds (issue #734), `close()` forgets the save; ladder, self-play and human-play games rejected, as is a PySC2 without the internals; `train_rl` rejects ladder and self-play before any worker is spawned
 - genetic and CMA-ES loops: every candidate and the champion play the generation's episodes, new ones each generation; the champion's reward is replaced by its new score; no seeding by default
 - parallel worker seeds each episode of a candidate
 - the per-generation record's reward and reward components describe the same individual when a champion outside the generation beats all of it (serial and parallel), with the champion's score in `game_extras` only under shared seeds
@@ -2153,7 +2160,7 @@ Fake env and policy, or the real `SC2Env` around a fake client; no SC2 binary or
 - `test_collect_results_reads_each_file_once`: overlapping roots don't double count
 - `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned, and the policy starts on the warm-up step's info (#593)
 - `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs
-- `--seeds` rows (issue #724): every seed reaches `set_episode_seed`; each row has seed, score, env steps, action hash, the weights file's SHA-256, code version and settings; no `benchmark_score.json` is written
+- `--seeds` rows (issue #724): every seed reaches `set_episode_seed`; each row has seed, score, env steps, action hash, the weights file's SHA-256, code version and settings (with `episode_seeding`); no `benchmark_score.json` is written
 - the same seeds give identical rows again and other seeds other episodes; `--seed-start` moves them; `compare_eval` reads the files
 - an existing `--out` or `.partial` file is never overwritten
 - `--verify` fails on a policy that does not replay and leaves only the `.partial` file

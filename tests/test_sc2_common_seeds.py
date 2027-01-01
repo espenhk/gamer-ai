@@ -27,7 +27,7 @@ from framework.training import (
     train_rl,
 )
 from games.sc2.adapter import SC2Adapter
-from games.sc2.client import EPISODE_SEED_STRIDE, SC2Client
+from games.sc2.client import EPISODE_SEED_OFFSETS, EPISODE_SEED_STRIDE, SC2Client
 from games.sc2.sc2_policies import SC2CMAESPolicy, SC2GeneticPolicy
 
 _POP = 4
@@ -72,24 +72,44 @@ def _calls(log: MagicMock) -> list:
     return out
 
 
+def _restarts(calls: list) -> int:
+    return calls.count(("restart",))
+
+
 def test_game_is_created_once_per_seed_and_rewound_for_every_episode(sc_pb):
     client, log = _client_with_fake_env()
 
     client.set_episode_seed(11, 0)
-    assert _calls(log) == [("launch", 11), ("send", "quick_save"), ("send", "quick_load")]
+    calls = _calls(log)
+    offset = _restarts(calls)
+    assert offset < EPISODE_SEED_OFFSETS
+    assert calls == [("launch", 11), ("send", "quick_save"), ("send", "quick_load")] + [("restart",)] * offset
 
-    # Same seed: no new game, only a rewind; episode k is k strides of restarts on.
+    # Same seed: no new game, only a rewind; episode k is k strides of restarts further on.
     client.set_episode_seed(11, 2)
-    assert _calls(log) == [("send", "quick_load")] + [("restart",)] * (2 * EPISODE_SEED_STRIDE)
+    assert _calls(log) == [("send", "quick_load")] + [("restart",)] * (2 * EPISODE_SEED_STRIDE + offset)
     # A stride has to clear a whole episode's worth of the random stream.
     assert EPISODE_SEED_STRIDE >= 30
 
     # New seed: a new game on the running binary, then saved.
     client.set_episode_seed(12, 0)
-    assert _calls(log) == [("create",), ("send", "quick_save"), ("send", "quick_load")]
+    assert _calls(log)[:3] == [("create",), ("send", "quick_save"), ("send", "quick_load")]
     assert client._sc2_env._random_seed == 12
     # reset() restarts once more rather than reusing the loaded game.
     assert client._sc2_env._episode_count == 1
+
+
+def test_first_episodes_of_the_seeds_do_not_all_start_from_the_same_unit_slots(sc_pb):
+    """The restart count after the quickload sets which unit the game draws on top (issue #734)."""
+    client, log = _client_with_fake_env()
+    counts = []
+    for seed in [*range(40), *range(40)]:
+        client.set_episode_seed(seed, 0)
+        counts.append(_restarts(_calls(log)))
+
+    assert counts[:40] == counts[40:]  # the seed alone fixes it
+    assert len(set(counts)) >= 8  # main before issue #734: always 0
+    assert max(counts) < EPISODE_SEED_OFFSETS
 
 
 def test_close_forgets_the_saved_game(sc_pb):

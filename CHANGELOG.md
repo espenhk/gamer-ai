@@ -29,6 +29,20 @@ formatting, internal refactors with no behaviour change — can be skipped.
   did not start from it. The framework policies are unaffected: they count on from the record,
   weights or not.
 
+### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
+
+- A run keeps each episode's trace, weight snapshot and large `game_extras` (`obs_averages`,
+  `xy_hist`, build order and series) for at most about 400 sampled episodes, plus the best reward,
+  the latest improvement and the first and fastest finish. Scalar fields are kept for every
+  episode, and `experiment_data.json` is unchanged.
+- Runs longer than that draw their trace, path, weight and `obs_averages` plots from the sample,
+  and sum heat maps over it; `results.md` says how many of the run's episodes they cover. Report
+  numbers and the improvement markers of the weight-evolution plots still cover every episode.
+  The scalar fields kept per episode are about 2.8 KB on SC2-sized records.
+- A budgeted chunk (`scripts/long_run.py`) keeps and writes everything, as before.
+- The TMNF and TORCS weight-evolution plots no longer call `plt.cm.get_cmap`, which matplotlib 3.11
+  removed.
+
 ### Fixed (settings of a behaviour-cloned warm start, #722)
 - A run that starts from a `--bc` clone now uses its own settings, not the ones stored with the
   clone: `initial_sigma` (`sc2_cmaes`, `sc2_lstm`, `sc2_cnn`), `epsilon` (`epsilon_greedy`),
@@ -130,6 +144,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - The messages for a refused host name every host: GitHub downloads redirect to
   `release-assets.githubusercontent.com`, and `uv` fetches Python from `releases.astral.sh` first.
 
+### Fixed — seeded StarCraft II episodes scored lower than unseeded ones (issue #734)
+
+- Where units overlap, SC2's feature layers draw only one of them on top, depending on the game's unit slots, and
+  the quickload behind `SC2Env.set_episode_seed` put the slots back: the `MoveToBeacon` marine was hidden under the
+  beacon in episode 0 of every seed (seeded 13.76 against unseeded 16.06 for one `sc2_cmaes` search mean). Each seed
+  now adds 0 to 15 restarts of its own. Measured after: 16.79.
+- **Breaking for comparisons:** a seed means a different episode than before, in `benchmark score --seeds` and in
+  training with `common_episode_seeds`. The `--seeds` files record `episode_seeding: 2` in `settings`, and
+  `framework.compare_eval` refuses to pair them with older files (of any SC2 map). Score those again.
+
 ### Added — seeded StarCraft II evaluation and paired comparison (issue #724)
 
 - `python -m games.sc2.benchmark score <dir> --seeds N --out <file>` plays the fixed episode seeds from
@@ -139,9 +163,6 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `python -m framework.compare_eval <a> <b>` compares two per-episode files (these, or `--eval` results) on the
   same seeds: means, standard deviations, paired difference, standard error and higher / same / lower counts.
 - `--eval` results now record `settings` (the track or map, and the episode step cap).
-- On the real game seeded StarCraft II episodes scored lower than unseeded ones (MoveToBeacon, one `sc2_cmaes`
-  search centre, 240 each: 13.84 against 16.08, difference -2.23, SE 0.68; cause unknown). Compare a seeded score
-  only with another seeded score on the same seeds.
 
 ### Added — long-run config for `sc2_neural_dqn` on MoveToBeacon (issue #712)
 

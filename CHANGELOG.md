@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — a long run restored on another machine goes to its own folder and track (issue #707)
+
+- `scripts/long_run.py` records the experiment folder and the `--track` override in the snapshot's
+  `status.json` (also shown in `STATUS.md`) and restores to exactly that folder. Before, a fresh
+  machine used the master config's `policy_type` for a name, and lost `--track` for a name or a
+  `--grid-config`, then trained the wrong track. Older `runs/*` snapshots are read from their
+  chunk data.
+- A `--game`, `--track`, grid config, directory or name that disagrees with the snapshot is refused
+  (exit code 2) before anything is written, and so is a local folder that holds another run (before,
+  it was renamed to `*.pre-restore-*` and replaced). `--track` may be left out, and `--game` too
+  when `--run-name` or `--branch` names the run.
+
 ### Changed — `patience` on a resumed SB3 run, and grid BC warm starts (issues #703, #704)
 
 - A resumed SB3 run without a run budget now counts `patience` against the best score of the earlier

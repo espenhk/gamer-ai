@@ -1893,6 +1893,17 @@ real episode rollouts and goal-detection signals from the game process.
 - `test_snapshot_objects_stay_out_of_the_working_repository`, `test_remote_that_looks_like_an_option_is_rejected`.
 - `test_stale_runner_cannot_overwrite` / `test_refuses_branches_that_are_not_run_snapshots` / `test_unreachable_remote_...` — safety checks.
 
+### test_long_run_restore.py — restoring a long run on another machine (issue #707)
+
+Temporary copies of the code as "machines", the real `long_run.py` and `gym_classic` trainer, a local
+bare repository. Only `gym_classic` with `genetic` is run; `--runner` restores (TMNF under Wine) and a
+push to GitHub are not.
+
+- `test_fresh_machine_restores_to_the_recorded_folder_and_trains_it` — name and `--grid-config`, with and without `--track`, another master `policy_type`; `--status` matches the first machine's.
+- `test_both_machines_hold_the_same_files_after_a_restore`, `test_directory_form_restores_without_game_or_track`.
+- `test_conflicting_arguments_...`, `test_grid_config_that_means_another_folder_...`, `test_another_run_...` (two) — refused, nothing written or overwritten.
+- `test_old_snapshot_...` (two) — a snapshot without the recorded folder and track: from its chunk data, or from its settings before the first finished chunk.
+
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 
 - `test_decide_restore`, `test_other_runner_active_...` — resume and live-runner decisions.

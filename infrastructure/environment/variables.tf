@@ -66,7 +66,7 @@ variable "worker_game" {
 }
 
 variable "worker_command" {
-  description = "Python command to run on each worker VM after game services start. Leave empty to only perform setup (no training). Example: \"python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mytoken --game tmnf --no-interrupt\""
+  description = "Python command to run on each worker VM after game services start. Leave empty to only perform setup (no training). Example: \"python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mytoken --game tmnf --no-interrupt --max-failed-polls 0\""
   type        = string
   default     = ""
 }

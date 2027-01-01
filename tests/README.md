@@ -22,6 +22,7 @@
   - [test\_discretize\_obs.py — continuous→discrete obs binning](#test_discretize_obspy--continuousdiscrete-obs-binning)
   - [test\_distributed.py — coordinator/worker protocol + HTTP server](#test_distributedpy--coordinatorworker-protocol--http-server)
   - [test\_distributed\_map\_name.py — track/map of a distributed run (issue #728)](#test_distributed_map_namepy--trackmap-of-a-distributed-run-issue-728)
+  - [test\_distributed\_waiting.py — when a distributed run stops waiting (issues #737, #747)](#test_distributed_waitingpy--when-a-distributed-run-stops-waiting-issues-737-747)
   - [test\_early\_stopping.py — early-stop logic in greedy + Q loops](#test_early_stoppingpy--early-stop-logic-in-greedy--q-loops)
   - [test\_env\_termination.py — `_classify_termination()`](#test_env_terminationpy--_classify_termination)
   - [test\_game\_adapter.py — TMNF/TORCS/SC2/BeamNG/iRacing adapter abstractions](#test_game_adapterpy--tmnftorcssc2beamngiracing-adapter-abstractions)
@@ -527,7 +528,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - ComboSpec.game defaults to 'tmnf'; explicit game values round-trip correctly
 - failure handling (#535): `POST /fail` re-queues until `max_attempts` then records the combo as failed and sets the done event; unknown/not-in-progress and malformed bodies; error text truncated; one failed combo does not block the others; `/status` and monitor report `failed`; repeated heartbeat time-outs give up after `max_attempts`; `/skip` does not consume an attempt; a late result clears the failure record and the queued copy; `max_attempts < 1` rejected
 - stale `/fail` from a previous dispatch ignored (attempt number); dispatch carries `run_id`, `/status` exposes it
-- worker robustness (#535): saved results kept on 403/404, discarded on 400 or a different coordinator run; pending file names do not collide and the dir is bounded; 403 raises `PermissionError`; wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried; BC warm start: a worker without `--bc-warmstart-dir`, or with a missing or different directory, reports the combo failed with the flag named and stops after one attempt, and another then runs it; a grid without BC ignores the flag and sends no new field; the CLI hands the flag on and exits 1 on refusal
+- worker robustness (#535): saved results kept on 403/404, discarded on 400 or a different coordinator run; pending file names do not collide and the dir is bounded; 403 raises `PermissionError`; wrong token makes `run_worker` raise `PermissionError`; failing `train_rl` is reported and the grid finishes; `POST /result` retried with backoff (trained once); undeliverable result saved to the pending dir, kept while the coordinator is unreachable, re-posted later, discarded on a permanent 4xx; client errors are not retried; BC warm start: a worker without `--bc-warmstart-dir`, or with a missing or different directory, refuses with the flag named and stops, and another then runs it; a refusal uses no attempt (#747): three refusals then a good worker succeeds, with only refusing workers the grid ends after `refusal_timeout` naming each, an earlier worker's refusal (no `refused` field) is treated the same, the attempt number is not reused, a heartbeat stops the timeout, and a grid without BC counts the failure; a grid without BC ignores the flag and sends no new field; the CLI hands the flag on and exits 1 on refusal
 
 ### test_distributed_map_name.py — track/map of a distributed run (issue #728)
 
@@ -535,6 +536,17 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - a CartPole grid lands in the same folders locally and distributed
 - for every registered game, with and without a track override: the worker passes its adapter the same override as the coordinator side does, so the same folder (the run stops before the game is built)
 - the monitor label is not among the fields sent to workers
+
+### test_distributed_waiting.py — when a distributed run stops waiting (issues #737, #747)
+
+- local workers that exit before taking work end the grid with their exit code and last stderr lines (still shown as they arrive); results that had arrived are saved
+- the coordinator keeps waiting: with no local worker started, while a remote worker polls, while a combination is in progress, while a local worker runs; the 30 s for another worker start when the local ones exit; a refusal gives up on nothing while another worker runs a combination; a dead worker's combination is re-queued and then given up on
+- `worker_idle_timeout` ends a wait that no worker joins (a `/status` request without `X-Worker-Id` does not count)
+- a worker gives up after 60 failed polls (connection refused or error status; an answered poll restarts the count; `0` never), and the CLI exits 1
+- `--refusal-timeout` / `--worker-idle-timeout` and their `distribute.*` keys reach the run
+- a worker polling when the grid completes exits normally; the coordinator lingers for it at most `COMPLETE_LINGER_S`, and not at all for local workers
+- the kept stderr is bounded
+- every wait in the file has a limit; coordinators and workers run on free loopback ports
 
 ### test_early_stopping.py — early-stop logic in greedy + Q loops
 - stops after patience-no-improvement; patience=0 runs all; streak resets on improvement; early-stop sim recorded
@@ -2349,7 +2361,7 @@ These tests look heavy because of the names ("training loop", "env reset", "DQN 
 3. **Tiny tensors.** Where convergence is asserted (`test_neural_dqn_policy.test_bandit_convergence`, `test_cmaes_policy.test_converges_toward_quadratic_maximum`, `test_reinforce_policy.test_gradient_direction`), the problem is a 2-arm bandit or a quadratic — a few hundred steps on tiny vectors.
 4. **Whole files are config / dataclass tests.** `test_grid_search.py`, `test_reward.py`, `test_sc2_genetic_policy.py`, `test_torcs_obs_spec.py`, `test_analytics_task_metrics.py`, `test_game_adapter.py` are mostly "from_yaml round-trip / shape / default-value / cartesian product" — microseconds each.
 5. **No matplotlib rendering.** TORCS analytics tests use `Agg` (non-interactive) and dump to `tmp_path`; `test_analytics_no_matplotlib.py` explicitly checks the import path that *avoids* it.
-6. **Filesystem work uses `tmp_path`** (RAM-backed `/tmp`), and the only network is `test_distributed.py` binding `localhost` for HTTP coordinator tests — which is why that's the one file with `time.sleep` and is still milliseconds because it talks to itself.
+6. **Filesystem work uses `tmp_path`** (RAM-backed `/tmp`), and the only network is the distributed tests binding `localhost` for the HTTP coordinator. Their waits for heartbeat, refusal and no-worker timeouts are real time, so `test_distributed.py` and `test_distributed_waiting.py` take seconds.
 7. **Heavy collection work is amortised.** `pytest`'s collection phase is a small share of wall clock; once collected, the assertions run in seconds.
 
 The suite contains no tests that wait on a game tick, a network packet, or a GPU.

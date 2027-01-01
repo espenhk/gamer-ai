@@ -277,6 +277,36 @@ def test_grid_bc_warm_start_resumes_a_folder_with_progress_of_its_own(monkeypatc
     assert not (grid.directory / "discarded").exists()
 
 
+@pytest.mark.parametrize("spelling", ["as is", "linked"])
+def test_grid_bc_warm_start_from_the_runs_own_folder_is_ignored(spelling, monkeypatch, tmp_path, caplog):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()  # trained here, so warm-starting from here would mark and restart its own model (#728)
+    champion = (grid.directory / WEIGHTS).read_bytes()
+    grid.bc = grid.directory
+    if spelling == "linked":
+        grid.bc = tmp_path / "link"
+        grid.bc.symlink_to(grid.directory.resolve())
+    built = _spy_policy_source(monkeypatch)
+
+    grid.run(warm=True)
+
+    [(source, loaded, _)] = built
+    assert source == str(grid.directory / WEIGHTS) and loaded == champion
+    assert "is this run's own folder" in caplog.text
+
+
+def test_grid_bc_warm_start_from_the_runs_own_folder_refuses_re_initialize(monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    grid.run()
+    before = grid.policy_files()
+    grid.bc = grid.directory
+
+    with pytest.raises(ValueError, match="no separate clone"):
+        grid.run(warm=True, re_initialize=True)
+
+    assert grid.policy_files() == before
+
+
 def test_grid_bc_warm_start_with_re_initialize_moves_the_champion_and_starts_from_bc(monkeypatch, tmp_path, caplog):
     grid = _Grid(monkeypatch, tmp_path)
     grid.run()

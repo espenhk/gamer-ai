@@ -233,8 +233,9 @@ def test_worker_passes_adapters_the_local_track_override(monkeypatch, tmp_path, 
 
     monkeypatch.setattr(grid_search, "_setup_experiment_dir", record_then_stop)
     combos = [{"training_params": params, "reward_params": {}}]
-    _, coord = _run_with_thread_worker(monkeypatch, tmp_path, game, combos, ["g"], track_override)
+    # The one combo fails, so the grid has no results to summarise.
+    with pytest.raises(RuntimeError, match="far enough"):
+        _run_with_thread_worker(monkeypatch, tmp_path, game, combos, ["g"], track_override)
 
     local_dir = GAME_ADAPTERS[game]().experiment_dir("g", params, track_override)
     assert seen == [(track_override, local_dir)] * 2  # coordinator, then worker
-    assert list(coord.failed_runs()) == ["g"]

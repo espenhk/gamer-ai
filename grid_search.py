@@ -624,12 +624,28 @@ def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: b
     again, unless *re_initialize*.  Nothing in the folder is touched here:
     ``train_rl`` builds the policy from a staged copy, and moves the old policy
     and installs the BC files only once nothing can refuse the run.
+
+    A *bc_warmstart_dir* that is the combination's own folder holds no separate
+    clone: the folder is resumed, and *re_initialize* is refused (issue #728).
     """
     if bc_warmstart_dir is None:
         yield game_spec
         return
     weights_file = game_spec.weights_file
     experiment_dir = os.path.dirname(weights_file)
+    if os.path.realpath(bc_warmstart_dir) == os.path.realpath(experiment_dir):
+        if re_initialize:
+            raise ValueError(
+                f"The BC warm-start directory {bc_warmstart_dir} is the folder of the run itself, so "
+                "--re-initialize has no separate clone to start again from. Use a copy of the clone from "
+                "another folder, or leave out --bc-warmstart-dir to start from scratch."
+            )
+        logger.warning(
+            "BC warm start ignored for %s: the directory is this run's own folder, which is resumed as it is.",
+            experiment_dir,
+        )
+        yield game_spec
+        return
     with tempfile.TemporaryDirectory(prefix="gamer-ai-bc-") as staged:
         # A copy: *bc_warmstart_dir* may be inside the combination's own folder.
         _copy_bc_weights(bc_warmstart_dir, staged)

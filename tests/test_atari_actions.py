@@ -19,7 +19,13 @@ import pytest
 from gymnasium import spaces
 from test_readme_policies import _ROOT, build_game_spec, construct, listed_policies
 
-from games.atari.actions import DISCRETE_ACTIONS, IO_ENCODING, ROW_POLICY_TYPES
+from games.atari.actions import (
+    CONTINUOUS_POLICY_TYPES,
+    DISCRETE_ACTIONS,
+    IO_ENCODING,
+    ROW_POLICY_TYPES,
+    io_encoding_for,
+)
 from games.atari.env import AtariEnv
 
 # At import time, before test_atari_env.py can put its stub in sys.modules.
@@ -35,8 +41,14 @@ _needs_ale = pytest.mark.skipif(not _HAS_ALE, reason="ale-py is not installed")
 #: Action counts of Breakout, Pong and the full action set.
 _SIZES = (4, 6, 18)
 _SB3 = ("ppo", "a2c", "qr_dqn")
+# Written out here, not read from games.atari.actions: a policy type moved to the
+# other list there must fail.
+_ROWS = frozenset({"epsilon_greedy", "ucb_q", "neural_dqn", "reinforce", "qr_dqn"})
+_HEADS = frozenset(
+    {"hill_climbing", "neural_net", "genetic", "cmaes", "lstm", "ppo", "a2c", "sac", "td3", "recurrent_ppo"}
+)
 _LISTED = [p for p in listed_policies("atari") if p not in _SB3]
-_CONTINUOUS = [p for p in _LISTED if p not in ROW_POLICY_TYPES]
+_CONTINUOUS = [p for p in _LISTED if p in _HEADS]
 
 
 class _Inner:
@@ -124,7 +136,7 @@ _PARAMS = {"lstm": {"initial_sigma": 0.5}}
 @pytest.mark.parametrize("n_actions", _SIZES)
 @pytest.mark.parametrize("policy_type", _LISTED)
 def test_listed_policy_reaches_every_action(policy_type, n_actions, tmp_path):
-    env, _ = _make_env(n_actions, row_actions=policy_type in ROW_POLICY_TYPES)
+    env, _ = _make_env(n_actions, row_actions=policy_type in _ROWS)
     actors = _actors(tmp_path, policy_type, _PARAMS.get(policy_type))
     assert _sample(env, actors) == set(range(n_actions))
 
@@ -182,10 +194,10 @@ def test_integer_actions_are_indices():
         assert inner.sent == row
 
 
-@pytest.mark.parametrize("policy_type", _LISTED + ["qr_dqn", "a2c", "sac", "td3", "recurrent_ppo"])
+@pytest.mark.parametrize("policy_type", sorted(_ROWS | _HEADS))
 def test_adapter_picks_the_mapping_and_tag_by_policy_type(policy_type, tmp_path):
     spec, _ = build_game_spec("atari", tmp_path, policy_type)
-    rows = policy_type in ROW_POLICY_TYPES
+    rows = policy_type in _ROWS
     assert spec.io_encoding == (None if rows else IO_ENCODING)
     inner = _Inner(6)
     stub = {} if _HAS_ALE else {"ale_py": types.ModuleType("ale_py")}
@@ -194,6 +206,32 @@ def test_adapter_picks_the_mapping_and_tag_by_policy_type(policy_type, tmp_path)
     env.reset()
     env.step(np.array([1.0], dtype=np.float32))
     assert inner.sent == (1 if rows else 5)
+
+
+def test_every_policy_atari_accepts_is_in_exactly_one_list(tmp_path):
+    from framework.game_adapter import GAME_ADAPTERS
+    from framework.policies import POLICY_REGISTRY
+
+    for game in GAME_ADAPTERS:  # some games register policy types of their own
+        GAME_ADAPTERS[game]()
+    build_game_spec("atari", tmp_path, "genetic")
+    accepted = {
+        name
+        for name, cls in POLICY_REGISTRY.items()
+        if cls.__module__.startswith(("framework.", "games.")) and cls.compatible_with("atari")[0]
+    }
+    assert ROW_POLICY_TYPES == _ROWS
+    assert CONTINUOUS_POLICY_TYPES == _HEADS
+    assert not _ROWS & _HEADS
+    assert accepted == _ROWS | _HEADS
+
+
+def test_unlisted_policy_type_raises(tmp_path):
+    with pytest.raises(ValueError, match="ROW_POLICY_TYPES.*CONTINUOUS_POLICY_TYPES"):
+        build_game_spec("atari", tmp_path, "invented_policy")
+    # A type Atari rejects keeps its own reason.
+    with pytest.raises(ValueError, match="cloneable"):
+        io_encoding_for("alphazero_mcts")
 
 
 @pytest.mark.parametrize("policy_type", _SB3)
@@ -207,7 +245,7 @@ def test_sb3_policy_reaches_every_action(policy_type, tmp_path):
     if policy_type == "qr_dqn":
         params["policy_params"]["buffer_size"] = 10
     policy = construct(spec, params, policy_type)
-    env, inner = _make_env(6, row_actions=policy_type in ROW_POLICY_TYPES)
+    env, inner = _make_env(6, row_actions=policy_type in _ROWS)
     wrapped = wrap_env_for_sb3(env, policy, spec.obs_spec)
     model = policy.build_model(wrapped)
     obs, _ = wrapped.reset()
@@ -260,7 +298,7 @@ def test_old_weights_are_refused_before_the_game_starts(policy_type, record, tmp
     started.assert_not_called()
 
 
-@pytest.mark.parametrize("policy_type", sorted(ROW_POLICY_TYPES))
+@pytest.mark.parametrize("policy_type", sorted(_ROWS))
 def test_old_row_policy_weights_still_load(policy_type, tmp_path):
     from framework.obs_fingerprint import check_or_record_obs_fingerprint
 
@@ -292,7 +330,7 @@ def _warm_start(tmp_path, name: str, policy_type: str, source=None):
     if source is not None:
         params["policy_params"]["warm_start_from"] = str(source)
     (path / "reward_config.yaml").write_text((_ROOT / "games/atari/config/reward_config.yaml").read_text())
-    env, _ = _make_env(6, row_actions=policy_type in ROW_POLICY_TYPES)
+    env, _ = _make_env(6, row_actions=policy_type in _ROWS)
     env.set_episode_time_limit = lambda seconds: None
     env.get_episode_time_limit = lambda: None
     _train(dataclasses.replace(spec, make_env_fn=lambda: env, save_results_fn=None), params)

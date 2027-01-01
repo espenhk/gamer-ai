@@ -95,6 +95,8 @@ The integration accepts a 1-D action vector and maps `action[0]` to the game's l
 
 **Linear policies mostly send the first or last action.** Their output is the weighted sum clipped to `[-1, 1]`, and with 128 RAM features it is often at a limit: with random weights, about 70–97% of steps were the first or last action on Breakout, Pong and Seaquest. All actions are reachable, but the middle ones need a small weighted sum. `lstm` is the opposite at the default `initial_sigma: 0.05`: its first generations stay near the middle rows (use about `0.5`).
 
+**Breakout: fewer early policies launch the ball.** Action 1 is FIRE, and a saturated output used to be sent as action 1. It is now the first or last action, so in a review measurement with 200 random `genetic` policies the share that ever sends FIRE in an episode dropped from 60% to 12%.
+
 ### Saved runs from before issue #688
 
 Before this change a continuous head at exactly `1.0` was sent as action 1 and at `0.0` as action 0, so 68–93% of the steps of random linear policies were action 0 or 1.

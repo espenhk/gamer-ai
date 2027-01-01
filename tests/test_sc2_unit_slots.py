@@ -355,7 +355,7 @@ class TestPlayUsesPreset(unittest.TestCase):
                 mock.patch.object(play, "_run_episode"),
             ):
                 play.play_sc2("x", argparse.Namespace(track=None))
-        self.assertEqual(load.call_args.kwargs["obs_spec_preset"], "move_attack")
+        self.assertEqual(load.call_args.args[2]["obs_spec_preset"], "move_attack")
         self.assertEqual(client.call_args.kwargs["obs_spec_preset"], "move_attack")
 
 

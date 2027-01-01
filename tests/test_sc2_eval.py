@@ -376,7 +376,7 @@ class TestEvaluationDoesNotTrain(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "policy_weights.yaml")
             saved.save(path)
-            return _load_champion_policy(path, "MoveToBeacon")
+            return _load_champion_policy(path, "MoveToBeacon", {})
 
     def test_weights_are_identical_after_eval_and_benchmark(self):
         from games.sc2.benchmark import play_episode

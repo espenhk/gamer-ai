@@ -17,6 +17,35 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — SC2: reloaded champions lost the race mask (issue #684)
+
+- `--eval`, `--play` and the benchmark now share one loader, which builds the
+  champion from the experiment's `training_params.yaml` (`agent_race`,
+  `obs_spec_preset`, `enable_belief`, and `policy_params` keys the weights file
+  does not record). Before, `--eval` and `--play` dropped `agent_race`, and so
+  did the benchmark for `sc2_hierarchical`, `sc2_lstm` and belief champions.
+- **Old scores are suspect**: `--eval` / `--play` results for `sc2_genetic` and
+  `sc2_hierarchical` champions trained with a race mask (the config default is
+  `agent_race: terran`) were played by a different policy. The same holds for
+  `sc2_cmaes` and `sc2_lstm`, and for benchmark scores of `sc2_hierarchical`,
+  `sc2_lstm` and belief champions. Score those champions again. Training is
+  unchanged.
+- `--eval` and `--play` take `fn_subset` from the experiment's
+  `training_params.yaml`, as the benchmark and training do, and refuse a weights
+  file that does not match it (before, they followed the file).
+- `--play` refuses a champion trained with `enable_belief: true`: the play
+  session has no belief observations.
+
+### Fixed — SC2: `--bc` ignored settings under `policy_params` (issue #677)
+
+- `--bc` reads `hidden_sizes`, `n_bins` and (for `sc2_lstm`) `hidden_size` from
+  `policy_params`, which wins over the top level of `training_params`. Before,
+  they were read from the top level only, so the clone could have another
+  network shape than the training run that follows.
+- Docs: corrected the `sc2_cnn` parameter counts (about 1.28M with the
+  template's `rich` preset, not 290K) and moved a paragraph in
+  `docs/grid_search.md`.
+
 ### Fixed — saved champions were scored while still exploring (issue #666)
 
 - `--eval`, `--play` and the SC2 benchmark now play DQN (`neural_dqn`,

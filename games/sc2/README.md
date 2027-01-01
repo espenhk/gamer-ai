@@ -798,6 +798,8 @@ SC2-compatible policies are listed below. The framework's generic `hill_climbing
 
 `--play`, `--eval` and the benchmark load champions of all of these except `sc2_cnn`, whose champion is an `.npz` file they refuse with an error. They also refuse any other file they cannot read, rather than playing a different policy.
 
+All three use one loader, which builds the policy from the experiment's `training_params.yaml`: `agent_race` (the race action mask), `obs_spec_preset`, `enable_belief` and, where the weights file does not record them, `policy_params`. A value recorded in the weights file wins. `initial_fn_bias` only shapes the start of a run and is not applied. `--play` refuses a champion trained with `enable_belief: true`, because the play session has no belief observations.
+
 The bare names `cmaes`, `reinforce`, `lstm` and `neural_dqn` are rejected for SC2 with a pointer to the
 `sc2_` type that replaces them.
 
@@ -924,8 +926,8 @@ and `no_op`. On `CollectMineralShards` `Attack_screen` is masked
 - Set it under `policy_params`. At the top level of `training_params` the run stops with an error (a list there would be a grid axis).
 - Weights saved with a subset hold only its `fn_idx_{id}` rows plus a `fn_subset` list. Loading
   weights (or a CMA-ES `trainer_state.npz`) that do not match the configured subset raises an
-  error; retrain with `--re-initialize` or set the matching value. `--play` / `--eval` follow the
-  file; `benchmark score` follows the experiment's `training_params.yaml`.
+  error; retrain with `--re-initialize` or set the matching value. `--play`, `--eval` and
+  `benchmark score` follow the experiment's `training_params.yaml` in the same way.
 - `--bc` fits only the subset's rows and drops demonstration steps that use other functions.
 - A subset with nothing but `no_op` for `agent_race` (or nothing but `no_op` and masked attack
   orders for the map) is rejected. If none of the subset is
@@ -1032,19 +1034,19 @@ With `C` spatial channels and `obs_dim`-dimensional flat obs:
 CONV1 (weights + biases) : 32 × C × 9 + 32
 CONV2 (weights + biases) : 64 × 32 × 9 + 64    = 18,496  (fixed)
 FC   (weights + biases)  : 256 × (1024 + obs_dim) + 256
-fn_head                  : 6 × 256 + 6           = 1,542   (fixed)
-spatial_head             : 9 × 256 + 9           = 2,313   (fixed)
+fn_head                  : 116 × 256 + 116       = 29,812  (fixed)
+spatial_head             : 3455 × 256 + 3455     = 887,935 (fixed)
 ```
 
 Example totals:
 
 | C | obs_dim (preset) | Total params |
 |---|---|---|
-| 2 | 15 (minigame) | ~289 K |
-| 2 | 103 (rich) | ~310 K |
-| 4 | 15 (minigame) | ~290 K |
+| 2 | 15 (minigame) | 1,203,091 |
+| 2 | 323 (rich) | 1,281,939 |
+| 4 | 15 (minigame) | 1,203,667 |
 
-The FC layer `256 × (1024 + obs_dim)` dominates (~265 K of ~289 K). This is **~350× the CMA-ES linear space** (~824 params, rich obs) and **17× the LSTM space** (h=32, rich obs: ~17 K params).
+The spatial head dominates (888 K, one output per `DISCRETE_ACTIONS` row), then the FC layer `256 × (1024 + obs_dim)` (266–345 K). With rich obs this is **~34× the `sc2_cmaes` linear space** (38,114 params) and **~26× the LSTM space** (h=32: 49,693 params).
 
 #### What is fundamentally different from every other SC2 policy
 
@@ -1054,7 +1056,7 @@ The FC layer `256 × (1024 + obs_dim)` dominates (~265 K of ~289 K). This is **~
 | **`screen_layers` required** | Ignored (silently set to `[]`) | **Mandatory** — must be non-empty |
 | **Spatial information** | Pre-aggregated scalars (centroid, pixel count) | Raw feature-layer pixels; CNN learns its own aggregation |
 | **Learning mechanism** | Gradient descent **or** ES | Isotropic ES only (no backprop) |
-| **Parameter space** | 640–42 K params | ~289 K params |
+| **Parameter space** | 640–50 K params | ~1.2–1.3 M params |
 | **Champion save format** | YAML (`*_weights` keys) | NumPy `.npz` (`flat`, `n_channels`, `obs_dim`, `flat_dim`) |
 | **Weight loading** | `policy.load_champion(weights_file)` on a `.yaml` path | `policy.load_champion(weights_file.replace(".yaml", ".npz"))` |
 
@@ -1085,7 +1087,7 @@ policy_params:
 
 | Param | Default | Range to explore | Notes |
 |---|---|---|---|
-| `population_size` (λ) | 20 | 10–30 | Larger λ reduces fitness-estimate noise per generation; 20 is a reasonable default for ~289 K dims |
+| `population_size` (λ) | 20 | 10–30 | Larger λ reduces fitness-estimate noise per generation; 20 is a reasonable default for ~1.2 M dims |
 | `initial_sigma` | 0.01 | 0.005–0.02 | **Start small.** The 1/5 success rule adapts σ automatically, but σ > 0.05 typically collapses weights before the distribution converges. If σ decays to < 1e-5 after a few generations, try a warm restart with `--re-initialize` |
 | `eval_episodes` | 1 | 1–3 | Averaging over multiple episodes reduces stochastic noise in fitness; doubles/triples episode budget per generation |
 | `n_sims` | 40–60 | — | One sim = one ES generation. With λ=20 and `eval_episodes=1`, 40 sims = 800 episodes |
@@ -1122,7 +1124,9 @@ python main.py myrun --game sc2
 
 `--bc` is game-agnostic — any game whose `GameAdapter` exposes a
 `BCAdapter` can use it.  The mode flag is mutually exclusive with
-`--play` / `--eval`.  The resulting `policy_weights.yaml` (and optional
+`--play` / `--eval`. `--bc` reads `hidden_sizes`, `n_bins` and `hidden_size` from
+`policy_params`, else from the top level of `training_params`; the BC-only
+`bc_lstm_hidden_size` wins over `hidden_size`.  The resulting `policy_weights.yaml` (and optional
 `trainer_state.npz`) are written to the standard experiment directory;
 the normal SC2 training loop auto-loads them on the next run, so step 2
 is just a regular training run.  The orchestration lives in

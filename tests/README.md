@@ -109,6 +109,7 @@
   - [test\_sc2\_reinforce\_policy.py — `SC2REINFORCEPolicy` (thin subclass of `TwoHeadREINFORCEPolicy`)](#test_sc2_reinforce_policypy--sc2reinforcepolicy-thin-subclass-of-twoheadreinforce)
   - [test\_sc2\_eval.py — `--eval` evaluation mode](#test_sc2_evalpy----eval-evaluation-mode)
   - [test\_sc2\_play.py — `play_sc2.py` script](#test_sc2_playpy--play_sc2py-script)
+  - [test\_sc2\_champion\_reload.py — reloaded champions play as trained (issue #684)](#test_sc2_champion_reloadpy--reloaded-champions-play-as-trained-issue-684)
   - [test\_sc2\_simple64\_training.py — Simple64 ladder integration](#test_sc2_simple64_trainingpy--simple64-ladder-integration)
   - [test\_sc2\_self\_play.py — `SelfPlayManager` (three self-play opponent modes)](#test_sc2_self_playpy--selfplaymanager-three-self-play-opponent-modes)
   - [test\_sc2\_analytics.py — SC2-specific analytics plots and flags](#test_sc2_analyticspy--sc2-specific-analytics-plots-and-flags)
@@ -1042,7 +1043,9 @@ from both parents, evolution, champion YAML round-trip, `from_cfg` defaulting
 missing features to zero); the masked DQN with action-availability masking,
 including a regression test that an illegal action is never bootstrapped from;
 the CNN encoder + CMA-ES variant with spatial obs; the `play_sc2.py` script's
-policy loading, episode loop, lifecycle hooks and outcome handling; a
+policy loading, episode loop, lifecycle hooks and outcome handling; that a
+champion of every loadable `policy_type` reloads through the one loader of
+`--eval`, `--play` and the benchmark to identical actions; a
 Simple64-specific integration suite that runs every supported policy through one
 training-loop iteration against a mocked env, plus trainer-state save/load
 round-trips for cmaes and neural_dqn; and the SC2-specific analytics module
@@ -1358,6 +1361,11 @@ No SC2 binary. Training on the game with a subset is not tested.
 - Play-mode flag: stored / default false; `make_sc2_env` lazy on reset
 - Game loop: present in info / value extracted from obs
 
+### test_sc2_champion_reload.py — reloaded champions play as trained (issue #684)
+- Every loadable SC2 `policy_type`, built with a non-default race and settings, trained a little, saved and reloaded: identical actions on 300 seeded observations (including an `fn_subset` with belief observations and `initial_fn_bias`); a new SC2 policy type without a case fails
+- The comparison notices a lost race mask; a weights file without a `race` key takes the config's; a configured `fn_subset` that does not fit the file is refused
+- `--eval`, `--play` and the benchmark pass the experiment's `training_params` to the loader; `--play` refuses an `enable_belief` champion
+
 ### test_sc2_simple64_training.py — Simple64 ladder integration
 - Obs: 21 dim; reset shape; step 5-tuple
 - Outcomes: win+bonus / loss+penalty; economy reward flows through
@@ -1483,6 +1491,9 @@ No SC2 binary. Training on the game with a subset is not tested.
   per-target fitter added to `games.sc2.replay_bc.fit_bc` without the
   corresponding adapter entry fails this test rather than silently being
   unreachable from `--bc`
+- `hidden_sizes`, `n_bins` and `hidden_size` are read from `policy_params`, which
+  wins over the top level; top-level values and `bc_lstm_hidden_size` still work
+  (issue #677)
 
 ## Framework BC seam
 

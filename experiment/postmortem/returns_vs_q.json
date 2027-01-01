@@ -1,0 +1,16 @@
+{
+ "transitions_with_known_return": 49838,
+ "reward_per_step_mean": 0.002590222517028451,
+ "reward_max": 1.0,
+ "reward_min": -0.06629125773906708,
+ "steps_with_reward_1": 97,
+ "episodes_in_buffer": 209,
+ "actual_return_mean": 0.14364010059319549,
+ "actual_return_p99": 1.5283976519107787,
+ "actual_return_max": 2.877092123031616,
+ "q_taken_mean": 43.57893753051758,
+ "q_taken_min": 5.322887420654297,
+ "q_taken_max": 216.28335571289062,
+ "corr_q_vs_return": -0.05999898756858845,
+ "upper_bound_if_reward_1_every_step": 99.99999999999991
+}

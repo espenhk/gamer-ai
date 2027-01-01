@@ -1,0 +1,373 @@
+{
+ "block": 200,
+ "rows": [
+  {
+   "episodes": [
+    375,
+    574
+   ],
+   "shaped_reward_mean": 0.9943729985729642,
+   "epsilon": 0.6408825833333334,
+   "reward_components": {
+    "score": 0.72,
+    "beacon_distance": 0.274
+   },
+   "top_action_share": 0.18408333333333332
+  },
+  {
+   "episodes": [
+    575,
+    774
+   ],
+   "shaped_reward_mean": 2.5532256456090896,
+   "epsilon": 0.4895159166666666,
+   "reward_components": {
+    "score": 1.805,
+    "beacon_distance": 0.748
+   },
+   "top_action_share": 0.173125
+  },
+  {
+   "episodes": [
+    775,
+    974
+   ],
+   "shaped_reward_mean": 3.89924396139333,
+   "epsilon": 0.33814925000000007,
+   "reward_components": {
+    "score": 2.755,
+    "beacon_distance": 1.144
+   },
+   "top_action_share": 0.17504166666666668
+  },
+  {
+   "episodes": [
+    975,
+    1174
+   ],
+   "shaped_reward_mean": 3.656939864987403,
+   "epsilon": 0.18678258333333342,
+   "reward_components": {
+    "score": 2.6,
+    "beacon_distance": 1.057
+   },
+   "top_action_share": 0.1714375
+  },
+  {
+   "episodes": [
+    1175,
+    1374
+   ],
+   "shaped_reward_mean": 4.023684084725587,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 2.89,
+    "beacon_distance": 1.134
+   },
+   "top_action_share": 0.1854375
+  },
+  {
+   "episodes": [
+    1375,
+    1574
+   ],
+   "shaped_reward_mean": 4.054666299636873,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 2.885,
+    "beacon_distance": 1.17
+   },
+   "top_action_share": 0.18283333333333332
+  },
+  {
+   "episodes": [
+    1575,
+    1774
+   ],
+   "shaped_reward_mean": 3.9387776688080818,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 2.82,
+    "beacon_distance": 1.119
+   },
+   "top_action_share": 0.18072916666666666
+  },
+  {
+   "episodes": [
+    1775,
+    1974
+   ],
+   "shaped_reward_mean": 3.0133325288635717,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 2.19,
+    "beacon_distance": 0.823
+   },
+   "top_action_share": 0.17077083333333334
+  },
+  {
+   "episodes": [
+    1975,
+    2174
+   ],
+   "shaped_reward_mean": 1.8253410110430934,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 1.31,
+    "beacon_distance": 0.515
+   },
+   "top_action_share": 0.17560416666666667
+  },
+  {
+   "episodes": [
+    2175,
+    2374
+   ],
+   "shaped_reward_mean": 1.6384234448835868,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 1.2,
+    "beacon_distance": 0.438
+   },
+   "top_action_share": 0.17535416666666667
+  },
+  {
+   "episodes": [
+    2375,
+    2574
+   ],
+   "shaped_reward_mean": 1.1289980684220138,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.82,
+    "beacon_distance": 0.309
+   },
+   "top_action_share": 0.19558333333333333
+  },
+  {
+   "episodes": [
+    2575,
+    2774
+   ],
+   "shaped_reward_mean": 0.9472987376530773,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.68,
+    "beacon_distance": 0.267
+   },
+   "top_action_share": 0.18770833333333334
+  },
+  {
+   "episodes": [
+    2775,
+    2974
+   ],
+   "shaped_reward_mean": 0.9314840176559338,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.72,
+    "beacon_distance": 0.211
+   },
+   "top_action_share": 0.17179166666666668
+  },
+  {
+   "episodes": [
+    2975,
+    3174
+   ],
+   "shaped_reward_mean": 1.084004706700558,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.795,
+    "beacon_distance": 0.289
+   },
+   "top_action_share": 0.17404166666666668
+  },
+  {
+   "episodes": [
+    3175,
+    3374
+   ],
+   "shaped_reward_mean": 0.8152620209943962,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.61,
+    "beacon_distance": 0.205
+   },
+   "top_action_share": 0.18172916666666666
+  },
+  {
+   "episodes": [
+    3375,
+    3574
+   ],
+   "shaped_reward_mean": 0.8333538270197747,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.59,
+    "beacon_distance": 0.243
+   },
+   "top_action_share": 0.19729166666666667
+  },
+  {
+   "episodes": [
+    3575,
+    3774
+   ],
+   "shaped_reward_mean": 0.9848682022214151,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.72,
+    "beacon_distance": 0.265
+   },
+   "top_action_share": 0.17985416666666668
+  },
+  {
+   "episodes": [
+    3775,
+    3974
+   ],
+   "shaped_reward_mean": 0.8836208096119857,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.655,
+    "beacon_distance": 0.229
+   },
+   "top_action_share": 0.1856875
+  },
+  {
+   "episodes": [
+    3975,
+    4174
+   ],
+   "shaped_reward_mean": 0.8534917461117059,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.62,
+    "beacon_distance": 0.233
+   },
+   "top_action_share": 0.18579166666666666
+  },
+  {
+   "episodes": [
+    4175,
+    4374
+   ],
+   "shaped_reward_mean": 0.695777054325864,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.5,
+    "beacon_distance": 0.196
+   },
+   "top_action_share": 0.17208333333333334
+  },
+  {
+   "episodes": [
+    4375,
+    4574
+   ],
+   "shaped_reward_mean": 0.7370126612870692,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.55,
+    "beacon_distance": 0.187
+   },
+   "top_action_share": 0.1823125
+  },
+  {
+   "episodes": [
+    4575,
+    4774
+   ],
+   "shaped_reward_mean": 0.8711427269034815,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.65,
+    "beacon_distance": 0.221
+   },
+   "top_action_share": 0.16852083333333334
+  },
+  {
+   "episodes": [
+    4775,
+    4974
+   ],
+   "shaped_reward_mean": 0.8604963790529978,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.63,
+    "beacon_distance": 0.23
+   },
+   "top_action_share": 0.18927083333333333
+  },
+  {
+   "episodes": [
+    4975,
+    5174
+   ],
+   "shaped_reward_mean": 0.7430203074017647,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.575,
+    "beacon_distance": 0.168
+   },
+   "top_action_share": 0.181125
+  },
+  {
+   "episodes": [
+    5175,
+    5374
+   ],
+   "shaped_reward_mean": 0.6690425269461222,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.505,
+    "beacon_distance": 0.164
+   },
+   "top_action_share": 0.17170833333333332
+  },
+  {
+   "episodes": [
+    5375,
+    5462
+   ],
+   "shaped_reward_mean": 0.6074541256523155,
+   "epsilon": 0.05,
+   "reward_components": {
+    "score": 0.443,
+    "beacon_distance": 0.164
+   },
+   "top_action_share": 0.18366477272727272
+  }
+ ],
+ "log_scores_per_200": [
+  0.755,
+  0.73,
+  0.68,
+  1.375,
+  2.635,
+  2.74,
+  2.91,
+  2.775,
+  2.765,
+  2.56,
+  1.355,
+  1.29,
+  0.875,
+  0.745,
+  0.675,
+  0.775,
+  0.625,
+  0.625,
+  0.62,
+  0.775,
+  0.59,
+  0.525,
+  0.59,
+  0.555,
+  0.685,
+  0.55,
+  0.515,
+  0.49645390070921985
+ ]
+}

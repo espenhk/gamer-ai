@@ -71,7 +71,10 @@ class RunTrace:
     pos_x / pos_z are world-space coordinates (game units).
     throttle_state entries are (accel_val, brake_val, steer_val) float tuples
     — accel/brake in [0, 1], steer in [-1, 1].
-    speed_trace is speed_ms sampled at the same cadence as pos_x/pos_z.
+    speed_trace is speed_ms sampled at the same cadence as pos_x/pos_z, as is
+    time_ms, the race time of each sample.  throttle_state has one entry per
+    ``throttle_every`` env steps: 1 in the framework loops (every step), the
+    sampling cadence in SB3 runs (one per position, the inputs the game applied).
     These are populated from the step info dict and action arrays; for games
     that don't provide them the lists stay empty.
     """
@@ -86,6 +89,8 @@ class RunTrace:
     mean_lateral_offset_m: float | None = None
     canonical_score: float | None = None
     speed_trace: list = field(default_factory=list)  # speed_ms, sampled every TRACE_SAMPLE_EVERY steps
+    time_ms: list = field(default_factory=list)  # race time in ms, sampled as speed_trace
+    throttle_every: int = 1  # env steps per throttle_state entry
 
 
 @dataclass

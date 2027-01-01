@@ -105,6 +105,8 @@ def experiment_from_dict(d: dict[str, Any]) -> Any:
             mean_lateral_offset_m=t.get("mean_lateral_offset_m"),
             canonical_score=t.get("canonical_score"),
             speed_trace=t.get("speed_trace", []),
+            time_ms=t.get("time_ms", []),
+            throttle_every=t.get("throttle_every", 1),
         )
 
     def _probe(p: dict) -> ProbeResult:

@@ -32,6 +32,21 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `--re-initialize` is refused for it.
 - `docs/distributed.md` lists `bc_summary.json` among the files to copy to another machine.
 
+### Added (TMNF run reports, #723)
+- TMNF training keeps the fastest finished lap so far, with position, speed, steering, throttle and
+  brake at every game tick, in `<experiment>/best_lap_trace.json.gz` (new `training_params.yaml` key
+  `track_best_lap`, default `true`; independent of `record_episodes`). It survives resumes and run
+  snapshots and moves to `discarded/` with the policy.
+- `main.py <experiment> --game tmnf --eval` drives the saved policy (SB3, `hill_climbing`, `genetic`,
+  `neural_net`, `cmaes`) with episode recording on and writes recordings, lap times and a race trace
+  figure into a new `<experiment>/eval_laps/<UTC time>/`; no existing file of the experiment is changed.
+- SB3 runs now fill `throttle_counts` and record in each trace the throttle, brake and steering the
+  game applied. TMNF traces of all loops carry the race time of each sample (`RunTrace.time_ms`), and
+  SB3 runs keep the traces of the first finished and the fastest lap. About 4 KB more per traced
+  1,500-step episode in the gzipped chunk data.
+- `best_lap_trace.png` in TMNF results: the fastest finished lap against the centre line, coloured by
+  speed, with sideways distance, speed and controls along the lap.
+
 ### Fixed — a long run restored on another machine goes to its own folder and track (issue #707)
 
 - `scripts/long_run.py` records the experiment folder and the `--track` override in the snapshot's

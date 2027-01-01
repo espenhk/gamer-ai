@@ -241,6 +241,9 @@ jobs:
               - 'tests/test_atari_actions.py'
               - 'tests/test_grid_configs.py'
               - 'tests/test_reinitialize.py'
+              - 'tests/test_tmnf_eval_laps.py'
+              - 'tests/test_tmnf_recording.py'
+              - 'games/tmnf/**'
               - 'games/atari/**'
               - 'grid_search.py'
               - 'games/*/config/**'
@@ -597,4 +600,5 @@ jobs:
         run: >-
           python -m pytest tests/test_sb3_policies.py tests/test_game_analytics_wiring.py tests/test_car_racing_evaluate.py
           tests/test_car_racing_policies.py tests/test_readme_policies.py
-          tests/test_minerl_actions.py tests/test_atari_actions.py tests/test_grid_configs.py tests/test_reinitialize.py -v -rs
+          tests/test_minerl_actions.py tests/test_atari_actions.py tests/test_grid_configs.py tests/test_reinitialize.py
+          tests/test_tmnf_eval_laps.py -v -rs

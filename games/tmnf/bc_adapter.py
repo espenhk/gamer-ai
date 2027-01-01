@@ -309,6 +309,7 @@ def _make_tmnf_env(training_params: dict):
         n_lidar_rays=n_lidar_rays,
         decision_offset_pct=training_params.get("decision_offset_pct", 0.75),
         action_window_ticks=training_params.get("action_window_ticks", 1),
+        track_best_lap=False,  # the demonstrator's laps are not the saved policy's
     )
 
 

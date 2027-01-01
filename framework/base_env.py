@@ -72,6 +72,19 @@ class BaseGameEnv(gym.Env, ABC):
     time_limit_in_game_seconds: bool = False
 
     # ------------------------------------------------------------------
+    # Files the env keeps beside the saved policy (optional capability)
+    # ------------------------------------------------------------------
+
+    def hold_saved_artifacts(self, held: bool) -> None:
+        """Hold (True) or release (False) what the env writes beside the saved policy.
+
+        With ``--re-initialize`` the framework holds from the env's creation until
+        the old policy has been moved to ``discarded/``: episodes before that
+        (the probe) must not change the old files, and after the release the env
+        starts from what is then on disk.  The default is a no-op.
+        """
+
+    # ------------------------------------------------------------------
     # Episode time limit (optional capability)
     # ------------------------------------------------------------------
 

@@ -58,6 +58,7 @@ from dataclasses import dataclass
 import numpy as np
 from tminterface.interface import TMInterface
 
+from games.tmnf.best_lap import LapCapture
 from games.tmnf.clients.base import PhaseAwareClient
 from games.tmnf.constants import N_ACTIONS, STEER_SCALE
 from games.tmnf.recording import TICK_MS, RaceRecorder
@@ -152,6 +153,15 @@ assert len(ACTIONS) == N_ACTIONS, (
 )
 
 
+def game_inputs(action: np.ndarray) -> tuple[bool, bool, int]:
+    """``(accelerate, brake, steer)`` that *action* ``[steer, accel, brake]`` is sent to the game as."""
+    return (
+        bool(float(action[1]) >= 0.5),
+        bool(float(action[2]) >= 0.5),
+        int(float(np.clip(action[0], -1.0, 1.0)) * STEER_SCALE),
+    )
+
+
 def get_action_description(idx: int) -> str:
     return ACTIONS[idx].description
 
@@ -167,6 +177,8 @@ class StepState:
     ticks_this_step: int = 1  # game ticks covered by this RL step (≥1; >1 when events were skipped)
     race_time_ms: int = 0  # in-game race clock of this state
     race_id: int = 0  # RaceRecorder race this state belongs to (0 when not recording)
+    # (accelerate, brake, steer) the game is driven with from this state on; None if unknown.
+    inputs: tuple[bool, bool, int] | None = None
 
 
 class RLClient(PhaseAwareClient):
@@ -181,8 +193,14 @@ class RLClient(PhaseAwareClient):
         decision_offset_pct: float = 0.75,
         lookahead_steps: list[int] | None = None,
         recorder: RaceRecorder | None = None,
+        capture_laps: bool = False,
     ) -> None:
         super().__init__()
+        # Every tick of the lap in progress, and the last one finished until the
+        # RL thread takes it (issue #723); off unless capture_laps.
+        self._capture_laps = capture_laps
+        self._lap: LapCapture | None = None
+        self._finished_lap: LapCapture | None = None
         # Input capture for ghost replays (issue #561); None = off.
         self.recorder = recorder
         self.speed = speed
@@ -217,6 +235,8 @@ class RLClient(PhaseAwareClient):
             self._decision_idx = 0
         self._window_tick: int = 0
         self._force_commit_next_tick: bool = True
+        # Game thread only: the inputs last sent to the game.
+        self._inputs: tuple[bool, bool, int] = (False, False, 0)
         # Game ticks suppressed during the transit phase, pending attribution
         # to the next emitted StepState so cumulative tick totals are preserved.
         self._pending_transit_ticks: int = 0
@@ -272,6 +292,11 @@ class RLClient(PhaseAwareClient):
     # ------------------------------------------------------------------
     # RL-thread API
     # ------------------------------------------------------------------
+
+    def take_finished_lap(self) -> LapCapture | None:
+        """The last finished lap's samples, once."""
+        lap, self._finished_lap = self._finished_lap, None
+        return lap
 
     def wait_registered(self, timeout: float = 15.0) -> bool:
         """Block until on_registered fires (or timeout). Returns True on success."""
@@ -395,6 +420,7 @@ class RLClient(PhaseAwareClient):
             self._pending_transit_ticks = 0
             # A lap respawn still pending belongs to the episode being dropped.
             self._finish_respawn_pending = False
+            self._lap = self._finished_lap = None
             if self.recorder is not None:
                 self.recorder.new_episode()
             return
@@ -414,6 +440,7 @@ class RLClient(PhaseAwareClient):
             self._window_tick = 0
             self._force_commit_next_tick = True
             self._pending_transit_ticks = 0
+            self._lap = None
             if self.recorder is not None:
                 self.recorder.new_race()
             return
@@ -436,6 +463,10 @@ class RLClient(PhaseAwareClient):
         speed_ms = data.velocity.magnitude()
         if self.recorder is not None:
             self.recorder.record_tick(_time, data)
+        if self._running and self._lap is not None:
+            # Before this tick's commit: self._inputs is what is in effect now.
+            p = data.position
+            self._lap.add(_time, p.x, p.y, p.z, speed_ms, self._inputs, STEER_SCALE)
 
         if self._tick % 100 == 0:
             logger.debug(
@@ -465,11 +496,16 @@ class RLClient(PhaseAwareClient):
             # restart stays applied (or is missing from the recording).
             brake = self._brake_while_waiting(speed_ms)
             iface.set_input_state(accelerate=False, brake=brake, steer=0)
+            self._inputs = (False, brake, 0)
             if self.recorder is not None:
                 self.recorder.record_input(_time + TICK_MS, False, brake, 0)
             if restarted and speed_ms < VELOCITY_ZERO_THRESHOLD:
                 logger.debug("[RLClient] on_run_step t=%d: BRAKING_START → RUNNING (episode ready)", _time)
                 self._running = True
+                if self._capture_laps:
+                    self._lap = LapCapture()
+                    p = data.position
+                    self._lap.add(_time, p.x, p.y, p.z, speed_ms, self._inputs, STEER_SCALE)
                 self._window_tick = 0
                 self._force_commit_next_tick = True
                 self._pending_transit_ticks = 0
@@ -479,6 +515,7 @@ class RLClient(PhaseAwareClient):
                     done=False,
                     race_time_ms=_time,
                     race_id=self.recorder.race_id if self.recorder is not None else 0,
+                    inputs=self._inputs,
                 )
                 with self._ready_lock:
                     # A respawn requested during this tick makes the state stale.
@@ -500,6 +537,9 @@ class RLClient(PhaseAwareClient):
             if finished:
                 if self.recorder is not None:
                     self.recorder.mark_finish(_time)
+                if self._lap is not None:
+                    self._lap.finish_time_ms = int(_time)
+                    self._finished_lap, self._lap = self._lap, None
                 logger.info(
                     "[RLClient] on_run_step t=%d: FINISH DETECTED progress=%.4f >= %.2f "
                     "(auto_respawn=%s finish_pending=%s queue_size=%d)",
@@ -518,17 +558,11 @@ class RLClient(PhaseAwareClient):
             if is_window_start or self._force_commit_next_tick or episode_ending:
                 with self._action_lock:
                     self._committed_action = self._pending_action.copy()
-                steer_norm = float(np.clip(self._committed_action[0], -1.0, 1.0))
-                accel = bool(float(self._committed_action[1]) >= 0.5)
-                brake = bool(float(self._committed_action[2]) >= 0.5)
-                iface.set_input_state(
-                    accelerate=accel,
-                    brake=brake,
-                    steer=int(steer_norm * STEER_SCALE),
-                )
+                accel, brake, steer = self._inputs = game_inputs(self._committed_action)
+                iface.set_input_state(accelerate=accel, brake=brake, steer=steer)
                 if self.recorder is not None:
                     # set_input_state takes effect on the next physics tick.
-                    self.recorder.record_input(_time + TICK_MS, accel, brake, int(steer_norm * STEER_SCALE))
+                    self.recorder.record_input(_time + TICK_MS, accel, brake, steer)
                 self._force_commit_next_tick = False
 
             if finished and self._auto_respawn_on_finish:
@@ -551,6 +585,7 @@ class RLClient(PhaseAwareClient):
                     ticks_this_step=ticks_this_step,
                     race_time_ms=_time,
                     race_id=self.recorder.race_id if self.recorder is not None else 0,
+                    inputs=self._inputs,
                 )
                 self._drain_and_put(step_state)
             else:

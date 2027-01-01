@@ -17,6 +17,22 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed (CarRacing lookahead scale, #716)
+- `lookahead_{step}_lat` is now scaled by the distance ahead along the road, `3.5 * step`
+  (17.5, 52.5 and 105 for the default steps), instead of 5.0. The features reached about 20 times
+  their scale, so the Q-table policies clipped them into the outer bins and other policies got
+  inputs far larger than the rest. The raw values are unchanged.
+- **Saved CarRacing policies keep working.** Resume and `--eval` load a policy with the scales
+  recorded beside it (5.0 for one saved without a record); new and `--re-initialize` runs use and
+  record the new ones. `warm_start_from` a run on the old scales is refused, as is a saved policy
+  whose scale record is unreadable.
+- Docs (#623): `--re-initialize` moves the observation-scale record with the policy and deletes none
+  of the policy's files.
+- A grid re-run over a folder whose saved policy is refused for its observation/action encoding
+  (MineRL, Rocket League, Atari) no longer rewrites the folder's config files first.
+- New `GameSpec.former_obs_scales`, for a game that changes a feature's scale
+  (`docs/framework/obs_spec.md`).
+
 ### Fixed — distributed grid search no longer waits forever (issues #737, #747)
 
 - The coordinator stops when every local worker has exited, combinations are left, nothing is

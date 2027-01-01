@@ -10,7 +10,6 @@ import unittest
 from test_tmnf_missed_finish import _DRIVE, _env
 
 from games.tmnf.best_lap import BestLapTracker, read_best_lap
-from games.tmnf.clients.rl_client import _REPORT_WAIT_MS
 from games.tmnf.recording import iter_episodes
 
 
@@ -182,13 +181,11 @@ class TestOneFinishPerLap(unittest.TestCase):
             game.tick()
             self.assertEqual(env.step(_DRIVE)[4]["finish_time_s"], 0.99)
 
-    def test_report_after_a_fallback_finish_is_not_read(self):
+    def test_report_after_the_finish_was_handed_over_is_not_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, game = _env(tmp)
             _drive(env, game)
-            game.progress = 1.0
-            game.tick()
-            game.time_ms = 1000 + _REPORT_WAIT_MS
+            game.report_finish(cp_time_ms=990)
             game.tick()  # finished; the restart waits for the reader
             game.iface.get_simulation_state.reset_mock()
             game.report_finish(cp_time_ms=1000)
@@ -247,62 +244,31 @@ class TestProgressAloneDoesNotFinish(unittest.TestCase):
                 self.assertEqual([r.finish_time_ms for r in episode.races], [990, None][1 - laps :])
 
 
-class TestFallback(unittest.TestCase):
-    """No report at all, with the car past the end of the centre line."""
+class TestBesideTheGate(unittest.TestCase):
+    """Past 0.98, and past the end of the centre line, with no report (issue #632)."""
 
-    def test_counts_after_the_wait_timed_at_the_end_of_the_centre_line(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env, game = _env(tmp)
-            _drive(env, game)
-            game.progress = 1.0
-            game.tick()  # t = 1000
-            self.assertFalse(env.step(_DRIVE)[4]["finished"])
-            while game.time_ms < 1000 + _REPORT_WAIT_MS:
-                game.tick()
-            self.assertFalse(env.step(_DRIVE)[4]["finished"])
-            with self.assertLogs("games.tmnf.clients.rl_client", "WARNING") as logs:
-                game.tick()
-            self.assertIn("fallback", logs.output[0])
-            info = env.step(_DRIVE)[4]
-            self.assertTrue(info["finished"])
-            self.assertEqual((info["laps_completed"], info["finish_time_s"]), (1, 1.0))
-
-    def test_a_report_within_the_wait_decides(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env, game = _env(tmp)
-            _drive(env, game)
-            game.progress = 1.0
-            game.tick()
-            env.step(_DRIVE)
-            while game.time_ms < 1500:
-                game.tick()
-            game.report_finish(cp_time_ms=1500)
-            game.tick()
-            self.assertEqual(env.step(_DRIVE)[4]["finish_time_s"], 1.5)
-
-    def test_a_restart_forgets_the_end_of_the_centre_line(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env, game = _env(tmp)
-            _drive(env, game)
-            game.progress = 1.0
-            game.tick()
-            env.reset()
-            game.time_ms = 1000 + _REPORT_WAIT_MS
-            game.tick()
-            self.assertFalse(env.step(_DRIVE)[4]["finished"])
-
-    def test_a_fallback_lap_is_not_offered_as_best_lap(self):
+    def test_no_finish_no_bonus_no_lap_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             env, game = _env(tmp)
             env._client._capture_laps = True
             env._best_lap = BestLapTracker(tmp)
             _drive(env, game)
-            game.progress = 1.0
+            for progress in (0.98, 1.0):
+                game.progress = progress
+                game.tick()
+                _, reward, terminated, truncated, info = env.step(_DRIVE)
+                self.assertEqual((info["finished"], info["finish_time_s"], reward), (False, None, 0.0))
+                self.assertFalse(terminated or truncated)
+            game.time_ms = 20_000  # long after the end of the centre line
             game.tick()
-            env.step(_DRIVE)
-            game.time_ms = 1000 + _REPORT_WAIT_MS
-            game.tick()
-            self.assertTrue(env.step(_DRIVE)[4]["finished"])
+            env._max_episode_time_s = 10.0
+            _, reward, terminated, truncated, info = env.step(_DRIVE)
+            self.assertEqual((terminated, truncated, reward), (False, True, 0.0))
+            self.assertEqual((info["finished"], info["termination_reason"]), (False, "timeout"))
+            self.assertEqual((info["laps_completed"], len(game.races)), (0, 1))  # never restarted
+            (episode,) = list(iter_episodes(tmp))
+            self.assertEqual([r.finish_time_ms for r in episode.races], [None])
+            self.assertIsNone(episode.finish_time_ms)
             self.assertIsNone(read_best_lap(tmp))
 
 

@@ -21,15 +21,12 @@ RL thread always gets the *latest* state (no stale backlog).
 
 Finish handling
 ---------------
-A lap is finished when the game says so: on_checkpoint_count_changed reports the
-last checkpoint (the finish line), and the next on_run_step state carries the
-finish and the game's own time for it (issue #599).  Track progress alone does
-not end a lap while that report can still come: on some tracks (A02) 0.98 of the
-centre line lies before the finish line, and a restart there would lose the
-report and pay a lap that never finished.  The one fallback is for a car that
-has passed the end of the centre line and had no report _REPORT_WAIT_MS of race
-time later: that counts as a finish, timed where it passed the end, and is
-logged as a warning.
+A lap is finished when the game says so, and only then: on_checkpoint_count_changed
+reports the last checkpoint (the finish line), and the next on_run_step state
+carries the finish and the game's own time for it (issue #599).  Track progress
+never ends a lap.  On some tracks (A02) 0.98 of the centre line lies before the
+finish line, and a car passing beside the finish gate runs on to the end of the
+centre line without finishing (issue #632).
 
 on_checkpoint_count_changed also calls iface.prevent_simulation_finish() when the
 car hits the final checkpoint. This keeps the game in run mode so on_run_step
@@ -86,15 +83,6 @@ _DEFAULT_ACTION = np.array([0.0, 0.0, 0.0], dtype=np.float32)
 # Hard-limit lateral offset before the client itself declares the episode done.
 # This is a safety net — the env's crash_threshold_m (default 10 m) triggers first.
 _HARD_CRASH_THRESHOLD_M = 50.0
-
-# Fallback for when the game has not reported the finish.  track_progress at or
-# above this means the car has passed the end of the centre line (the projection
-# caps progress at the last point); just under 1.0 for rounding.
-_CENTRELINE_END = 0.999
-# Race time the game then has to report the finish.  On the shipped tracks the
-# line comes before the end of the centre line, so the report is normally there
-# first; this covers a centre line that stops a little short of the line.
-_REPORT_WAIT_MS = 2000
 
 # The finish checkpoint's time is taken only if it is this close to the race
 # clock of the last tick; otherwise (e.g. -1) it is not the time of this finish.
@@ -194,8 +182,7 @@ class StepState:
     ticks_this_step: int = 1  # game ticks covered by this RL step (≥1; >1 when events were skipped)
     race_time_ms: int = 0  # in-game race clock of this state
     race_id: int = 0  # RaceRecorder race this state belongs to (0 when not recording)
-    # The lap's time: the game's, or on the fallback the tick the car passed the
-    # end of the centre line.  None unless finished.
+    # The game's time for the lap; None unless finished.
     finish_time_ms: int | None = None
     # (accelerate, brake, steer) the game is driven with from this state on; None if unknown.
     inputs: tuple[bool, bool, int] | None = None
@@ -295,10 +282,7 @@ class RLClient(PhaseAwareClient):
         # Game thread only.  Finish time the game reported for the current race;
         # None until it does, cleared on every restart.
         self._game_finish_ms: int | None = None
-        # Game thread only, both cleared like _game_finish_ms.  Race time at which
-        # the car passed the end of the centre line, and whether the finish of
-        # this race has been logged.
-        self._passed_end_ms: int | None = None
+        # Game thread only, cleared with it: the finish of this race has been logged.
         self._finish_logged = False
 
         # Backwards-compatibility flag retained for older tests/code that
@@ -550,8 +534,8 @@ class RLClient(PhaseAwareClient):
                         self._drain_and_put(step_state)
                         self._episode_ready.set()
         else:
-            finish_time_ms = self._finish_time_ms(_time, data.track_progress)
-            finished = finish_time_ms is not None
+            finished = self._game_finish_ms is not None
+            finish_time_ms = min(self._game_finish_ms, _time) if finished else None
             hard_crash = data.lateral_offset is not None and abs(data.lateral_offset) > _HARD_CRASH_THRESHOLD_M
 
             # Action windowing (issue #65):
@@ -566,14 +550,19 @@ class RLClient(PhaseAwareClient):
                 if self.recorder is not None:
                     self.recorder.mark_finish(finish_time_ms)
                 if self._lap is not None:
-                    # Only a lap the game reported can be the best lap.
-                    if self._game_finish_ms is not None:
-                        self._lap.finish_time_ms = finish_time_ms
-                        self._finished_lap = self._lap
-                    self._lap = None
-                if not self._finish_logged:
+                    self._lap.finish_time_ms = finish_time_ms
+                    self._finished_lap, self._lap = self._lap, None
+                if not self._finish_logged:  # without auto-respawn the state repeats
                     self._finish_logged = True
-                    self._log_finish(_time, finish_time_ms, data.track_progress)
+                    logger.info(
+                        "[RLClient] on_run_step t=%d: FINISH DETECTED by game, time=%d ms progress=%s "
+                        "(auto_respawn=%s queue_size=%d)",
+                        _time,
+                        finish_time_ms,
+                        data.track_progress,
+                        self._auto_respawn_on_finish,
+                        self._state_queue.qsize(),
+                    )
 
             is_window_start = (self._action_window_ticks == 1) or (window_tick == 0)
             in_observation_phase = (self._action_window_ticks == 1) or (window_tick < self._decision_idx)
@@ -651,38 +640,9 @@ class RLClient(PhaseAwareClient):
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _finish_time_ms(self, race_time_ms: int, progress: float | None) -> int | None:
-        """The time of the lap that has just finished, or None while it has not.
-
-        The game's report decides.  Without one, a car that passed the end of the
-        centre line _REPORT_WAIT_MS ago has finished, at the time it passed it.
-        """
-        if self._game_finish_ms is not None:
-            return min(self._game_finish_ms, race_time_ms)
-        if self._passed_end_ms is None and progress is not None and progress >= _CENTRELINE_END:
-            self._passed_end_ms = race_time_ms
-        if self._passed_end_ms is not None and race_time_ms - self._passed_end_ms >= _REPORT_WAIT_MS:
-            return self._passed_end_ms
-        return None
-
-    def _log_finish(self, race_time_ms: int, finish_time_ms: int, progress: float | None) -> None:
-        by_game = self._game_finish_ms is not None
-        logger.log(
-            logging.INFO if by_game else logging.WARNING,
-            "[RLClient] on_run_step t=%d: FINISH DETECTED by %s, time=%d ms progress=%s "
-            "(auto_respawn=%s queue_size=%d)",
-            race_time_ms,
-            "game" if by_game else f"fallback (no report {_REPORT_WAIT_MS} ms after the end of the centre line)",
-            finish_time_ms,
-            progress,
-            self._auto_respawn_on_finish,
-            self._state_queue.qsize(),
-        )
-
     def _forget_finish(self) -> None:
         """Drop what is known about the finish of the race that is ending."""
         self._game_finish_ms = None
-        self._passed_end_ms = None
         self._finish_logged = False
 
     def _read_finish_time(self, iface: TMInterface) -> int:

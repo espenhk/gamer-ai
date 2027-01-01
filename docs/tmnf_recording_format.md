@@ -130,10 +130,9 @@ None of the following could be checked against a running game.
   the next tick. Recordings assume it does.
 - Manual key presses or a manual restart during training are not captured (a
   restart discards what was recorded of that race).
-- `finish_time_ms` is the game's finish time. For a finish the game did not report
-  (a warning in the log) it is when the car passed the end of the centreline, and in
-  recordings made before issue #599 when progress passed 0.98; neither is the game's
-  official time. A script recorded before #599 can stop short of the line; the last
+- `finish_time_ms` is the game's finish time, set only for a lap the game reported.
+  In recordings made before issue #599 it is when centreline progress passed 0.98,
+  which is not the game's official time. A script recorded before #599 can stop short of the line; the last
   inputs stay held after the script ends.
 - While recording, the braking phase before an episode sends all three inputs
   (no throttle, brake, straight) instead of the brake alone, so that nothing left
@@ -143,7 +142,7 @@ None of the following could be checked against a running game.
 
 Separate from episode recording: every TMNF training run keeps the fastest lap finished so far,
 with its controls, in `<experiment dir>/best_lap_trace.json.gz`, whatever `record_episodes` says.
-`track_best_lap: false` turns it off. Every lap the game reported, of every episode, counts, in every training
+`track_best_lap: false` turns it off. Every finished lap of every episode counts, in every training
 phase (not the demonstrator's laps of `--bc`, nor the probe laps of a `--re-initialize`, which are
 driven before the old file is moved). The file is replaced (atomically) only by a faster lap, also after a resume. It is part of
 the saved policy: `--re-initialize` and `--bc` move it to `discarded/`, and run snapshots keep it.

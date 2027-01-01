@@ -17,14 +17,15 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
-### Changed — TMNF finishes and lap times come from the game (issues #599, #745)
+### Changed — TMNF finishes and lap times come from the game (issues #599, #632, #745)
 
 - A TMNF lap now ends when the game reports the finish line, and is timed with the game's own
   finish time. Before, it ended when centreline progress reached 0.98: 0.36 to 1.3 s late on A03
   and A05, and 0.2 to 0.4 s early on A02, where a lap restarted before the line could count.
-- Track progress alone no longer ends a lap. Fallback: a car past the end of the centreline with no
-  report 2 s of race time later is counted as a finish (timed where it passed the end, logged as a
-  warning, never saved as best lap).
+- The 0.98 progress fallback is gone (issue #632): track progress never ends a lap. A car passing
+  beside the finish gate gets no `finish_bonus`, no `finish_time` term and no lap time; its episode
+  runs on until it crashes, makes no progress (if enabled) or times out. Before, such a lap was paid
+  as a finish (45 of 976 threshold laps in one A03 run's log had no finish report).
 - Behaviour change: `finish_time_s`, recorded `finish_time_ms`, the best-lap trace, `--eval` lap
   times and the `finish_time` reward term use the game's time. Progress is earned up to the line, so
   on A05 (line at 0.96) a finished lap's total reward is **lower**, by about 285 with the master

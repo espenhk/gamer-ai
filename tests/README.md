@@ -1057,9 +1057,9 @@ game itself are mocked.
 - the time is read before `prevent_simulation_finish()`; an unusable checkpoint time falls back to the crossing tick's race clock, with a warning
 - the finish stays on the states until a lagging reader gets it; earlier checkpoints and a report during a restart are no finish
 - the best-lap trace takes the game's time, not that of the tick that saw the report
-- report and 0.98 progress for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after a fallback finish is not read
+- report and 0.98 progress for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after the finish was handed over is not read
 - as on A02 (line past 0.98): the race runs on without a restart until the report; a lap cut off by the episode limit past 0.98 is no finish, also as the second lap
-- fallback: a car past the end of the centre line counts only after 2 s of race time without a report, timed where it passed the end, with a warning, and is not saved as best lap; a report within the wait decides; a restart forgets it
+- a car beside the finish gate (past 0.98 and past the end of the centre line, no report) gets no finish, bonus, lap time, restart or best lap, and times out
 - Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)

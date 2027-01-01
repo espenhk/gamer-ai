@@ -35,7 +35,9 @@ class _TrackGame:
 
     def _state(self):
         position = tuple(float(v) for v in self.points[self.index])
-        return make_game_state(position=position, linear_speed=(self.speed, 0.0, 0.0))
+        state = make_game_state(position=position, linear_speed=(self.speed, 0.0, 0.0))
+        state.cp_data = MagicMock(cp_times=[MagicMock(time=self.time_ms)])
+        return state
 
     def tick(self) -> None:
         if self._countdown == 0:
@@ -54,12 +56,15 @@ class _TrackGame:
             self.tick()
         self.client.wait_episode_ready()
         self.speed = 30.0
-        while True:
+        for _ in range(len(self.points)):
             self.index = min(self.index + 3, len(self.points) - 1)
+            if self.index == len(self.points) - 1:  # the line is at the end: the game reports it
+                self.client.on_checkpoint_count_changed(self.iface, 1, 1)
             self.tick()
             state = self.read()
             if state.finished:
                 return state
+        raise AssertionError("no finish")
 
 
 class TestRestartProjection(unittest.TestCase):

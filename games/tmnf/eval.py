@@ -125,8 +125,7 @@ def eval_tmnf(adapter: Any, args: Any) -> dict:
             "laps_finished": len(laps),
             "best_lap_s": min(laps) if laps else None,
             "median_lap_s": float(np.median(laps)) if laps else None,
-            "note": "Lap times are the game's finish times; a finish the game did not report is timed "
-            "where the car passed the end of the centre line.",
+            "note": "Lap times are the game's own finish times.",
         },
         "episodes": rows,
     }

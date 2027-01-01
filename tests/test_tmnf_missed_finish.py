@@ -351,6 +351,8 @@ class _DrivingGame(_FakeGame):
         accel, brake, _ = self.input
         moving = accel and not brake and self.time_ms > 0
         data = make_state_data(track_progress=self.progress, speed=(20.0 if moving else 0.0, 0.0, 0.0))
+        if self.progress >= 1.0 and self.client._running and self.client._game_finish_ms is None:
+            self.report_finish(self.time_ms)  # the line is at the end of this track
         with (
             patch("games.tmnf.clients.rl_client.StateData", return_value=data),
             patch.object(self.client, "_compute_yaw_error", return_value=0.0),

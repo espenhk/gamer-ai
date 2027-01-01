@@ -418,9 +418,8 @@ controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static
 **Trackmania (TMNF)**
 - Best lap time is mandatory, against the track's bronze, silver, gold and author times
   ([table](games/tmnf/README.md#medal-times)). Also laps finished, and median lap time over training.
-- Lap times are the game's own finish times (a lap the game did not report is timed at the end of the centre line and
-  logged as `FINISH DETECTED by fallback`: say how many). Times from runs before #599 were taken at 98% centre-line
-  progress, late or early by track, and a medal comparison with them must say so.
+- Lap times are the game's own finish times, and only a lap the game reports is finished. Times from runs before #599
+  were taken at 98% centre-line progress, late or early by track, and a medal comparison with them must say so.
 - Throttle and brake application, and an ANIMATED race trace of the best lap: XY (world x/z) from above against the
   centre line (`games/tmnf/tracks/aNN.npy` for track `aNN_centerline`), a car moving along it coloured by speed, with
   steering, throttle and brake as they were at each point, sideways distance along the lap and the first finished lap.

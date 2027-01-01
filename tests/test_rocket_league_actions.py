@@ -7,46 +7,33 @@ signed dimension must take both signs and every button both states.
 from __future__ import annotations
 
 import itertools
-import sys
 from unittest import mock
 
 import numpy as np
 import pytest
 import yaml
 from test_readme_policies import _ROOT, build_game_spec, construct, listed_policies
+from test_rocket_league_env import fake_rlgym
 
 _SIGNED = ("throttle", "steer", "pitch", "yaw", "roll")
 _BUTTONS = ("jump", "boost", "handbrake")
 _ALL = {f"{n}{s}" for n in _SIGNED for s in "+-"} | {f"{n}={v}" for n in _BUTTONS for v in (0, 1)}
 
 
-class _Inner:
-    """Stand-in RLGym env with random observations; keeps the last action sent."""
-
-    def __init__(self, scales: np.ndarray) -> None:
-        self.rng = np.random.default_rng(7)
-        self.scales = scales
-        self.sent: np.ndarray | None = None
-
-    def reset(self):
-        return (self.rng.uniform(-1.0, 1.0, len(self.scales)) * self.scales).astype(np.float32)
-
-    def step(self, action):
-        self.sent = np.asarray(action)
-        return self.reset(), 0.0, False, {}
-
-    def close(self) -> None:
-        pass
-
-
 def _make_env():
-    with mock.patch.dict(sys.modules, {} if "rlgym" in sys.modules else {"rlgym": mock.MagicMock()}):
-        import games.rocket_league.env as env_module
-    from games.rocket_league.obs_spec import ROCKET_LEAGUE_OBS_SPEC
+    """The env on the fake RLGym, seeing a car and ball somewhere new each step."""
+    rng = np.random.default_rng(7)
 
-    inner = _Inner(ROCKET_LEAGUE_OBS_SPEC.scales)
-    with mock.patch.object(env_module.rlgym, "make", return_value=inner):
-        return env_module.RocketLeagueEnv(max_episode_time_s=1e9), inner
+    def move(state):
+        for obj in (state.players[0].car_data, state.ball):
+            obj.position = rng.uniform(-1.0, 1.0, 3) * (4096.0, 5120.0, 2044.0)
+            obj.linear_velocity = rng.uniform(-2300.0, 2300.0, 3)
+
+    with fake_rlgym() as (env_module, rlgym):
+        env = env_module.RocketLeagueEnv(max_episode_time_s=1e9)
+    inner = rlgym.last
+    inner.on_step = move
+    return env, inner
 
 
 def _used(sent: np.ndarray) -> set[str]:
@@ -92,8 +79,8 @@ def _sample(actors, steps: int = 100) -> tuple[set[str], list[float]]:
         actor.on_episode_start(info={})
         for _ in range(steps):
             obs, *_ = env.step(actor(obs))
-            used |= _used(inner.sent)
-            steer.append(float(inner.sent[1]))
+            used |= _used(inner.sent[0])
+            steer.append(float(inner.sent[0, 1]))
         if used == _ALL:
             break
     return used, steer
@@ -132,6 +119,21 @@ def test_heads_decode_to_the_game_action():
     np.testing.assert_array_equal(decode_action(DISCRETE_HEAD_ACTIONS), DISCRETE_ACTIONS)
     with pytest.raises(ValueError, match="expected 8 or 12"):
         decode_action(np.zeros(3))
+
+
+def test_weights_tagged_before_the_observation_change_are_refused(tmp_path):
+    """neural_dqn trained on the old three-car observation; its folder must not load."""
+    from framework.obs_fingerprint import write_obs_fingerprint
+    from framework.run_config import RunConfig
+    from framework.training import train_rl
+
+    spec, params = build_game_spec("rocket_league", tmp_path, "neural_dqn")
+    (tmp_path / "policy_weights.yaml").write_text("policy_type: neural_dqn\n")
+    write_obs_fingerprint(spec.weights_file, spec.obs_spec, io_encoding="rocket_league-paired-heads")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="would not behave as trained"):
+        train_rl(spec, RunConfig.from_training_params(params), no_interrupt=True)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
 
 
 @pytest.mark.parametrize("game", ["rocket_league", "minerl"])

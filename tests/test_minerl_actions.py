@@ -250,13 +250,13 @@ def test_warm_start_refuses_a_source_saved_under_the_old_encoding(tmp_path):
 
 def test_warm_start_of_an_untagged_game_ignores_the_tag(tmp_path):
     pytest.importorskip("stable_baselines3")
-    source = _warm_start(tmp_path, "source", game="torcs")
+    source = _warm_start(tmp_path, "source", game="beamng")
     record = source / "policy_weights_obs_scales.json"
     assert set(json.loads(record.read_text())) == {"names", "scales"}  # the file main writes
-    new = _warm_start(tmp_path, "warm", source, game="torcs")
+    new = _warm_start(tmp_path, "warm", source, game="beamng")
     assert (new / "policy_weights_sb3_checkpoint.zip").exists()
     record.unlink()  # main only warns about a source without a record
-    _warm_start(tmp_path, "warm_unrecorded", source, game="torcs")
+    _warm_start(tmp_path, "warm_unrecorded", source, game="beamng")
 
 
 def test_eval_loading_refuses_the_old_encoding(tmp_path):

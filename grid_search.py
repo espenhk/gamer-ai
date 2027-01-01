@@ -1179,8 +1179,9 @@ def _run_map_grid(
         if not re_initialize:
             _check_bc_qtable(bc_warmstart_dir, combos)
         logger.info("BC warm-start directory: %s", bc_warmstart_dir)
-    elif not re_initialize:
+    if not re_initialize:
         # Every combo before any is written: --distribute sets all folders up in one go.
+        # With a BC warm start too: a folder with progress of its own is resumed.
         for combo, name in zip(combos, names):
             _check_combo_qtable(adapter, name, combo["training_params"], track_override)
 

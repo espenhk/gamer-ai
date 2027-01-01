@@ -393,6 +393,7 @@ def in_tmp(tmp_path, monkeypatch):
     (tmp_path / "games").symlink_to(REPO / "games")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(training.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(grid_search, "sleep", lambda _s: None)  # the pause between combos
     return tmp_path
 
 
@@ -442,6 +443,24 @@ def test_grid_main_checks_the_bc_warm_start_table(in_tmp, monkeypatch):
     with pytest.raises(ValueError, match="delete .* to run BC again"):
         _run_grid(monkeypatch, _grid(in_tmp), "--bc-warmstart-dir", str(bc_dir))
     assert not (in_tmp / "experiments").exists()
+
+
+def test_grid_with_a_bc_warm_start_checks_resumed_folders_first(in_tmp, monkeypatch):
+    sweep = {"alpha": [0.1, 0.2]}
+    _run_grid(monkeypatch, _grid(in_tmp, **sweep))
+    root = in_tmp / "experiments/gym_classic"
+    tables = sorted(root.rglob("policy_weights_qtable.npz"))
+    bc_dir = in_tmp / "bc"
+    bc_dir.mkdir()
+    for name in ("policy_weights.yaml", "policy_weights_qtable.npz", "policy_weights_obs_scales.json"):
+        (bc_dir / name).write_bytes((tables[0].parent / name).read_bytes())
+    (bc_dir / "bc_summary.json").write_text('{"bc_target": "epsilon_greedy"}')
+    _as_old_table(tables[1])
+    rerun = _grid(in_tmp, n_sims=3, **sweep)
+    before = _grid_tree(root)
+    with pytest.raises(ValueError, match="state encoding 1"):
+        _run_grid(monkeypatch, rerun, "--bc-warmstart-dir", str(bc_dir))
+    assert _grid_tree(root) == before
 
 
 @pytest.fixture

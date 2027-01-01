@@ -165,8 +165,11 @@ def _command(form: str, machine: Path, argument: str, track: str | None = "Acrob
     return [*script, "--game", "gym_classic", "--no-interrupt", *(["--track", track] if track else [])]
 
 
-def _strip_record(remote: Path, machine: Path, tmp_path: Path) -> None:
-    """Rewrite the branch as a snapshot from before the folder and track were recorded."""
+def _strip_record(remote: Path, machine: Path, tmp_path: Path, *, no_chunk: bool = False) -> None:
+    """Rewrite the branch as a snapshot from before the folder and track were recorded.
+
+    *no_chunk* also removes everything a finished chunk left behind.
+    """
     store = GitSnapshotStore(machine, str(remote), BRANCH)
     tip = store.remote_tip()
     store.fetch(tip)
@@ -174,6 +177,9 @@ def _strip_record(remote: Path, machine: Path, tmp_path: Path) -> None:
     del status["experiment_path"], status["track"]
     old = tmp_path / "old"
     store.restore(tip, old)
+    if no_chunk:
+        shutil.rmtree(old / "chunks")
+        (old / "results" / "experiment_data.json").unlink(missing_ok=True)
     store.push(old, status, "", expected=tip)
 
 
@@ -328,13 +334,38 @@ def test_old_snapshot_gets_folder_and_track_from_its_chunk_data(tmp_path, start,
     assert (_status(remote)["experiment_path"], _status(remote)["track"]) == (folder, "Acrobot-v1")
 
 
-def test_old_snapshot_without_a_finished_chunk_follows_its_settings(tmp_path, start):
-    first, remote = start("plain")
-    shutil.rmtree(first / PLAIN_FOLDER / "chunks")
-    (first / PLAIN_FOLDER / "results" / "experiment_data.json").unlink(missing_ok=True)
-    _restore_only(first, remote, "x", "--game", "gym_classic")
-    _strip_record(remote, first, tmp_path)
-    fresh = _machine(tmp_path / "fresh", policy_type="hill_climbing")
-    argv = _restore_only(fresh, remote, "x", "--game", "gym_classic")
-    assert argv == _command("name", fresh, "x", track=None)
-    assert _folders(fresh) == {PLAIN_FOLDER}
+@pytest.mark.parametrize("form", FORMS)
+def test_old_snapshot_without_a_finished_chunk_needs_the_track(tmp_path, start, form):
+    first, remote = start(form)
+    folder = FOLDERS[form]
+    _strip_record(remote, first, tmp_path, no_chunk=True)
+    # The fresh machine's default track is not the run's (Acrobot-v1).
+    fresh = _machine(tmp_path / "fresh", map_name="CartPole-v1")
+    args = [*_form(form, fresh), "--game", "gym_classic"]
+
+    refs = ["git", "-C", str(remote), "for-each-ref"]
+    before = subprocess.run(refs, check=True, capture_output=True).stdout
+    tree = {p: p.read_bytes() if p.is_file() else None for p in fresh.rglob("*")}
+    proc = _long_run(fresh, remote, *args, "--max-iterations", "1", "--takeover")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "Run again with --track" in proc.stderr
+    assert {p: p.read_bytes() if p.is_file() else None for p in fresh.rglob("*")} == tree
+    assert subprocess.run(refs, check=True, capture_output=True).stdout == before
+
+    argv = _restore_only(fresh, remote, *args, "--track", "Acrobot-v1")
+    assert argv == _command(form, fresh, "foo/x")
+    assert _folders(fresh) == {folder}
+    assert (_status(remote)["experiment_path"], _status(remote)["track"]) == (folder, "Acrobot-v1")
+
+
+@pytest.mark.parametrize("form", FOLDERS)
+def test_the_first_snapshot_of_a_run_records_its_folder_and_track(trained, form):
+    """So a run started now needs no --track even if it dies before a chunk finishes."""
+    _, remote = trained[form]
+    log = ["git", "-C", str(remote), "log", "--reverse", "--format=%H", BRANCH]
+    oldest = subprocess.run(log, check=True, capture_output=True, text=True).stdout.split()[0]
+    show = ["git", "-C", str(remote), "show", f"{oldest}:status.json"]
+    status = json.loads(subprocess.run(show, check=True, capture_output=True).stdout)
+    assert status["history"] == []  # pushed before the first chunk trained
+    assert status["experiment_path"] == FOLDERS[form]
+    assert status["track"] == (None if form == "plain" else "Acrobot-v1")

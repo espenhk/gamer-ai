@@ -186,6 +186,10 @@ This also covers a lost container. The snapshot records the game, the experiment
 (`experiments/<game>/<policy_type>/<track>/<name>`) and the `--track` override, and the run is
 restored to exactly that folder, whatever the new machine's master config says.
 
+**Same code version.** For a run started by name (`<experiment>`, not `--grid-config`), put every
+machine that shares its run branch on the same code version. Alternating old and new harness code
+on one branch has only been tested for `--grid-config` runs.
+
 1. Check out the repository and install the dependencies (step 1 of [Start a run](#start-a-run)).
 2. If you use a grid config, have the same file there (commit it, or copy it over).
 3. Check where the run stands. This reads the branch only and writes nothing:
@@ -219,8 +223,13 @@ no branch, starts a new one. `--track` may be left out: the recorded one is used
   copy of the other run.)
 
 **Snapshots made before the folder and `--track` were recorded** restore from what their last
-finished chunk recorded. Before the first finished chunk there is no record of `--track`: the
-call warns, and you must pass it if the run was started with it. The next snapshot records both.
+finished chunk recorded, and `--track` may still be left out. With no finished chunk there is no
+record of the track, so a call without `--track` is refused (exit code 2, nothing written or
+pushed), also on the machine that made the snapshot. Pass the track the run was started with, or,
+if it was started without one, the track or map its settings name (for `torcs`, `beamng`,
+`car_racing` and `rocket_league`: the track folder in the experiment path). The value is taken on
+trust: nothing in such a snapshot can check it. The next snapshot records it. A run started with
+current code records both in its first snapshot, before it trains.
 
 If the old machine disappeared mid-chunk, the status still says `running`; a new call refuses for
 about two snapshot intervals (default 22 minutes) in case the old runner is alive. Pass

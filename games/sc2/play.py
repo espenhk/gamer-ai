@@ -53,7 +53,7 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         Parsed ``argparse.Namespace`` from ``main.py``.  Inspected for
         ``--track`` (map override) and ``--log-level``.
     """
-    from framework.experiment import ExperimentLookupError, find_experiment, load_training_params
+    from framework.experiment import ExperimentLookupError, find_experiment
     from games.sc2.adapter import SC2Adapter  # lazy — avoids pulling pysc2 at import time
 
     adapter = SC2Adapter()
@@ -62,12 +62,10 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     except ExperimentLookupError as exc:
         raise SystemExit(f"{exc}\nTrain the agent first:  python main.py {experiment_name} --game sc2") from exc
     experiment_dir, track_override = found.path, found.track
-    training_params_file = os.path.join(experiment_dir, "training_params.yaml")
     weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
 
-    if os.path.exists(training_params_file):
-        p = load_training_params(training_params_file)
-    else:
+    p = found.params
+    if p is None:  # only the master config's own folder can lack the file
         with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
             p = yaml.safe_load(f)
 

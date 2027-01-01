@@ -1841,7 +1841,9 @@ real episode rollouts and goal-detection signals from the game process.
 
 - a grid folder resumed through `main.py` builds the same policy as through `grid_search.py` (same `policy_params`, same state and next population with fixed seeds), for each numpy policy family on CarRacing / CartPole / SC2, both as saved now and as saved before (top-level keys only); the file is not rewritten
 - SB3 policies get the top-level settings when there is no checkpoint (no torch needed)
-- a key in both places is saved as trained; `policy_params` wins when a saved file disagrees; a master copy's loop keys are not given to a policy without them; every shipped grid config saves only added `policy_params`
+- a key in both places is saved as trained; a loop key of a master copy is not given to a policy without it; every shipped grid config saves only added `policy_params` and the marker, and its pre-marker dump is recognised as `grid_search.py`'s
+- folders written before `settings_format`: two values settled by `experiment_data.json` / chunk records, refused (bytes unchanged) otherwise; unknown origin refused; `main.py`-made SC2 folders keep 0.1 / 0.3 with and without a record; new copies are marked and follow `policy_params` edits; every master copy is recognised as `main.py`'s
+- a champion without `training_params.yaml`, a missing `reward_config.yaml`, another game's directory and a refused run change nothing; symlinked duplicates count once; read-only modes refuse unknown names; continuing another `policy_type` warns
 - lookup by name and directory of a non-default `policy_type`; several matches, grid base folders and missing paths refused; `--track` narrowing and the track a folder was made on
 - `--eval` (real CartPole, Atari `neural_dqn` with a fake env), SC2 `--eval` / `--play`, `--restore-discarded`, `--bc` overwrite refusal
 - `long_run.py` / `run_supervised.py` open the folder `main.py` opens; a `--grid-config` resume keeps its folder and writes the same bytes

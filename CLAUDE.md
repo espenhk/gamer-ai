@@ -178,8 +178,12 @@ Every entry point that takes an experiment takes a name or a directory
 `policy_type` and track of the game: one match is used (and logged), several or
 a grid-search base folder are refused and listed, none starts a new run under the
 master config's `policy_type`. Saved experiments hold top-level policy settings
-(`POLICY_PARAM_MAP`) under `policy_params` too; `load_training_params` is the one
-reader of an experiment's `training_params.yaml` for entry points.
+(`POLICY_PARAM_MAP`) under `policy_params` too and are marked
+`settings_format: 2` (`policy_params` is all the policy gets). For older folders
+`load_training_params` decides from a recorded run, then from who wrote the file,
+and refuses otherwise; entry points take the result from
+`find_experiment(...).params`. Never write to a found folder before every check
+that can refuse the run has passed.
 
 First run with new name: `experiments/<track>/<name>/` created, both
 master configs copied in from `games/<game>/config/`. Edit experiment

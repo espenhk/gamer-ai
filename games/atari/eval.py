@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 def eval_atari(experiment_name: str, args) -> None:
     import games.atari.policies  # noqa: F401 — old class names; registration lives in framework/
-    from framework.experiment import ExperimentLookupError, find_experiment, load_training_params
+    from framework.experiment import ExperimentLookupError, find_experiment
     from framework.obs_fingerprint import check_io_encoding, check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
     from games.atari.actions import DISCRETE_ACTIONS, io_encoding_for
@@ -27,7 +27,6 @@ def eval_atari(experiment_name: str, args) -> None:
     except ExperimentLookupError as exc:
         raise SystemExit(f"{exc}\nTrain first with:  python main.py <name> --game atari") from exc
     experiment_dir, track_override = found.path, found.track
-    training_params_file = os.path.join(experiment_dir, "training_params.yaml")
     weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
 
     if not os.path.exists(weights_file):
@@ -35,9 +34,8 @@ def eval_atari(experiment_name: str, args) -> None:
             f"No champion weights found at: {weights_file}\nThe experiment may not have completed a greedy phase yet."
         )
 
-    if os.path.exists(training_params_file):
-        p = load_training_params(training_params_file)
-    else:
+    p = found.params
+    if p is None:  # only the master config's own folder can lack the file
         with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
             p = yaml.safe_load(f)
 

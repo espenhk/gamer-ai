@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from framework.experiment import ExperimentLookupError, find_experiment, load_training_params
+from framework.experiment import ExperimentLookupError, find_experiment
 from framework.fsio import atomic_path
 
 logger = logging.getLogger(__name__)
@@ -248,10 +248,9 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
     except ExperimentLookupError as exc:
         raise SystemExit(str(exc)) from exc
     experiment_dir = found.path
-    params_file = os.path.join(experiment_dir, "training_params.yaml")
-    if not os.path.isfile(params_file):
+    p = found.params
+    if p is None:
         raise SystemExit(f"No experiment at {experiment_dir} (pass an experiment name or its directory).")
-    p = load_training_params(params_file)
     name = os.path.basename(experiment_dir)
     game_spec = adapter.build_game_spec(
         name,

@@ -34,16 +34,31 @@ they are a sweep (`hidden_sizes: [[64, 64], [128, 128]]` compares two networks).
 
 Policy settings may be written at the top level of `training_params` (`population_size`,
 `initial_sigma`, `learning_rate`, ... : `POLICY_PARAM_MAP` in `framework/experiment.py`), which is
-how they are swept. Each experiment's saved `training_params.yaml` keeps the top-level key and
-holds the same value under `policy_params`, where the policy reads it, so `main.py` (resume,
-`--eval`, `--play`, `--bc`) builds what `grid_search.py` trained. When a key is in both places in
-the grid config, the top-level value is the one trained and saved.
+how they are swept. Each experiment's saved `training_params.yaml` keeps the top-level key, holds
+the same value under `policy_params` and is marked `settings_format: 2`, meaning the policy reads
+`policy_params` only. So `main.py` (resume, `--eval`, `--play`, `--bc`) builds what
+`grid_search.py` trained. When a key is in both places in the grid config, the top-level value is
+the one trained and saved.
 
 The key is copied, not moved, because the training loop reads `mutation_scale` / `mutation_share`
 at the top level and reports read the swept keys there. A setting the policy does not take is not
-copied. To change a value in a saved experiment, edit it under `policy_params`, which wins over the
-top level when the file is read. Folders written by earlier versions have the top-level key only;
-it is filled into `policy_params` on load and the file is left as it is.
+copied, and a file with none is written as before, without the marker. To change a value in a
+saved experiment, edit it under `policy_params`.
+
+### Folders written before the marker
+
+When such a folder has a top-level setting the policy takes, what it was trained with is
+established in this order, and the file is not changed:
+
+1. The parameters a finished run recorded (`results/experiment_data.json`, or the chunk files of
+   `scripts/long_run.py`): the recorded value; a setting with none recorded was not passed.
+2. Who wrote the file: `main.py` copied the master config, comments and all, and passed nothing
+   from the top level; `grid_search.py` wrote a plain YAML dump and passed everything.
+
+If neither decides, or the file holds two different values that no record settles and `main.py`
+did not write it, the run is refused before anything is built or written. Put the trained value
+under `policy_params` (leave it out if the policy's default was used) and add the line
+`settings_format: 2`.
 
 `python main.py <base_name>/<params> --game <game>` (or the folder's directory) continues one
 combination; see "Naming an experiment" in the [README](../README.md#naming-an-experiment).

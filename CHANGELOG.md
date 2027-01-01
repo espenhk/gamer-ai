@@ -22,19 +22,29 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - A policy setting written at the top level of a grid config (`population_size`, `eval_episodes`,
   `elite_k`, `alpha`, `n_bins`, `hidden_size`, ...) was used by `grid_search.py` but not when the
   folder was continued with `main.py`, which used the defaults. Saved `training_params.yaml` files
-  now hold the value under `policy_params` as well as at the top level, and folders written before
-  are read the same way by every entry point (the file is not rewritten). A `cmaes` or `lstm` run
-  that was already continued with the defaults is read with the folder's own settings again.
+  now hold the value under `policy_params` as well and are marked `settings_format: 2`. For folders
+  written before, the value comes from the run's own record, else from who wrote the file; the file
+  is not rewritten. A `cmaes` or `lstm` run that was already continued with the defaults is read
+  with the folder's own settings again.
 - `main.py <name>` (training, `--eval`, `--play`, `--bc`, `--restore-discarded`), Atari's and
   SC2's modes, `scripts/long_run.py` and `scripts/run_supervised.py` find the folder of that name
   under any `policy_type` and track, and take a directory. Before, training a name that existed
   under another `policy_type` silently started a new run of the default one.
-  **Changed:** a name with folders under several policy types or tracks is now refused and listed
-  instead of meaning the master config's; `--bc` refuses to overwrite another policy type's champion
-  with a format it cannot read. See "Naming an experiment" in the README.
 - A folder made with `main.py --track` is resumed and evaluated on that track.
-- A top-level `mutation_share` edited in a `genetic` experiment copy now reaches the policy on
-  `main.py` runs (it was ignored, and 1.0 used).
+
+**Changed**
+
+- A name with folders under several policy types or tracks is refused and listed, instead of
+  meaning the master config's.
+- After changing the master config's `policy_type`, reusing a name (for example `smoke`) continues
+  the old run of the old type, with a warning, where it used to start one of the new type. For a
+  new run use another name; `--re-initialize` starts the folder over with its own type.
+- `--track X` is refused when the name exists only on another track under another `policy_type`.
+- An older folder whose trained settings cannot be established is refused, with the keys, both
+  values and how to settle it.
+- A directory of another game's experiment is refused; `--bc` refuses to overwrite another policy
+  type's champion with a format it cannot read; a champion without `training_params.yaml` outside
+  the master config's path is refused.
 
 ### Fixed — data loss: `--re-initialize` deleted the old champion (issue #700)
 

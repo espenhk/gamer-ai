@@ -337,7 +337,8 @@ def resolve_experiment_dir(
         from framework.experiment import ExperimentLookupError, find_experiment, is_directory_argument
 
         try:
-            rel = find_experiment(adapter, experiment, track, base=str(REPO_ROOT)).path
+            # The folder only: main.py reads (or refuses) its settings, after long_run.py restored it.
+            rel = find_experiment(adapter, experiment, track, read_settings=False, base=str(REPO_ROOT)).path
         except ExperimentLookupError as exc:
             if not (missing_ok and is_directory_argument(experiment) and not os.path.exists(REPO_ROOT / experiment)):
                 raise SystemExit(str(exc)) from exc

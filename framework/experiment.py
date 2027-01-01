@@ -7,9 +7,11 @@ means the same to all of them.
 
 **Promoted keys.** A policy setting may sit at the top level of
 ``training_params`` (that is how grid search sweeps it).  The policy reads
-``policy_params`` only, so a saved experiment holds such a value in both
-places: :func:`saved_training_params` writes it, :func:`load_training_params`
-fills it in for folders written before that.
+``policy_params`` only.  :func:`saved_training_params` and
+:func:`new_training_params` write a file that says what the policy gets
+(``settings_format: 2``); for a folder written before that,
+:func:`load_training_params` establishes it from a record and refuses if
+nothing does.  It never guesses.
 
 **Lookup.** :func:`find_experiment` takes a name or a directory.  A name is
 searched for under every policy type and track of the game.
@@ -18,14 +20,19 @@ searched for under every policy type and track of the game.
 from __future__ import annotations
 
 import glob
+import gzip
 import importlib
+import json
 import logging
 import os
+import re
+import shutil
 from dataclasses import dataclass
 from typing import Any
 
 import yaml
 
+from framework.game_adapter import GAME_ADAPTERS
 from framework.policies import POLICY_REGISTRY, BasePolicy
 
 logger = logging.getLogger(__name__)
@@ -170,72 +177,193 @@ def build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
     return params
 
 
-def _with_promoted_params(t: dict[str, Any], *, top_level_wins: bool) -> dict[str, Any]:
-    """*t* with its top-level policy settings also under ``policy_params``.
+#: In a saved ``training_params.yaml``: ``policy_params`` holds every top-level
+#: setting the policy gets, and nothing else is read from the top level.
+SETTINGS_KEY = "settings_format"
+SETTINGS_FORMAT = 2
 
-    Only settings the policy takes are copied: ``mutation_scale`` and
-    ``mutation_share`` are also read by the training loop, and stay top-level
-    only for a policy without them.  Returns *t* itself if nothing changes.
+
+class ExperimentLookupError(ValueError):
+    """No single experiment folder can be chosen or read; the message says why."""
+
+
+class SettingsError(ExperimentLookupError):
+    """Nothing says what the policy in a folder was trained with."""
+
+
+def _top_level_settings(t: dict[str, Any]) -> list[tuple[str, str]]:
+    """``(top-level key, policy_params key)`` of the settings in *t* that its policy takes.
+
+    ``mutation_scale`` and ``mutation_share`` are also read by the training
+    loop, and are no policy setting of a policy without them.
     """
     top = [(tkey, pkey) for tkey, pkey in POLICY_PARAM_MAP.items() if tkey in t]
     if not top:
-        return t
+        return []
     cls = _policy_class(t.get("policy_type", "hill_climbing"))
     takes = cls.VALID_POLICY_PARAMS if cls is not None else frozenset()
-    nested = dict(t.get("policy_params") or {})
-    merged = dict(nested)
-    for tkey, pkey in top:
-        if pkey in takes and (top_level_wins or pkey not in merged):
-            merged[pkey] = t[tkey]
-    if merged == nested:
-        return t
-    return {**t, "policy_params": merged}
+    return [(tkey, pkey) for tkey, pkey in top if pkey in takes]
 
 
 def saved_training_params(t: dict[str, Any]) -> dict[str, Any]:
     """A grid combo *t* as written to an experiment's ``training_params.yaml``.
 
     The top-level keys stay (the training loop, reports and summaries read
-    them); ``policy_params`` gets the same value, which is the one trained.
+    them); ``policy_params`` gets the same value, which is the one trained, and
+    the file is marked.  Returns *t* itself if its policy takes no top-level key.
     """
-    return _with_promoted_params(t, top_level_wins=True)
+    top = _top_level_settings(t)
+    if not top:
+        return t
+    params = {**(t.get("policy_params") or {}), **{pkey: t[tkey] for tkey, pkey in top}}
+    return {**t, "policy_params": params, SETTINGS_KEY: SETTINGS_FORMAT}
 
 
-def load_training_params(path: str) -> dict[str, Any]:
-    """An experiment's ``training_params.yaml``, ready for a ``policy_params`` reader.
+def new_training_params(master_file: str, path: str) -> None:
+    """Start a new ``main.py`` experiment's ``training_params.yaml`` from the master config.
 
-    ``policy_params`` wins over a top-level key of the same setting; a setting
-    found at the top level only (a grid folder written by an earlier version) is
-    filled in.  The file is not changed.
+    A copy, marked if the master has a top-level key its policy takes:
+    ``main.py`` does not pass those on.
     """
+    shutil.copy(master_file, path)
     with open(path) as f:
         t = yaml.safe_load(f) or {}
-    loaded = _with_promoted_params(t, top_level_wins=False)
-    nested = t.get("policy_params") or {}
-    effective = loaded.get("policy_params") or {}
-    added = sorted(k for k in effective if k not in nested)
-    if added:
-        logger.info("%s: policy settings taken from the top level: %s", path, ", ".join(added))
-    for tkey, pkey in POLICY_PARAM_MAP.items():
-        if tkey in t and pkey in nested and nested[pkey] != t[tkey]:
-            logger.info(
-                "%s: the policy gets policy_params.%s=%r, not the top-level %s=%r",
-                path,
-                pkey,
-                nested[pkey],
-                tkey,
-                t[tkey],
-            )
-    return loaded
+    if _top_level_settings(t) and SETTINGS_KEY not in t:
+        with open(path, "a") as f:
+            f.write(f"\n# The policy reads policy_params only.\n{SETTINGS_KEY}: {SETTINGS_FORMAT}\n")
+
+
+def _recorded_params(folder: str, policy_type: str) -> tuple[str, dict[str, Any]] | None:
+    """``(file, training_params)`` as a finished run of *folder* was given them, or None.
+
+    ``experiment_data.json`` is written when a ``grid_search.py`` run returns;
+    the chunk files by each ``scripts/long_run.py`` chunk.  ``main.py`` alone
+    writes neither, and an interrupted first run leaves none.
+    """
+    chunks = sorted(glob.glob(os.path.join(glob.escape(folder), "chunks", "chunk_*.json.gz")))
+    candidates = [os.path.join(folder, "results", name) for name in ("experiment_data.json", "chunk_data.json")]
+    for path in candidates + chunks[-1:]:
+        if not os.path.isfile(path):
+            continue
+        opener = gzip.open if path.endswith(".gz") else open
+        try:
+            with opener(path, "rt", encoding="utf-8") as f:
+                params = json.load(f)["training_params"]
+        except (OSError, EOFError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("Cannot read %s: %s", path, exc)
+            continue
+        if isinstance(params, dict) and params.get("policy_type", "hill_climbing") == policy_type:
+            return path, params
+    return None
+
+
+def _comments(text: str) -> set[str]:
+    found = (re.search(r"(?:^|\s)#\s*(.*\S)", line) for line in text.splitlines())
+    return {m.group(1) for m in found if m and len(m.group(1)) >= 8}
+
+
+def _made_by(text: str, t: dict[str, Any], master_file: str) -> str | None:
+    """``"main"`` or ``"grid"``: which entry point wrote this unmarked file, if that shows.
+
+    ``main.py`` copies the master config, comments included; ``grid_search.py``
+    writes ``yaml.dump`` of the combination, which has none.  A dump that holds
+    every master key may also be a rewritten copy, so it says nothing.
+    """
+    with open(master_file) as f:
+        master_text = f.read()
+    comments = _comments(text)
+    if len(comments & _comments(master_text)) >= 2:
+        return "main"
+    if comments or text != yaml.dump(t, default_flow_style=False, sort_keys=False):
+        return None
+    if set(yaml.safe_load(master_text)) - {"policy_params"} <= set(t):
+        return None
+    return "grid"
+
+
+def load_training_params(path: str, master_file: str) -> dict[str, Any]:
+    """An experiment's ``training_params.yaml``, ready for a ``policy_params`` reader.
+
+    What the policy gets for a setting that is at the top level is decided, in
+    this order, by:
+
+    1. ``settings_format: 2``: ``policy_params`` is all of it.
+    2. The parameters a finished run recorded (:func:`_recorded_params`): its
+       value; none recorded means none was passed.
+    3. Who wrote the file (:func:`_made_by`): ``main.py`` passed nothing from
+       the top level, ``grid_search.py`` passed all of it.
+
+    Raises :class:`SettingsError` when none of these decides, including two
+    different values that no record settles and ``main.py`` did not write.
+    The file is not changed.
+    """
+    with open(path) as f:
+        text = f.read()
+    t = yaml.safe_load(text) or {}
+    top = _top_level_settings(t)
+    if not top:
+        return t
+    nested = dict(t.get("policy_params") or {})
+    if t.get(SETTINGS_KEY, 0) >= SETTINGS_FORMAT:
+        for tkey, pkey in top:
+            if nested.get(pkey) != t[tkey]:
+                logger.info("%s: top-level %s=%r is not passed to the policy", path, tkey, t[tkey])
+        return t
+
+    params = dict(nested)
+    unsettled = []
+    record = _recorded_params(os.path.dirname(path) or ".", t.get("policy_type", "hill_climbing"))
+    if record is not None:
+        record_file, recorded = record
+        trained = recorded.get("policy_params") or {}
+        for tkey, pkey in top:
+            if pkey not in trained:
+                continue
+            value = trained[pkey]
+            if pkey in nested and value not in (nested[pkey], t[tkey]):
+                unsettled.append(
+                    f"{tkey} is {t[tkey]!r} at the top level, policy_params.{pkey} is {nested[pkey]!r}, "
+                    f"and {record_file} recorded {value!r}"
+                )
+            params[pkey] = value
+        source = record_file
+    else:
+        made_by = _made_by(text, t, master_file)
+        source = f"a file written by {'main.py' if made_by == 'main' else 'grid_search.py'}"
+        for tkey, pkey in top if made_by != "main" else []:
+            if pkey in nested:
+                if nested[pkey] != t[tkey]:
+                    unsettled.append(
+                        f"{tkey} is {t[tkey]!r} at the top level and policy_params.{pkey} is {nested[pkey]!r}"
+                    )
+            elif made_by == "grid":
+                params[pkey] = t[tkey]
+            else:
+                unsettled.append(
+                    f"{tkey}={t[tkey]!r} is at the top level only; a grid search would have passed it to the "
+                    "policy, main.py would not, and the file does not show which wrote it"
+                )
+    if unsettled:
+        raise SettingsError(
+            f"Cannot tell what the policy in {path} was trained with:"
+            + "".join(f"\n  {line}" for line in unsettled)
+            + "\nPut the trained value under policy_params (leave it out if the policy's default was used) "
+            f"and add the line '{SETTINGS_KEY}: {SETTINGS_FORMAT}' to the file."
+        )
+    if params == nested:
+        return t
+    logger.info(
+        "%s: policy settings according to %s: %s",
+        path,
+        source,
+        ", ".join(f"{k}={v!r}" for k, v in params.items() if k not in nested or nested[k] != v),
+    )
+    return {**t, "policy_params": params}
 
 
 # ---------------------------------------------------------------------------
 # Finding an experiment
 # ---------------------------------------------------------------------------
-
-
-class ExperimentLookupError(ValueError):
-    """No single experiment folder can be chosen; the message says why."""
 
 
 @dataclass(frozen=True)
@@ -248,6 +376,10 @@ class Experiment:
     #: when its ``training_params.yaml`` does not say (``main.py --track`` is not saved).
     track: str | None
     exists: bool
+    #: The master configs may be copied into it: it is where a new run of this name goes.
+    may_start: bool = False
+    #: :func:`load_training_params` of an existing folder, None for one without the file.
+    params: dict[str, Any] | None = None
 
 
 def _is_experiment(path: str) -> bool:
@@ -279,8 +411,11 @@ def _folder_track(adapter: Any, path: str, track: str | None, base: str) -> str 
     params_file = os.path.join(path, "training_params.yaml")
     if track or not os.path.isfile(params_file):
         return track
-    with open(params_file) as f:
-        params = yaml.safe_load(f) or {}
+    try:
+        with open(params_file) as f:
+            params = yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError):
+        return None  # whoever reads the settings says so; long_run.py restores such a file
     parts = os.path.abspath(path).split(os.sep)
     game = os.path.basename(_game_root(adapter, params))
     # .../experiments/<game>/<policy_type>/<track>/<name...>
@@ -308,8 +443,40 @@ def is_directory_argument(experiment: str) -> bool:
     return os.path.isabs(experiment) or experiment.replace(os.sep, "/").split("/")[0] in (".", "..", "experiments")
 
 
+#: ``experiments/<dir>`` names that differ from their ``--game``.
+_GAME_DIRS = {"assetto_corsa": "assetto"}
+
+
+def _check_game(adapter: Any, path: str) -> None:
+    """Refuse a directory that holds another game's experiment."""
+    game = None
+    for full in (os.path.abspath(path), os.path.realpath(path)):
+        parts = full.split(os.sep)
+        for i in range(len(parts) - 2, -1, -1):
+            if parts[i] == "experiments":
+                name = _GAME_DIRS.get(parts[i + 1], parts[i + 1])
+                if name in GAME_ADAPTERS and name != adapter.name:
+                    raise ExperimentLookupError(
+                        f"{path} is a {name} experiment, not a {adapter.name} one: pass --game {name}."
+                    )
+                game = name if name == adapter.name else game
+                break
+    if game is None and os.path.isfile(os.path.join(path, "training_params.yaml")):
+        with open(os.path.join(path, "training_params.yaml")) as f:
+            saved = str((yaml.safe_load(f) or {}).get("game") or "")
+        saved = _GAME_DIRS.get(saved, saved)
+        if saved and saved != adapter.name:
+            raise ExperimentLookupError(f"{path} was saved by --game {saved}, not {adapter.name}: pass --game {saved}.")
+
+
 def find_experiment(
-    adapter: Any, experiment: str, track: str | None, *, must_exist: bool = False, base: str = ""
+    adapter: Any,
+    experiment: str,
+    track: str | None,
+    *,
+    must_exist: bool = False,
+    read_settings: bool = True,
+    base: str = "",
 ) -> Experiment:
     """Resolve *experiment*, a name or the path of an experiment directory.
 
@@ -318,11 +485,26 @@ def find_experiment(
     listed.  Without a match the run is new, in the folder the master config
     gives; ``must_exist`` (evaluation and the like) refuses instead.
     *base* is the directory that holds ``experiments/``, default the current one.
+
+    Everything that can refuse an existing folder is checked here, before a
+    caller writes to it; ``read_settings=False`` (nothing is built from it)
+    leaves its settings unread.
     """
+    master_file = os.path.join(base, adapter.config_dir, "training_params.yaml")
+
+    def _opened(path: str, name: str, *, may_start: bool) -> Experiment:
+        params_file = os.path.join(path, "training_params.yaml")
+        params = None
+        if read_settings and os.path.isfile(params_file):
+            params = load_training_params(params_file, master_file)
+        folder_track = _folder_track(adapter, path, track, base)
+        return Experiment(path, name, folder_track, True, may_start, params)
+
     for path in (experiment, os.path.join(base, experiment)):
         if os.path.isfile(os.path.join(path, "training_params.yaml")):
             path = os.path.normpath(path)
-            return Experiment(path, os.path.basename(path), _folder_track(adapter, path, track, base), True)
+            _check_game(adapter, path)
+            return _opened(path, os.path.basename(path), may_start=False)
         if os.path.isdir(path) and (os.path.isabs(experiment) or os.sep in experiment):
             runs = _runs_in(path)
             if runs:
@@ -370,8 +552,18 @@ def find_experiment(
             f"{groups[0]} is a grid-search folder holding several runs; pass one of:{_listing(_runs_in(groups[0]))}"
         )
     if found:
+        _check_game(adapter, found[0])
+        at_default = os.path.realpath(found[0]) == os.path.realpath(default)
+        if not at_default and not os.path.isfile(os.path.join(found[0], "training_params.yaml")):
+            raise ExperimentLookupError(
+                f"{found[0]} holds a saved policy but no training_params.yaml, so its policy_type is unknown. "
+                "Restore that file, or use another name."
+            )
         logger.info("Using the existing experiment %s", found[0])
-        return Experiment(found[0], experiment, _folder_track(adapter, found[0], track, base), True)
+        result = _opened(found[0], experiment, may_start=at_default)
+        if not must_exist and result.params is not None:
+            _warn_policy_type(result, master)
+        return result
 
     if elsewhere:
         master_policy = os.path.basename(os.path.dirname(adapter.experiment_dir_root(master, track)))
@@ -385,4 +577,19 @@ def find_experiment(
         logger.info("New run on %s; runs of the same name elsewhere:%s", track, _listing(elsewhere))
     if must_exist and not os.path.isdir(default):
         raise ExperimentLookupError(f"Experiment directory not found: no experiment named {experiment!r} under {root}.")
-    return Experiment(os.path.normpath(default), experiment, track, os.path.isdir(default))
+    return Experiment(os.path.normpath(default), experiment, track, os.path.isdir(default), may_start=True)
+
+
+def _warn_policy_type(found: Experiment, master: dict) -> None:
+    policy_type = (found.params or {}).get("policy_type", "hill_climbing")
+    master_type = master.get("policy_type", "hill_climbing")
+    if policy_type != master_type:
+        logger.warning(
+            "Continuing %s, a %r run, although the master config's policy_type is %r. For a new %r run use "
+            "another name; --re-initialize starts this folder over, still as %r.",
+            found.path,
+            policy_type,
+            master_type,
+            master_type,
+            policy_type,
+        )

@@ -134,6 +134,13 @@ or a directory.
 - A folder made with `--track` is resumed on that track, although its `training_params.yaml` does
   not record it. (A map edited in the experiment copy of a folder on the master's track still
   applies.)
+- A folder found elsewhere than the master config's own path needs its `training_params.yaml` and
+  `reward_config.yaml`; master configs are never copied into it.
+- A directory under `experiments/<another game>/` is refused, naming the `--game` it belongs to.
+- Continuing a run of another `policy_type` than the master config's logs a warning. For a new run
+  use another name (`--re-initialize` starts the folder over with its own `policy_type`).
+- A folder written by an earlier version whose settings cannot be established is refused; see
+  [Policy settings at the top level](docs/grid_search.md#policy-settings-at-the-top-level).
 - `--bc` refuses to write over the saved policy of another `policy_type` in a format that policy
   cannot read, unless `--re-initialize` moves it aside first.
 

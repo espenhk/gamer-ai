@@ -17,7 +17,9 @@ import numpy as np
 import yaml
 
 import games.sc2.adapter as sc2_adapter
+import games.sc2.analytics as sc2_analytics
 import games.sc2.client as sc2_client
+import games.sc2.eval as sc2_eval
 import grid_search
 from framework.policies import trainer_state_path
 from framework.training import _run_episode
@@ -318,6 +320,18 @@ class TestClientAndEnv(_FakeGameCase):
         counts = result.info["episode_action_counts"]
         names = result.info["episode_action_name_map"]
         self.assertEqual({names[k]: v for k, v in counts.items()}, {"spread": 6, "attack_baneling": 3})
+        # The plots label the ids with the order names, not with a function's.
+        labels = {sc2_analytics._action_label(k) for k in counts}
+        self.assertEqual(labels, {"spread", "attack_baneling"})
+
+    def test_the_eval_loop_counts_orders(self):
+        self.start(steps=3)
+        policy = per_unit.SC2PerUnitPolicy(weights=per_unit.reference_weights(MIXED))
+        with mock.patch("builtins.print"):
+            result = sc2_eval._run_episode(self.env, policy, 1, 1)
+            sc2_eval._print_aggregate_summary([result], result["action_counts"])
+        self.assertEqual(dict(result["action_counts"]), {"spread": 6, "attack_baneling": 3})
+        self.assertEqual(result["substitution_count"], 0)
 
     def test_state_does_not_grow(self):
         self.start()

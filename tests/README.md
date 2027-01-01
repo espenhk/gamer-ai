@@ -1338,7 +1338,7 @@ Stand-in `pysc2.lib.actions` (with `RAW_FUNCTIONS`) and a stand-in raw game.
 - unit view: rows in tag order with zero padding and a row cap; distances, counts and flags relative to each unit; absent things flagged and read far
 - orders: each attack order's target, focus-fire ranking, retreat and spread points, wall fallback, units on one spot
 - policy: 147 weights; two units get different orders from the same weights, one row at a time or all at once; unusable orders never picked; save / load / pickle; foreign files and references refused
-- client and env: one raw command per unit in one step; screen actions send nothing; the training loop plays an episode and reports order counts; no state grows; only `per_unit` asks PySC2 for raw actions, other presets' interface arguments are unchanged; unsupported modes refused
+- client and env: one raw command per unit in one step; screen actions send nothing; the training loop and the `--eval` loop play an episode and report order counts; no state grows; only `per_unit` asks PySC2 for raw actions, other presets' interface arguments are unchanged; unsupported modes refused
 - trainers: `sc2_cmaes` starts at a reference, saves, resumes and is loaded by the champion loader; `sc2_genetic` likewise
 - the committed long-run grid config is one combination starting at its reference; the adapter refuses per-unit control and `fn_subset` for policy types that cannot use them
 

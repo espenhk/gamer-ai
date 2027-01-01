@@ -712,7 +712,17 @@ back from them scored lower on the tuning seeds (124 to 160 against 310, 20
 episodes each). A human scores about 700.
 
 The references were chosen on other seeds (200000..200019), so the 100 seeds
-above played no part in picking them. `--eval` and `benchmark score` play a saved
+above played no part in picking them.
+
+**Long run** (`config/long_cmaes_dzb_per_unit.yaml`: `sc2_cmaes` from
+`spread_focus`, population 24, 4 episodes per candidate, 20 confirmation
+episodes, 3 game workers, up to 350 generations). Measured in a trial of five
+generations on a 4-core machine through `scripts/long_run.py` (three, a
+snapshot, then a resume for two): about 3 minutes a generation and 5 when a new
+champion is confirmed, so 350 generations are about 18 to 25 hours. Episodes get
+longer as play improves, so expect the upper end. The trial's champion scored
+449.9 ± 18.0 on seeds 100000..100019, where `spread_focus` scores 292.9 (paired
+difference +157 ± 31); its search centre scored 345.7. `--eval` and `benchmark score` play a saved
 per-unit champion; `--play` does not.
 
 ### Which policies can use which action set
@@ -731,7 +741,8 @@ one reward.
 
 ### Action sets compared on `CollectMineralShards` (issue #649)
 
-@@COMPARISON@@
+The three action sets of #649 (444, 588 and 1,344 weights) are being compared
+at equal budget; the table is added here before merge.
 
 ## Rewards
 

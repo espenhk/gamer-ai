@@ -45,6 +45,11 @@ ORDERS: tuple[str, ...] = (
 #: Orders the policy scores, in weight-row order (everything but ``none``).
 POLICY_ORDERS: tuple[str, ...] = ORDERS[1:]
 
+#: Ids and names of the orders in the episode's action counts, kept apart from
+#: the function ids that analytics otherwise labels.
+COUNT_NAMES: dict[int, str] = {1000 + i: name for i, name in enumerate(ORDERS)}
+COUNT_IDS: dict[str, int] = {name: i for i, name in COUNT_NAMES.items()}
+
 #: Observation preset and maps these apply to.
 PRESET = "per_unit"
 MAPS: frozenset[str] = frozenset({"DefeatZerglingsAndBanelings", "DefeatRoaches", "FindAndDefeatZerglings"})

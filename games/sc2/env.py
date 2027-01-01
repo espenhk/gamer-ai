@@ -444,9 +444,9 @@ class SC2Env(BaseGameEnv):
         #    reflects intent rather than intermediate select_* injections
         #    from the deferred-action resolver (issue #383).
         if self._per_unit:
-            # Units sent each order; ids index per_unit.ORDERS.
+            # Units sent each order.
             for name, count in self._client.last_orders.items():
-                code = per_unit.ORDERS.index(name)
+                code = per_unit.COUNT_IDS[name]
                 self._ep_action_counts[code] = self._ep_action_counts.get(code, 0) + count
         elif getattr(self._client, "last_was_deferred", False):
             pass  # already counted when the policy first requested this action
@@ -520,10 +520,8 @@ class SC2Env(BaseGameEnv):
                     **dict.fromkeys(ATTACK_TARGET_FUNCTION_IDS, "attack"),
                 }
             if self._per_unit:
-                names = dict(enumerate(per_unit.ORDERS))
-                categories = {
-                    i: "attack" if name.startswith("attack_") else "move" for i, name in enumerate(per_unit.ORDERS)
-                }
+                names = per_unit.COUNT_NAMES
+                categories = {i: "attack" if name.startswith("attack_") else "move" for i, name in names.items()}
             info["episode_action_name_map"] = names
             info["episode_action_category_map"] = categories
             info["episode_xy_hist"] = self._ep_xy_hist.tolist()

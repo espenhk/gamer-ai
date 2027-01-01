@@ -11,7 +11,7 @@ training_params:
   map_name: DefeatZerglingsAndBanelings
   policy_type: sc2_cmaes
   obs_spec_preset: per_unit
-  n_sims: 300
+  n_sims: 350
   population_size: 24
   initial_sigma: 0.3
   eval_episodes: 4

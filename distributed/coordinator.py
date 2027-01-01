@@ -83,6 +83,11 @@ _MAX_ERROR_CHARS = 500
 #: has sent a request for this long (an idle worker polls every 5 s).
 LOCAL_EXIT_GRACE_S = 30.0
 
+#: After the last combo, how long wait_for_all goes on answering so that other
+#: workers see "complete" and exit 0; longer than a worker's 5 s poll interval.
+COMPLETE_LINGER_S = 7.0
+_MAX_UNTOLD = 100  # cap on the worker ids remembered for that
+
 #: Seconds between "waiting for workers" log lines while none is connected.
 _WAITING_LOG_S = 60.0
 
@@ -122,6 +127,7 @@ class Coordinator:
         refusal_timeout: float = 600.0,
         worker_idle_timeout: float | None = None,
         local_workers_running: Callable[[], bool | None] | None = None,
+        local_worker_ids: frozenset[str] = frozenset(),
     ) -> None:
         """See ``docs/distributed.md`` for when ``wait_for_all`` gives up.
 
@@ -147,6 +153,8 @@ class Coordinator:
         self._refusal_timeout = refusal_timeout
         self._worker_idle_timeout = worker_idle_timeout
         self._local_workers_running = local_workers_running
+        self._local_worker_ids = local_worker_ids  # stopped by their parent, so not lingered for
+        self._untold: set[str] = set()  # other workers not yet told the grid is complete
         self._refused: dict[str, int] = {}  # name → dispatches refused, which are not attempts
         self._refusals: dict[str, str] = {}  # worker id → reason; capped at _MAX_REFUSERS
         self._refusing_since: float | None = None  # first refusal since a worker last showed it can run
@@ -348,7 +356,17 @@ class Coordinator:
                     quiet,
                     "no time limit" if limit is None else f"giving up at {limit:g} s",
                 )
+        self._linger()
         return self.results()
+
+    def _linger(self) -> None:
+        """Wait, at most ``COMPLETE_LINGER_S``, until every other worker has seen the grid complete."""
+        deadline = time.monotonic() + COMPLETE_LINGER_S
+        while time.monotonic() < deadline:
+            with self._lock:
+                if len(self._results) + len(self._failed) < self._total or not self._untold:
+                    return
+            time.sleep(0.1)
 
     def _wait_poll_s(self) -> float:
         limits = [LOCAL_EXIT_GRACE_S, self._refusal_timeout, self._worker_idle_timeout or LOCAL_EXIT_GRACE_S]
@@ -380,8 +398,14 @@ class Coordinator:
 
     def _note_contact(self, handler: Any) -> None:
         # Only workers send X-Worker-Id; a curl of /status must not keep the grid waiting.
-        if handler.headers.get("X-Worker-Id") is not None:
-            self._last_contact = time.monotonic()
+        worker_id = handler.headers.get("X-Worker-Id")
+        if worker_id is None:
+            return
+        self._last_contact = time.monotonic()
+        if worker_id not in self._local_worker_ids:
+            with self._lock:
+                if len(self._untold) < _MAX_UNTOLD:
+                    self._untold.add(worker_id)
 
     def failed_runs(self) -> dict[str, str]:
         """Combos that exhausted ``max_attempts``, mapped to their last failure reason."""
@@ -1179,6 +1203,7 @@ class Coordinator:
         dispatch cannot be mistaken for one of the next.
         """
         self._refused[spec.name] = self._refused.get(spec.name, 0) + 1
+        self._untold.discard(worker_id)  # it exits after refusing
         if worker_id in self._refusals or len(self._refusals) < _MAX_REFUSERS:
             self._refusals[worker_id] = reason.removeprefix(_REFUSAL_ERROR_PREFIX).strip()[:_MAX_REFUSAL_CHARS]
         if self._refusing_since is None:
@@ -1187,7 +1212,11 @@ class Coordinator:
         return "re-queued, a refusal does not use an attempt"
 
     def _handle_get_status(self, handler: Any) -> None:
-        handler._send_json(200, self._build_status_payload())
+        status = self._build_status_payload()
+        handler._send_json(200, status)
+        if status["done"] >= status["total"]:
+            with self._lock:
+                self._untold.discard(handler.headers.get("X-Worker-Id"))
 
     # ------------------------------------------------------------------
     # Heartbeat monitor

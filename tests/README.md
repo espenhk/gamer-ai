@@ -539,10 +539,11 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_distributed_waiting.py — when a distributed run stops waiting (issues #737, #747)
 
 - local workers that exit before taking work end the grid with their exit code and last stderr lines (still shown as they arrive); results that had arrived are saved
-- the coordinator keeps waiting: with no local worker started, while a remote worker polls, while a combination is in progress, while a local worker runs; a dead worker's combination is re-queued and then given up on
+- the coordinator keeps waiting: with no local worker started, while a remote worker polls, while a combination is in progress, while a local worker runs; the 30 s for another worker start when the local ones exit; a refusal gives up on nothing while another worker runs a combination; a dead worker's combination is re-queued and then given up on
 - `worker_idle_timeout` ends a wait that no worker joins (a `/status` request without `X-Worker-Id` does not count)
 - a worker gives up after 60 failed polls (connection refused or error status; an answered poll restarts the count; `0` never), and the CLI exits 1
 - `--refusal-timeout` / `--worker-idle-timeout` and their `distribute.*` keys reach the run
+- a worker polling when the grid completes exits normally; the coordinator lingers for it at most `COMPLETE_LINGER_S`, and not at all for local workers
 - the kept stderr is bounded
 - every wait in the file has a limit; coordinators and workers run on free loopback ports
 

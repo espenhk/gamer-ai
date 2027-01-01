@@ -76,8 +76,11 @@ def coordinators(monkeypatch):
         coord.stop()
 
 
-def _coordinator(n_combos: int = 1, **kwargs) -> Coordinator:
-    combos = [ComboSpec(name=f"c{i}", track="", training_params={}, reward_params={}) for i in range(n_combos)]
+def _coordinator(n_combos: int = 1, bc_files: dict[str, str] | None = None, **kwargs) -> Coordinator:
+    combos = [
+        ComboSpec(name=f"c{i}", track="", training_params={}, reward_params={}, bc_files=bc_files)
+        for i in range(n_combos)
+    ]
     coord = Coordinator(combos, token=_TOKEN, port=0, bind_host="127.0.0.1", **kwargs)
     coord.start()
     return coord
@@ -185,6 +188,7 @@ def test_without_local_workers_it_waits_for_one_to_join(grace, coordinators):
     assert not wait.ended_within(3 * _GRACE_S)
     name = json.loads(_request(coord, "/work"))["name"]
     _request(coord, "/result", _result(name))
+    _request(coord, "/status")  # sees the grid complete, so there is no one to linger for
     assert wait.ended_within(_BOUND_S)
     assert [n for n, _ in wait.result] == ["c0"]
 
@@ -216,6 +220,31 @@ def test_a_connected_remote_worker_keeps_it_waiting(grace, coordinators):
     assert isinstance(wait.error, coordinator_module.NoWorkersError)
 
 
+def test_the_wait_for_another_worker_starts_when_the_local_ones_exit(grace, coordinators):
+    local_running = threading.Event()
+    local_running.set()
+    coord = _coordinator(local_workers_running=local_running.is_set)
+    wait = _Background(coord.wait_for_all)
+    assert not wait.ended_within(2 * _GRACE_S)  # starting up for longer than the grace period
+
+    local_running.clear()
+
+    assert not wait.ended_within(0.6 * _GRACE_S)
+    assert wait.ended_within(_BOUND_S)
+    assert isinstance(wait.error, coordinator_module.NoWorkersError)
+
+
+def test_a_refusal_does_not_give_up_while_another_worker_runs(coordinators):
+    coord = _coordinator(2, bc_files={"policy_weights.yaml": "x"}, refusal_timeout=1.0)
+    name = json.loads(_request(coord, "/work", worker_id="bad"))["name"]
+    _request(coord, "/fail", {"name": name, "error": "no weights", "refused": True}, worker_id="bad")
+    _request(coord, "/work", worker_id="good")  # then silent: no heartbeat yet
+    wait = _Background(coord.wait_for_all)
+
+    assert not wait.ended_within(3.0)
+    assert coord.failed_runs() == {}
+
+
 def test_a_combination_in_progress_keeps_it_waiting(grace, coordinators):
     coord = _coordinator(local_workers_running=lambda: False)
     _request(coord, "/work")  # then silent, well within the heartbeat timeout
@@ -238,6 +267,52 @@ def test_a_running_local_worker_keeps_it_waiting(grace, coordinators):
     wait = _Background(coord.wait_for_all)
 
     assert not wait.ended_within(3 * _GRACE_S)
+
+
+def test_a_worker_polling_when_the_grid_completes_exits_normally(tmp_path, coordinators):
+    assert coordinator_module.COMPLETE_LINGER_S > worker._POLL_RETRY_S
+    coord = _coordinator(local_worker_ids=frozenset({"local-1"}))
+    name = json.loads(_request(coord, "/work", worker_id="local-1"))["name"]
+    run = _Background(
+        worker.run_worker,
+        f"http://127.0.0.1:{coord.port}",
+        _TOKEN,
+        "remote",
+        heartbeat_interval=60.0,
+        no_interrupt=True,
+        re_initialize=False,
+        pending_dir=str(tmp_path / "pending"),
+    )
+    assert not run.ended_within(1.0)  # waiting for a re-queue
+
+    def finish_and_stop():  # as grid_search does: the server is gone once wait_for_all returns
+        coord.wait_for_all()
+        coord.stop()
+
+    wait = _Background(finish_and_stop)
+    _request(coord, "/result", _result(name), worker_id="local-1")
+
+    assert wait.ended_within(coordinator_module.COMPLETE_LINGER_S + 1.0)
+    assert run.ended_within(_BOUND_S) and run.error is None
+
+
+def test_no_linger_when_only_local_workers_connected(coordinators):
+    coord = _coordinator(local_worker_ids=frozenset({"local-1"}))
+    name = json.loads(_request(coord, "/work", worker_id="local-1"))["name"]
+    _request(coord, "/result", _result(name), worker_id="local-1")
+
+    assert _Background(coord.wait_for_all).ended_within(1.0)
+
+
+def test_the_linger_for_a_vanished_worker_is_bounded(monkeypatch, coordinators):
+    monkeypatch.setattr(coordinator_module, "COMPLETE_LINGER_S", 1.5)
+    coord = _coordinator()
+    name = json.loads(_request(coord, "/work"))["name"]
+    _request(coord, "/result", _result(name))  # and is never heard from again
+    wait = _Background(coord.wait_for_all)
+
+    assert not wait.ended_within(1.0)
+    assert wait.ended_within(_BOUND_S)
 
 
 def test_the_kept_stderr_of_a_worker_is_bounded(capfd):

@@ -428,7 +428,7 @@ def run_worker(
                         s.get("done", 0),
                         s.get("total", 0),
                     )
-                    time.sleep(5)
+                    time.sleep(_POLL_RETRY_S)
                     continue
             except PermissionError:
                 raise

@@ -77,10 +77,12 @@ summary. Run the grid again to finish it.
 **A worker without a coordinator.** A worker gives up after
 `--max-failed-polls` consecutive polls of `GET /work` that got no answer or an
 error status (default `60` polls 5 s apart, about five minutes, longer if requests
-time out; `0` retries forever) and exits non-zero. A worker that you started
-yourself and that was between polls when the grid finished ends this way too, as
-the coordinator is gone by its next poll. Results it had not delivered stay in
+time out; `0` retries forever) and exits non-zero. A finished grid does not
+end that way: the coordinator goes on answering for up to 7 s, until every worker
+that is not local has seen it complete, so those exit 0. Results it had not delivered stay in
 `experiments/_distributed_pending/`.
+Give a worker that is started at boot (such as the Azure `GamerAI-Setup` task)
+`--max-failed-polls 0`, so that it waits for a coordinator started later by hand.
 
 **SC2 map-access gate.** When several PySC2 binaries boot on one host,
 `SC2Env` construction is serialised through a cross-process gate enforcing

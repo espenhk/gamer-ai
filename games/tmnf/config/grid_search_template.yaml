@@ -55,4 +55,6 @@ reward_params:
 #   max_attempts: 3           # dispatches per combo before it is recorded as failed (default: 3)
 #   local_workers: 1          # local workers on the driver node (default: 1)
 #   local_worker_stagger: 5.0 # seconds between local worker launches (default: 5.0)
+#   refusal_timeout: 600      # seconds to wait after a BC-files refusal (default: 600)
+#   worker_idle_timeout: 0    # stop when no worker is connected this long; 0 = off (default: 0)
 #   allow_non_lan: false      # true = allow public/non-LAN worker source IPs

@@ -25,7 +25,10 @@ formatting, internal refactors with no behaviour change — can be skipped.
   is saved; `grid_search.py` exits non-zero. Without local workers it waits as before, and logs that
   it is waiting. New `--worker-idle-timeout` (`distribute.worker_idle_timeout`, off by default).
 - A worker that cannot reach the coordinator gives up after `--max-failed-polls` polls (default 60,
-  about 5 minutes; `0` retries forever) and exits non-zero.
+  about 5 minutes; `0` retries forever) and exits non-zero. Give workers started at boot
+  `--max-failed-polls 0` (the Azure examples now do).
+- A finished grid's coordinator goes on answering for up to 7 s, until the workers that are not
+  local have seen it complete, so that they exit 0.
 - A worker's refusal for missing or different BC warm-start files no longer uses one of the
   combination's `max_attempts`. If no worker runs anything for `--refusal-timeout`
   (`distribute.refusal_timeout`, default 600 s) after a refusal, the queued combinations fail,

@@ -1311,6 +1311,7 @@ def _run_distributed(
         refusal_timeout=refusal_timeout,
         worker_idle_timeout=worker_idle_timeout,
         local_workers_running=local_workers_running,
+        local_worker_ids=frozenset(f"local-{i + 1}" for i in range(local_workers)),
     )
     no_workers: str | None = None
     try:

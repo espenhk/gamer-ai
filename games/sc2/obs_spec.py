@@ -19,7 +19,7 @@ into one of six preset specs (issue #126, #637, #641, #649):
     ``obs.observation["alerts"]``, non-zero when under major attack).
     Default for 1v1 ladder play.
 
-``SC2_RICH_OBS_SPEC``     (~100 dims)
+``SC2_RICH_OBS_SPEC``     (323 dims)
     Full superset for research experiments: everything in the ladder spec plus
     8 per-unit-type counts, per-quadrant screen counts of self / enemy,
     top-3 closest enemies (rel_x, rel_y, hp_ratio), available-actions binary

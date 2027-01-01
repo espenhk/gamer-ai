@@ -21,6 +21,11 @@ Framework policies live in `framework/policies.py`, with additional game-specifi
 | `cnn` | `CNNEvolutionPolicy` | Pure-numpy CNN (2 conv layers + adaptive pool + FC trunk) with a `tanh` Box-action head, evolved by isotropic ES (`LOOP_TYPE = "cmaes"`). Needs dict observations `{"flat", "spatial"}`; `framework/cnn_policy.py`, shared with `sc2_cnn`. Rejected on SC2. |
 | `cnn_discrete` | `CNNDiscreteEvolutionPolicy` | Same CNN/ES as `cnn` but with an argmax head over the game's `discrete_actions` (emits the chosen row), for `Discrete(N)` pixel games such as ViZDoom. `policy_params`: `population_size`, `initial_sigma`, `eval_episodes`, `conv1_out`, `conv2_out`, `pool_h`, `pool_w`, `kernel`, `fc_dim`; the game adapter injects `_n_channels`. |
 
+**Discrete action sets.** On Atari, `hill_climbing`, `neural_net`, `genetic`, `cmaes` and `lstm`
+have one output per action and send the highest one
+([score head](../framework/policies.md#score-head-one-output-per-action)); elsewhere they emit the
+values described in each game's README.
+
 **Gradient deep-RL policies (Stable-Baselines3-backed).** These wrap SB3 /
 SB3-Contrib algorithms behind `BasePolicy` and share `LOOP_TYPE = "sb3"` (SB3
 owns its own training loop, driven by `framework/sb3_support.py`).  They live in

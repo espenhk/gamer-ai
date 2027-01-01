@@ -16,9 +16,9 @@ def eval_atari(experiment_name: str, args) -> None:
     from framework.experiment import ExperimentLookupError, find_experiment
     from framework.obs_fingerprint import check_io_encoding, check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
-    from games.atari.actions import DISCRETE_ACTIONS, io_encoding_for
+    from games.atari.actions import DISCRETE_ACTIONS, SCORE_HEAD_POLICY_TYPES, io_encoding_for, score_head_actions
     from games.atari.adapter import AtariAdapter
-    from games.atari.env import make_env
+    from games.atari.env import legal_action_count, make_env
     from games.atari.obs_spec import ATARI_OBS_SPEC
 
     adapter = AtariAdapter()
@@ -53,10 +53,11 @@ def eval_atari(experiment_name: str, args) -> None:
     if io_encoding is not None:
         check_io_encoding(weights_file, io_encoding)
     check_obs_fingerprint(weights_file, ATARI_OBS_SPEC)
+    score_head = policy_type in SCORE_HEAD_POLICY_TYPES
     policy = policy_cls._construct_or_resume(
         obs_spec=ATARI_OBS_SPEC,
         head_names=["action"],
-        discrete_actions=DISCRETE_ACTIONS,
+        discrete_actions=score_head_actions(legal_action_count(map_name)) if score_head else DISCRETE_ACTIONS,
         weights_file=weights_file,
         policy_params=policy_params,
         re_initialize=False,
@@ -82,6 +83,7 @@ def eval_atari(experiment_name: str, args) -> None:
         max_episode_time_s=max_episode_time_s,
         render_mode="human",
         row_actions=io_encoding is None,
+        centre_obs=score_head,
     )
 
     scores: list[float] = []

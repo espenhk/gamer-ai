@@ -803,5 +803,138 @@ class TestTrainRLSelfPlayModes(unittest.TestCase):
         self._run_with_mode("top_n")
 
 
+# ---------------------------------------------------------------------------
+# Each player's state is its own (issue #654)
+# ---------------------------------------------------------------------------
+
+
+class _Fn:
+    def __init__(self, fn_id):
+        self.id = fn_id
+
+
+class _Functions:
+    no_op = _Fn(0)
+    select_army = _Fn(7)
+    select_point = _Fn(2)
+    select_idle_worker = _Fn(6)
+    Move_screen = _Fn(331)
+    Attack_screen = _Fn(12)
+    Train_Marine_quick = _Fn(477)
+
+
+class _Call:
+    def __init__(self, function, args):
+        self.function = function
+        self.args = args
+
+
+class _PlayerTimeStep:
+    """One player's timestep: what PySC2 offers it and what it sees."""
+
+    UNITS = {18: "CommandCenter", 21: "Barracks", 45: "SCV"}
+
+    def __init__(self, available=(0, 331, 12), units=(45,), score=0.0, seen_columns=0):
+        rows = np.zeros((len(units), 30), dtype=np.int32)
+        for i, unit_id in enumerate(units):
+            rows[i, 0], rows[i, 1] = unit_id, 1
+        minimap = np.zeros((6, 4, 4), dtype=np.int32)
+        minimap[1, :, :seen_columns] = 2  # visibility_map
+        self.observation = {
+            "available_actions": np.array(available),
+            "feature_units": rows,
+            "single_select": np.array([[45, 1]]),  # an SCV is already selected
+            "feature_minimap": minimap,
+            "score_cumulative": np.array([score]),
+        }
+        self.reward = 0.0
+
+    def last(self):
+        return False
+
+
+class TestSC2SelfPlayStatePerPlayer(unittest.TestCase):
+    NOOP, MOVE, ATTACK = 0, 2, 3
+
+    def setUp(self):
+        from games.sc2 import client as client_mod
+
+        actions = type("_Actions", (), {"FUNCTIONS": _Functions, "FunctionCall": _Call})
+        lib = type("_Lib", (), {"actions": actions})
+        fake = {"pysc2": type("_P", (), {"lib": lib}), "pysc2.lib": lib, "pysc2.lib.actions": actions}
+        for patcher in (patch.dict("sys.modules", fake), patch.object(client_mod, "_pysc2_id_to_fn_idx", None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.opp_fn_idx = self.NOOP
+        self.client = SC2Client(
+            map_name="Simple64",
+            obs_spec_preset="rich",
+            self_play=True,
+            opponent_policy=lambda obs: np.array([self.opp_fn_idx, 0.5, 0.5, 0], dtype=np.float32),
+        )
+        self.client._unit_type_id_to_name = _PlayerTimeStep.UNITS
+        self.client._sc2_env = MagicMock()
+
+    def _reset(self, own, opp):
+        self.client._sc2_env.reset.return_value = [own, opp]
+        return self.client.reset()
+
+    def _step(self, fn_idx, own, opp):
+        """Play one step; return (obs, info, the FunctionCall ids sent for both players)."""
+        self.client._sc2_env.step.return_value = [own, opp]
+        obs, _, _, info = self.client.step(np.array([fn_idx, 0.5, 0.5, 0], dtype=np.float32))
+        calls = self.client._sc2_env.step.call_args[0][0]
+        return obs, info, [call.function for call in calls]
+
+    def _last_fn(self, obs):
+        names = self.client._obs_names
+        return [i for i in range(116) if obs[names.index(f"last_fn_{i}")]]
+
+    def test_each_player_reports_its_own_last_function(self):
+        ts = _PlayerTimeStep()
+        self._reset(ts, ts)
+        for opp_fn_idx in (self.NOOP, self.ATTACK):
+            self.opp_fn_idx = opp_fn_idx
+            obs, _, sent = self._step(self.MOVE, ts, ts)
+            self.assertEqual(sent[0], _Functions.Move_screen.id)
+            self.assertEqual(self.client.last_fn_idx, self.MOVE)
+            self.assertEqual(self._last_fn(obs), [self.MOVE])
+            self.assertEqual(self._last_fn(self.client._opponent_obs), [self.opp_fn_idx])
+
+    def test_opponent_order_is_checked_against_its_own_available_actions(self):
+        can_attack, cannot_attack = _PlayerTimeStep(), _PlayerTimeStep(available=(0, 331))
+        self.opp_fn_idx = self.ATTACK
+        self._reset(can_attack, cannot_attack)
+        self.assertEqual(self._step(self.NOOP, can_attack, cannot_attack)[2], [0, _Functions.no_op.id])
+        self._reset(cannot_attack, can_attack)
+        self.assertEqual(self._step(self.NOOP, cannot_attack, can_attack)[2], [0, _Functions.Attack_screen.id])
+
+    def test_owned_buildings_are_not_merged(self):
+        own = _PlayerTimeStep(units=(45, 18))
+        opp = _PlayerTimeStep(units=(45, 21))
+        _, info = self._reset(own, opp)
+        self.assertEqual(info["owned_building_names"], {"CommandCenter"})
+        _, info, _ = self._step(self.NOOP, own, opp)
+        self.assertEqual(info["owned_building_names"], {"CommandCenter"})
+        self.assertEqual(self.client._opponent_state["_owned_buildings"], {"Barracks"})
+
+    def test_score_and_explored_map_are_not_shared(self):
+        own = _PlayerTimeStep(score=5.0, seen_columns=1)
+        opp = _PlayerTimeStep(score=900.0, seen_columns=4)
+        self._reset(own, opp)
+        _, info, _ = self._step(self.NOOP, own, opp)
+        self.assertEqual((info["prev_score"], info["score"]), (5.0, 5.0))
+        self.assertEqual(info["minimap_explored_frac"], 0.25)
+
+    def test_reset_clears_the_opponents_state(self):
+        with_barracks, without = _PlayerTimeStep(units=(45, 21), score=9.0), _PlayerTimeStep()
+        self.opp_fn_idx = self.MOVE
+        self._reset(without, with_barracks)
+        self._step(self.NOOP, without, with_barracks)
+        self._reset(without, without)
+        self.assertEqual(self.client._opponent_state["_owned_buildings"], frozenset())
+        self.assertEqual(self._last_fn(self.client._opponent_obs), [self.NOOP])
+
+
 if __name__ == "__main__":
     unittest.main()

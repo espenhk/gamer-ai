@@ -29,6 +29,14 @@ formatting, internal refactors with no behaviour change — can be skipped.
   it was renamed to `*.pre-restore-*` and replaced). `--track` may be left out, and `--game` too
   when `--run-name` or `--branch` names the run.
 
+### Fixed — headless StarCraft II install: re-runs on a small disk, bare containers (issue #715)
+
+- After an interrupted unpack, `scripts/sc2_headless/install.sh` counts the partly unpacked game as
+  already on disk, so a re-run that fits is no longer refused.
+- It runs `apt-get update` once before installing a missing `curl` or `unzip`.
+- The messages for a refused host name every host: GitHub downloads redirect to
+  `release-assets.githubusercontent.com`, and `uv` fetches Python from `releases.astral.sh` first.
+
 ### Added — seeded StarCraft II evaluation and paired comparison (issue #724)
 
 - `python -m games.sc2.benchmark score <dir> --seeds N --out <file>` plays the fixed episode seeds from
@@ -136,6 +144,35 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - `scripts/sc2_headless/install.sh --accept-eula` installs SC2 4.10, the minigame maps and a
   Python 3.11 environment with pinned packages, ends with a short MoveToBeacon smoke test and
   writes an `env.sh` to source. Re-running it skips finished steps.
+
+### Changed — Q-table policies bin over the `ObsSpec` range; old Q-tables are refused (issue #679)
+
+- `epsilon_greedy` and `ucb_q` binned every feature over a fixed -3..3, while scaled observations
+  lie in about -1..1. At `n_bins: 3` only the sign was left, and features that are never negative
+  were constant: Atari RAM was one state, MountainCar two. Bins now cover -scale..+scale, and the
+  default `n_bins` is 4 (was 3), which keeps each feature's sign.
+- **Breaking:** a saved Q-table now records its state encoding and `n_bins`. Resuming, `--eval`,
+  `--play` or a BC warm start with a table from an older version (or a legacy `.pkl`), or with
+  another `n_bins`, is refused before anything is written. Train under a new experiment name, or
+  pass `--re-initialize` (the old policy is moved to `discarded/`). For a BC warm-start directory,
+  delete it so BC runs again.
+- `n_bins` below 2 is rejected. Inline grid BC takes `n_bins` from the grid's own value when
+  `bc.n_bins` is not set.
+- The tables can now hold many states where they held one, so the default cap follows the size of a
+  state: `max_states` is derived to keep the table, saving included, around 1 GB (at most 500,000;
+  about 340,000 on Atari, 146,000 on SC2's `rich` preset, 18,000 with belief; measured peaks
+  while saving 0.9 GB, files 0.3-0.4 GB). An explicit `max_states` is refused when its estimated
+  peak exceeds the memory the process may use; for `rich` that is about 6.7 KB per state while
+  saving (3.5 KB held), and about 55 KB per state with belief. Saving and loading now take less
+  memory: bin numbers are stored in two bytes and the three tables share their keys.
+- A Q-table built with other observation features or scales is refused too, and a re-run grid
+  refuses an old table before it rewrites the folder's config files. Inline BC refuses, before it
+  starts, a grid that sweeps `n_bins` with a tabular target, or whose combinations do not all have
+  the observation BC builds the table for (for example a swept `enable_belief`). A BC warm-start
+  table is checked against every combination before any folder is written, with `--re-initialize`
+  too. A distributed grid in which every combination fails now ends with their reasons.
+- An odd `n_bins` logs a warning (small values lose their sign). The Rocket League, SC2 and TMNF
+  Q-table grid templates now use even values.
 
 ### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
 

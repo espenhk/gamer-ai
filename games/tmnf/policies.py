@@ -22,7 +22,7 @@ from framework.dqn import NeuralDQNPolicy  # noqa: F401 — re-export
 from framework.fsio import atomic_path
 from framework.lstm import LSTMCoreEvolutionPolicy as LSTMEvolutionPolicy  # noqa: F401 — re-export
 from framework.policies import (
-    _MAX_QTABLE_ENTRIES,
+    DEFAULT_N_BINS,
     _discretize_obs,  # noqa: F401 — re-exported for test helpers
 )
 from framework.policies import (
@@ -184,9 +184,9 @@ class QTablePolicy(_FrameworkQTP):
         self,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        n_bins: int = 3,
+        n_bins: int = DEFAULT_N_BINS,
         n_lidar_rays: int = 0,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -216,14 +216,14 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
 
     def __init__(
         self,
-        n_bins: int = 3,
+        n_bins: int = DEFAULT_N_BINS,
         epsilon: float = 1.0,
         epsilon_decay: float = 0.995,
         epsilon_min: float = 0.05,
         alpha: float = 0.1,
         gamma: float = 0.99,
         n_lidar_rays: int = 0,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -240,14 +240,14 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
     @classmethod
     def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0) -> EpsilonGreedyPolicy:
         return cls(
-            n_bins=cfg.get("n_bins", 3),
+            n_bins=cfg.get("n_bins", DEFAULT_N_BINS),
             epsilon=cfg.get("epsilon", 1.0),
             epsilon_decay=cfg.get("epsilon_decay", 0.995),
             epsilon_min=cfg.get("epsilon_min", 0.05),
             alpha=cfg.get("alpha", 0.1),
             gamma=cfg.get("gamma", 0.99),
             n_lidar_rays=n_lidar_rays,
-            max_states=cfg.get("max_states", _MAX_QTABLE_ENTRIES),
+            max_states=cfg.get("max_states"),
         )
 
 
@@ -266,9 +266,9 @@ class UCBQPolicy(_FrameworkUCBQ):
         c: float = 1.41,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        n_bins: int = 3,
+        n_bins: int = DEFAULT_N_BINS,
         n_lidar_rays: int = 0,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -286,9 +286,9 @@ class UCBQPolicy(_FrameworkUCBQ):
             c=cfg.get("c", 1.41),
             alpha=cfg.get("alpha", 0.1),
             gamma=cfg.get("gamma", 0.99),
-            n_bins=cfg.get("n_bins", 3),
+            n_bins=cfg.get("n_bins", DEFAULT_N_BINS),
             n_lidar_rays=n_lidar_rays,
-            max_states=cfg.get("max_states", _MAX_QTABLE_ENTRIES),
+            max_states=cfg.get("max_states"),
         )
 
 

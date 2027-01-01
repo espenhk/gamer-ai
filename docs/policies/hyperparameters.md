@@ -53,15 +53,55 @@ set. Exploration decays **per episode**.
 | Param | Default | Description |
 |---|---|---|
 | `epsilon` | `1.0` | Initial exploration rate |
-| `n_bins` | `3` | Observation bins per dimension for state discretisation |
-| `max_states` | `500000` | Cap on stored states; least-recently-used states are evicted (and logged once) past it |
+| `n_bins` | `4` | Observation bins per feature; see [How states are formed](#how-states-are-formed) |
+| `max_states` | `None` | Cap on stored states (`None`: derived from the observation size, at most 500,000); least-recently-used states are evicted (and logged once) past it |
 | `epsilon_decay` | `0.995` | Multiplicative ε decay applied at episode end |
 | `epsilon_min` | `0.05` | Floor on ε after decay |
 | `alpha` | `0.1` | Q-learning step size |
 | `gamma` | `0.99` | Discount factor |
 
+#### How states are formed
+
+Used by `epsilon_greedy` and `ucb_q`. Each observation feature is divided by its
+`ObsSpec` scale, clipped to [-1, 1] and put in one of `n_bins` equal-width bins.
+The table key is the tuple of bin numbers.
+
+- With an even `n_bins`, zero is a bin edge, so the sign of every feature is
+  part of the state. With an odd one, small values of either sign share the
+  middle bin (on MountainCar, `n_bins: 3` puts most steps in one state).
+- `ObsSpec` records no lower bound, so a feature that is never negative (Atari
+  RAM, most SC2 features) uses only the upper half of the bins: two levels at
+  `n_bins: 4`, split at half the scale. At `n_bins: 2` it is constant.
+- A feature that stays far below its scale lands in the same bin all run.
+- The table holds at most `max_states` states. A state costs more the more
+  features and actions it has, so without `max_states` the cap is derived to
+  keep the table, saving included, around 1 GB, at most 500,000 states. The
+  chosen cap is logged.
+
+  | Observation | features, actions | default cap | full table: held / saving / file |
+  |---|---|---|---|
+  | CartPole and other small ones | 4, 2 | 500,000 | about 0.2 / 0.25 GB / 25 MB |
+  | Atari RAM | 128, 18 | about 340,000 | 0.55 / 0.88 / 0.31 GB |
+  | SC2 `rich` | 323, 66 | about 146,000 | 0.53 / 0.91 / 0.36 GB |
+  | SC2 `rich` with belief | 3,395, 66 | about 18,000 | 0.51 / 0.90 / 0.37 GB |
+
+  The last three rows are the process's memory growth measured with a full
+  table; loading one takes less than saving it.
+
+  An explicit `max_states` is kept, but refused when the estimated peak while
+  saving (about `16 x features + 16 x actions + 600` bytes per state) exceeds the
+  memory the process may use (RAM or the cgroup limit). That estimate is per
+  process: `--local-workers N` needs it N times.
+- The saved table records how its states were formed and with which `n_bins`.
+  A table saved by an older version, with another `n_bins`, or with other
+  observation features or scales (as recorded in
+  `policy_weights_obs_scales.json`; without that record they cannot be compared
+  and the table loads) is refused: train under a new experiment name, or pass
+  `--re-initialize`. A table holding more states than the derived cap is refused
+  too, naming the `max_states` to set.
+
 **Reasonable choices / tune first**: tune `n_bins` first because it controls
-whether the table is even usable; `3–7` is the practical range before the state
+whether the table is even usable; `4–6` is the practical range before the state
 space explodes. Then tune exploration: `epsilon: 0.8–1.0`,
 `epsilon_decay: 0.99–0.999`, `epsilon_min: 0.02–0.1`. Keep `alpha` in
 `0.05–0.2` and `gamma` in `0.95–0.995`.
@@ -77,10 +117,12 @@ Tabular online Q-learning with UCB1 action selection instead of ε-greedy.
 | `c` | `1.41` | UCB1 exploration constant |
 | `alpha` | `0.1` | Q-learning step size |
 | `gamma` | `0.99` | Discount factor |
-| `n_bins` | `3` | Observation bins per dimension for state discretisation |
-| `max_states` | `500000` | Cap on stored states; least-recently-used states are evicted (and logged once) past it |
+| `n_bins` | `4` | Observation bins per feature; see [How states are formed](#how-states-are-formed) |
+| `max_states` | `None` | Cap on stored states (`None`: derived from the observation size, at most 500,000); least-recently-used states are evicted (and logged once) past it |
 
-**Reasonable choices / tune first**: again, make sure `n_bins` (`3–7`) keeps
+States are formed as for [`epsilon_greedy`](#how-states-are-formed).
+
+**Reasonable choices / tune first**: again, make sure `n_bins` (`4–6`) keeps
 the table size manageable. Then tune `c`: `0.5–2.0` is the useful range, with
 smaller values exploiting earlier and larger values forcing more coverage.
 `alpha` and `gamma` usually stay in the same `0.05–0.2` / `0.95–0.995` ranges

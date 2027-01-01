@@ -467,6 +467,21 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_discretize_obs.py — continuous→discrete obs binning
 - zero→middle bin; clipped high→max; clipped low→min; symmetry; tuple-of-int return; length matches obs_dim
 
+### test_qtable_binning.py — how Q-table states are formed, and refusal of older tables (issue #679)
+- bins cover -scale..+scale; even `n_bins` keeps the sign; 0..1 features are told apart; synthetic SC2 minigame and TMNF observations give many states but not one per step; `max_states` bounds all three tables; `n_bins` < 2 rejected
+- a table without the state encoding (older versions, converted pickles) or built with another `n_bins` is refused; through `main.py` the refusal changes no file, and `--re-initialize` keeps the old table in `discarded/`
+- grid BC: an unusable warm-start table is refused before any combo; inline BC uses the grid's `n_bins`
+- the default `max_states` falls with the feature count (3,395 included), policies and BC take it, and an explicit value that cannot fit is refused; the per-state estimate covers the traced save and load peaks, and a loaded table shares its keys
+- a saved table larger than the derived cap is refused and loads with `max_states` set; one built with other features or scales is refused (also under `resume/`), one without a record loads; an odd `n_bins` warns
+- grid: re-running over an old folder (`.npz` or `.pkl`) changes no file, locally, with `--distribute`, with a BC warm start and in a single combo's setup (as a worker does); inline BC builds the table at the grid's `n_bins` and refuses a swept one before it starts
+- a BC warm-start table is checked against every combination's observation, on every map, before any folder is written, with `--re-initialize` too (local and `--distribute`); a good one still runs; a staged table refused in a run is reported under the real directory; a fully refused distributed grid ends with its reasons; inline BC refuses combinations with another observation (a swept `enable_belief`) before it runs
+- not tested: SC2 or TMNF observations from the games themselves, and how well either policy learns
+
+### test_gym_classic_qtable.py / test_atari_qtable.py / test_car_racing_qtable.py — states on the real envs (issue #679)
+- random play on CartPole, MountainCar, Acrobot, Pendulum, LunarLander (needs Box2D) and CarRacing visits a bounded, non-trivial number of states; `test-gym-classic` and `integration-tests.yml:car-racing` run them
+- a short `epsilon_greedy` / `ucb_q` training run on Pong and Breakout visits more than 10 states (skipped without ale-py; runs in `test-atari`)
+- not tested: learning
+
 ### test_distributed.py — coordinator/worker protocol + HTTP server
 - ComboSpec round-trip + JSON serialisable; ResultPayload round-trip + valid JSON
 - payload preserves greedy_sims / throttle counts / trace / none-trace / metadata / task-metric fields / `game_extras` (SC2 analytics fields; int `action_counts` keys restored)
@@ -902,7 +917,7 @@ real driving on the `a03_centerline` track.
 - `save_qtable_npz` / `load_qtable_npz` round-trip (q, n_sa, n_s), including an empty table
 - saved file contains no object arrays; loader refuses a pickled `.npz`
 - `scripts/migrate_qtable_pkl.py` converts a legacy `.pkl` into a loadable `.npz`
-- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment logs a WARNING naming the migration script (pkl is not read)
+- width mismatch rejected; save is atomic (no leftover tmp); a legacy `.pkl`-only experiment is refused (pkl is not read)
 
 ### test_qtable_bound.py — Q-table size cap and LRU eviction (#536)
 - filling past `max_states` keeps all three tables at the cap and in sync; the warning is logged once; `n_evictions` counts drops
@@ -1172,8 +1187,10 @@ with the SC2 binary.
 
 ### test_sc2_headless_install.py — headless SC2 install script (issue #711)
 
-Not tested: the download, unpack, virtual environment and smoke test themselves (they need
-about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
+The stub tests (x86_64 Linux only) run `install.sh` with `--no-smoke-test` in a temporary
+prefix, with fake `curl`, `unzip`, `df`, `uv` and `apt-get` and a sparse file for the archive.
+Not tested: a real download, unpack, virtual environment or smoke test (they need about 10 GB
+and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 
 - `test_script_parses` — `install.sh` and `env.sh` pass `bash -n`.
 - `test_refuses_without_licence_acceptance` — without `--accept-eula` / `SC2_ACCEPT_EULA=1`
@@ -1181,6 +1198,19 @@ about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when ch
 - `test_env_sh_fails_without_an_install` — sourcing `env.sh` with no install says what to run.
 - `test_pins_satisfy_the_poetry_groups` — `requirements.txt` holds exact pins that satisfy the
   core and `sc2` Poetry dependencies.
+- `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
+  free disk fetches and unpacks nothing.
+- `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
+  passes a disk check that only fits with the partial game counted, without downloading again.
+- `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
+  never credited beyond the game's size.
+- `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
+- `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
+  installing `curl` and `unzip`, and the install is still tried if the update fails.
+- `test_missing_tool_without_apt_or_root_says_what_to_install` — without `apt-get` or root the
+  script names the package.
+- `test_refused_github_redirect_names_both_hosts`,
+  `test_failing_uv_names_the_python_download_hosts` — the error messages list every host.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
 - minigame dim (15); ladder dim (46); rich dim (323 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims

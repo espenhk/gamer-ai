@@ -36,19 +36,19 @@ _EXPECTED_DEFAULTS = {
     "NeuralNetPolicy": {"hidden_sizes": "[16, 16]"},
     "EpsilonGreedyPolicy": {
         "epsilon": "1.0",
-        "n_bins": "3",
+        "n_bins": "4",
         "epsilon_decay": "0.995",
         "epsilon_min": "0.05",
         "alpha": "0.1",
         "gamma": "0.99",
-        "max_states": "500000",
+        "max_states": "None",
     },
     "UCBQPolicy": {
         "c": "1.41",
         "alpha": "0.1",
         "gamma": "0.99",
-        "n_bins": "3",
-        "max_states": "500000",
+        "n_bins": "4",
+        "max_states": "None",
     },
     "GeneticPolicy": {
         "population_size": "10",

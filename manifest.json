@@ -137,6 +137,26 @@
    "size": 46669
   },
   {
+   "path": "checkpoints/ep05000/checkpoint.json",
+   "gzip": false,
+   "size": 56
+  },
+  {
+   "path": "checkpoints/ep05000/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 379
+  },
+  {
+   "path": "checkpoints/ep05000/best_episode_policy_weights.yaml",
+   "gzip": true,
+   "size": 5939418
+  },
+  {
+   "path": "checkpoints/ep05000/policy_weights.yaml",
+   "gzip": true,
+   "size": 5931809
+  },
+  {
    "path": "replays/long_dqn_mtb_best-13_2027-01-01-18-38-06.SC2Replay",
    "gzip": false,
    "size": 13711
@@ -203,5 +223,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798838495.371008
+ "created_at": 1798838571.4722245
 }

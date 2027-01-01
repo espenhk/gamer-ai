@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | running |
 | Game / experiment | sc2 / long_dqn_mtb |
 | Policy | sc2_neural_dqn |
 | Progress | 5000 of 20000 iterations |
 | Best reward | 14.488081741675598 |
 | Last checkpoint | 2027-01-01 18:38:06 UTC |
 | Code version | 0.10.12+gde55eba |
-| Updated | 2027-01-01 21:21:14 UTC |
+| Updated | 2027-01-01 21:22:09 UTC |
 
 ## Recent chunks
 

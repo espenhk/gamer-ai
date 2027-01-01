@@ -2497,7 +2497,6 @@ def train_rl(
     warmup: WarmupSpec | None = None,
     no_interrupt: bool = False,
     re_initialize: bool = False,
-    before_first_write: Callable[[], None] | None = None,
 ) -> ExperimentData:
     """
     Train a policy via the selected algorithm.
@@ -2526,6 +2525,7 @@ def train_rl(
     track = game.track
     game_name = game.game_name
     io_encoding = getattr(game, "io_encoding", None)  # optional: stand-in specs lack it
+    before_first_write = getattr(game, "before_first_write", None)
 
     speed = config.speed
     n_sims = config.n_sims

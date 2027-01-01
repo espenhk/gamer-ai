@@ -185,7 +185,7 @@ master config's `policy_type`. Saved experiments hold top-level policy settings
 never infer from a file's formatting. Entry points take the result from
 `find_experiment(...).params`. Never write to a found folder before every check
 that can refuse the run has passed: a decorated `reward_config.yaml` is staged and
-written by `train_rl(before_first_write=...)`.
+written by `train_rl` through `GameSpec.before_first_write`.
 
 First run with new name: `experiments/<track>/<name>/` created, both
 master configs copied in from `games/<game>/config/`. Edit experiment

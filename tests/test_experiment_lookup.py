@@ -788,7 +788,7 @@ def test_the_decorated_config_is_written_once_the_run_is_sure_to_start():
         seen["before"] = reward.read_text()
         seen["recorded"] = kwargs["game"].reward_config_file
         reward.write_text("finish_bonus: 777\n")
-        kwargs["before_first_write"]()
+        kwargs["game"].before_first_write()
         seen["after"] = yaml.safe_load(reward.read_text())
 
     adapter = _decorating(_adapter("gym_classic"))
@@ -812,14 +812,15 @@ def test_train_rl_commits_only_after_the_env_and_policy_exist(fails, monkeypatch
     game = captured.game
     if fails:
         game = dataclasses.replace(game, make_env_fn=mock.Mock(side_effect=OSError("no game")))
-    commit = mock.Mock(side_effect=lambda: seen.append(os.path.exists(game.weights_file)))
     seen: list = []
+    commit = mock.Mock(side_effect=lambda: seen.append(os.path.exists(game.weights_file)))
+    game = dataclasses.replace(game, before_first_write=commit)
     if fails:
         with pytest.raises(OSError, match="no game"):
-            train_rl(game, captured.config, no_interrupt=True, before_first_write=commit)
+            train_rl(game, captured.config, no_interrupt=True)
         commit.assert_not_called()
     else:
-        train_rl(game, captured.config, no_interrupt=True, before_first_write=commit)
+        train_rl(game, captured.config, no_interrupt=True)
         assert seen == [False]  # once, before the first champion
 
 

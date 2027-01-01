@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+from framework.policies import DEFAULT_N_BINS
 from games.tmnf.obs_spec import BASE_OBS_DIM
 from games.tmnf.policies import EpsilonGreedyPolicy, WeightedLinearPolicy, _action_to_idx, _discretize_obs
 
@@ -13,7 +14,7 @@ def _zero_obs() -> np.ndarray:
 
 
 def _state_key(obs: np.ndarray) -> tuple:
-    return _discretize_obs(obs, WeightedLinearPolicy.OBS_SCALES, n_bins=3)
+    return _discretize_obs(obs, WeightedLinearPolicy.OBS_SCALES, n_bins=DEFAULT_N_BINS)
 
 
 class TestEpsilonGreedyPolicy(unittest.TestCase):

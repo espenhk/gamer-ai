@@ -15,7 +15,7 @@ class TestDiscretizeObs(unittest.TestCase):
         return WeightedLinearPolicy.OBS_SCALES
 
     def test_zero_obs_maps_to_middle_bin(self):
-        # Zero normalised → middle of [-3, 3] range → bin 1 with n_bins=3
+        # Zero normalised → middle of the [-1, 1] range → bin 1 with n_bins=3
         bins = _discretize_obs(np.zeros(_N, dtype=np.float32), self._scales(), n_bins=3)
         self.assertTrue(all(b == 1 for b in bins))
 

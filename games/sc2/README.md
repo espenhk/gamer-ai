@@ -809,13 +809,14 @@ python -m framework.compare_eval champion.jsonl mean.jsonl --out comparison.json
   generator seeded from the episode seed, and LSTM memory starts empty, so a seed replays.
 - `--verify K` replays in the same process. To check across processes, score twice and compare: `compare_eval` must
   report every episode as `same`.
-- **Seeded episodes do not score like unseeded ones.** On the real game, MoveToBeacon, the final search centre of one
-  finished `sc2_cmaes` run, 240 episodes of each kind: seeded 13.84 (SE 0.48), unseeded 16.08 (SE 0.48), difference
-  -2.23 (SE 0.68); on 100 each with seeds 100000..100099, 13.76 against 15.92 (difference -2.16, SE 1.09). The cause
-  is unknown: all episodes ran 240 steps, start positions had similar means and spreads, and in 40 traced episodes
-  of each kind the function mix, marine speed, camera and distance between beacons matched. So compare a seeded score
-  only with another seeded score on the same seeds, and never put a seeded mean beside an unseeded or a published
-  one. This is one policy on one map; other maps were not checked.
+- **Do not put a seeded mean beside an unseeded or a published one.** Compare a seeded score only with another
+  seeded score on the same seeds. Seeded and unseeded play are close but not the same mixture of
+  [draw orders](#seeded-and-unseeded-scores): over 50 seeds the marine was in the higher unit slot after 1 to 16
+  restarts in 32% of cases (never after 1 or 2 restarts, or after 5, 8, 11 or 14; about half the time otherwise),
+  against 25% in unseeded play. With about 9.5 points between the two groups on `MoveToBeacon`, that leaves seeded
+  scores roughly 0.7 higher.
+- Seeded `MoveToBeacon` scores from before `episode_seeding` 2 (a file with no `episode_seeding` in `settings`)
+  read low and cannot be compared with new ones.
 
 `compare_eval` is described in [`docs/analytics.md`](../../docs/analytics.md#paired-comparison-frameworkcompare_eval).
 
@@ -895,6 +896,41 @@ So the settings can produce a champion that follows the beacon, where 1,920 epis
 
 If `sc2_genetic` cannot approach the reference range at the full budget on `MoveToBeacon`, the SC2 evolutionary search itself needs fixing before further ladder reward work. A working config/threshold found here is a candidate baseline for #484.
 
+### Seeded and unseeded scores
+
+Where two units overlap, the feature layers (`player_relative`, which the observation is built from) draw only the
+unit in the higher unit slot on top. Which of the two that is changes with the restart history. The game itself plays
+the same either way, but on `MoveToBeacon` the observation does not: with the beacon on top, the marine disappears
+from the screen (`screen_self_count` 0, self centroid 0, 0) when it is under the beacon.
+
+Measured on SC2 4.10 with the search mean of one finished `sc2_cmaes` run (issue #734):
+
+| Episode | Share of unseeded episodes | Score (mean, SE) |
+|---|---|---|
+| Marine drawn over the beacon | about a quarter | 23.2 (0.4) |
+| Beacon drawn over the marine | the rest | 13.7 (0.8) |
+
+The two groups scored the same in seeded play (23.7 and 13.7). A policy that walks straight to the beacon scored the
+same seeded and unseeded (26.7 and 26.3, 30 each).
+
+A quickload puts the unit slots back, so until `episode_seeding` 2 the beacon was on top in episode 0 of every seed
+(the seeded score), and seeded scores ran low: 13.76 (100 episodes) against 16.06 unseeded (120 episodes). Each seed
+now adds 0 to 15 restarts of its own, and the marine is on top in about a third of seeded episodes: 16.79 seeded
+(150 episodes), +3.8 (SE 0.95) over the old seeding on the same 100 seeds.
+
+- `CollectMineralShards` showed no seeded/unseeded difference with or without the change (30 to 60 episodes each,
+  SE about 1.3), and `DefeatZerglingsAndBanelings` none that stood out of its noise (110 to 280 episodes each,
+  SE 4 to 6 on scores near 125).
+- A score seeded before the change is not comparable with one seeded after it. The files of `--seeds` record
+  `episode_seeding` in `settings`, so `compare_eval` refuses to pair them.
+- `MoveToBeacon` runs trained with `common_episode_seeds` before the change played the first episode of every
+  generation with the beacon on top (in the second the marine was on top for 16 of 30 seeds). Every candidate saw
+  the same, so the ranking within a generation was fair.
+- A run resumed across the change switches to the new episodes at its next generation. That is safe for the search,
+  because all candidates and the champion are scored again on each generation's episodes, but the rewards logged
+  before and after are of different episodes, and on `MoveToBeacon` they step up. The `code_version` in each chunk's
+  `experiment_data.json` is the only record of where.
+
 ---
 
 ## Common episode seeds (minigames)
@@ -929,13 +965,15 @@ How it works, as measured on SC2 4.10 `MoveToBeacon`:
 - `env.reset()` is an in-game restart. It is cheap, but the random state of the next episode depends on how the
   previous one was played, so from the second restart on, candidates would see different beacons.
 - So each worker creates one game per seed and quicksaves it (seconds, once per generation). For episode `k` of a
-  candidate it quickloads and restarts `30 k + 1` times without playing in between.
+  candidate it quickloads and restarts `30 k + j + 1` times without playing in between (`j`: the seed's own 0 to 15).
 - The stride of 30 is there because one restart moves the random stream on by little more than a marine start and a
   first beacon: with neighbouring restarts, episode 1 was episode 0 with its first beacons skipped. With the stride,
   two episodes of a seed shared beacon positions only as often as episodes of unrelated seeds do (8%), and no two
-  consecutive beacons. Rewinding to episode 1 takes about 0.5 s, to episode 0 about 0.1 s.
+  consecutive beacons. Rewinding to episode 1 takes about 0.6 s, to episode 0 about 0.2 s.
 - Cost: with 2 workers, 32 candidates and 2 episodes each, evaluation took about 30% longer than without seeds
   (0.90 against 1.16 episodes per second, on a shared machine).
+- Each seed also adds 0 to 15 restarts of its own (`EPISODE_SEED_OFFSETS`), so that seeded episodes do not all
+  start with the same units on top; see [seeded and unseeded scores](#seeded-and-unseeded-scores).
 - SC2 records no replay of a quickloaded game, so training with common seeds saves no new-best replays
   (parallel runs never did). `--eval` is unaffected.
 - The client uses PySC2 internals for this (`_create_join`, the protocol client's quicksave/quickload), tied to
@@ -1472,14 +1510,12 @@ channel per entry of `screen_layers` and `minimap_layers`. An `sc2_cnn` champion
 the run's layers or observation settings (such as a one-channel clone made before this) is refused;
 pass `--re-initialize` to start over.
 
-**What the training run takes from the clone.** The network and its shape (`hidden_sizes`,
-`dueling`). For `sc2_reinforce` and `sc2_neural_dqn` every other setting (`learning_rate`,
-`epsilon_*`, `gamma`, `replay_buffer_size`, `min_replay_size`, ...) is the run's own, and so can be
-swept in a grid. The `sc2_neural_dqn` clone's replay buffer holds up to `replay_buffer_size`
+**What the training run takes from the clone.** What was learned and its shape; every setting,
+`initial_sigma` and `epsilon` included, is the run's own and so can be swept in a grid. The
+precedence, per target, and what clones made by older versions do is in
+[What a warm start takes from a clone](../../docs/framework/bc_adapter.md#what-a-warm-start-takes-from-a-clone).
+The `sc2_neural_dqn` clone's replay buffer holds up to `replay_buffer_size`
 demonstration transitions (the largest of a grid's; each combination keeps the newest that fit).
-For the other targets the run takes more than the network from the clone (`initial_sigma` for
-`sc2_cmaes`, `sc2_lstm` and `sc2_cnn` from the clone's trainer state, `epsilon` for
-`epsilon_greedy` from its weights file), so a sweep of those does nothing.
 A combination that has trained is resumed, not warm-started again. A folder that holds a clone
 that never trained is warm-started again only while the BC directory still holds the same files.
 If the BC directory is the combination's own folder, a grid ignores it and resumes the folder;
@@ -1492,6 +1528,11 @@ grid may not vary a setting the clone is built with (`hidden_sizes`, `hidden_siz
 before anything is written: run one grid per value, each with its own `base_name`. A clone whose
 sizes differ from a combination's is refused the same way. With differing `agent_race` values the
 inline clone records `random`.
+A clone also has one observation size, so a grid that varies it (`enable_belief`, or an
+`obs_spec_preset` or map with another number of features) is refused the same way, with an inline
+`bc:` section or a saved clone. The exceptions load a linear clone's weights by feature name, so
+features the clone lacks start at weight zero: combinations of an `sc2_genetic` clone, and those of an
+`sc2_cmaes` clone with `policy_type: sc2_genetic`, or `sc2_cmaes` with the default `fn_subset`.
 
 ### Coordinate and resolution caveats
 

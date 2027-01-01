@@ -9,7 +9,6 @@ Entry point called by save_experiment_results():
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import os
 
@@ -46,6 +45,7 @@ from framework.analytics import (
     plot_reward_components,
     plot_reward_trajectory,
     plot_task_metrics,
+    sample_note_md,
 )
 from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
@@ -387,15 +387,18 @@ def plot_weight_evolution(data: ExperimentData, results_dir: str) -> None:
         return
 
     obs_names = OBS_NAMES
+    # One thinning, over the records that have weights: a long run only keeps a sample of them.
+    sims = sims[:: -(-len(sims) // LONG_RUN_SIMS)]
     xs = [s.sim for s in sims]
-    improvement_xs = [s.sim for s in sims if s.improved]
+    # From every record: ``improved`` is kept where the weights are not.
+    improvement_xs = [s.sim for s in data.greedy_sims if s.improved]
 
     steer_m = np.array([[s.weights["steer_weights"].get(n, 0.0) for n in obs_names] for s in sims])
     accel_m = np.array([[s.weights["accel_weights"].get(n, 0.0) for n in obs_names] for s in sims])
     brake_m = np.array([[s.weights["brake_weights"].get(n, 0.0) for n in obs_names] for s in sims])
 
     fig, axes = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
-    cmap = plt.cm.get_cmap("tab20", len(obs_names))
+    cmap = matplotlib.colormaps["tab20"].resampled(len(obs_names))
     for ax, matrix, title in zip(
         axes,
         [steer_m, accel_m, brake_m],
@@ -597,12 +600,6 @@ def _is_long_run(data: ExperimentData) -> bool:
     return len(data.greedy_sims) > LONG_RUN_SIMS
 
 
-def _thinned(data: ExperimentData) -> ExperimentData:
-    """Copy of *data* with at most about ``LONG_RUN_SIMS`` evenly spaced greedy sims."""
-    stride = -(-len(data.greedy_sims) // LONG_RUN_SIMS)
-    return dataclasses.replace(data, greedy_sims=data.greedy_sims[::stride])
-
-
 def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
     """Generate all TMNF-specific plots into results_dir."""
     data = in_race_time(data)
@@ -613,13 +610,11 @@ def save_tmnf_plots(data: ExperimentData, results_dir: str) -> None:
         plot_cold_start_best_run(data, results_dir)
     if data.greedy_sims:
         plot_greedy_best_run(data, results_dir)
-        if _is_long_run(data):
-            plot_weight_evolution(_thinned(data), results_dir)
-        else:
+        plot_weight_evolution(data, results_dir)
+        if not _is_long_run(data):
             plot_greedy_action_dist(data, results_dir)
             plot_greedy_progress(data, results_dir)
             plot_greedy_canonical(data, results_dir)
-            plot_weight_evolution(data, results_dir)
         plot_termination_reasons(data, results_dir)
         save_long_run_plots(data, results_dir)
         plot_best_lap_trace(data, results_dir)
@@ -642,6 +637,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         _timings_md(data),
         _summary_md(data),
     ]
+    sections.append(sample_note_md(data))
 
     if data.probe_results:
         plot_probe_rewards(data, results_dir)
@@ -671,7 +667,7 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
         plot_greedy_best_run(data, results_dir)
         plot_termination_reasons(data, results_dir)
         if long_run:
-            plot_weight_evolution(_thinned(data), results_dir)
+            plot_weight_evolution(data, results_dir)
             sections.append(
                 f"## Greedy Phase\n\n{len(data.greedy_sims):,} sims: per-sim plots and the per-sim "
                 "table are omitted; see the training overview above and summary.md.\n\n"

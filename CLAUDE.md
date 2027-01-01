@@ -49,6 +49,8 @@ Rules that apply to every code addition:
   `population_size`; don't accumulate the full history of all generations.
 - **History lists used for analytics** (reward curves, champion logs) belong in
   `ExperimentData`, not in policy or env objects that persist across experiments.
+  A training loop hands every `GreedySimResult` to `framework.sim_retention.SimRetention`,
+  which strips the bulk fields (`slim()`) from all but a bounded sample.
 - **Logging and debug buffers** must be off by default or bounded (e.g. a circular
   buffer of the last N entries).  Never log every step unconditionally.
 

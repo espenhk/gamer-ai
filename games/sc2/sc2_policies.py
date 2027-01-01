@@ -42,7 +42,14 @@ from framework.dqn import DQNPolicy as _FrameworkDQN
 from framework.fsio import atomic_path
 from framework.lstm import LSTMEvolutionPolicy as _FrameworkLSTMEvo
 from framework.obs_spec import ObsSpec
-from framework.policies import BasePolicy, GeneticPolicy, register_policy, trainer_state_path
+from framework.policies import (
+    BasePolicy,
+    GeneticPolicy,
+    is_clone_trainer_state,
+    register_policy,
+    trainer_state_path,
+    warn_unmarked_clone,
+)
 from framework.reinforce import (
     TwoHeadREINFORCEPolicy as _FrameworkTwoHeadREINFORCE,
 )
@@ -1145,6 +1152,7 @@ class SC2NeuralNetPolicy(BasePolicy):
 
     POLICY_TYPE = "sc2_neural_net"
     LOOP_TYPE = "hill_climbing"
+    bc_clone = False  # set by behaviour cloning, not by a run
     VALID_POLICY_PARAMS = frozenset({"hidden_sizes"})
 
     @classmethod
@@ -1306,6 +1314,7 @@ class SC2NeuralNetPolicy(BasePolicy):
             "race": self._race,
             "weights": [w.tolist() for w in self._weights],
             "biases": [b.tolist() for b in self._biases],
+            **({"bc_clone": True} if self.bc_clone else {}),
         }
 
     def on_episode_start(self, **kwargs) -> None:
@@ -1334,6 +1343,9 @@ class SC2NeuralNetPolicy(BasePolicy):
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_neural_net":
+                if cfg.get("bc_clone"):
+                    # A BC warm start: the network is the clone's, the race is this run's.
+                    cfg["race"] = policy_params.get("_agent_race", "random")
                 return cls.from_cfg(cfg, obs_spec)
         return cls(
             obs_spec=obs_spec,
@@ -1788,6 +1800,8 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             return False, "This policy is SC2-specific; use game='sc2'."
         return True, None
 
+    bc_clone = False  # set by behaviour cloning, not by a run
+
     def __init__(
         self,
         obs_spec: ObsSpec = SC2_MINIGAME_OBS_SPEC,
@@ -1905,6 +1919,11 @@ class SC2CMAESPolicy(_FrameworkCMAES):
                 try:
                     policy.load_trainer_state(ts)
                     logger.info("[SC2CMAESPolicy] loaded trainer state from %s", ts)
+                    configured = float(pp.get("initial_sigma", 0.5))
+                    if is_clone_trainer_state(ts):  # no run has adapted its step size
+                        policy._dist._sigma = configured
+                    else:
+                        warn_unmarked_clone(weights_file, "sigma", policy.sigma, 0.5, configured)
                 except CovarianceModeMismatch:
                     raise  # going on would overwrite the saved distribution
                 except (ValueError, KeyError) as exc:
@@ -2239,6 +2258,8 @@ class SC2LSTMEvolutionPolicy(_FrameworkLSTMEvo):
             return False, "This policy is SC2-specific; use game='sc2'."
         return True, None
 
+    bc_clone = False  # set by behaviour cloning, not by a run
+
     def __init__(
         self,
         obs_spec: ObsSpec,
@@ -2290,16 +2311,24 @@ class SC2LSTMEvolutionPolicy(_FrameworkLSTMEvo):
             race=pp.get("_agent_race", "random"),
         )
         if os.path.exists(weights_file) and not re_initialize:
+            ts = trainer_state_path(weights_file)
+            clone = is_clone_trainer_state(ts)
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_lstm":
+                if clone:
+                    cfg["reset_on_episode"] = pp.get("reset_on_episode", True)
                 champion = SC2LSTMPolicy.from_cfg(cfg, obs_spec, race=pp.get("_agent_race", "random"))
                 policy.initialize_from_champion(champion)
-            ts = trainer_state_path(weights_file)
             if os.path.exists(ts):
                 try:
                     policy.load_trainer_state(ts)
                     logger.info("[SC2LSTMEvolutionPolicy] loaded trainer state from %s", ts)
+                    configured = float(pp.get("initial_sigma", 0.03))
+                    if clone:  # no run has adapted its step size
+                        policy._sigma = configured
+                    else:
+                        warn_unmarked_clone(weights_file, "sigma", policy.sigma, 0.03, configured)
                 except (ValueError, KeyError) as exc:
                     logger.warning(
                         "[SC2LSTMEvolutionPolicy] could not load trainer state — %s; continuing.",

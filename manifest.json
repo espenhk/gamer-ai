@@ -2,6 +2,11 @@
  "format": 1,
  "files": [
   {
+   "path": "policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 16795
+  },
+  {
    "path": "run_progress.json",
    "gzip": false,
    "size": 193
@@ -9,17 +14,12 @@
   {
    "path": "trainer_state.npz",
    "gzip": false,
-   "size": 901432
-  },
-  {
-   "path": "policy_weights_mean.yaml",
-   "gzip": false,
-   "size": 16793
+   "size": 901385
   },
   {
    "path": "policy_weights.yaml",
    "gzip": false,
-   "size": 16798
+   "size": 16816
   },
   {
    "path": "training_params.yaml",
@@ -143,5 +143,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798835921.659479
+ "created_at": 1798837225.894582
 }

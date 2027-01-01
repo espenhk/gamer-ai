@@ -10,10 +10,10 @@
 # obs_spec_preset for tabular policies
 # --------------------------------------
 # n_bins=3 max states by preset:
-#   ladder (43 dims):  3^43 ≈ 10^20  — intractable; included for diagnostic comparison
-#   rich   (95 dims):  3^95 ≈ 10^45  — deeply intractable
+#   ladder (46 dims):  3^46 ≈ 10^22  — intractable; included for diagnostic comparison
+#   rich   (323 dims): 3^323 ≈ 10^154 — deeply intractable
 # In practice the Q-table only stores visited states (~72 000 max for 300
-# episodes).  The problem isn't table size but generalisation: with 43–95 dims,
+# episodes).  The problem isn't table size but generalisation: with 46–323 dims,
 # almost every state is unique so ε-greedy never transfers value from one visit
 # to another nearby state.  Expect slower convergence than the minigame default.
 # Increasing n_bins beyond 3 is counterproductive at these obs dims.

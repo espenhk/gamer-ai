@@ -235,7 +235,8 @@ def recorded_run(
     if track is None:
         raise Refusal(
             f"{store.branch} does not record the run's --track, and holds no finished chunk to tell it from. "
-            "Run again with --track: the one the run was started with, or else the track/map its settings name."
+            "Run again with --track: the one the run was started with, or else the track/map its settings name "
+            "(also the folder after the policy type in the experiment path)."
         )
     if name is None or not previous.get("policy_type"):
         return None, None

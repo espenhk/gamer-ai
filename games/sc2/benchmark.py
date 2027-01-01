@@ -137,6 +137,13 @@ def _load_champion(weights_file: str, training_params: dict, record_file: str | 
     return _load_champion_policy(weights_file, training_params["map_name"], training_params, **extra)
 
 
+def _observation_settings(champion_file: Path) -> dict:
+    """The ``make_env`` arguments that the champion's record gives."""
+    from games.sc2.play import champion_own_units_on_top
+
+    return {"own_units_on_top": champion_own_units_on_top(str(champion_file))}
+
+
 def env_settings(params: dict) -> dict:
     """The ``make_env`` arguments that the experiment's ``training_params`` give."""
     return {
@@ -181,7 +188,9 @@ def score_experiment(experiment_dir: str | Path, episodes: int, model: str = "fi
     action_note = start_evaluation(policy)
     if action_note:
         logger.info("actions: %s", action_note)
-    env = make_env(experiment_dir=str(experiment_dir), **env_settings(params))
+    env = make_env(
+        experiment_dir=str(experiment_dir), **env_settings(params), **_observation_settings(champion_file)
+    )
     scores: list[float] = []  # bounded by `episodes`
     try:
         for i in range(episodes):
@@ -331,7 +340,9 @@ def score_seeded(
         "settings": settings,
     }
 
-    env = make_env(experiment_dir=str(experiment_dir), **env_settings(params))
+    observation = _observation_settings(champion_file)
+    common.update(observation)
+    env = make_env(experiment_dir=str(experiment_dir), **env_settings(params), **observation)
     scores: list[float] = []  # bounded by len(seeds)
     first_rows: list[dict] = []  # bounded by `verify`
     try:

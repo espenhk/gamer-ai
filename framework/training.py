@@ -40,7 +40,12 @@ from framework.discard import check_movable, discard_saved_policy
 from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
-from framework.obs_fingerprint import check_or_record_obs_fingerprint, obs_spec_as_trained, starts_over
+from framework.obs_fingerprint import (
+    check_or_record_obs_fingerprint,
+    obs_spec_as_trained,
+    recorded_behaviours,
+    starts_over,
+)
 from framework.obs_spec import ObsSpec
 from framework.policies import (
     LINEAR_OUTPUT_KEYS,
@@ -2638,8 +2643,14 @@ def train_rl(
         )
     )
     # A policy that is continued keeps its scales; one that starts over gets the current ones.
-    if not starting_over and warm_start is None:
+    # A warm start takes the behaviours its weights were trained with.
+    if warm_start is not None:
+        obs_spec = recorded_behaviours(warm_start.weights_file, obs_spec)
+    elif not starting_over:
         obs_spec = obs_spec_as_trained(weights_file, obs_spec, former_obs_scales)
+    env_factory_for = getattr(game, "env_factory_for", None)
+    if env_factory_for is not None:
+        make_env_fn = env_factory_for(obs_spec)
     if starting_over:
         check_movable(weights_file)  # refuse now, not after the probe runs
     elif warm_start is None:

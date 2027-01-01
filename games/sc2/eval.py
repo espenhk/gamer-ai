@@ -89,7 +89,7 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
     from framework.experiment import ExperimentLookupError, find_experiment
     from framework.policies import start_evaluation
     from games.sc2.adapter import SC2Adapter
-    from games.sc2.play import _load_champion_policy
+    from games.sc2.play import _load_champion_policy, champion_own_units_on_top
 
     adapter = SC2Adapter()
     try:
@@ -185,6 +185,7 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         max_apm=max_apm,
         apm_burst_s=apm_burst_s,
         realtime=True,
+        own_units_on_top=champion_own_units_on_top(weights_file),
     )
 
     all_results: list[dict] = []

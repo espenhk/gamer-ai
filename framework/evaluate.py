@@ -274,9 +274,12 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
         check_training_seed(adapter.name, policy_params)
         seeds = held_out_seeds(args.num_episodes or DEFAULT_EVAL_EPISODES)
         former = getattr(game_spec, "former_obs_scales", None)
-        if former:
-            spec = obs_spec_as_trained(game_spec.weights_file, game_spec.obs_spec, former)
+        spec = obs_spec_as_trained(game_spec.weights_file, game_spec.obs_spec, former)
+        if spec is not game_spec.obs_spec:
             game_spec = dataclasses.replace(game_spec, obs_spec=spec)
+        env_factory_for = getattr(game_spec, "env_factory_for", None)
+        if env_factory_for is not None:
+            game_spec = dataclasses.replace(game_spec, make_env_fn=env_factory_for(spec))
         policy, loaded = load_saved_policy(game_spec, policy_type, policy_params, args.eval_model)
     except (ValueError, FileNotFoundError) as exc:
         raise SystemExit(str(exc)) from exc

@@ -24,9 +24,10 @@ from typing import TYPE_CHECKING
 
 import yaml
 
-from framework.obs_fingerprint import check_obs_fingerprint
+from framework.obs_fingerprint import check_obs_fingerprint, recorded_behaviours
 from framework.policies import start_evaluation
 from games.sc2.client import SC2Client
+from games.sc2.own_units import OWN_UNITS_ON_TOP
 
 if TYPE_CHECKING:
     import argparse
@@ -104,6 +105,7 @@ def play_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         obs_spec_preset=obs_spec_preset,
         spread_line_params=p.get("spread_line_params"),
         play_mode=True,
+        own_units_on_top=champion_own_units_on_top(weights_file),
     )
 
     try:
@@ -153,6 +155,13 @@ def _run_episode(client: SC2Client, policy) -> None:
 # ---------------------------------------------------------------------------
 # Policy loading
 # ---------------------------------------------------------------------------
+
+
+def champion_own_units_on_top(record_file: str) -> bool:
+    """Whether the champion recorded beside *record_file* was trained seeing hidden own units."""
+    from games.sc2.obs_spec import SC2_OBS_SPEC
+
+    return OWN_UNITS_ON_TOP in recorded_behaviours(record_file, SC2_OBS_SPEC).behaviours
 
 
 def _load_champion_policy(
@@ -210,6 +219,8 @@ def _load_champion_policy(
         belief_cfg = load_belief_config(_cfg_path)
         obs_spec = extend_obs_spec(obs_spec, belief_cfg)
 
+    # The observation the champion was trained with.
+    obs_spec = recorded_behaviours(record_file or weights_file, obs_spec)
     check_obs_fingerprint(record_file or weights_file, obs_spec)
 
     with open(weights_file) as f:

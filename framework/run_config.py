@@ -47,6 +47,9 @@ class GameSpec:
     # Former scales (name -> scale) of features whose scale the game changed: a saved policy
     # is loaded with the scales it was trained with, and these when it has no record of them.
     former_obs_scales: dict[str, float] | None = None
+    # Set by a game whose env computes observations by obs_spec.behaviours: the env factory
+    # for a spec with other behaviours than obs_spec's (a saved policy keeps its own).
+    env_factory_for: Callable[[Any], Callable[[], Any]] | None = None
     # Called once by train_rl, when everything that can refuse the run has passed and before
     # it writes the first policy (main.py writes a decorated reward_config.yaml here).
     before_first_write: Callable[[], None] | None = None

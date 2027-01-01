@@ -35,8 +35,9 @@ class ObsSpec:
         obs_normalised = raw_obs / spec.scales
     """
 
-    def __init__(self, dims: list[ObsDim]) -> None:
+    def __init__(self, dims: list[ObsDim], behaviours: tuple[str, ...] = ()) -> None:
         self._dims = list(dims)
+        self._behaviours = tuple(behaviours)
 
     # ------------------------------------------------------------------
     # Properties
@@ -62,6 +63,20 @@ class ObsSpec:
         """Ordered list of all ObsDim entries."""
         return list(self._dims)
 
+    @property
+    def behaviours(self) -> tuple[str, ...]:
+        """Versioned names of how the game computes features, where that has changed.
+
+        Neither names nor scales show such a change, so it is recorded beside
+        saved weights and a saved policy keeps the behaviours it was trained
+        with (:mod:`framework.obs_fingerprint`).
+        """
+        return self._behaviours
+
+    def with_behaviours(self, behaviours: tuple[str, ...]) -> ObsSpec:
+        """The same dimensions with *behaviours*."""
+        return ObsSpec(self._dims, behaviours)
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
@@ -73,7 +88,7 @@ class ObsSpec:
         """
         if not dims:
             return self
-        return ObsSpec(self._dims + list(dims))
+        return ObsSpec(self._dims + list(dims), self._behaviours)
 
     def with_lidar(self, n_rays: int) -> ObsSpec:
         """Return a new ObsSpec extended with *n_rays* LIDAR ray dimensions.

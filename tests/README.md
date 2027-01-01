@@ -461,7 +461,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - the default `max_states` falls with the feature count (3,395 included), policies and BC take it, and an explicit value that cannot fit is refused; the per-state estimate covers the traced save and load peaks, and a loaded table shares its keys
 - a saved table larger than the derived cap is refused and loads with `max_states` set; one built with other features or scales is refused (also under `resume/`), one without a record loads; an odd `n_bins` warns
 - grid: re-running over an old folder (`.npz` or `.pkl`) changes no file, locally, with `--distribute`, with a BC warm start and in a single combo's setup (as a worker does); inline BC builds the table at the grid's `n_bins` and refuses a swept one before it starts
-- a BC warm-start table is checked against every combination's observation, on every map, before any folder is written (local and `--distribute`); inline BC refuses combinations with another observation (a swept `enable_belief`) before it runs
+- a BC warm-start table is checked against every combination's observation, on every map, before any folder is written, with `--re-initialize` too (local and `--distribute`); a good one still runs; a staged table refused in a run is reported under the real directory; a fully refused distributed grid ends with its reasons; inline BC refuses combinations with another observation (a swept `enable_belief`) before it runs
 - not tested: SC2 or TMNF observations from the games themselves, and how well either policy learns
 
 ### test_gym_classic_qtable.py / test_atari_qtable.py / test_car_racing_qtable.py — states on the real envs (issue #679)

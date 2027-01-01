@@ -55,6 +55,7 @@ from framework.obs_fingerprint import fingerprint_path
 from framework.policies import (
     DEFAULT_N_BINS,
     LINEAR_OUTPUT_KEYS,
+    QTableRefused,
     check_linear_output,
     check_saved_qtable,
 )
@@ -490,9 +491,9 @@ def _check_bc_qtable(
                 params.get("n_bins", DEFAULT_N_BINS),
                 params.get("max_states"),
             )
-        except ValueError as exc:
+        except QTableRefused as exc:
             # The advice for a run's own table (--re-initialize) does not apply to this one.
-            refused.setdefault(str(exc).split(" Train under a new")[0], []).append(f"{t.get('map_name', '')} {name}")
+            refused.setdefault(exc.reason, []).append(f"{t.get('map_name', '')} {name}")
     if refused:
         listed = "\n".join(f"  {', '.join(names)}: {reason}" for reason, names in refused.items())
         raise ValueError(
@@ -651,7 +652,14 @@ def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: b
         warm_start = WarmStart(
             os.path.join(staged, "policy_weights.yaml"), partial(_copy_bc_weights, staged, experiment_dir)
         )
-        yield dataclasses.replace(game_spec, warm_start=warm_start)
+        try:
+            yield dataclasses.replace(game_spec, warm_start=warm_start)
+        except QTableRefused as exc:
+            # The table was read from the staged copy, which is gone by the time anyone reads this.
+            raise ValueError(
+                f"{exc.reason.replace(staged, bc_warmstart_dir)} This is the BC warm-start table from "
+                f"{bc_warmstart_dir}: make it again with this combination's observation and settings."
+            ) from exc
 
 
 def _inline_clone_settings(bc_cfg: dict[str, Any], bc_target: str, training_spec: dict[str, Any]) -> dict[str, Any]:
@@ -1172,6 +1180,13 @@ def _run_distributed(
     finally:
         _stop_local_workers(worker_procs)
         coord.stop()
+
+    if combo_specs and not raw_runs:
+        reasons = dict.fromkeys(coord.failed_runs().values())
+        raise RuntimeError(
+            f"All {len(combo_specs)} combination(s) failed after {max_attempts} attempts each, so there are no "
+            f"results to summarise. Reason(s): {'; '.join(reasons) or 'none reported'}"
+        )
 
     # Override reward_config_file to the local path written above, then save results.
     all_runs = []
@@ -1733,7 +1748,8 @@ def main() -> None:
             bc_cfg, adapter, base_name, bc_spec, track_override, game_name, map_specs=map_specs
         )
     # Every combo of every map, before any folder is written.
-    if bc_warmstart_dir is not None and not args.re_initialize:
+    # --re-initialize too: a combo that starts over starts from the BC weights again.
+    if bc_warmstart_dir is not None:
         _check_bc_qtable(bc_warmstart_dir, adapter, _map_combos(base_name, map_specs), track_override)
 
     # ------------------------------------------------------------------

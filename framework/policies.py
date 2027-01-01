@@ -93,6 +93,17 @@ _REFUSED_TABLE_ADVICE = (
 )
 
 
+class QTableRefused(ValueError):
+    """A saved Q-table that cannot be continued.
+
+    *reason* says why, without the advice on what to do with a run's own table.
+    """
+
+    def __init__(self, reason: str, advice: str = _REFUSED_TABLE_ADVICE) -> None:
+        super().__init__(f"{reason} {advice}".rstrip())
+        self.reason = reason
+
+
 def _state_peak_bytes(dim: int, n_actions: int) -> int:
     """Estimated peak memory of one stored state while its table is being saved."""
     # Held: the key tuple, the Q and visit-count arrays and three dict entries.
@@ -140,9 +151,9 @@ def check_saved_qtable(
     if not os.path.exists(table_path):
         legacy = os.path.splitext(table_path)[0] + ".pkl"
         if os.path.exists(legacy):
-            raise ValueError(
+            raise QTableRefused(
                 f"Cannot load the legacy Q-table {legacy}: its states were formed another way than this version "
-                f"forms them. {_REFUSED_TABLE_ADVICE}"
+                "forms them."
             )
         return
     check_qtable_binning(table_path, n_bins)
@@ -153,19 +164,20 @@ def check_saved_qtable(
     diffs = obs_fingerprint_diffs(weights_file, obs_spec)
     if diffs:
         listed = ", ".join(diffs[:8]) + (f", and {len(diffs) - 8} more" if len(diffs) > 8 else "")
-        raise ValueError(
+        raise QTableRefused(
             f"Cannot load the saved Q-table {table_path}: it was built with other observation features or scales "
-            f"({listed}), so its entries would be looked up under the wrong states. {_REFUSED_TABLE_ADVICE}"
+            f"({listed}), so its entries would be looked up under the wrong states."
         )
     cap = resolve_max_states(max_states, obs_spec.dim, n_actions)
     if max_states is None:
         with np.load(table_path, allow_pickle=False) as data:
             saved = len(data["q_vals"])
         if saved > cap:
-            raise ValueError(
+            raise QTableRefused(
                 f"The saved Q-table {table_path} holds {saved:,} states, more than the default cap of {cap:,} for "
                 f"this observation. Set policy_params max_states: {saved} to continue it, or a lower value to drop "
-                "the oldest states."
+                "the oldest states.",
+                advice="",
             )
 
 
@@ -175,16 +187,15 @@ def check_qtable_binning(table_path: str, n_bins: int) -> None:
         encoding = int(data["state_encoding"]) if "state_encoding" in data.files else 1
         saved_bins = int(data["n_bins"]) if "n_bins" in data.files else None
     if encoding != QTABLE_STATE_ENCODING:
-        raise ValueError(
+        raise QTableRefused(
             f"Cannot load the saved Q-table {table_path}: it forms states in another way than this version "
             f"(state encoding {encoding}, now {QTABLE_STATE_ENCODING}), so its entries would be looked up under "
-            f"the wrong states. {_REFUSED_TABLE_ADVICE}"
+            "the wrong states."
         )
     if saved_bins != n_bins:
-        raise ValueError(
+        raise QTableRefused(
             f"Cannot load the saved Q-table {table_path}: it was built with n_bins={saved_bins}, but "
-            f"n_bins={n_bins} is configured. Set n_bins: {saved_bins} in policy_params to continue it. "
-            f"{_REFUSED_TABLE_ADVICE}"
+            f"n_bins={n_bins} is configured. Set n_bins: {saved_bins} in policy_params to continue it."
         )
 
 

@@ -136,7 +136,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   refuses an old table before it rewrites the folder's config files. Inline BC refuses, before it
   starts, a grid that sweeps `n_bins` with a tabular target, or whose combinations do not all have
   the observation BC builds the table for (for example a swept `enable_belief`). A BC warm-start
-  table is checked against every combination before any folder is written.
+  table is checked against every combination before any folder is written, with `--re-initialize`
+  too. A distributed grid in which every combination fails now ends with their reasons.
 - An odd `n_bins` logs a warning (small values lose their sign). The Rocket League, SC2 and TMNF
   Q-table grid templates now use even values.
 

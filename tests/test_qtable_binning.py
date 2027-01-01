@@ -9,6 +9,7 @@ import collections
 import hashlib
 import json
 import shutil
+import socket
 import sys
 import tracemalloc
 from pathlib import Path
@@ -381,10 +382,19 @@ def _run_grid(monkeypatch, *argv):
     grid_search.main()
 
 
+def _distributed():
+    # A free port: --port 0 means "unset" to grid_search, which then takes 5555.
+    with socket.socket() as sock:
+        sock.bind(("", 0))
+        port = sock.getsockname()[1]
+    return ["--distribute", "--port", str(port), "--local-workers", "1"]
+
+
 @pytest.fixture
 def in_tmp(tmp_path, monkeypatch):
     (tmp_path / "games").symlink_to(REPO / "games")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", str(REPO))  # for the local workers of --distribute, which run in tmp_path
     monkeypatch.setattr(training.time, "sleep", lambda _s: None)
     monkeypatch.setattr(grid_search, "sleep", lambda _s: None)  # the pause between combos
     return tmp_path
@@ -406,7 +416,7 @@ def test_grid_rerun_of_an_old_folder_writes_nothing(distribute, old, in_tmp, mon
         tables[1].with_suffix(".pkl").write_bytes(b"not read")
     rerun_config = _grid(in_tmp, n_bins=3, n_sims=3, **sweep)
     before = _grid_tree(root)
-    flags = ["--distribute", "--port", "0", "--local-workers", "1"] if distribute else []
+    flags = _distributed() if distribute else []
     with pytest.raises(ValueError, match="state encoding 1|legacy Q-table"):
         _run_grid(monkeypatch, rerun_config, *flags)
     assert _grid_tree(root) == before
@@ -480,7 +490,7 @@ def test_bc_warm_start_table_of_other_scales_is_refused_before_any_write(distrib
     _change_a_scale(bc_dir)
     config = _grid(in_tmp, alpha=[0.1, 0.2])
     before = _grid_tree(in_tmp)
-    flags = ["--distribute", "--port", "0", "--local-workers", "1"] if distribute else []
+    flags = _distributed() if distribute else []
     with pytest.raises(ValueError) as refusal:
         _run_grid(monkeypatch, config, "--bc-warmstart-dir", str(bc_dir), *flags)
     message = str(refusal.value)
@@ -488,6 +498,60 @@ def test_bc_warm_start_table_of_other_scales_is_refused_before_any_write(distrib
     assert "gamer-ai-bc-" not in message
     assert _grid_tree(in_tmp) == before
     assert not list((in_tmp / "experiments").rglob("*.yaml"))
+
+
+@pytest.mark.parametrize("distribute", [False, True])
+@pytest.mark.parametrize(("spoil", "named"), [(_change_a_scale, "cart_position"), (None, "state encoding 1")])
+def test_re_initialize_with_an_unusable_bc_table_writes_nothing(distribute, spoil, named, in_tmp, monkeypatch):
+    """A combination that starts over starts from the BC weights again, so they are checked."""
+    bc_dir = _bc_dir(in_tmp, monkeypatch)
+    sweep = {"alpha": [0.1, 0.2]}
+    _run_grid(monkeypatch, _grid(in_tmp, n_bins=3, **sweep))
+    if spoil is None:
+        _as_old_table(bc_dir / "policy_weights_qtable.npz")
+    else:
+        spoil(bc_dir)
+    config = _grid(in_tmp, **sweep)
+    before = _grid_tree(in_tmp)
+    flags = _distributed() if distribute else []
+    with pytest.raises(ValueError) as refusal:
+        _run_grid(monkeypatch, config, "--bc-warmstart-dir", str(bc_dir), "--re-initialize", *flags)
+    message = str(refusal.value)
+    assert str(bc_dir) in message and named in message
+    assert "--re-initialize" not in message and "gamer-ai-bc-" not in message
+    assert _grid_tree(in_tmp) == before
+
+
+def test_re_initialize_with_a_good_bc_table_runs(in_tmp, monkeypatch):
+    bc_dir = _bc_dir(in_tmp, monkeypatch)
+    _run_grid(monkeypatch, _grid(in_tmp, n_bins=3))
+    _run_grid(monkeypatch, _grid(in_tmp), "--bc-warmstart-dir", str(bc_dir), "--re-initialize")
+    tables = sorted((in_tmp / "experiments").rglob("policy_weights_qtable.npz"))
+    assert len(tables) == 2  # the new one, and the old one under discarded/
+    [new] = [p for p in tables if "discarded" not in p.parts]
+    check_qtable_binning(str(new), DEFAULT_N_BINS)
+
+
+def test_refusal_of_a_staged_bc_table_names_the_real_directory(in_tmp, monkeypatch):
+    """What a worker reports if the staged copy is refused after all."""
+    bc_dir = _bc_dir(in_tmp, monkeypatch)
+    game_spec = grid_search.GAME_ADAPTERS["gym_classic"]().build_game_spec(
+        "g", "run", "run/policy_weights.yaml", "run/reward_config.yaml", {"map_name": "CartPole-v1"}, None
+    )
+    with pytest.raises(ValueError) as refusal:
+        with grid_search._warm_started(game_spec, str(bc_dir), True) as started:
+            staged = Path(started.warm_start.weights_file)
+            _as_old_table(staged.with_name("policy_weights_qtable.npz"))
+            check_qtable_binning(str(staged.with_name("policy_weights_qtable.npz")), DEFAULT_N_BINS)
+    message = str(refusal.value)
+    assert str(bc_dir / "policy_weights_qtable.npz") in message
+    assert "--re-initialize" not in message and "gamer-ai-bc-" not in message
+
+
+def test_fully_refused_distributed_grid_says_why(in_tmp, monkeypatch):
+    config = _grid(in_tmp, n_bins=1)
+    with pytest.raises(RuntimeError, match=r"All 1 combination\(s\) failed.*n_bins must be >= 2"):
+        _run_grid(monkeypatch, config, *_distributed(), "--max-attempts", "1")
 
 
 def test_bc_warm_start_table_is_checked_against_every_map(in_tmp, monkeypatch):

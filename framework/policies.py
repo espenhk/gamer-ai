@@ -24,6 +24,7 @@ from typing import Any, ClassVar
 import numpy as np
 import yaml
 
+from framework.action_head import action_head_names, pick_action, scored_table
 from framework.fsio import atomic_path
 from framework.obs_fingerprint import obs_fingerprint_diffs
 from framework.obs_spec import ObsSpec
@@ -497,6 +498,26 @@ def check_linear_output(cfg: dict, bias_term: bool, proportional_pedals: bool, s
         )
 
 
+def check_score_head_weights(cfg: dict, head_names: list[str], source: str) -> None:
+    """Raise unless saved linear weights have exactly one head per action of a score head."""
+    saved = sorted(k.removesuffix("_weights") for k in cfg if k.endswith("_weights"))
+    if saved != sorted(head_names):
+        raise ValueError(
+            f"{source}: saved weights have {len(saved)} output heads ({', '.join(saved[:3]) or 'none'}"
+            f"{', ...' if len(saved) > 3 else ''}) but this game needs one per action "
+            f"({len(head_names)}: {head_names[0]} to {head_names[-1]}). Train under a new experiment name, "
+            "or pass --re-initialize."
+        )
+
+
+def _score_head_actions(discrete_actions: Any, policy_params: dict) -> np.ndarray | None:
+    """The table of a linear policy's score head, or None for the ordinary output."""
+    actions = scored_table(discrete_actions)
+    if actions is not None and policy_params.get("proportional_pedals"):
+        raise ValueError("policy_params.proportional_pedals does not apply to a game with one output per action")
+    return actions
+
+
 @register_policy
 class WeightedLinearPolicy(BasePolicy):
     """
@@ -513,6 +534,10 @@ class WeightedLinearPolicy(BasePolicy):
     Weights are stored as {head}_weights in YAML; existing TMNF files
     (steer_weights / accel_weights / brake_weights) are byte-compatible.
 
+    With *actions* (a score head, :mod:`framework.action_head`) there is one head
+    ``action_<i>`` per row, *head_names* is ignored, and the output is the row
+    whose weighted sum is highest.
+
     Construct via:
         WeightedLinearPolicy(obs_spec, head_names, weights_file)
         WeightedLinearPolicy.from_cfg(cfg, obs_spec, head_names)
@@ -526,6 +551,7 @@ class WeightedLinearPolicy(BasePolicy):
     # Class defaults so instances built with ``object.__new__`` have them.
     _bias_term: bool = False
     _proportional_pedals: bool = False
+    _actions: np.ndarray | None = None
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -539,11 +565,13 @@ class WeightedLinearPolicy(BasePolicy):
         *,
         bias_term: bool = False,
         proportional_pedals: bool = False,
+        actions: np.ndarray | None = None,
     ) -> None:
         self._bias_term = bool(bias_term)
         self._proportional_pedals = bool(proportional_pedals)
+        self._actions = actions
         self._obs_spec = obs_spec
-        self._head_names = list(head_names)
+        self._head_names = list(head_names) if actions is None else action_head_names(actions)
         self._weights_file = weights_file
         if weights_file is not None:
             cfg = self._load_or_init()
@@ -561,6 +589,7 @@ class WeightedLinearPolicy(BasePolicy):
         *,
         bias_term: bool = False,
         proportional_pedals: bool = False,
+        actions: np.ndarray | None = None,
     ) -> WeightedLinearPolicy:
         """Create a policy from a weights dict (not backed by a file)."""
         obj = object.__new__(cls)
@@ -568,7 +597,8 @@ class WeightedLinearPolicy(BasePolicy):
         obj._proportional_pedals = bool(proportional_pedals)
         obj._weights_file = None
         obj._obs_spec = obs_spec
-        obj._head_names = list(head_names)
+        obj._actions = actions
+        obj._head_names = list(head_names) if actions is None else action_head_names(actions)
         obj._apply_cfg(cfg)
         return obj
 
@@ -613,6 +643,7 @@ class WeightedLinearPolicy(BasePolicy):
         obj._proportional_pedals = self._proportional_pedals
         obj._obs_spec = self._obs_spec
         obj._head_names = self._head_names
+        obj._actions = self._actions
         obj._weights_file = self._weights_file
         obj._weights = {}
         for i, head in enumerate(self._head_names):
@@ -632,6 +663,7 @@ class WeightedLinearPolicy(BasePolicy):
         obj._proportional_pedals = self._proportional_pedals
         obj._obs_spec = self._obs_spec
         obj._head_names = self._head_names
+        obj._actions = self._actions
         obj._weights_file = self._weights_file
         obj._weights = {}
         for head, w in self._weights.items():
@@ -656,12 +688,16 @@ class WeightedLinearPolicy(BasePolicy):
                 score = float(np.dot(w[:-1], norm_obs)) + float(w[-1])
             else:
                 score = float(np.dot(w, norm_obs))
-            if i == 0:
+            if self._actions is not None:
+                outputs.append(score)
+            elif i == 0:
                 outputs.append(float(np.clip(score, -1.0, 1.0)))  # continuous head
             elif self._proportional_pedals:
                 outputs.append(float(np.clip(score, 0.0, 1.0)))
             else:
                 outputs.append(1.0 if score > 0.0 else 0.0)  # binary head
+        if self._actions is not None:
+            return pick_action(self._actions, outputs)
         return np.array(outputs, dtype=np.float32)
 
     # ------------------------------------------------------------------
@@ -694,6 +730,8 @@ class WeightedLinearPolicy(BasePolicy):
                 cfg = {}
             if cfg:
                 check_linear_output(cfg, self._bias_term, self._proportional_pedals, self._weights_file)
+            if self._actions is not None:
+                check_score_head_weights(cfg, self._head_names, self._weights_file)
             first_key = f"{self._head_names[0]}_weights"
             loaded_dim = len([n for n in cfg.get(first_key, {}) if n != "bias"])
             if loaded_dim != len(names):
@@ -724,12 +762,14 @@ class WeightedLinearPolicy(BasePolicy):
     ) -> WeightedLinearPolicy:
         # Starting over: leave the old file alone (train_rl moves it aside, then saves this policy).
         hold_back = re_initialize and os.path.exists(weights_file)
+        actions = _score_head_actions(discrete_actions, policy_params)
         policy = cls(
             obs_spec,
             head_names,
             None if hold_back else weights_file,
             bias_term=policy_params.get("bias_term", False),
             proportional_pedals=policy_params.get("proportional_pedals", False),
+            actions=actions,
         )
         policy._weights_file = weights_file
         return policy
@@ -746,7 +786,9 @@ class NeuralNetPolicy(BasePolicy):
     Small MLP policy trained via hill-climbing (same loop as WeightedLinearPolicy).
 
     Architecture: obs → Linear → ReLU → ... → Linear(action_dim)
-    Output: [out[0] via tanh, out[1:] via step (1 if > 0 else 0)]
+    Output: [out[0] via tanh, out[1:] via step (1 if > 0 else 0)]; with *actions*
+    (a score head, :mod:`framework.action_head`) ``action_dim`` is their number and
+    the output is the row whose network output is highest.
     Pure numpy, no external ML framework required.
     Weights serialized to YAML as nested lists.
     """
@@ -754,6 +796,7 @@ class NeuralNetPolicy(BasePolicy):
     POLICY_TYPE = "neural_net"
     LOOP_TYPE = "hill_climbing"
     VALID_POLICY_PARAMS: ClassVar[frozenset] = frozenset({"hidden_sizes"})
+    _actions: np.ndarray | None = None
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -764,7 +807,12 @@ class NeuralNetPolicy(BasePolicy):
         obs_spec: ObsSpec,
         action_dim: int = 3,
         hidden_sizes: list[int] | None = None,
+        *,
+        actions: np.ndarray | None = None,
     ) -> None:
+        if actions is not None:
+            action_dim = len(actions)
+        self._actions = actions
         self._obs_spec = obs_spec
         self._action_dim = action_dim
         self._hidden = list(hidden_sizes or [16, 16])
@@ -781,8 +829,18 @@ class NeuralNetPolicy(BasePolicy):
             self._biases.append(b)
 
     @classmethod
-    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec) -> NeuralNetPolicy:
+    def from_cfg(cls, cfg: dict, obs_spec: ObsSpec, *, actions: np.ndarray | None = None) -> NeuralNetPolicy:
+        if actions is not None:
+            n_out = len(cfg["biases"][-1]) if cfg.get("biases") else 0
+            n_in = len(cfg["weights"][0][0]) if cfg.get("weights") else 0
+            if n_out != len(actions) or n_in != obs_spec.dim:
+                raise ValueError(
+                    f"Saved neural_net weights have {n_in} inputs and {n_out} outputs; this game needs "
+                    f"{obs_spec.dim} inputs and one output per action ({len(actions)}). Train under a new "
+                    "experiment name, or pass --re-initialize."
+                )
         obj = object.__new__(cls)
+        obj._actions = actions
         obj._obs_spec = obs_spec
         obj._action_dim = len(cfg["biases"][-1]) if cfg.get("biases") else 3
         obj._hidden = cfg["hidden_sizes"]
@@ -796,6 +854,8 @@ class NeuralNetPolicy(BasePolicy):
             x = w @ x + b
             if i < len(self._weights) - 1:
                 x = np.maximum(0.0, x)  # ReLU on all but output layer
+        if self._actions is not None:
+            return pick_action(self._actions, x)
         # Output: first dim tanh (continuous), rest step (binary)
         outputs = [float(np.tanh(x[0]))]
         for j in range(1, self._action_dim):
@@ -807,6 +867,7 @@ class NeuralNetPolicy(BasePolicy):
         rng = np.random.default_rng()
         obj = object.__new__(type(self))
         obj._obs_spec = self._obs_spec
+        obj._actions = self._actions
         obj._action_dim = self._action_dim
         obj._hidden = self._hidden
         obj._weights = [w + rng.normal(0.0, scale, w.shape).astype(np.float32) for w in self._weights]
@@ -826,16 +887,17 @@ class NeuralNetPolicy(BasePolicy):
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
     ) -> NeuralNetPolicy:
+        actions = scored_table(discrete_actions)
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as f:
                 loaded_cfg = yaml.safe_load(f)
             cfg = loaded_cfg if isinstance(loaded_cfg, dict) else {}
             if cfg.get("policy_type") == "neural_net":
                 logger.info("[NeuralNetPolicy] loaded from %s", weights_file)
-                return cls.from_cfg(cfg, obs_spec)
+                return cls.from_cfg(cfg, obs_spec, actions=actions)
         hidden = policy_params.get("hidden_sizes", [16, 16])
         logger.info("[NeuralNetPolicy] initialised random weights (hidden=%s)", hidden)
-        return cls(obs_spec, action_dim=len(head_names), hidden_sizes=hidden)
+        return cls(obs_spec, action_dim=len(head_names), hidden_sizes=hidden, actions=actions)
 
 
 # ---------------------------------------------------------------------------
@@ -1233,6 +1295,7 @@ class GeneticPolicy(BasePolicy):
     # Class defaults: the TMNF subclass does not pass the output options.
     _bias_term: bool = False
     _proportional_pedals: bool = False
+    _actions: np.ndarray | None = None
 
     @classmethod
     def compatible_with(cls, game_name: str) -> tuple[bool, str | None]:
@@ -1249,9 +1312,11 @@ class GeneticPolicy(BasePolicy):
         eval_episodes: int = 1,
         bias_term: bool = False,
         proportional_pedals: bool = False,
+        actions: np.ndarray | None = None,
     ) -> None:
         self._obs_spec = obs_spec
-        self._head_names = list(head_names)
+        self._actions = actions
+        self._head_names = list(head_names) if actions is None else action_head_names(actions)
         self._bias_term = bool(bias_term)
         self._proportional_pedals = bool(proportional_pedals)
         self._pop_size = population_size
@@ -1273,6 +1338,7 @@ class GeneticPolicy(BasePolicy):
             self._head_names,
             bias_term=self._bias_term,
             proportional_pedals=self._proportional_pedals,
+            actions=self._actions,
         )
 
     @property
@@ -1394,6 +1460,7 @@ class GeneticPolicy(BasePolicy):
             eval_episodes=policy_params.get("eval_episodes", 1),
             bias_term=policy_params.get("bias_term", False),
             proportional_pedals=policy_params.get("proportional_pedals", False),
+            actions=_score_head_actions(discrete_actions, policy_params),
         )
         if os.path.exists(weights_file) and not re_initialize:
             champion = WeightedLinearPolicy(
@@ -1402,6 +1469,7 @@ class GeneticPolicy(BasePolicy):
                 weights_file,
                 bias_term=policy._bias_term,
                 proportional_pedals=policy._proportional_pedals,
+                actions=policy._actions,
             )
             policy.initialize_from_champion(champion)
             logger.info("[GeneticPolicy] seeded population from champion at %s", weights_file)

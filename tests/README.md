@@ -384,6 +384,19 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `save_grid_summary` gate: default / `RACING_ANALYTICS` / `analytics=None` summary equals a verbatim golden produced by the pre-change code; SC2 flags, the Atari wrapper and the new MineRL wrapper emit no Finish / Accel columns, rows or dead task-metrics / best-run links; finish and throttle flags gate independently
 - Not tested: each game's own `save_experiment_results` wiring beyond the SC2/Atari/MineRL reports already covered by `test_game_analytics_declaration.py`
 
+### test_compare_eval.py — paired comparison of per-episode files (issue #724)
+
+`framework/compare_eval.py` on hand-written files; no game.
+
+- means, sample standard deviations, paired difference, standard error and higher / same / lower against a hand-computed case with ties
+- rows are matched by seed, not order; identical files give a standard error of 0 and no SE-unit value
+- `--threshold-se` gives PASS or FAIL; there is no verdict without it
+- different seed sets, repeated seeds and mixed settings within a file are refused
+- differing settings are refused and named; `--allow-different` allows each by name
+- the CarRacing `--eval` shape compares `standard_score`; files without recorded settings warn
+- different games are refused; shaped `reward` only with `--score-key`
+- the command prints and writes the same JSON, never overwrites, and exits 1 on FAIL, 2 on unusable input
+
 ### test_canonical_score.py — `compute_canonical_score` + canonical-score plumbing (issue #481)
 - `compute_canonical_score`: full clean lap ≈1500; half-lap crash at 2m offset; `finished` flag adds a flat +500; lateral-offset penalty is quadratic; all-zero inputs → 0
 - `RunTrace` new fields (`track_progress`, `finished`, `mean_lateral_offset_m`, `canonical_score`) default to `None`; stored when set
@@ -1981,7 +1994,7 @@ Static checks on `games/sc2/config/gs_minigame_benchmark.yaml`; the grid is only
 
 ### test_sc2_benchmark.py — SC2 benchmark scoring/report and PySC2 3.11+ shim (issue #486)
 
-Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are not tested.
+Fake env and policy, or the real `SC2Env` around a fake client; no SC2 binary or PySC2 install. Real scoring episodes are not tested, nor whether a real seeded game replays.
 
 - the report marks a score of an exploring policy that has no `action_selection`
 - `test_fixed_shuffle_matches_pre_311_shuffle_with_half`: the shim's shuffle reproduces `random.shuffle(x, lambda: 0.5)`
@@ -1995,6 +2008,14 @@ Fake env and policy; no SC2 binary or PySC2 install. Real scoring episodes are n
 - `test_collect_results_reads_each_file_once`: overlapping roots don't double count
 - `test_play_episode_warms_up_then_returns_final_score`: warm-up action first, final `score` returned, and the policy starts on the warm-up step's info (#593)
 - `test_cmaes_policy_provides_a_parallel_eval_template`: `sc2_cmaes` exposes the template that `n_workers > 1` needs
+- `--seeds` rows (issue #724): every seed reaches `set_episode_seed`; each row has seed, score, env steps, action hash, the weights file's SHA-256, code version and settings; no `benchmark_score.json` is written
+- the same seeds give identical rows again and other seeds other episodes; `--seed-start` moves them; `compare_eval` reads the files
+- an existing `--out` or `.partial` file is never overwritten
+- `--verify` fails on a policy that does not replay and leaves only the `.partial` file
+- a sampling champion (`sc2_lstm`) replays because its generator is seeded from the episode seed
+- `--eval-model mean` plays and hashes `policy_weights_mean.yaml`; unseeded, it writes a file `report` ignores
+- without `--seeds`, no seed is set and the score file is as before
+- bad argument combinations exit with a usage error
 
 ## Integration tests (`tests/integration/`)
 

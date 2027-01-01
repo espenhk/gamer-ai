@@ -155,6 +155,7 @@ def _load_champion_policy(
     weights_file: str,
     map_name: str,
     training_params: dict,
+    record_file: str | None = None,
 ):
     """Return the champion policy loaded from *weights_file*.
 
@@ -165,6 +166,9 @@ def _load_champion_policy(
     hold (``agent_race``, ``obs_spec_preset``, ``enable_belief`` and keys of
     ``policy_params``); a value the file does record wins.  ``initial_fn_bias``
     only shapes the start of a run and is not applied.
+
+    *record_file* names the weights file whose observation-scale record applies,
+    if not *weights_file* itself (the search mean shares the champion's).
 
     Detection order:
 
@@ -202,7 +206,7 @@ def _load_champion_policy(
         belief_cfg = load_belief_config(_cfg_path)
         obs_spec = extend_obs_spec(obs_spec, belief_cfg)
 
-    check_obs_fingerprint(weights_file, obs_spec)
+    check_obs_fingerprint(record_file or weights_file, obs_spec)
 
     with open(weights_file) as f:
         cfg = yaml.safe_load(f) or {}

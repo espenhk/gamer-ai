@@ -17,6 +17,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — seeded StarCraft II evaluation and paired comparison (issue #724)
+
+- `python -m games.sc2.benchmark score <dir> --seeds N --out <file>` plays the fixed episode seeds from
+  `--seed-start` (default 100000) and writes one JSON line per episode; `--verify K` replays the first K and fails
+  on any difference. Without `--seeds` it scores fresh unseeded episodes as before.
+- `score --eval-model mean` scores the search mean (`policy_weights_mean.yaml`).
+- `python -m framework.compare_eval <a> <b>` compares two per-episode files (these, or `--eval` results) on the
+  same seeds: means, standard deviations, paired difference, standard error and higher / same / lower counts.
+- `--eval` results now record `settings` (the track or map).
+- Not yet checked on the real game: whether seeded episodes score like unseeded ones.
+
 ### Added — what a long run's report must show (issue #718)
 
 - `CLAUDE.md` has a "Status board and long-run reports" section: requirements for every report, per-game

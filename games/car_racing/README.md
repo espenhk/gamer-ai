@@ -201,6 +201,7 @@ A finished lap also sets `finish_time_s` (steps / 50). The same values are on th
 python main.py <experiment> --game car_racing --eval                      # final model, 100 tracks
 python main.py <experiment> --game car_racing --eval --eval-model best --num-episodes 100
 python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --eval   # by directory
+python -m framework.compare_eval a/results/eval_final.json b/results/eval_final.json   # paired, same tracks
 ```
 
 `<experiment>` is a name or an experiment directory. A name is looked up under every `policy_type` and track (as in training; see "Naming an experiment" in the root README); a grid-search combination is `<base_name>/<params>`.
@@ -212,7 +213,7 @@ python main.py experiments/car_racing/sac/car_racing/<name> --game car_racing --
   - `final` (default): `policy_weights_sb3_checkpoint.zip`, the state at the last checkpoint (every `checkpoint_freq` steps and at a clean end of training).
   - `best`: `policy_weights_sb3_model.zip`, saved when a **single training episode** beat the best shaped reward so far, so it is partly a lucky track. After a plain resume (no `scripts/long_run.py` budget) "so far" starts again from that invocation.
   - `hill_climbing`, `genetic` and `neural_net` have only their champion (`policy_weights.yaml`); `--eval-model` is rejected for them. `cmaes` scores its champion, or with `--eval-model mean` its search mean (`policy_weights_mean.yaml`). The DQN and Q-table policies are not supported.
-- **Output:** `results/eval_<final|best|champion|mean>.json` (or `--eval-output PATH`): for SB3 policies `action_selection` (deterministic), per-episode rows, and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
+- **Output:** `results/eval_<final|best|champion|mean>.json` (or `--eval-output PATH`): for SB3 policies `action_selection` (deterministic), per-episode rows, `settings` (the track), and a summary with mean, standard deviation and median of the standard score, the share at 900 or more, the lap completion rate and lap time (finished laps only), plus the shaped reward. The summary is also printed. Running it twice on the same files and machine gives the same output.
 
 `--eval` works the same way for `gym_classic` and `gym_mujoco` (their reward statistics; no lap or 900-line fields).
 

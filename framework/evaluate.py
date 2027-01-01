@@ -276,6 +276,8 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
         "policy_type": policy_type,
         **loaded,
         "code_version": code_version(),
+        # What framework.compare_eval checks before pairing two files.
+        "settings": {"track": game_spec.track},
         "first_seed": seeds[0],
         "summary": summarise(
             rows,

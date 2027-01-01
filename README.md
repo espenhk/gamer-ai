@@ -170,7 +170,7 @@ the current policy).
 - **SB3 policies with a crash checkpoint** (`*_sb3_checkpoint.zip`, which every finished SB3 run
   has) resume it even with this flag, and nothing is moved. To start such a run over, move the
   checkpoint and replay buffer away by hand first. The exception is a folder that is refused for its
-  observation/action encoding (Atari, MineRL, Rocket League): it cannot be resumed, so the flag
+  observation/action encoding (Atari, MineRL, Rocket League, TORCS): it cannot be resumed, so the flag
   moves all of it, checkpoint included.
 - **`--re-initialize` keeps the newest 5 sets** and deletes older ones, never the one just written.
   A set can be as large as the replay buffer (hundreds of MB). Only timestamp-named directories are

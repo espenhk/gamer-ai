@@ -545,6 +545,35 @@ def test_a_warm_started_lstm_champion_has_the_runs_reset_on_episode(tmp_path):
     assert policy._champion.to_cfg()["reset_on_episode"] is False
 
 
+def _launch_on_own_folder(folder: Path, wanted: dict):
+    """One grid launch with ``--bc-warmstart-dir`` naming the run's own folder."""
+    weights = str(folder / "policy_weights.yaml")
+    with _warm_started(_Spec(weights), str(folder), False) as spec:
+        assert spec.warm_start is None  # resumed, nothing staged or marked
+        return _make("sc2_lstm", weights, wanted), weights
+
+
+def test_relaunching_on_the_runs_own_folder_keeps_the_adapted_step_size(tmp_path):
+    run = tmp_path / "run"
+    _write_clone(run, "sc2_lstm")  # the clone's own sigma is 0.03
+    first, weights = _launch_on_own_folder(run, {"initial_sigma": 0.123})
+    assert first.sigma == 0.123
+    first.update_distribution([float(i) for i in range(len(first.sample_population()))])
+    first.save(weights)
+    first.save_trainer_state(str(run / "trainer_state.npz"))
+    assert first.sigma not in (0.03, 0.123)
+    second, _ = _launch_on_own_folder(run, {"initial_sigma": 0.123})
+    assert second.sigma == pytest.approx(first.sigma)
+
+
+def test_an_older_clone_in_the_runs_own_folder_keeps_its_sigma_and_says_so(tmp_path, caplog):
+    """The documented exception: nothing tells it from a run's own files."""
+    _write_clone(tmp_path / "run", "sc2_lstm", marked=False)
+    policy, _ = _launch_on_own_folder(tmp_path / "run", {"initial_sigma": 0.123})
+    assert policy.sigma == 0.03
+    assert "run --bc again to use the configured value" in caplog.text
+
+
 def test_the_other_clones_carry_no_setting(tmp_path):
     _write_clone(tmp_path / "bc", "ucb_q")
     policy, _ = _warm_run(tmp_path, "a", "ucb_q", {"c": 0.2, "alpha": 0.3})

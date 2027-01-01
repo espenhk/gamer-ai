@@ -366,7 +366,8 @@ def warn_unmarked_clone(weights_file: str, key: str, saved: float, built_with: f
     if saved == built_with and configured != built_with and os.path.exists(summary):
         logger.warning(
             "%s starts from the saved %s=%s, not the configured %s.  If this folder has not trained since "
-            "--bc, run --bc again to use the configured value.",
+            "--bc, run --bc again to use the configured value (a grid search can instead take a copy of the "
+            "clone from another folder).",
             os.path.dirname(weights_file),
             key,
             saved,

@@ -653,8 +653,9 @@ def _mark_bc_clone(bc_warmstart_dir: str, experiment_dir: str) -> None:
     """Mark a copied clone, so that the combo runs it with its own settings.
 
     What is marked and why: docs/framework/bc_adapter.md.  Clones made by current
-    code carry the mark already; this covers older ones.  Called on the staged
-    copy of a warm start only, never on a folder that is resumed.
+    code carry the mark already; this covers older ones.  Only the staged copy
+    of a warm start is marked, never a run's folder; when the BC directory is the
+    run's own folder nothing is staged, so an older clone there stays unmarked.
     """
     summary_path = os.path.join(bc_warmstart_dir, "bc_summary.json")
     if not os.path.exists(summary_path):
@@ -764,7 +765,8 @@ def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: b
         if _unmarked_gradient_clone(experiment_dir):
             note = (
                 " Its clone has no bc_clone mark: one made by an older version keeps its own hyperparameters "
-                "(learning rate included) instead of this run's. A copy of the clone in another folder avoids that."
+                "(learning rate included) instead of this run's. Running BC again, or a copy of the clone in another "
+                "folder, avoids that."
             )
         logger.warning(
             "BC warm start ignored for %s: the directory is this run's own folder, which is resumed as it is.%s",

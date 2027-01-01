@@ -122,9 +122,11 @@ the adapted step size and the decayed `epsilon`.
 A clone is recognised by a `bc_clone` mark, in `policy_weights.yaml` or (for the
 three ES targets) in `trainer_state.npz`; `framework.bc.run` and the policy's
 `to_cfg` write it, and the run's own saves drop it. A grid search adds it to its
-staged copy of a clone made before the mark existed. `main.py` cannot tell such
-an older clone from a run's own files, so run `--bc` again to have the table
-above apply; it warns when a `sigma` or `epsilon` that still equals the value BC
+staged copy of a clone made before the mark existed. `main.py`, and a grid
+search whose `--bc-warmstart-dir` is the run's own folder (which is resumed,
+not copied), cannot tell such an older clone from a run's own files, so run
+`--bc` again to have the table above apply (a grid search can instead take a
+copy of the clone from another folder). The run warns when a `sigma` or `epsilon` that still equals the value BC
 built the clone with is used instead of a different configured one. `sc2_reinforce` and `sc2_neural_dqn` clones made since #710 carry
 the mark already.
 

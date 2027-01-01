@@ -17,6 +17,12 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Added — one-script headless StarCraft II install for Linux (issue #711)
+
+- `scripts/sc2_headless/install.sh --accept-eula` installs SC2 4.10, the minigame maps and a
+  Python 3.11 environment with pinned packages, ends with a short MoveToBeacon smoke test and
+  writes an `env.sh` to source. Re-running it skips finished steps.
+
 ### Changed — Q-table policies bin over the `ObsSpec` range; old Q-tables are refused (issue #679)
 
 - `epsilon_greedy` and `ucb_q` binned every feature over a fixed -3..3, while scaled observations
@@ -29,9 +35,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
   pass `--re-initialize` (the old policy is moved to `discarded/`). For a BC warm-start directory,
   delete it so BC runs again.
 - `n_bins` below 2 is rejected. Inline grid BC takes `n_bins` from the grid's own value when
-  `bc.n_bins` is not set. The SC2 `epsilon_greedy` grid template sweeps `[3, 4, 6]`.
-- The tables can now hold many states where they held one. `max_states` (500,000) still caps them:
-  about 0.7 GB in memory on Atari and 1.7 GB on SC2's `rich` preset when full.
+  `bc.n_bins` is not set.
+- The tables can now hold many states where they held one, so the default cap follows the size of a
+  state: `max_states` is derived to keep the table, saving included, around 1 GB (at most 500,000;
+  about 340,000 on Atari, 146,000 on SC2's `rich` preset, 18,000 with belief; measured peaks
+  while saving 0.9 GB, files 0.3-0.4 GB). An explicit `max_states` is refused when its estimated
+  peak exceeds the memory the process may use; for `rich` that is about 6.7 KB per state while
+  saving (3.5 KB held), and about 55 KB per state with belief. Saving and loading now take less
+  memory: bin numbers are stored in two bytes and the three tables share their keys.
+- A Q-table built with other observation features or scales is refused too, and a re-run grid
+  refuses an old table before it rewrites the folder's config files. Inline BC refuses, before it
+  starts, a grid that sweeps `n_bins` with a tabular target.
+- An odd `n_bins` logs a warning (small values lose their sign). The Rocket League, SC2 and TMNF
+  Q-table grid templates now use even values.
 
 ### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
 

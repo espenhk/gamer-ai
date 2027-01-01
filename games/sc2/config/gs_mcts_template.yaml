@@ -20,10 +20,10 @@
 # obs_spec_preset for tabular policies
 # --------------------------------------
 # The tabular state key is a discretised bin-tuple of the full observation.
-# Theoretical max states with n_bins=3:
-#   minigame (13 dims):  3^13  ≈  1.6 M   — manageable
-#   ladder   (43 dims):  3^43  ≈  10^20   — intractable; Q-table rarely revisits states
-#   rich     (95 dims):  3^95  ≈  10^45   — deeply intractable
+# Theoretical max states with n_bins=4 (never-negative features use only two bins):
+#   minigame (13 dims):  4^13  ≈  67 M    — manageable
+#   ladder   (43 dims):  4^43  ≈  10^26   — intractable; Q-table rarely revisits states
+#   rich     (95 dims):  4^95  ≈  10^57   — deeply intractable
 # In practice only visited states are stored, so the Q-table stays small.
 # But generalisation degrades sharply as obs_dim grows: with 300 episodes the
 # agent sees ~72 000 unique states at most, giving almost no revisits under
@@ -33,7 +33,7 @@
 # Belief system: NOT compatible with tabular policies
 # ---------------------------------------------------
 # enable_belief is fixed to false.  Adding 3,072 belief dims on top of 15–323
-# obs dims gives 3^3087–3^3395 ≈ 10^1473–10^1620 possible states — no state
+# obs dims gives 4^3087–4^3395 ≈ 10^1858–10^2044 possible states — no state
 # would ever be revisited.  Use neural_dqn for belief + Q-learning.
 
 base_name: "gs_sc2_ucb_q_v1"
@@ -54,5 +54,5 @@ training_params:
   mcts_c: [1.0, 1.41, 2.0]
   alpha: [0.05, 0.1, 0.2]
   policy_params:
-    n_bins: 3
+    n_bins: 4
     gamma: 0.99

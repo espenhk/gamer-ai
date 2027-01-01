@@ -22,7 +22,6 @@ from framework.dqn import NeuralDQNPolicy  # noqa: F401 — re-export
 from framework.fsio import atomic_path
 from framework.lstm import LSTMCoreEvolutionPolicy as LSTMEvolutionPolicy  # noqa: F401 — re-export
 from framework.policies import (
-    _MAX_QTABLE_ENTRIES,
     DEFAULT_N_BINS,
     _discretize_obs,  # noqa: F401 — re-exported for test helpers
 )
@@ -187,7 +186,7 @@ class QTablePolicy(_FrameworkQTP):
         gamma: float = 0.99,
         n_bins: int = DEFAULT_N_BINS,
         n_lidar_rays: int = 0,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -224,7 +223,7 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
         alpha: float = 0.1,
         gamma: float = 0.99,
         n_lidar_rays: int = 0,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -248,7 +247,7 @@ class EpsilonGreedyPolicy(_FrameworkEGP):
             alpha=cfg.get("alpha", 0.1),
             gamma=cfg.get("gamma", 0.99),
             n_lidar_rays=n_lidar_rays,
-            max_states=cfg.get("max_states", _MAX_QTABLE_ENTRIES),
+            max_states=cfg.get("max_states"),
         )
 
 
@@ -269,7 +268,7 @@ class UCBQPolicy(_FrameworkUCBQ):
         gamma: float = 0.99,
         n_bins: int = DEFAULT_N_BINS,
         n_lidar_rays: int = 0,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(
             obs_spec=TMNF_OBS_SPEC.with_lidar(n_lidar_rays),
@@ -289,7 +288,7 @@ class UCBQPolicy(_FrameworkUCBQ):
             gamma=cfg.get("gamma", 0.99),
             n_bins=cfg.get("n_bins", DEFAULT_N_BINS),
             n_lidar_rays=n_lidar_rays,
-            max_states=cfg.get("max_states", _MAX_QTABLE_ENTRIES),
+            max_states=cfg.get("max_states"),
         )
 
 

@@ -80,9 +80,10 @@ def test_save_leaves_no_tmp_file(tmp_path):
 
 
 def test_legacy_pkl_is_refused(tmp_path):
+    from framework.obs_spec import ObsDim, ObsSpec
     from framework.policies import EpsilonGreedyPolicy
 
     (tmp_path / "w_qtable.pkl").write_bytes(b"not read")
-    policy = EpsilonGreedyPolicy.__new__(EpsilonGreedyPolicy)
+    policy = EpsilonGreedyPolicy(ObsSpec([ObsDim("a", 1.0, "")]), np.eye(2))
     with pytest.raises(ValueError, match=r"w_qtable\.pkl.*--re-initialize"):
         policy._load_table(str(tmp_path / "w.yaml"))

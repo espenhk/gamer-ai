@@ -48,6 +48,7 @@ from framework.policies import (
     LINEAR_OUTPUT_KEYS,
     check_linear_output,
     check_qtable_binning,
+    check_saved_qtable,
 )
 
 load_dotenv()
@@ -332,6 +333,38 @@ def _combo_n_bins(training_params: dict[str, Any]) -> int:
     return training_params.get("n_bins", policy_params.get("n_bins", DEFAULT_N_BINS))
 
 
+_TABULAR_POLICY_TYPES = ("epsilon_greedy", "ucb_q")
+
+
+def _experiment_paths(adapter, name: str, t: dict[str, Any], track_override: str | None) -> tuple[str, str, str]:
+    """``(experiment_dir, weights_file, reward_config_file)`` of one combo."""
+    base_name, param_suffix = _split_grid_run_name(name)
+    experiment_dir = adapter.experiment_dir(base_name, t, track_override)
+    if param_suffix:
+        experiment_dir = f"{experiment_dir}/{param_suffix}"
+    return experiment_dir, f"{experiment_dir}/policy_weights.yaml", f"{experiment_dir}/reward_config.yaml"
+
+
+def _check_combo_qtable(adapter, name: str, t: dict[str, Any], track_override: str | None) -> None:
+    """Raise if this combo's folder holds a Q-table that it could not continue.  Writes nothing."""
+    if t.get("policy_type") not in _TABULAR_POLICY_TYPES:
+        return
+    experiment_dir, weights_file, reward_cfg_file = _experiment_paths(adapter, name, t, track_override)
+    if not os.path.exists(weights_file):
+        return
+    params = _build_policy_params(t)
+    spec = adapter.build_game_spec(
+        name, experiment_dir, weights_file, reward_cfg_file, {**t, "policy_params": params}, track_override
+    )
+    check_saved_qtable(
+        weights_file,
+        spec.obs_spec,
+        len(spec.discrete_actions),
+        params.get("n_bins", DEFAULT_N_BINS),
+        params.get("max_states"),
+    )
+
+
 def _base_n_bins(training_spec: dict[str, Any]) -> int:
     """``n_bins`` for inline BC: the grid's own value unless it is swept."""
     n_bins = _combo_n_bins(training_spec)
@@ -483,6 +516,18 @@ def _run_inline_bc(
     else:
         bc_ignore_noop = True
 
+    n_bins = bc_cfg.get("n_bins") or _base_n_bins(training_spec)
+    if bc_target in _TABULAR_POLICY_TYPES:
+        # A table built at one n_bins cannot warm-start another: say so before the replays are processed.
+        grid = _combo_n_bins(training_spec)
+        others = [v for v in (grid if isinstance(grid, list) else [grid]) if v != n_bins]
+        if others:
+            raise ValueError(
+                f"The grid has n_bins={others}, but BC would build its {bc_target} table with n_bins={n_bins}, and "
+                "a Q-table cannot be continued with another n_bins. Use one n_bins in the grid, and the same one "
+                "in bc.n_bins if set."
+            )
+
     logger.info(
         "=== Inline BC pre-training (target=%s, replay_dir=%s) ===",
         bc_target,
@@ -505,7 +550,7 @@ def _run_inline_bc(
         bc_ignore_noop=bc_ignore_noop,
         seed=bc_cfg.get("seed"),
         n_channels=bc_cfg.get("n_channels", 1),
-        n_bins=bc_cfg.get("n_bins") or _base_n_bins(training_spec),
+        n_bins=n_bins,
         bc_lstm_hidden_size=bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size", 64),
         hidden_sizes=bc_cfg.get("hidden_sizes"),
         fn_subset=(training_spec.get("policy_params") or {}).get("fn_subset"),
@@ -682,18 +727,14 @@ def _setup_experiment_dir(
     keep_weights: bool = True,
 ) -> tuple[str, str, str]:
     """Create experiment dir, write config files. Returns (experiment_dir, weights_file, reward_cfg_file)."""
-    base_name, param_suffix = _split_grid_run_name(name)
-    experiment_dir = adapter.experiment_dir(base_name, t, track_override)
-    if param_suffix:
-        experiment_dir = f"{experiment_dir}/{param_suffix}"
-    weights_file = f"{experiment_dir}/policy_weights.yaml"
-    reward_cfg_file = f"{experiment_dir}/reward_config.yaml"
+    experiment_dir, weights_file, reward_cfg_file = _experiment_paths(adapter, name, t, track_override)
     training_params_file = f"{experiment_dir}/training_params.yaml"
 
     os.makedirs(experiment_dir, exist_ok=True)
     # Before the config files are overwritten: an old folder must stay as it was.
     if keep_weights:
         _check_saved_linear_weights(weights_file, t)
+        _check_combo_qtable(adapter, name, t, track_override)
 
     reward_master = os.path.join(adapter.config_dir, "reward_config.yaml")
     with open(reward_master) as f:
@@ -1069,6 +1110,10 @@ def _run_map_grid(
         if not re_initialize:
             _check_bc_qtable(bc_warmstart_dir, combos)
         logger.info("BC warm-start directory: %s", bc_warmstart_dir)
+    elif not re_initialize:
+        # Every combo before any is written: --distribute sets all folders up in one go.
+        for combo, name in zip(combos, names):
+            _check_combo_qtable(adapter, name, combo["training_params"], track_override)
 
     if distribute:
         all_runs = _run_distributed(

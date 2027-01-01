@@ -18,20 +18,26 @@ import logging
 import math
 import os
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from typing import Any, ClassVar
 
 import numpy as np
 import yaml
 
 from framework.fsio import atomic_path
+from framework.obs_fingerprint import obs_fingerprint_diffs
 from framework.obs_spec import ObsSpec
 
 logger = logging.getLogger(__name__)
 
 
-# Default cap on distinct states a tabular policy keeps; least-recently-used
-# states are evicted past it (#536).
+# Most distinct states a tabular policy keeps by default; least-recently-used
+# states are evicted past it (#536).  Large observations get fewer: see
+# resolve_max_states.
 _MAX_QTABLE_ENTRIES = 500_000
+
+# What a table under the default cap may take at its peak, saving included (#679).
+_DEFAULT_QTABLE_BYTES = 1_000_000_000
 
 # Default bins per feature for the tabular policies.  Even, so that zero is a bin
 # edge and the sign of every feature is part of the state.
@@ -47,12 +53,18 @@ def _qtable_path(yaml_path: str) -> str:
     return base + "_qtable.npz"
 
 
-def _pack_table(table: dict, width: int, dtype) -> tuple[np.ndarray, np.ndarray]:
-    """Flatten ``{state_tuple: value}`` into (int32 keys[N, D], values[N, ...])."""
+def _pack_table(table: dict, width: int, dtype, key_dtype) -> tuple[np.ndarray, np.ndarray]:
+    """Flatten ``{state_tuple: value}`` into (integer keys[N, D], values[N, width]).
+
+    Both arrays are filled in place: no intermediate list of the keys or values.
+    """
     if not table:
-        return np.zeros((0, 0), dtype=np.int32), np.zeros((0, width), dtype=dtype)
-    keys = np.asarray(list(table.keys()), dtype=np.int32)
-    vals = np.asarray(list(table.values()), dtype=dtype).reshape(len(table), width)
+        return np.zeros((0, 0), dtype=key_dtype), np.zeros((0, width), dtype=dtype)
+    keys = np.empty((len(table), len(next(iter(table)))), dtype=key_dtype)
+    vals = np.empty((len(table), width), dtype=dtype)
+    for i, (key, value) in enumerate(table.items()):
+        keys[i] = key
+        vals[i] = value
     return keys, vals
 
 
@@ -64,9 +76,11 @@ def save_qtable_npz(
     *n_bins* says the keys come from :func:`_discretize_obs` with that many bins.
     Without it the file records no state encoding and the policies refuse it.
     """
-    qk, qv = _pack_table(q_table, n_actions, np.float32)
-    nk, nv = _pack_table(n_sa, n_actions, np.float32)
-    sk, sv = _pack_table({k: [v] for k, v in n_s.items()}, 1, np.int64)
+    # Bin numbers fit in two bytes; tables of unknown origin keep four.
+    key_dtype = np.int16 if n_bins is not None and n_bins <= np.iinfo(np.int16).max else np.int32
+    qk, qv = _pack_table(q_table, n_actions, np.float32, key_dtype)
+    nk, nv = _pack_table(n_sa, n_actions, np.float32, key_dtype)
+    sk, sv = _pack_table(n_s, 1, np.int64, key_dtype)
     tmp = path + ".tmp.npz"  # np.savez appends .npz unless already present
     binning = {} if n_bins is None else {"state_encoding": QTABLE_STATE_ENCODING, "n_bins": n_bins}
     np.savez(tmp, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0], **binning)
@@ -77,6 +91,82 @@ _REFUSED_TABLE_ADVICE = (
     "Train under a new experiment name, or pass --re-initialize (the saved policy is moved to "
     "discarded/<timestamp>/ in the experiment directory). See CHANGELOG.md."
 )
+
+
+def _state_peak_bytes(dim: int, n_actions: int) -> int:
+    """Estimated peak memory of one stored state while its table is being saved."""
+    # Held: the key tuple, the Q and visit-count arrays and three dict entries.
+    held = 8 * dim + 8 * n_actions + 500
+    # Added by save_qtable_npz: three int16 key arrays, two float32 value arrays, the counts
+    # and np.savez's write buffer (measured: at most 7.4 bytes per feature, rounded up to 8).
+    return held + 8 * dim + 8 * n_actions + 100
+
+
+def resolve_max_states(max_states: int | None, dim: int, n_actions: int) -> int:
+    """The state cap for a table over *dim* features and *n_actions* actions.
+
+    ``None`` derives it from _DEFAULT_QTABLE_BYTES, at most _MAX_QTABLE_ENTRIES.
+    An explicit value is kept, unless its table could not fit in the memory
+    this process may use (ValueError).
+    """
+    per_state = _state_peak_bytes(dim, n_actions)
+    if max_states is None:
+        return max(2, min(_MAX_QTABLE_ENTRIES, _DEFAULT_QTABLE_BYTES // per_state))
+    if max_states < 2:
+        raise ValueError(f"max_states must be >= 2, got {max_states}")
+    from framework import cmaes  # imports this module
+
+    limit = cmaes._memory_limit_bytes()
+    needed = int(max_states) * per_state
+    if limit is not None and needed > limit:
+        raise ValueError(
+            f"A Q-table of max_states={max_states:,} states over {dim:,} features and {n_actions} actions needs "
+            f"about {needed / 2**30:,.1f} GiB while it is saved, more than the {limit / 2**30:,.1f} GiB of memory "
+            "this process may use. Lower policy_params max_states, or leave it out to have it derived from the "
+            "observation size."
+        )
+    return int(max_states)
+
+
+def check_saved_qtable(
+    weights_file: str, obs_spec: ObsSpec, n_actions: int, n_bins: int, max_states: int | None
+) -> None:
+    """Raise ValueError if the table saved next to *weights_file* cannot be continued.
+
+    Reads only, so it can run before anything is written.  A table without an
+    observation-scale record cannot be compared with *obs_spec* and passes.
+    """
+    table_path = _qtable_path(weights_file)
+    if not os.path.exists(table_path):
+        legacy = os.path.splitext(table_path)[0] + ".pkl"
+        if os.path.exists(legacy):
+            raise ValueError(
+                f"Cannot load the legacy Q-table {legacy}: its states were formed another way than this version "
+                f"forms them. {_REFUSED_TABLE_ADVICE}"
+            )
+        return
+    check_qtable_binning(table_path, n_bins)
+    # The learner state under resume/ is described by the record beside the champion.
+    parent, name = os.path.split(weights_file)
+    if os.path.basename(parent) == "resume":
+        weights_file = os.path.join(os.path.dirname(parent), name)
+    diffs = obs_fingerprint_diffs(weights_file, obs_spec)
+    if diffs:
+        listed = ", ".join(diffs[:8]) + (f", and {len(diffs) - 8} more" if len(diffs) > 8 else "")
+        raise ValueError(
+            f"Cannot load the saved Q-table {table_path}: it was built with other observation features or scales "
+            f"({listed}), so its entries would be looked up under the wrong states. {_REFUSED_TABLE_ADVICE}"
+        )
+    cap = resolve_max_states(max_states, obs_spec.dim, n_actions)
+    if max_states is None:
+        with np.load(table_path, allow_pickle=False) as data:
+            saved = len(data["q_vals"])
+        if saved > cap:
+            raise ValueError(
+                f"The saved Q-table {table_path} holds {saved:,} states, more than the default cap of {cap:,} for "
+                f"this observation. Set policy_params max_states: {saved} to continue it, or a lower value to drop "
+                "the oldest states."
+            )
 
 
 def check_qtable_binning(table_path: str, n_bins: int) -> None:
@@ -106,9 +196,16 @@ def load_qtable_npz(path: str, n_actions: int | None = None) -> tuple[dict, dict
     with np.load(path, allow_pickle=False) as data:
         if n_actions is not None and data["q_vals"].shape[1] != n_actions:
             raise ValueError(f"{path}: Q-table has {data['q_vals'].shape[1]} actions, expected {n_actions}")
-        q = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["q_keys"], data["q_vals"])}
-        n_sa = {tuple(int(x) for x in k): v.copy() for k, v in zip(data["n_sa_keys"], data["n_sa_vals"])}
-        n_s = {tuple(int(x) for x in k): int(v) for k, v in zip(data["n_s_keys"], data["n_s_vals"])}
+        # The three tables share one tuple per state, as they do while training.
+        seen: dict[tuple, tuple] = {}
+
+        def keys(name: str) -> Iterator[tuple]:
+            # data[name] is read here, not on first use: a pickled array is refused before anything else.
+            return (seen.setdefault(key, key) for key in (tuple(row.tolist()) for row in data[name]))
+
+        q = {k: v.copy() for k, v in zip(keys("q_keys"), data["q_vals"])}
+        n_sa = {k: v.copy() for k, v in zip(keys("n_sa_keys"), data["n_sa_vals"])}
+        n_s = {k: int(v) for k, v in zip(keys("n_s_keys"), data["n_s_vals"])}
     return q, n_sa, n_s
 
 
@@ -721,13 +818,25 @@ class QTablePolicy(BasePolicy):
         alpha: float = 0.1,
         gamma: float = 0.99,
         n_bins: int = DEFAULT_N_BINS,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
-        if max_states < 2:
-            raise ValueError(f"max_states must be >= 2, got {max_states}")
         if n_bins < 2:
             raise ValueError(f"n_bins must be >= 2, got {n_bins}")
-        self._max_states = int(max_states)
+        self._max_states_param = max_states
+        self._max_states = resolve_max_states(max_states, obs_spec.dim, len(discrete_actions))
+        logger.info(
+            "Q-table: at most %s states (%s; %d features, %d actions)",
+            f"{self._max_states:,}",
+            "derived from the observation size" if max_states is None else "max_states",
+            obs_spec.dim,
+            len(discrete_actions),
+        )
+        if n_bins % 2:
+            logger.warning(
+                "n_bins=%d is odd: small values of either sign fall in the same middle bin, so the state does not "
+                "carry their sign. Use an even n_bins to keep it.",
+                n_bins,
+            )
         self._evictions = 0
         self._obs_spec = obs_spec
         self._discrete_actions = discrete_actions
@@ -842,26 +951,20 @@ class QTablePolicy(BasePolicy):
         logger.info("Q-table saved: %d states → %s", len(self._q_table), table_path)
 
     def _load_table(self, path: str) -> None:
+        check_saved_qtable(path, self._obs_spec, self._n_actions, self._n_bins, self._max_states_param)
         table_path = _qtable_path(path)
-        if os.path.exists(table_path):
-            check_qtable_binning(table_path, self._n_bins)
-            self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path, self._n_actions)
-            if len(self._q_table) > self._max_states:
-                logger.warning(
-                    "Loaded Q-table has %d states but max_states=%d; dropping the %d oldest-saved states.",
-                    len(self._q_table),
-                    self._max_states,
-                    len(self._q_table) - self._max_states,
-                )
-                self._evict_to(self._max_states)
-            logger.info("Q-table loaded: %d states from %s", len(self._q_table), table_path)
+        if not os.path.exists(table_path):
             return
-        legacy = os.path.splitext(table_path)[0] + ".pkl"
-        if os.path.exists(legacy):
-            raise ValueError(
-                f"Cannot load the legacy Q-table {legacy}: its states were formed another way than this version "
-                f"forms them. {_REFUSED_TABLE_ADVICE}"
+        self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path, self._n_actions)
+        if len(self._q_table) > self._max_states:
+            logger.warning(
+                "Loaded Q-table has %d states but max_states=%d; dropping the %d oldest-saved states.",
+                len(self._q_table),
+                self._max_states,
+                len(self._q_table) - self._max_states,
             )
+            self._evict_to(self._max_states)
+        logger.info("Q-table loaded: %d states from %s", len(self._q_table), table_path)
 
 
 # ---------------------------------------------------------------------------
@@ -895,7 +998,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
         epsilon_min: float = 0.05,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins, max_states=max_states)
         self._epsilon = epsilon
@@ -949,7 +1052,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
             epsilon_min=policy_params.get("epsilon_min", 0.05),
             alpha=policy_params.get("alpha", 0.1),
             gamma=policy_params.get("gamma", 0.99),
-            max_states=policy_params.get("max_states", _MAX_QTABLE_ENTRIES),
+            max_states=policy_params.get("max_states"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy._load_table(weights_file)
@@ -988,7 +1091,7 @@ class UCBQPolicy(QTablePolicy):
         alpha: float = 0.1,
         gamma: float = 0.99,
         n_bins: int = DEFAULT_N_BINS,
-        max_states: int = _MAX_QTABLE_ENTRIES,
+        max_states: int | None = None,
     ) -> None:
         super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins, max_states=max_states)
         self._c = c
@@ -1029,7 +1132,7 @@ class UCBQPolicy(QTablePolicy):
             alpha=policy_params.get("alpha", 0.1),
             gamma=policy_params.get("gamma", 0.99),
             n_bins=policy_params.get("n_bins", DEFAULT_N_BINS),
-            max_states=policy_params.get("max_states", _MAX_QTABLE_ENTRIES),
+            max_states=policy_params.get("max_states"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy._load_table(weights_file)

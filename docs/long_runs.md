@@ -28,6 +28,9 @@ Do a short chunk of your own run first and check its `STATUS.md`.
 1. Install the dependencies in the session, e.g. `poetry install --with deep_rl,car_racing`, or
    with pip: `pip install numpy gymnasium pyyaml matplotlib` (add `stable-baselines3 sb3-contrib`
    for the SB3 policies).
+   For `sc2`, run `scripts/sc2_headless/install.sh --accept-eula`, `source
+   scripts/sc2_headless/env.sh` and use `"$SC2_PYTHON"` as `python` below (see
+   [the SC2 README](../games/sc2/README.md#headless-linux-one-script)).
 2. Describe the run in a single-combination grid config with plain values, no one-value lists (this is how to pick a policy without
    editing the master config). A setting that is itself a list, such as `hidden_sizes`, goes under
    `policy_params`; `screen_layers` / `minimap_layers` stay at the top level as plain lists. `n_sims` (or `policy_params.total_timesteps` for SB3) is the

@@ -1361,17 +1361,16 @@ def _fit_bc_tabular(
 
     Returns (EpsilonGreedyPolicy or UCBQPolicy, 0.0).
     """
-    from framework.policies import _MAX_QTABLE_ENTRIES, EpsilonGreedyPolicy, UCBQPolicy, _discretize_obs
+    from framework.policies import EpsilonGreedyPolicy, UCBQPolicy, _discretize_obs
     from games.sc2.actions import DISCRETE_ACTIONS
 
     da = DISCRETE_ACTIONS
     scales = obs_spec.scales
-    cap = max_states if max_states is not None else _MAX_QTABLE_ENTRIES
 
     if target == "epsilon_greedy":
-        policy: Any = EpsilonGreedyPolicy(obs_spec, da, n_bins=n_bins, max_states=cap)
+        policy: Any = EpsilonGreedyPolicy(obs_spec, da, n_bins=n_bins, max_states=max_states)
     else:
-        policy = UCBQPolicy(obs_spec, da, n_bins=n_bins, max_states=cap)
+        policy = UCBQPolicy(obs_spec, da, n_bins=n_bins, max_states=max_states)
 
     n = len(obs_arr)
 

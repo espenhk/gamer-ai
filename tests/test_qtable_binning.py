@@ -8,6 +8,7 @@ CI job that has their dependency: ``test_gym_classic_qtable.py``,
 import collections
 import hashlib
 import sys
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -17,17 +18,21 @@ import yaml
 import grid_search
 import main
 from framework import training
+from framework.obs_fingerprint import write_obs_fingerprint
 from framework.obs_spec import ObsDim, ObsSpec
 from framework.policies import (
     DEFAULT_N_BINS,
     EpsilonGreedyPolicy,
     UCBQPolicy,
     _discretize_obs,
+    _state_peak_bytes,
     check_qtable_binning,
     load_qtable_npz,
+    resolve_max_states,
     save_qtable_npz,
 )
 from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+from games.sc2.replay_bc import _fit_bc_tabular
 from games.tmnf.obs_spec import TMNF_OBS_SPEC
 
 REPO = Path(__file__).resolve().parents[1]
@@ -154,12 +159,6 @@ def test_grid_refuses_an_unusable_bc_table_before_any_combo(tmp_path):
         grid_search._check_bc_qtable(str(tmp_path), [good, {"training_params": {"n_bins": 3}}])
 
 
-def test_inline_bc_bins_as_the_grid_does():
-    assert grid_search._base_n_bins({"policy_params": {"n_bins": 6}}) == 6
-    assert grid_search._base_n_bins({"n_bins": [3, 6]}) == DEFAULT_N_BINS
-    assert grid_search._base_n_bins({}) == DEFAULT_N_BINS
-
-
 # -- through main.main(), as `python main.py <name> --game gym_classic` runs -------------
 
 EXPERIMENT = Path("experiments/gym_classic/epsilon_greedy/CartPole-v1/run")
@@ -218,3 +217,260 @@ def test_re_initialize_keeps_the_old_table(run):
     assert hashlib.sha256((kept / table.name).read_bytes()).hexdigest() == old
     check_qtable_binning(str(table), DEFAULT_N_BINS)
     run()
+
+
+# -- the cap follows the size of a state -------------------------------------------------
+
+
+def test_default_cap_falls_with_the_observation_size():
+    small, atari, rich, belief = (
+        resolve_max_states(None, dim, actions) for dim, actions in ((4, 2), (128, 18), (323, 66), (3395, 66))
+    )
+    assert small == 500_000
+    assert small > atari > rich > belief
+    assert 10_000 < belief < 30_000
+
+
+def test_policy_takes_the_derived_cap():
+    spec = ObsSpec([ObsDim(f"f{i}", 1.0, "") for i in range(3395)])
+    policy = UCBQPolicy(spec, np.zeros((66, 1), np.float32))
+    assert policy.to_cfg()["max_states"] == resolve_max_states(None, 3395, 66) < 30_000
+
+
+def test_explicit_cap_that_cannot_fit_is_refused(monkeypatch):
+    monkeypatch.setattr("framework.cmaes._memory_limit_bytes", lambda: 2**30)
+    spec = ObsSpec([ObsDim(f"f{i}", 1.0, "") for i in range(3395)])
+    with pytest.raises(ValueError, match=r"max_states=500,000 .* 3,395 features .*GiB .*1\.0 GiB"):
+        EpsilonGreedyPolicy(spec, np.zeros((66, 1), np.float32), max_states=500_000)
+    assert EpsilonGreedyPolicy(spec, np.zeros((66, 1), np.float32), max_states=1000)
+
+
+@pytest.mark.parametrize(("dim", "n_actions"), [(4, 2), (128, 18), (323, 66)])
+def test_estimate_covers_the_measured_peaks(dim, n_actions, tmp_path):
+    spec = ObsSpec([ObsDim(f"f{i}", 1.0, "") for i in range(dim)])
+    states = 4000
+    rng = np.random.default_rng(0)
+    observations = rng.uniform(-1, 1, (states, dim)).astype(np.float32)
+    weights = str(tmp_path / "w.yaml")
+    tracemalloc.start()
+    try:
+        policy = EpsilonGreedyPolicy(spec, np.zeros((n_actions, 1), np.float32), n_bins=64, max_states=states)
+        for obs in observations:
+            policy.update(obs, 0, 1.0, obs, False)
+        tracemalloc.reset_peak()
+        policy.save(weights)
+        save_peak = tracemalloc.get_traced_memory()[1]
+        stored = policy.n_states_visited  # a few random observations may share a state
+        del policy
+        tracemalloc.reset_peak()
+        loaded = _resume_any(spec, n_actions, weights, n_bins=64, max_states=states)
+        held, load_peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert loaded.n_states_visited == stored > 0.99 * states
+    estimate = states * _state_peak_bytes(dim, n_actions) + 2_000_000  # fixed overheads
+    assert save_peak < estimate
+    assert load_peak < estimate
+    assert held < estimate
+    # The three tables share each key, as while training.
+    assert next(iter(loaded._q_table)) is next(iter(loaded._n_sa)) is next(iter(loaded._n_s))
+
+
+def _resume_any(spec, n_actions, weights, **policy_params):
+    return EpsilonGreedyPolicy._construct_or_resume(
+        obs_spec=spec,
+        head_names=None,
+        discrete_actions=np.zeros((n_actions, 1), np.float32),
+        weights_file=weights,
+        policy_params=policy_params,
+        re_initialize=False,
+    )
+
+
+def test_table_larger_than_the_derived_cap_is_refused_and_loads_when_asked_for(tmp_path, monkeypatch):
+    spec = ObsSpec([ObsDim("a", 1.0, ""), ObsDim("b", 1.0, "")])
+    policy = EpsilonGreedyPolicy(spec, np.zeros((2, 1), np.float32), n_bins=100, max_states=100)
+    for i in range(20):
+        obs = np.array([-0.99 + 0.05 * i, 0.0], dtype=np.float32)
+        policy.update(obs, 0, 1.0, obs, False)
+    weights = str(tmp_path / "w.yaml")
+    policy.save(weights)
+    monkeypatch.setattr("framework.policies._DEFAULT_QTABLE_BYTES", 10 * _state_peak_bytes(2, 2))
+
+    def load(**params):
+        return _resume_any(spec, 2, weights, n_bins=100, **params)
+
+    with pytest.raises(ValueError, match="holds 20 states.*Set policy_params max_states: 20"):
+        load()
+    assert load(max_states=20).n_states_visited == 20
+    assert load(max_states=5).n_states_visited == 5
+
+
+def test_bc_table_takes_the_derived_cap():
+    spec = ObsSpec([ObsDim(f"f{i}", 1.0, "") for i in range(3395)])
+    observations = np.zeros((3, 3395), np.float32)
+    policy, _loss = _fit_bc_tabular(
+        observations, np.zeros((3, 4), np.float32), spec, target="epsilon_greedy", n_bins=4, seed=0
+    )
+    assert policy._max_states == resolve_max_states(None, 3395, len(policy._discrete_actions)) < 30_000
+
+
+def test_odd_n_bins_warns_once(caplog):
+    with caplog.at_level("WARNING"):
+        EpsilonGreedyPolicy(ObsSpec([ObsDim("a", 1.0, "")]), np.eye(2), n_bins=3)
+    assert sum("odd" in r.message for r in caplog.records) == 1
+
+
+# -- other features or scales ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("dims", "named"),
+    [
+        ([("a", 10.0)], "a: 1 -> 10"),
+        ([("a", 1.0), ("b", 1.0)], "b: added"),
+        ([("c", 1.0)], "c: added, a: removed"),
+    ],
+)
+def test_table_from_other_features_or_scales_is_refused(dims, named, tmp_path):
+    spec, weights = _trained(tmp_path)
+    write_obs_fingerprint(weights, spec)
+    assert _resume(spec, weights).n_states_visited == 1
+    changed = ObsSpec([ObsDim(name, scale, "") for name, scale in dims])
+    with pytest.raises(ValueError, match=f"{named}.*--re-initialize"):
+        _resume(changed, weights)
+    # The learner state of a run under a run budget is described by the same record.
+    (tmp_path / "resume").mkdir()
+    (tmp_path / "w_qtable.npz").rename(tmp_path / "resume" / "w_qtable.npz")
+    (tmp_path / "w.yaml").rename(tmp_path / "resume" / "w.yaml")
+    with pytest.raises(ValueError, match=named):
+        _resume(changed, str(tmp_path / "resume" / "w.yaml"))
+
+
+def test_table_without_a_record_loads(tmp_path):
+    _spec, weights = _trained(tmp_path)
+    changed = ObsSpec([ObsDim("a", 10.0, "")])
+    assert _resume(changed, weights).n_states_visited == 1
+
+
+# -- through grid_search.main() ----------------------------------------------------------
+
+
+def _grid(tmp_path, **training_params):
+    config = {
+        "base_name": "g",
+        "game": "gym_classic",
+        "training_params": {
+            "map_name": "CartPole-v1",
+            "speed": 1.0,
+            "in_game_episode_s": 1.0,
+            "n_sims": 2,
+            "policy_type": "epsilon_greedy",
+            **training_params,
+        },
+        "reward_params": {},
+    }
+    path = tmp_path / "grid.yaml"
+    path.write_text(yaml.dump(config))
+    return str(path)
+
+
+def _grid_tree(root):
+    return {
+        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in Path(root).rglob("*")
+        if p.is_file()
+    }
+
+
+def _run_grid(monkeypatch, *argv):
+    monkeypatch.setattr(sys, "argv", ["grid_search.py", *argv, "--no-interrupt"])
+    grid_search.main()
+
+
+@pytest.fixture
+def in_tmp(tmp_path, monkeypatch):
+    (tmp_path / "games").symlink_to(REPO / "games")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(training.time, "sleep", lambda _s: None)
+    return tmp_path
+
+
+@pytest.mark.parametrize("distribute", [False, True])
+@pytest.mark.parametrize("old", ["table", "pickle"])
+def test_grid_rerun_of_an_old_folder_writes_nothing(distribute, old, in_tmp, monkeypatch):
+    sweep = {"alpha": [0.1, 0.2]}
+    _run_grid(monkeypatch, _grid(in_tmp, n_bins=3, **sweep))
+    root = in_tmp / "experiments/gym_classic"
+    tables = sorted(root.rglob("policy_weights_qtable.npz"))
+    assert len(tables) == 2
+    # Only the second combo is old: the first must not be rewritten before the refusal either.
+    if old == "table":
+        _as_old_table(tables[1])
+    else:
+        tables[1].unlink()
+        tables[1].with_suffix(".pkl").write_bytes(b"not read")
+    rerun_config = _grid(in_tmp, n_bins=3, n_sims=3, **sweep)
+    before = _grid_tree(root)
+    flags = ["--distribute", "--port", "0", "--local-workers", "1"] if distribute else []
+    with pytest.raises(ValueError, match="state encoding 1|legacy Q-table"):
+        _run_grid(monkeypatch, rerun_config, *flags)
+    assert _grid_tree(root) == before
+
+
+def test_setup_of_one_old_folder_writes_nothing(in_tmp, monkeypatch):
+    """What a distributed worker runs on its own machine."""
+    _run_grid(monkeypatch, _grid(in_tmp, n_bins=6))
+    root = in_tmp / "experiments/gym_classic"
+    [table] = root.rglob("policy_weights_qtable.npz")
+    before = _grid_tree(root)
+    t = {"map_name": "CartPole-v1", "policy_type": "epsilon_greedy", "n_bins": 4, "in_game_episode_s": 1.0}
+    adapter = grid_search.GAME_ADAPTERS["gym_classic"]()
+    with pytest.raises(ValueError, match="Set n_bins: 6"):
+        grid_search._setup_experiment_dir(adapter, "g", t, {}, None)
+    assert _grid_tree(root) == before
+
+
+def test_grid_main_checks_the_bc_warm_start_table(in_tmp, monkeypatch):
+    bc_dir = in_tmp / "bc"
+    bc_dir.mkdir()
+    _spec, weights = _trained(bc_dir)
+    (bc_dir / "w.yaml").rename(bc_dir / "policy_weights.yaml")
+    (bc_dir / "w_qtable.npz").rename(bc_dir / "policy_weights_qtable.npz")
+    _as_old_table(bc_dir / "policy_weights_qtable.npz")
+    (bc_dir / "bc_summary.json").write_text('{"bc_target": "epsilon_greedy"}')
+    with pytest.raises(ValueError, match="delete .* to run BC again"):
+        _run_grid(monkeypatch, _grid(in_tmp), "--bc-warmstart-dir", str(bc_dir))
+    assert not (in_tmp / "experiments").exists()
+
+
+@pytest.fixture
+def bc_calls(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr("games.sc2.replay_bc.run", lambda *args, **kwargs: calls.append(kwargs))
+    adapter = grid_search.GAME_ADAPTERS["sc2"]()
+    monkeypatch.setattr(adapter, "experiment_dir_root", lambda *_: str(tmp_path))
+
+    def run(bc_cfg, **training_spec):
+        cfg = {"bc_target": "epsilon_greedy", "replay_dir": str(tmp_path), **bc_cfg}
+        grid_search._run_inline_bc(cfg, adapter, "g", {"map_name": "MoveToBeacon", **training_spec}, None, "sc2")
+        return calls
+
+    run.calls = calls
+    return run
+
+
+@pytest.mark.parametrize("spec", [{"n_bins": 6}, {"policy_params": {"n_bins": 6}}, {"n_bins": [6]}])
+def test_inline_bc_builds_the_table_the_grid_will_load(spec, bc_calls):
+    bc_cfg = {"n_bins": 6} if spec == {"n_bins": [6]} else {}
+    assert [c["n_bins"] for c in bc_calls(bc_cfg, **spec)] == [6]
+
+
+@pytest.mark.parametrize(
+    ("bc_cfg", "spec"),
+    [({}, {"n_bins": [3, 4, 6]}), ({"n_bins": 6}, {"n_bins": [4, 6]}), ({"n_bins": 6}, {})],
+)
+def test_inline_bc_refuses_a_swept_n_bins_before_it_starts(bc_cfg, spec, bc_calls):
+    with pytest.raises(ValueError, match="BC would build its epsilon_greedy table with n_bins"):
+        bc_calls(bc_cfg, **spec)
+    assert bc_calls.calls == []

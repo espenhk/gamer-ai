@@ -41,14 +41,14 @@ _EXPECTED_DEFAULTS = {
         "epsilon_min": "0.05",
         "alpha": "0.1",
         "gamma": "0.99",
-        "max_states": "500000",
+        "max_states": "None",
     },
     "UCBQPolicy": {
         "c": "1.41",
         "alpha": "0.1",
         "gamma": "0.99",
         "n_bins": "4",
-        "max_states": "500000",
+        "max_states": "None",
     },
     "GeneticPolicy": {
         "population_size": "10",

@@ -30,6 +30,7 @@ import numpy as np
 
 from framework.fsio import atomic_path, replace
 from framework.run_budget import RunBudget, read_progress
+from framework.sim_retention import MAX_BULK_SIMS, SimRetention, drop_bulk, drop_trace
 
 logger = logging.getLogger(__name__)
 
@@ -300,24 +301,20 @@ def _resume_best(model: Any, weights_file: str, budget: RunBudget) -> tuple[floa
     return -math.inf if reward is None else reward, keep
 
 
-# Cap on the per-episode trajectories an SB3 run keeps in memory.
-_MAX_SB3_TRACES = 400
+# Sampled episodes of an SB3 run that keep their trace (see ``SimRetention``).
+_MAX_SB3_TRACES = MAX_BULK_SIMS
 _SB3_TRACE_SAMPLE_EVERY = 2  # record position every N steps, as framework.training does
 
 
 class _TraceSampler:
-    """Keep an evenly thinned, bounded sample of episode trajectories.
+    """Build each episode's trace and thin what the run holds (``SimRetention``).
 
-    Positions are buffered per env and cleared at each episode end.  Every
-    ``stride``-th episode (and every new best) keeps a ``RunTrace``; once more
-    than ``_MAX_SB3_TRACES`` are held, the stride doubles and the others are
-    dropped, so memory does not grow with run length.
+    Positions are buffered per env and cleared at each episode end.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, drop: Callable[[Any], None] = drop_bulk) -> None:
         self._buffers: dict[int, tuple[int, list, list, list]] = {}
-        self._kept: list[tuple[int, Any]] = []  # (index into greedy_sims, sim)
-        self.stride = 1
+        self._retention = SimRetention(_MAX_SB3_TRACES, drop=drop)
 
     def step(self, env_idx: int, info: dict) -> None:
         if "pos_x" not in info:
@@ -331,32 +328,22 @@ class _TraceSampler:
                 speeds.append(float(info["speed_ms"]))
         self._buffers[env_idx] = (steps, xs, zs, speeds)
 
-    def finish(self, env_idx: int, sim: Any, info: dict, best: Any) -> None:
-        """Attach the buffered trajectory to *sim* if sampled; reset the buffer."""
+    def finish(self, env_idx: int, sim: Any, info: dict) -> None:
+        """Attach the buffered trajectory to *sim*, thin, and reset the buffer."""
         from framework.analytics import RunTrace
 
         _, xs, zs, speeds = self._buffers.pop(env_idx, (0, [], [], []))
-        if not xs or not (sim.improved or sim.sim % self.stride == 0):
-            return
-        sim.trace = RunTrace(
-            pos_x=xs,
-            pos_z=zs,
-            throttle_state=[],
-            total_reward=sim.reward,
-            track_progress=sim.final_track_progress,
-            finished=sim.finish_time_s is not None or sim.laps_completed > 0 or bool(info.get("finished")),
-            speed_trace=speeds,
-        )
-        self._kept.append((sim.sim, sim))
-        while len(self._kept) > _MAX_SB3_TRACES:
-            self.stride *= 2
-            kept = []
-            for index, other in self._kept:
-                if index % self.stride == 0 or other is best or (other is sim and sim.improved):
-                    kept.append((index, other))
-                else:
-                    other.trace = None
-            self._kept = kept
+        if xs:
+            sim.trace = RunTrace(
+                pos_x=xs,
+                pos_z=zs,
+                throttle_state=[],
+                total_reward=sim.reward,
+                track_progress=sim.final_track_progress,
+                finished=sim.finish_time_s is not None or sim.laps_completed > 0 or bool(info.get("finished")),
+                speed_trace=speeds,
+            )
+        self._retention.add(sim)
 
 
 def _make_sim_recorder(
@@ -399,8 +386,8 @@ def _make_sim_recorder(
             self.early_stopped = False
             self.early_stop_sim: int | None = None
             self._last_checkpoint_step = 0
-            self._traces = _TraceSampler()
-            self._best_result: GreedySimResult | None = None
+            # A budgeted chunk writes the other bulk fields in full to chunk_data.json.
+            self._traces = _TraceSampler(drop_trace if chunk.active else drop_bulk)
 
         def _on_training_start(self) -> None:
             # On resume, num_timesteps already reflects steps from prior
@@ -467,9 +454,7 @@ def _make_sim_recorder(
                         game_extras=_game_extras_from_info(info, improved),
                     )
                 )
-                if improved:
-                    self._best_result = greedy_sims[-1]
-                self._traces.finish(env_idx, greedy_sims[-1], info, self._best_result)
+                self._traces.finish(env_idx, greedy_sims[-1], info)
                 chunk.note_step(self.num_timesteps)
                 logger.info(
                     "ep %d  r=%+.1f  steps=%d%s%s",

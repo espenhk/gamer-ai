@@ -54,6 +54,7 @@ from framework.policies import (
 )
 from framework.run_budget import CHUNK_DATA_NAME, RunBudget
 from framework.run_config import GameSpec, ProbeAction, ProbeSpec, RunConfig, WarmupSpec
+from framework.sim_retention import MAX_BULK_SIMS, SimRetention
 from framework.version import code_version
 
 logger = logging.getLogger(__name__)
@@ -1307,6 +1308,7 @@ def _greedy_loop(
 
     best_policy = policy
     greedy_sims: list[GreedySimResult] = []
+    retention = SimRetention(None if budget.active else MAX_BULK_SIMS)
 
     if not isinstance(best_policy, WeightedLinearPolicy):
         # Single-candidate hill-climbing for NeuralNetPolicy / SC2NeuralNetPolicy
@@ -1403,6 +1405,7 @@ def _greedy_loop(
                         game_extras=_game_extras_from_info(ep.info, improved),
                     )
                 )
+                retention.add(greedy_sims[-1])
                 budget.tick(
                     sim,
                     best_reward,
@@ -1577,6 +1580,7 @@ def _greedy_loop(
                     game_extras=_game_extras_from_info(best_ep.info, improved),
                 )
             )
+            retention.add(greedy_sims[-1])
             budget.tick(
                 sim,
                 best_reward,
@@ -1757,6 +1761,7 @@ def _greedy_loop_cmaes(
     _restore_champion_reward(policy, budget)
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
+    retention = SimRetention(None if budget.active else MAX_BULK_SIMS)
     full_episode_time_s = env.get_episode_time_limit()
     baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
     no_improve_streak = 0
@@ -1946,6 +1951,7 @@ def _greedy_loop_cmaes(
                     game_extras=_with_champion_score(_game_extras_from_info(last_info, improved), policy, seed),
                 )
             )
+            retention.add(greedy_sims[-1])
             budget.tick(
                 gen,
                 best_reward,
@@ -1995,6 +2001,7 @@ def _greedy_loop_q_learning(
     budget = budget or RunBudget()
     best_reward = budget.best_reward
     greedy_sims: list[GreedySimResult] = []
+    retention = SimRetention(None if budget.active else MAX_BULK_SIMS)
     full_episode_time_s = env.get_episode_time_limit()
     baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
     no_improve_streak = 0
@@ -2078,6 +2085,7 @@ def _greedy_loop_q_learning(
                     game_extras=_game_extras_from_info(ep.info, improved),
                 )
             )
+            retention.add(greedy_sims[-1])
             # The learner itself is the state to resume, so save all of it (not only on a new best).
             budget.tick(
                 episode,
@@ -2165,6 +2173,7 @@ def _greedy_loop_genetic(
         policy.mutation_scale = budget.mutation_scale
     best_reward = policy.champion_reward
     greedy_sims: list[GreedySimResult] = []
+    retention = SimRetention(None if budget.active else MAX_BULK_SIMS)
     full_episode_time_s = env.get_episode_time_limit()
     baseline_len = _BaselineLength(budget.baseline_s or full_episode_time_s)
     no_improve_streak = 0
@@ -2362,6 +2371,7 @@ def _greedy_loop_genetic(
                     game_extras=_with_champion_score(_game_extras_from_info(last_info, improved), policy, seed),
                 )
             )
+            retention.add(greedy_sims[-1])
             budget.tick(
                 gen,
                 best_reward,

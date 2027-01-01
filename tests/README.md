@@ -452,6 +452,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - single experiment: regenerates results.md / greedy_rewards.png; no summary without `--summary-name`; summary produced when `--summary-name` given; missing dir skipped without crash; `--no-individual` without summary raises ValueError
 - multiple experiments: summary.md written; contains experiment names; individual results regenerated; `--no-individual` skips results.md but writes summary; summary dir inferred from common parent; default summary name is 'combined'; missing experiment skipped; SC2 auto-detected and run without crash; summary varied-params include reward-config differences; duplicate experiment names no longer collide in varied-key detection; malformed/unreadable reward configs are tolerated
 
+### test_sim_retention.py — bounded per-episode bulk data (issue #729)
+- `SimRetention`: trace, weights and large `game_extras` held for a thinned sample only; best reward, latest improvement, first and fastest finish kept; new bests stay until thinning; `cap=None` keeps all; the slim JSON is unchanged
+- hill climbing, q-learning, genetic and CMA-ES on CartPole through `train_rl`: an unbudgeted run is bounded; a budgeted chunk writes every record in full
+- SB3: the other bulk fields are thinned too, unless the run is budgeted
+- TMNF / TORCS weight-evolution plots work without `plt.cm.get_cmap`
+
 ### test_sim_weights_memory.py — per-episode weights and resume of the online learners (issue #714)
 - `_sim_weights`: small snapshots are returned unchanged; the 2,000-number limit; large lists and arrays are dropped
 - 500 q-learning episodes each of a MoveToBeacon-sized `sc2_neural_dqn` and `sc2_reinforce`: no record keeps weights, the chunk data is under 1 MB; SC2 analytics run and the data loads back; `sc2_lstm`'s record holds no network

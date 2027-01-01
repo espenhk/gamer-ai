@@ -384,7 +384,7 @@ def plot_weight_evolution(data: ExperimentData, results_dir: str) -> None:
     brake_m = np.array([[s.weights["brake_weights"].get(n, 0.0) for n in obs_names] for s in sims])
 
     fig, axes = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
-    cmap = plt.cm.get_cmap("tab20", len(obs_names))
+    cmap = matplotlib.colormaps["tab20"].resampled(len(obs_names))
     for ax, matrix, title in zip(
         axes,
         [steer_m, accel_m, brake_m],

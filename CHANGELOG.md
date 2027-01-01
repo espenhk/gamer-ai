@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — memory no longer grows with traces in long unbudgeted runs (issue #729)
+
+- A run keeps each episode's trace, weight snapshot and large `game_extras` (`obs_averages`,
+  `xy_hist`, build order and series) for at most about 400 sampled episodes, plus the best reward,
+  the latest improvement and the first and fastest finish. Scalar fields are kept for every
+  episode, and `experiment_data.json` is unchanged.
+- Runs longer than that draw their trace, path, weight and `obs_averages` plots from the sample,
+  and sum heat maps over it.
+- A budgeted chunk (`scripts/long_run.py`) keeps and writes everything, as before.
+- The TMNF and TORCS weight-evolution plots no longer call `plt.cm.get_cmap`, which matplotlib 3.11
+  removed.
+
 ### Fixed — headless StarCraft II install: re-runs on a small disk, bare containers (issue #715)
 
 - After an interrupted unpack, `scripts/sc2_headless/install.sh` counts the partly unpacked game as

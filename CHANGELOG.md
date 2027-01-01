@@ -94,8 +94,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `mutation_scale`, `cold_restarts` and `cold_sims`. A key that nothing reads
   is still refused.
 - SC2 `gs_cmaes_template.yaml` needed a 400,610-weight covariance matrix
-  (over 1 TiB). It now uses `move_attack_targets` with `fn_subset:
-  minigame_targets` (2,444 weights), and its `base_name` is `gs_sc2_cmaes_v3`.
+  (over 1 TiB). It now uses the SC2 README's recommendation for its map,
+  `move_attack_spread` with `fn_subset: minigame_spread` and the spread
+  starting prior (480 weights), and its `base_name` is `gs_sc2_cmaes_v3`.
 - `cmaes` and `sc2_cmaes` now refuse at construction, with the weight count and
   the size needed, a search space whose covariance matrices exceed the
   machine's memory (not checked on Windows).

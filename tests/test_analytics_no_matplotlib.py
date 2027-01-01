@@ -10,6 +10,10 @@ import importlib
 import sys
 import types
 
+# The cleanup below unloads whatever an analytics import brought in, and numpy
+# cannot be loaded twice in one process, so it must be loaded beforehand.
+import numpy  # noqa: F401
+
 
 def _import_without_matplotlib(module_name: str) -> None:
     """Import *module_name* after hiding matplotlib from sys.modules.

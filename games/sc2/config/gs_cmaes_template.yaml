@@ -4,9 +4,10 @@
 #   python grid_search.py games/sc2/config/gs_cmaes_template.yaml --game sc2
 #
 # CMA-ES adapts both step size (σ) and the full covariance matrix over the
-# policy's weights.  Observation preset and action set are the ones the SC2
-# README recommends for this map (untested): move_attack_targets with
-# fn_subset minigame_targets, 2,444 weights.
+# policy's weights.  Observation preset, action set and starting prior are the
+# ones the SC2 README recommends for this map: move_attack_spread with
+# fn_subset minigame_spread, 480 weights.  long_cmaes_dzb_spread.yaml is the
+# long single run with the same three.
 # σ is self-adapting, so initial_sigma is mainly a warm-start hint: too large →
 # early divergence, too small → slow initial exploration.
 #
@@ -30,10 +31,11 @@ training_params:
   agent_race: terran
   n_sims: 50                  # 50 generations; total episodes = n_sims × population_size × eval_episodes
   policy_type: sc2_cmaes
-  obs_spec_preset: move_attack_targets
+  obs_spec_preset: move_attack_spread
   enable_belief: false
   population_size: 50
   initial_sigma: 0.1
   policy_params:
     eval_episodes: 2
-    fn_subset: minigame_targets
+    fn_subset: minigame_spread
+    initial_fn_bias: {spread_line: 4.0, attack_target_0: 2.0}

@@ -631,11 +631,12 @@ def test_stop_without_a_run_budget_saves_then_interrupts(tmp_path, policy_type):
 
 
 class _ScriptedEnv(_DummyEnv):
-    """Episode *n* of this env is worth ``rewards[n]`` in total."""
+    """Episode *n* of this env is worth ``rewards[n]`` in total; dies at step *dies_at*."""
 
-    def __init__(self, rewards) -> None:
+    def __init__(self, rewards, dies_at: int | None = None) -> None:
         super().__init__()
         self._rewards = list(rewards)
+        self._steps_left = dies_at
         self._episode = -1
         self._value = 0.0
 
@@ -646,6 +647,10 @@ class _ScriptedEnv(_DummyEnv):
         return super().reset(**kwargs)
 
     def step(self, action):
+        if self._steps_left is not None:
+            self._steps_left -= 1
+            if self._steps_left == 0:
+                raise OSError("killed")  # unwinds without the final checkpoint, as a kill does
         obs, _, terminated, truncated, info = super().step(action)
         return obs, self._value / _EP_LEN, terminated, truncated, info
 
@@ -669,6 +674,13 @@ class _Resumable:
         env = _ScriptedEnv(rewards)
         spec = dataclasses.replace(self.spec, make_env_fn=lambda: env)
         return train_rl(spec, _run_config(self.policy_type, **params), no_interrupt=True)
+
+    def train(self, rewards, *, steps, checkpoint_freq, dies_at=None):
+        """Train to *steps* in all, checkpointing every *checkpoint_freq* steps."""
+        env = _ScriptedEnv(rewards, dies_at)
+        spec = dataclasses.replace(self.spec, make_env_fn=lambda: env)
+        params = {**_SAC, "total_timesteps": steps, "checkpoint_freq": checkpoint_freq}
+        train_rl(spec, _run_config("sac", **params), no_interrupt=True)
 
     def score(self):
         return json.loads(self.record.read_text())["best_reward"]
@@ -766,6 +778,58 @@ def test_the_progress_record_counts_when_the_history_cannot_say(tmp_path, monkey
     assert run.best.read_bytes() == before
     run.run(12.0)
     assert run.score() == pytest.approx(12.0)
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+@pytest.mark.parametrize(
+    "rewards, freq, dies_at",
+    # Checkpoint at step 10; the second episode (best) ends at 16.
+    [((5.0, 20.0), 10, 17), ((20.0,), 6, 10)],  # or at step 6; the first episode (best) ends at 8
+    ids=["second episode", "first episode"],
+)
+def test_a_kill_before_the_next_checkpoint_keeps_the_best_model(
+    budgeted, rewards, freq, dies_at, tmp_path, monkeypatch
+):
+    run = _Resumable(tmp_path)
+    if budgeted:
+        monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    with pytest.raises(OSError, match="killed"):
+        run.train(rewards, steps=40, checkpoint_freq=freq, dies_at=dies_at)
+    before = run.best.read_bytes()
+
+    # Each resume starts at the last checkpoint and plays one other episode.
+    run.train([3.0], steps=freq + _EP_LEN, checkpoint_freq=freq)
+    run.train([8.0], steps=freq + 2 * _EP_LEN, checkpoint_freq=freq)
+
+    assert run.best.read_bytes() == before
+    score = json.loads(run.progress.read_text())["best_reward"] if budgeted else run.score()
+    assert score == pytest.approx(20.0)
+
+
+def test_a_score_record_left_behind_does_not_hide_a_better_model(tmp_path):
+    run = _Resumable(tmp_path)
+    run.run(10.0)
+    run.run(30.0)
+    run.record.write_text('{"best_reward": 10.0, "keep": false}')  # a later run did not update it
+    before = run.best.read_bytes()
+
+    run.run(15.0)
+
+    assert run.best.read_bytes() == before
+    assert run.score() == pytest.approx(30.0)
+
+
+def test_a_reset_without_a_budget_is_not_undone_by_an_older_progress_record(tmp_path, monkeypatch):
+    run = _Resumable(tmp_path)
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(5.0, 20.0)
+    monkeypatch.delenv("GAMER_AI_PROGRESS_FILE")
+    run.best.rename(tmp_path / "kept.zip")
+
+    run.run(3.0)
+    run.run(10.0)
+
+    assert run.score() == pytest.approx(10.0)
 
 
 @pytest.mark.parametrize("budgeted", [False, True])

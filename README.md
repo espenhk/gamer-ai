@@ -192,7 +192,9 @@ BC never writes over a saved policy.
 - **`--re-initialize` with a BC warm start** starts again from the BC weights, and the old policy
   goes into `discarded/`. As with any run, nothing is moved if the run is refused.
 - With `--distribute`, each worker applies the warm start. Local workers are given
-  `--bc-warmstart-dir`; give it to workers that you start yourself, with the path on their machine.
+  `--bc-warmstart-dir`; give it to workers that you start yourself, with the path on their machine. A
+  worker without it, or with other files, refuses the combination and exits
+  (see [`docs/distributed.md`](docs/distributed.md)).
 - `--re-initialize` on a later training run moves the BC weights aside like any saved policy, and
   starts from scratch.
 

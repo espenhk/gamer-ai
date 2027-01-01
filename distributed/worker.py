@@ -228,6 +228,38 @@ def _remove_quietly(path: str) -> None:
         logger.debug("Could not remove %s: %s", path, exc)
 
 
+class BCWarmStartError(RuntimeError):
+    """This worker lacks the BC weights the grid starts from, so it can run none of it."""
+
+
+def _bc_refusal(bc_files: dict[str, str] | None, bc_warmstart_dir: str | None) -> str | None:
+    """Why a combo with these *bc_files* cannot be run here, or None."""
+    from grid_search import _bc_file_hashes
+
+    if bc_files is None:
+        if bc_warmstart_dir is not None:
+            logger.warning("--bc-warmstart-dir ignored: this grid uses no BC warm start")
+        return None
+    if bc_warmstart_dir is None:
+        return (
+            "this grid starts from BC weights: restart the worker with --bc-warmstart-dir <a copy of the "
+            f"coordinator's BC directory> ({', '.join(bc_files)})"
+        )
+    try:
+        have = _bc_file_hashes(bc_warmstart_dir)
+    except FileNotFoundError as exc:
+        have, problem = {}, str(exc)
+    else:
+        differing = sorted(n for n in {*bc_files, *have} if bc_files.get(n) != have.get(n))
+        problem = f"these files differ: {', '.join(differing)}" if differing else ""
+    if not problem:
+        return None
+    return (
+        f"--bc-warmstart-dir {bc_warmstart_dir} is not the coordinator's BC directory ({problem}): "
+        "copy its files here again"
+    )
+
+
 def _report_failure(
     base: str, headers: dict, name: str, exc: BaseException, attempts: int = 3, attempt: int | None = None
 ) -> None:
@@ -317,6 +349,8 @@ def run_worker(
     Raises:
         PermissionError: the coordinator rejected the token (401); retrying
             cannot help, so the worker stops.
+        BCWarmStartError: the grid uses a BC warm start and *bc_warmstart_dir* is
+            missing or holds other files; the combo is reported as failed first.
     """
     base = coordinator_url.rstrip("/")
     auth_headers = {
@@ -400,6 +434,13 @@ def run_worker(
             time.sleep(1)
             continue
 
+        refusal = _bc_refusal(spec.bc_files, bc_warmstart_dir)
+        if refusal is not None:
+            # Report once and stop: every combo of this grid would be refused, using up its attempts.
+            error = BCWarmStartError(refusal)
+            _report_failure(base, auth_headers, spec.name, error, attempt=spec.attempt or None)
+            raise error
+
         # --- prepare local experiment dir ---
         t = spec.training_params
         r = spec.reward_params
@@ -428,7 +469,8 @@ def run_worker(
                 t_with_pp,
                 track_override,
             )
-            with _warm_started(game_spec, bc_warmstart_dir, re_initialize) as run_spec:
+            bc_dir = bc_warmstart_dir if spec.bc_files is not None else None
+            with _warm_started(game_spec, bc_dir, re_initialize) as run_spec:
                 data = train_rl(
                     game=run_spec,
                     config=RunConfig.from_training_params(t_with_pp),
@@ -539,7 +581,7 @@ def main() -> None:
 
     try:
         _run_worker_cli(args, token)
-    except PermissionError as exc:
+    except (PermissionError, BCWarmStartError) as exc:
         logger.error("%s", exc)
         raise SystemExit(1) from exc
 

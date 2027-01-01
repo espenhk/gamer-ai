@@ -58,10 +58,11 @@ training state (model weights + optimizer + cumulative timestep counter) —
 distinct from the best-reward `*_sb3_model.zip` snapshot used for inference.
 A resume, under a run budget or not, replaces that snapshot only with an episode that beats its score,
 and `patience` counts from that score too: episodes below it do not count as improvements. The score
-comes from the first of: `*_sb3_best.json` (written by runs without a budget); the checkpoint's episode
-history, which names the episode the snapshot was saved at; `run_progress.json`. If none of them can
-say (say, the run resumes from the snapshot itself, or the history no longer reaches back to it), the
-snapshot is left unchanged on this and later resumes, and the log says so. To have a new one saved, or
+is the highest of what `*_sb3_best.json` (written by runs without a budget), the checkpoint's episode
+history and `run_progress.json` give: each can be out of date, and too high a score only delays saving a
+new best. If none of them can say (say, the run resumes from the snapshot itself, or the history no
+longer reaches back to it), the snapshot is left unchanged on this and later resumes, and the log says so.
+To have a new one saved, or
 to start the comparison afresh after a reward change, move `*_sb3_model.zip` elsewhere: the recorded
 best is then void and the next finished episode becomes the best.
 Off-policy algorithms (`sac`, `td3`, `qr_dqn`) additionally persist their

@@ -220,57 +220,74 @@ def _score_from_history(model: Any, best_path: str, *, from_checkpoint: bool) ->
         return False, None
 
 
+def _void_best(weights_file: str, progress_path: str) -> None:
+    """Forget every recorded score of a best-reward model that is no longer there."""
+    _drop_best_record(weights_file)
+    record = read_progress(progress_path)
+    if record.get("best_reward") is not None:
+        with atomic_path(progress_path) as tmp, open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({**record, "best_reward": None}, fh)
+
+
 def _resume_best(model: Any, weights_file: str, budget: RunBudget) -> tuple[float, bool]:
     """``(reward to beat, keep)`` for the best-reward model of a resumed run.
 
     *keep*: its score cannot be established, so it is not to be replaced.
 
-    The score of ``*_sb3_model.zip`` is kept so that a resume does not replace it
-    with a worse one.  A run under a run budget keeps it in run_progress.json,
-    any other run in ``<stem>_sb3_best.json``.  The first of these that answers
-    counts, with and without a budget:
+    A resume must not replace ``*_sb3_model.zip`` with a worse model.  **The rule,
+    with and without a run budget: the reward to beat is the highest score that any
+    of three sources gives.**  A belief that is too high only delays saving a new
+    best, and moving the model away clears it; one that is too low destroys a model.
+    Any of the three can be too low, so none may override a higher one:
 
-    1. ``<stem>_sb3_best.json`` (a budgeted run removes it once its own record is newer);
-    2. the episode history of the resumed model (:func:`_score_from_history`),
-       which names the episode the file was saved at, so that a progress record
-       left behind by an earlier budgeted run does not count;
-    3. run_progress.json;
-    4. none: keep the file.
+    * ``<stem>_sb3_best.json``, written by runs without a budget: left behind when a
+      later run (under a budget, killed before it removed the file, or by a version
+      that did not know it) saves a better model;
+    * the episode history of the resumed model (:func:`_score_from_history`): after
+      a kill between saving a best model and the next checkpoint, the episode in
+      that place is a different one, played by the resumed run;
+    * run_progress.json: a run without a budget does not update it.
 
-    Without a best-model file there is nothing to protect: the recorded best is void.
+    If no source gives a number but one says the model has no score, the next
+    episode replaces it.  If none says anything, the file is kept, and a
+    ``keep`` record makes that stick: a later history could name the wrong episode.
+
+    Without a best-model file there is nothing to protect: every record is voided.
     """
     from framework.sb3_policies import _best_record_path, _checkpoint_zip_path, _model_zip_path
 
     best_path = _model_zip_path(weights_file)
     record_path = _best_record_path(weights_file)
+    progress_path = os.path.join(os.path.dirname(os.path.abspath(weights_file)), "run_progress.json")
     if not os.path.exists(best_path):
         logger.info("[sb3] no best-reward model at %s: the next finished episode becomes the best", best_path)
-        _drop_best_record(weights_file)
+        _void_best(weights_file, progress_path)
         return -math.inf, False
-    keep = False
-    if os.path.exists(record_path):
-        source, record = record_path, read_progress(record_path)
-        reward = record.get("best_reward")
-        keep = reward is None and record.get("keep") is not False
-    else:
-        known, reward = _score_from_history(
+
+    has_record = os.path.exists(record_path)
+    record = read_progress(record_path) if has_record else {}
+    # An unreadable record counts as "keep": it may have held a high score.
+    keep = has_record and record.get("best_reward") is None and record.get("keep") is not False
+    scores: dict[str, float] = {}
+    if not keep:
+        known, from_history = _score_from_history(
             model, best_path, from_checkpoint=os.path.exists(_checkpoint_zip_path(weights_file))
         )
-        progress_path = os.path.join(os.path.dirname(os.path.abspath(weights_file)), "run_progress.json")
         if budget.active:
-            progress = budget.done or budget.episodes or math.isfinite(budget.best_reward)
+            progress = bool(budget.done or budget.episodes or math.isfinite(budget.best_reward))
             recorded = budget.best_reward if math.isfinite(budget.best_reward) else None
         else:
             progress = os.path.exists(progress_path)
             recorded = read_progress(progress_path).get("best_reward")
-        from_progress = not known and bool(progress)
-        source = progress_path if from_progress else "the checkpoint's episode history"
-        if from_progress:
-            reward, known = recorded, True
-        keep = not known
-        # Under a run budget the progress record carries a score from here on.
-        if keep or not (budget.active or from_progress):
-            _write_best_record(weights_file, reward, keep=keep)
+        found = {record_path: record.get("best_reward"), "the checkpoint's episode history": from_history}
+        found[progress_path] = recorded
+        scores = {source: float(score) for source, score in found.items() if score is not None}
+        keep = not (scores or has_record or known or progress)
+    source = max(scores, key=lambda name: scores[name]) if scores else None
+    reward = None if source is None else scores[source]
+    # Under a run budget the progress record carries a score from here on.
+    if keep or not budget.active:
+        _write_best_record(weights_file, reward, keep=keep)
     if keep:
         logger.warning(
             "[sb3] keeping %s as it is: nothing records what it scored, so no episode can be shown to be better. "
@@ -280,7 +297,7 @@ def _resume_best(model: Any, weights_file: str, budget: RunBudget) -> tuple[floa
         )
     elif reward is not None:
         logger.info("[sb3] best reward so far %+.1f (from %s): only a better episode replaces it", reward, source)
-    return -math.inf if reward is None else float(reward), keep
+    return -math.inf if reward is None else reward, keep
 
 
 # Cap on the per-episode trajectories an SB3 run keeps in memory.

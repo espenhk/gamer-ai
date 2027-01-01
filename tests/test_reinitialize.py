@@ -24,6 +24,9 @@ from test_readme_policies import _GAME_DIRS, build_game_spec, listed_policies
 
 import grid_search
 import main
+from distributed.coordinator import Coordinator
+from distributed.protocol import ComboSpec
+from distributed.worker import run_worker
 from framework import bc, cmaes, discard, training
 from framework.base_env import BaseGameEnv
 from framework.discard import DiscardError, discard_saved_policy, restore_discarded, saved_policy_paths
@@ -253,6 +256,7 @@ def test_grid_bc_warm_start_into_a_new_folder(re_initialize, monkeypatch, tmp_pa
 
     [(source, loaded, flag)] = built
     assert grid.directory.name not in Path(source).parts  # built from a staged copy
+    assert not Path(source).parent.exists()  # which is removed with the run
     assert loaded == (grid.bc / WEIGHTS).read_bytes() and flag is False
     assert not (grid.directory / "discarded").exists()
 
@@ -268,7 +272,8 @@ def test_grid_bc_warm_start_resumes_a_folder_with_progress_of_its_own(monkeypatc
 
     [(source, loaded, _)] = built
     assert source == str(grid.directory / WEIGHTS) and loaded == champion
-    assert "BC warm start skipped" in caplog.text
+    [record] = [r for r in caplog.records if "BC warm start skipped" in r.getMessage()]
+    assert record.levelno == logging.WARNING
     assert not (grid.directory / "discarded").exists()
 
 
@@ -365,7 +370,8 @@ def test_a_refused_grid_warm_start_leaves_the_folder_as_it_was(case, trained, re
     assert not (grid.directory / "discarded").exists()
 
 
-def test_budgeted_grid_chunks_with_a_warm_start_reach_the_target(monkeypatch, tmp_path):
+def test_budgeted_grid_chunks_with_a_warm_start_reach_the_target(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
     grid = _Grid(monkeypatch, tmp_path)
     grid.params["n_sims"] = 6
     record = (grid.directory / "run_progress.json").resolve()
@@ -381,6 +387,8 @@ def test_budgeted_grid_chunks_with_a_warm_start_reach_the_target(monkeypatch, tm
     staged, *resumed = [source for source, _, _ in built]
     assert grid.directory.name not in Path(staged).parts
     assert resumed == [str(grid.directory / WEIGHTS)] * 2
+    skipped = [r.levelno for r in caplog.records if "BC warm start skipped" in r.getMessage()]
+    assert skipped == [logging.INFO] * 2  # expected of a continuation
     assert not (grid.directory / "discarded").exists()
 
 
@@ -439,18 +447,20 @@ def test_distributed_warm_start_is_left_to_the_workers(monkeypatch, tmp_path, ca
     grid.run()
     before = grid.policy_files()
     launched = {}
+    combos = []
 
     class _NoCoordinator:
         port = 1
 
-        def __init__(self, *_a, **_k):
-            pass
+        def __init__(self, specs, **_k):
+            combos.extend(specs)
 
         start = stop = lambda self: None
         wait_for_all = failed_runs = lambda self: {}
 
     monkeypatch.setattr(grid_search, "Coordinator", _NoCoordinator)
     monkeypatch.setattr(grid_search, "_launch_local_workers", lambda **k: launched.update(k) or [])
+    caplog.set_level(logging.INFO)
     grid_search._run_distributed(
         GymClassicAdapter(),
         [{"training_params": grid.params, "reward_params": {}}],
@@ -470,7 +480,9 @@ def test_distributed_warm_start_is_left_to_the_workers(monkeypatch, tmp_path, ca
 
     assert grid.policy_files() == before
     assert (launched["bc_warmstart_dir"], launched["re_initialize"]) == (str(grid.bc), True)
-    assert "--bc-warmstart-dir" in caplog.text
+    [combo] = combos
+    assert sorted(combo.bc_files) == sorted([WEIGHTS, SIDECAR])
+    assert f"--bc-warmstart-dir <copy of {grid.bc}>" in caplog.text  # in the command to start a worker
 
 
 def test_the_score_record_moves_with_the_model(tmp_path):
@@ -1374,3 +1386,37 @@ def test_restore_without_training_params_names_the_missing_file(monkeypatch):
         main.main()
 
     assert _tree(directory) == before
+
+
+# Last in the file: its server and heartbeat threads reserve address space that
+# the sc2_cnn case above needs when the file is run under a memory cap.
+def test_a_worker_with_the_bc_directory_builds_the_bc_policy(monkeypatch, tmp_path):
+    grid = _Grid(monkeypatch, tmp_path)
+    combo = ComboSpec(
+        name="g",
+        track="CartPole-v1",
+        training_params=grid.params,
+        reward_params={},
+        game="gym_classic",
+        bc_files=grid_search._bc_file_hashes(str(grid.bc)),
+    )
+    built = _spy_policy_source(monkeypatch)
+    coord = Coordinator([combo], token="t", port=0)
+    coord.start()
+    try:
+        run_worker(
+            f"http://127.0.0.1:{coord.port}",
+            "t",
+            "w",
+            heartbeat_interval=60.0,
+            no_interrupt=True,
+            re_initialize=False,
+            pending_dir=str(tmp_path / "pending"),
+            bc_warmstart_dir=str(grid.bc),
+        )
+    finally:
+        coord.stop()
+
+    assert coord.failed_runs() == {}
+    [(_, loaded, _)] = built
+    assert loaded == (grid.bc / WEIGHTS).read_bytes()

@@ -23,8 +23,9 @@ formatting, internal refactors with no behaviour change — can be skipped.
   runs, as a budgeted one does. Such a run can stop earlier than before.
 - A grid search with a BC warm start no longer copies the BC weights over a combination that has
   training progress of its own: it resumes it, and says so in the log. `--re-initialize` starts it
-  again from the BC weights. A distributed worker takes `--bc-warmstart-dir`, which local workers are
-  given.
+  again from the BC weights.
+- A distributed worker of a grid with a BC warm start needs `--bc-warmstart-dir` (local workers are
+  given it) with the same files as the coordinator's directory, and refuses the combination otherwise.
 
 ### Fixed — saved policies that were overwritten or mishandled (issues #704, #703, #705)
 
@@ -37,8 +38,8 @@ formatting, internal refactors with no behaviour change — can be skipped.
   from the BC weights.
 - A resumed SB3 run without a run budget overwrote `*_sb3_model.zip`, the best-reward model, with its
   first episode. Only a better episode replaces it now. Such runs record its score in
-  `*_sb3_best.json`. For an older folder the score is read from the checkpoint's history or
-  `run_progress.json`; if neither says, the model is left unchanged until you move it away. Moving it
+  `*_sb3_best.json`. A resume takes the highest score that this record, the checkpoint's history
+  and `run_progress.json` give; for a folder where none says, the model is left unchanged until you move it away. Moving it
   away voids the recorded score, also under a run budget.
 - `--re-initialize`, `--bc` and `--restore-discarded` refuse, before anything moves, to move a symbolic
   link or files out of a linked `resume/` folder. They exit with the message, without a traceback.

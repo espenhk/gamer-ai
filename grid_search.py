@@ -28,6 +28,7 @@ import argparse
 import contextlib
 import dataclasses
 import filecmp
+import hashlib
 import itertools
 import json
 import logging
@@ -57,6 +58,7 @@ load_dotenv()
 from distributed.coordinator import Coordinator
 from distributed.protocol import ComboSpec
 from framework.game_adapter import GAME_ADAPTERS
+from framework.run_budget import RunBudget
 from framework.run_config import RunConfig, WarmStart
 from framework.training import train_rl
 from framework.version import code_version
@@ -366,6 +368,17 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     logger.debug("BC warm-start: copied %s → %s", copied, experiment_dir)
 
 
+def _bc_file_hashes(bc_warmstart_dir: str) -> dict[str, str]:
+    """Name -> SHA-256 of every file a warm start takes from *bc_warmstart_dir*."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _copy_bc_weights(bc_warmstart_dir, tmp)
+        hashes = {}
+        for name in sorted(os.listdir(tmp)):
+            with open(os.path.join(tmp, name), "rb") as f:
+                hashes[name] = hashlib.sha256(f.read()).hexdigest()
+    return hashes
+
+
 def _holds_only(weights_file: str, source_dir: str) -> bool:
     """True if every saved policy file beside *weights_file* is also in *source_dir*, byte for byte.
 
@@ -401,7 +414,12 @@ def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: b
         # A copy: *bc_warmstart_dir* may be inside the combination's own folder.
         _copy_bc_weights(bc_warmstart_dir, staged)
         if not re_initialize and not _holds_only(weights_file, staged):
-            logger.info(
+            # Expected when a run under a budget is continued; otherwise the user may not know.
+            budget = (
+                RunBudget(os.path.join(experiment_dir, "run_progress.json")) if RunBudget.from_env().active else None
+            )
+            logger.log(
+                logging.INFO if budget is not None and budget.done else logging.WARNING,
                 "BC warm start skipped for %s: the run already has progress of its own and is resumed "
                 "(--re-initialize starts it again from the BC weights).",
                 experiment_dir,
@@ -796,16 +814,11 @@ def _run_distributed(
 ) -> list[tuple[str, Any]]:
     """Start coordinator, write local config files, block until all results arrive."""
 
+    # The workers apply the warm start, each once its own run has passed its checks.
+    bc_files = None
     if bc_warmstart_dir is not None:
-        with tempfile.TemporaryDirectory() as tmp:
-            _copy_bc_weights(bc_warmstart_dir, tmp)  # fail now, not in every worker
-        # The workers apply the warm start, each once its own run has passed its checks.
+        bc_files = _bc_file_hashes(bc_warmstart_dir)  # also fails now, not in every worker
         bc_warmstart_dir = os.path.abspath(bc_warmstart_dir)
-        logger.warning(
-            "BC warm start: local workers get --bc-warmstart-dir %s. Workers that you start yourself need that "
-            "flag too, with the directory's path on their machine; without it they train without the BC weights.",
-            bc_warmstart_dir,
-        )
 
     # Build ComboSpec list and write local experiment dirs so reward_config_file
     # resolves on this machine when save_grid_summary reads it.
@@ -824,6 +837,7 @@ def _run_distributed(
                 training_params=t,
                 reward_params=r,
                 game=game_name,
+                bc_files=bc_files,
             )
         )
 
@@ -857,9 +871,10 @@ def _run_distributed(
         )
         logger.info(
             "Coordinator ready on port %d — start workers with:\n"
-            "  python -m distributed.worker --coordinator http://<this-host>:%d --token <token>",
+            "  python -m distributed.worker --coordinator http://<this-host>:%d --token <token>%s",
             coord.port,
             coord.port,
+            "" if bc_warmstart_dir is None else f" --bc-warmstart-dir <copy of {bc_warmstart_dir}>",
         )
         raw_runs = coord.wait_for_all()
         for failed_name, reason in coord.failed_runs().items():

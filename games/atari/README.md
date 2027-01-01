@@ -88,25 +88,25 @@ Pixel-based observations and CNN policies are deferred to a follow-up (see issue
 
 ## Action space
 
-The integration accepts a 1-D action vector and maps `action[0]` to the game's legal ALE `Discrete(N)` action set (N varies per game; 18 is the maximum). Which of two mappings applies depends on `policy_type`:
+The integration accepts a 1-D action vector and maps `action[0]` to the game's legal ALE `Discrete(N)` action set (N varies per game; 18 is the maximum). Which of three forms applies depends on `policy_type`:
 
-* **Continuous heads** (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, `ppo`, and the unlisted `a2c`, `sac`, `td3`, `recurrent_ppo`): `[-1, 1]` is split into `N` equal-width bins, so row `i` covers `[-1 + 2i/N, -1 + 2(i+1)/N)` and exactly `1.0` is the last action. It is the rule of `GymActionCodec`, as for the Gymnasium games.
+* **One output per action** (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`): the policy has N outputs and sends the action of the highest one ([score head](../../docs/framework/policies.md#score-head-one-output-per-action)). Linear weights are `action_0_weights` to `action_<N-1>_weights`.
+* **Action bins** (`ppo`, and the unlisted `a2c`, `sac`, `td3`, `recurrent_ppo`): `[-1, 1]` is split into `N` equal-width bins, so row `i` covers `[-1 + 2i/N, -1 + 2(i+1)/N)` and exactly `1.0` is the last action. It is the rule of `GymActionCodec`, as for the Gymnasium games.
 * **Table rows** (`epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce`, `qr_dqn`): the policy picks a row of `DISCRETE_ACTIONS = [[0], [1], …, [17]]`, which is the action index. Rows the game does not have (e.g. 6–17 on `Pong-v5`) are `NOOP` (0).
 
-**Linear policies mostly send the first or last action.** Their output is the weighted sum clipped to `[-1, 1]`, and with 128 RAM features it is often at a limit: with random weights, about 70–97% of steps were the first or last action on Breakout, Pong and Seaquest. All actions are reachable, but the middle ones need a small weighted sum. `lstm` is the opposite at the default `initial_sigma: 0.05`: its first generations stay near the middle rows (use about `0.5`).
+**One-output-per-action policies see centred RAM.** Each byte is observed as its value minus its value at reset (so `[-1, 1]` after scaling). Most RAM bytes hardly change within an episode; left as they are, they act as a fixed offset that decides which output is highest. The first step of an episode therefore observes all zeros (action 0 unless `bias_term` is on).
 
-**Breakout: fewer early policies launch the ball.** Action 1 is FIRE, and a saturated output used to be sent as action 1. It is now the first or last action, so in a review measurement with 200 random `genetic` policies the share that ever sends FIRE in an episode dropped from 60% to 12%.
+The number of weights grows with the action set: 128 per action (Pong 768, Seaquest 2304, plus one per action with `bias_term`). `cmaes` with its full covariance gets slow at 18 actions; set `covariance: diagonal` there. `proportional_pedals` does not apply and is refused.
 
-### Saved runs from before issue #688
-
-Before this change a continuous head at exactly `1.0` was sent as action 1 and at `0.0` as action 0, so 68–93% of the steps of random linear policies were action 0 or 1.
+### Saved runs from before issues #688 and #699
 
 | Saved run's `policy_type` | What happens now |
 |---|---|
-| `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, `ppo`, `a2c`, `sac`, `td3`, `recurrent_ppo` | **Refused** with a `ValueError` before the game starts: on resume, `--eval` and `warm_start_from`. Use a new experiment name, or `--re-initialize`, which moves the old policy (SB3 checkpoint included) to `discarded/`. |
+| `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm` | **Refused** with a `ValueError` before the game starts: on resume, `--eval` and `warm_start_from`. The weights have another shape since #699. Use a new experiment name, or `--re-initialize`, which moves the old policy to `discarded/`. |
+| `ppo`, `a2c`, `sac`, `td3`, `recurrent_ppo` | Runs from after #688 load as before. Older ones are **refused** the same way (a value of exactly `1.0` was sent as action 1). |
 | `epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce`, `qr_dqn` | Loads and behaves as before. |
 
-Scores of the refused policies from before this change are **not comparable** with scores from after it.
+Scores of refused policies are **not comparable** with scores from after the change.
 
 ---
 
@@ -165,18 +165,18 @@ suggestions.
 
 All flat-observation framework policies work on Atari. Set `policy_type` in `games/atari/config/training_params.yaml`.
 
-| `policy_type` | Algorithm |
-|---|---|
-| `hill_climbing` | Mutate-and-keep linear policy |
-| `neural_net` | MLP mutate-and-keep |
-| `genetic` | Population of WeightedLinearPolicy, evolutionary |
-| `cmaes` | (μ/μ_w, λ)-CMA-ES over flat weight vector |
-| `epsilon_greedy` | Tabular Q-learning |
-| `ucb_q` | UCB1 Q-learning (formerly `mcts`) |
-| `neural_dqn` | Deep Q-network |
-| `reinforce` | Monte Carlo policy gradient |
-| `lstm` | LSTM + isotropic ES |
-| `ppo` | On-policy actor-critic |
+| `policy_type` | Algorithm | [Action choice](#action-space) |
+|---|---|---|
+| `hill_climbing` | Mutate-and-keep linear policy | one output per action |
+| `neural_net` | MLP mutate-and-keep | one output per action |
+| `genetic` | Population of WeightedLinearPolicy, evolutionary | one output per action |
+| `cmaes` | (μ/μ_w, λ)-CMA-ES over flat weight vector | one output per action |
+| `epsilon_greedy` | Tabular Q-learning | table row |
+| `ucb_q` | UCB1 Q-learning (formerly `mcts`) | table row |
+| `neural_dqn` | Deep Q-network | table row |
+| `reinforce` | Monte Carlo policy gradient | table row |
+| `lstm` | LSTM + isotropic ES | one output per action |
+| `ppo` | On-policy actor-critic | action bins |
 
 Each listed policy can reach every action of a 4-, 6- and 18-action game (`tests/test_atari_actions.py`); that says nothing about how well it learns.
 

@@ -360,7 +360,9 @@ Framework policies live in `framework/policies.py` (plus `framework/sb3_policies
 `training_params.yaml`. `cmaes`, `neural_dqn`, `reinforce` and `lstm` are registered at the end of their
 algorithm modules (`framework/{cmaes,dqn,reinforce,lstm}.py`). Everything in `framework/` is registered for every
 game; a game that cannot drive one rejects it with `register_continuous_action_incompatible()`.
-`tests/test_readme_policies.py` constructs every policy listed in each game README. Reference material, moved out of this file:
+`tests/test_readme_policies.py` constructs every policy listed in each game README. A game with a
+`Discrete(N)` action set gives `hill_climbing` / `genetic` / `cmaes` / `neural_net` / `lstm` one output
+per action by wrapping `GameSpec.discrete_actions` in `framework.action_head.ScoredActions` (Atari does). Reference material, moved out of this file:
 
 - [`docs/policies/README.md`](docs/policies/README.md) — `policy_type` tables (including the
   SB3-backed gradient policies and crash-safe resume), "Choosing a policy", "Sizing a run".

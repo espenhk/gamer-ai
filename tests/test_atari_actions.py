@@ -1,4 +1,4 @@
-"""Every Atari policy can reach every action of the game (issue #688).
+"""Every Atari policy can reach every action of the game (issues #688, #699).
 
 The actions are read from what the env sends to the emulator, with a stand-in
 for ALE (random RAM) and, where ale-py is installed, with real games.
@@ -6,6 +6,7 @@ for ALE (random RAM) and, where ale-py is installed, with real games.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import itertools
 import json
@@ -44,23 +45,30 @@ _SB3 = ("ppo", "a2c", "qr_dqn")
 # Written out here, not read from games.atari.actions: a policy type moved to the
 # other list there must fail.
 _ROWS = frozenset({"epsilon_greedy", "ucb_q", "neural_dqn", "reinforce", "qr_dqn"})
-_HEADS = frozenset(
-    {"hill_climbing", "neural_net", "genetic", "cmaes", "lstm", "ppo", "a2c", "sac", "td3", "recurrent_ppo"}
-)
+_SCORED = frozenset({"hill_climbing", "neural_net", "genetic", "cmaes", "lstm"})
+_HEADS = frozenset({"ppo", "a2c", "sac", "td3", "recurrent_ppo"})
+_SCORED_TAG = "atari-argmax-reset-centred"
 _LISTED = [p for p in listed_policies("atari") if p not in _SB3]
-_CONTINUOUS = [p for p in _LISTED if p in _HEADS]
+_VECTOR = [p for p in _LISTED if p in _SCORED]
 
 
 class _Inner:
-    """Stand-in ALE env with random RAM; keeps the last action sent."""
+    """Stand-in ALE env with random RAM; keeps the last action sent.
 
-    def __init__(self, n_actions: int) -> None:
+    With *changing* only that many bytes vary; the others hold one value for the
+    whole episode, as most of a real game's RAM does.
+    """
+
+    def __init__(self, n_actions: int, changing: int = 128) -> None:
         self.action_space = spaces.Discrete(n_actions)
         self.rng = np.random.default_rng(7)
         self.sent = -1
+        self.changing = changing
+        self.ram = self.rng.integers(0, 256, 128).astype(np.uint8)
 
     def _obs(self) -> np.ndarray:
-        return self.rng.integers(0, 256, 128).astype(np.uint8)
+        self.ram[: self.changing] = self.rng.integers(0, 256, self.changing)
+        return self.ram.copy()
 
     def reset(self, **_):
         return self._obs(), {}
@@ -73,11 +81,23 @@ class _Inner:
         pass
 
 
-def _make_env(n_actions: int, **kwargs) -> tuple[AtariEnv, _Inner]:
-    inner = _Inner(n_actions)
+@contextlib.contextmanager
+def _fake_ale(inner: _Inner):
     stub = {} if _HAS_ALE else {"ale_py": sys.modules.get("ale_py") or types.ModuleType("ale_py")}
     with mock.patch.dict(sys.modules, stub), mock.patch("games.atari.env.gym.make", return_value=inner):
+        yield
+
+
+def _make_env(n_actions: int, **kwargs) -> tuple[AtariEnv, _Inner]:
+    inner = _Inner(n_actions)
+    with _fake_ale(inner):
         return AtariEnv(max_episode_steps=10**9, **kwargs), inner
+
+
+def _spec(tmp_path, policy_type: str, n_actions: int):
+    """The adapter's spec for a game with *n_actions* actions."""
+    with _fake_ale(_Inner(n_actions)):
+        return build_game_spec("atari", tmp_path, policy_type)
 
 
 def _bin(value: float, n_actions: int) -> int:
@@ -93,7 +113,7 @@ def _seeded(monkeypatch):
     np.random.seed(0)
 
 
-def _actors(tmp_path, policy_type: str, policy_params: dict | None = None):
+def _actors(tmp_path, policy_type: str, n_actions: int, policy_params: dict | None = None):
     """Randomly weighted individuals of *policy_type*, as training would build them.
 
     Lazy: the samplers stop taking more once every action has been seen.
@@ -101,7 +121,7 @@ def _actors(tmp_path, policy_type: str, policy_params: dict | None = None):
     for i in range(40):
         path = tmp_path / f"{i}"
         path.mkdir()
-        spec, params = build_game_spec("atari", path, policy_type)
+        spec, params = _spec(path, policy_type, n_actions)
         params["policy_params"] = dict(policy_params or {})
         policy = construct(spec, params, policy_type)
         if hasattr(policy, "initialize_random"):
@@ -136,29 +156,62 @@ _PARAMS = {"lstm": {"initial_sigma": 0.5}}
 @pytest.mark.parametrize("n_actions", _SIZES)
 @pytest.mark.parametrize("policy_type", _LISTED)
 def test_listed_policy_reaches_every_action(policy_type, n_actions, tmp_path):
-    env, _ = _make_env(n_actions, row_actions=policy_type in _ROWS)
-    actors = _actors(tmp_path, policy_type, _PARAMS.get(policy_type))
+    env, _ = _make_env(n_actions, row_actions=policy_type in _ROWS, centre_obs=policy_type in _SCORED)
+    actors = _actors(tmp_path, policy_type, n_actions, _PARAMS.get(policy_type))
     assert _sample(env, actors) == set(range(n_actions))
 
 
 @pytest.mark.parametrize("n_actions", _SIZES)
-@pytest.mark.parametrize("policy_type", _CONTINUOUS)
-def test_continuous_output_is_sent_as_its_bin(policy_type, n_actions, tmp_path):
-    """Saturated outputs (exactly -1 / 1) included: main sent 1.0 as row 1."""
-    env, inner = _make_env(n_actions)
+@pytest.mark.parametrize("policy_type", _VECTOR)
+def test_score_head_output_is_one_bin_centre_and_sent_as_that_action(policy_type, n_actions, tmp_path):
+    env, inner = _make_env(n_actions, centre_obs=True)
     obs, _ = env.reset()
-    values = []
-    for actor in itertools.islice(_actors(tmp_path, policy_type), 20):
+    centres = (2.0 * np.arange(n_actions) + 1.0) / n_actions - 1.0
+    for actor in itertools.islice(_actors(tmp_path, policy_type, n_actions), 20):
         actor.on_episode_start(info={})
         for _ in range(50):
             action = actor(obs)
             obs, *_ = env.step(action)
-            value = float(action[0])
-            assert -1.0 <= value <= 1.0
-            assert inner.sent == _bin(value, n_actions), value
-            values.append(value)
-    if policy_type in ("hill_climbing", "genetic", "cmaes"):
-        assert 1.0 in values  # the linear policies do saturate
+            assert action.shape == (1,)
+            assert np.isclose(centres[inner.sent], action[0], atol=1e-6)
+
+
+@pytest.mark.parametrize("n_actions", (4, 6, 18))
+@pytest.mark.parametrize("policy_type", _VECTOR)
+def test_random_policies_do_not_saturate_to_the_first_or_last_action(policy_type, n_actions, tmp_path):
+    """Issue #699, with RAM that mostly holds still: linear outputs sat at -1 or 1 all episode."""
+    inner = _Inner(n_actions, changing=16)
+    with _fake_ale(inner):
+        spec, _ = build_game_spec("atari", tmp_path, policy_type)
+        env = spec.make_env_fn()
+    histogram = np.zeros(n_actions)
+    one_action = 0
+    for actor in itertools.islice(_actors(tmp_path, policy_type, n_actions), 40):
+        obs, _ = env.reset()
+        actor.on_episode_start(info={})
+        seen = []
+        for _ in range(100):
+            obs, _, _, _, info = env.step(actor(obs))
+            seen.append(info["action_index"])
+        histogram += np.bincount(seen, minlength=n_actions)
+        one_action += len(set(seen)) == 1
+    share = histogram / histogram.sum()
+    uniform = 2 / n_actions
+    assert share[0] + share[-1] < uniform + 0.2, share.round(2)
+    assert one_action <= 8, f"{one_action}/40 policies sent one action all episode"
+    assert histogram.all()
+
+
+def test_centred_observation_is_relative_to_the_reset_value():
+    env, inner = _make_env(6, centre_obs=True)
+    first, _ = env.reset()
+    assert not first.any()
+    start = inner.ram.astype(np.float32)
+    obs, *_ = env.step(0)
+    np.testing.assert_array_equal(obs, inner.ram.astype(np.float32) - start)
+    assert env.observation_space.contains(obs)
+    again, _ = env.reset()
+    assert not again.any()
 
 
 @pytest.mark.parametrize("n_actions", _SIZES)
@@ -194,16 +247,18 @@ def test_integer_actions_are_indices():
         assert inner.sent == row
 
 
-@pytest.mark.parametrize("policy_type", sorted(_ROWS | _HEADS))
+@pytest.mark.parametrize("policy_type", sorted(_ROWS | _SCORED | _HEADS))
 def test_adapter_picks_the_mapping_and_tag_by_policy_type(policy_type, tmp_path):
-    spec, _ = build_game_spec("atari", tmp_path, policy_type)
+    spec, _ = _spec(tmp_path, policy_type, 6)
     rows = policy_type in _ROWS
-    assert spec.io_encoding == (None if rows else IO_ENCODING)
+    scored = policy_type in _SCORED
+    assert spec.io_encoding == (None if rows else _SCORED_TAG if scored else IO_ENCODING)
+    assert len(spec.discrete_actions) == (6 if scored else len(DISCRETE_ACTIONS))
     inner = _Inner(6)
-    stub = {} if _HAS_ALE else {"ale_py": types.ModuleType("ale_py")}
-    with mock.patch.dict(sys.modules, stub), mock.patch("games.atari.env.gym.make", return_value=inner):
+    with _fake_ale(inner):
         env = spec.make_env_fn()
-    env.reset()
+    obs, _ = env.reset()
+    assert (not obs.any()) == scored
     env.step(np.array([1.0], dtype=np.float32))
     assert inner.sent == (1 if rows else 5)
 
@@ -211,6 +266,7 @@ def test_adapter_picks_the_mapping_and_tag_by_policy_type(policy_type, tmp_path)
 def test_every_policy_atari_accepts_is_in_exactly_one_list(tmp_path):
     from framework.game_adapter import GAME_ADAPTERS
     from framework.policies import POLICY_REGISTRY
+    from games.atari.actions import SCORE_HEAD_POLICY_TYPES
 
     for game in GAME_ADAPTERS:  # some games register policy types of their own
         GAME_ADAPTERS[game]()
@@ -221,9 +277,10 @@ def test_every_policy_atari_accepts_is_in_exactly_one_list(tmp_path):
         if cls.__module__.startswith(("framework.", "games.")) and cls.compatible_with("atari")[0]
     }
     assert ROW_POLICY_TYPES == _ROWS
+    assert SCORE_HEAD_POLICY_TYPES == _SCORED
     assert CONTINUOUS_POLICY_TYPES == _HEADS
-    assert not _ROWS & _HEADS
-    assert accepted == _ROWS | _HEADS
+    assert not _ROWS & _HEADS and not _ROWS & _SCORED and not _HEADS & _SCORED
+    assert accepted == _ROWS | _SCORED | _HEADS
 
 
 def test_unlisted_policy_type_raises(tmp_path):
@@ -272,6 +329,8 @@ def _write_old_folder(path, spec, record: str) -> None:
     weights.write_text("action_weights: {}\n")
     if record == "untagged":
         write_obs_fingerprint(str(weights), spec.obs_spec)
+    if record == "bins":  # what main wrote between issue #688 and issue #699
+        write_obs_fingerprint(str(weights), spec.obs_spec, io_encoding=IO_ENCODING)
 
 
 def _train(spec, params):
@@ -281,9 +340,11 @@ def _train(spec, params):
     train_rl(spec, RunConfig.from_training_params(params), no_interrupt=True)
 
 
-@pytest.mark.parametrize("record", ["untagged", "none"])
+@pytest.mark.parametrize("record", ["untagged", "none", "bins"])
 @pytest.mark.parametrize("policy_type", ["hill_climbing", "neural_net", "genetic", "cmaes", "lstm", "ppo"])
 def test_old_weights_are_refused_before_the_game_starts(policy_type, record, tmp_path):
+    if policy_type == "ppo" and record == "bins":
+        pytest.skip("ppo still uses the bins")
     if policy_type == "ppo":
         pytest.importorskip("stable_baselines3")
     from framework.evaluate import load_saved_policy
@@ -319,7 +380,7 @@ def test_re_initialize_moves_old_weights_aside_and_tags_the_new_record(tmp_path)
     [made] = (tmp_path / "discarded").iterdir()
     assert (made / "policy_weights.yaml").exists()
     record = json.loads((tmp_path / "policy_weights_obs_scales.json").read_text())
-    assert record["io_encoding"] == IO_ENCODING
+    assert record["io_encoding"] == _SCORED_TAG
 
 
 def _warm_start(tmp_path, name: str, policy_type: str, source=None):
@@ -391,20 +452,73 @@ def test_eval_applies_the_same_check_and_mapping(policy_type, refused, tmp_path,
 
 
 @_needs_ale
+def test_trained_score_head_champion_reloads_and_evaluates(tmp_path, monkeypatch):
+    import games.atari.env as atari_env
+    from games.atari.adapter import AtariAdapter
+    from games.atari.eval import eval_atari
+
+    monkeypatch.setattr(AtariAdapter, "config_dir", str(_ROOT / "games/atari/config"))
+    monkeypatch.setattr(AtariAdapter, "experiment_dir", lambda *_: str(tmp_path))
+    (tmp_path / "training_params.yaml").write_text("policy_type: genetic\n")
+    (tmp_path / "reward_config.yaml").write_text((_ROOT / "games/atari/config/reward_config.yaml").read_text())
+    spec, params = _spec(tmp_path, "genetic", 6)
+    params.update(n_sims=2, policy_params={"population_size": 4})
+    env, _ = _make_env(6, centre_obs=True)
+    env.set_episode_time_limit = lambda seconds: None
+    env.get_episode_time_limit = lambda: None
+    env.step = _truncating(env.step, 20)
+    _train(dataclasses.replace(spec, make_env_fn=lambda: env, save_results_fn=None), params)
+    assert "action_5_weights" in (tmp_path / "policy_weights.yaml").read_text()
+
+    seen = {}
+
+    def _make(**kwargs):
+        seen.update(kwargs)
+        raise KeyboardInterrupt("env built")
+
+    monkeypatch.setattr(atari_env, "make_env", _make)
+    monkeypatch.setattr(atari_env, "legal_action_count", lambda _: 6)
+    with pytest.raises(KeyboardInterrupt):
+        eval_atari("x", SimpleNamespace(track=None, num_episodes=1))
+    assert seen["centre_obs"] is True and seen["row_actions"] is False
+
+
+def _truncating(step, limit: int):
+    """*step* with the episode cut off after *limit* steps."""
+    count = itertools.count(1)
+
+    def _step(action):
+        obs, reward, terminated, _, info = step(action)
+        return obs, reward, terminated, next(count) % limit == 0, info
+
+    return _step
+
+
+@_needs_ale
+@pytest.mark.parametrize(("map_name", "n_actions"), [("Breakout-v5", 4), ("Pong-v5", 6), ("Seaquest-v5", 18)])
+def test_real_game_head_has_one_output_per_action(map_name, n_actions, tmp_path):
+    spec, _ = build_game_spec("atari", tmp_path, "genetic")
+    assert len(spec.discrete_actions) == 6  # the master config's Pong
+    from games.atari.env import legal_action_count
+
+    assert legal_action_count(map_name) == n_actions
+
+
+@_needs_ale
 @pytest.mark.parametrize(("map_name", "n_actions"), [("Breakout-v5", 4), ("Pong-v5", 6), ("Seaquest-v5", 18)])
 def test_real_game_gets_every_action_from_random_linear_policies(map_name, n_actions, tmp_path):
     sent: list[int] = []
-    env = AtariEnv(map_name=map_name, max_episode_steps=200)
+    env = AtariEnv(map_name=map_name, max_episode_steps=200, centre_obs=True)
     try:
         assert env.n_legal_actions == n_actions
         real_step = env._env.step
         env._env.step = lambda action: sent.append(int(action)) or real_step(action)
         obs, _ = env.reset(seed=0)
-        for actor in itertools.islice(_actors(tmp_path, "genetic"), 30):
+        for actor in itertools.islice(_actors(tmp_path, "genetic", n_actions), 30):
             for _ in range(20):
                 action = actor(obs)
                 obs, _, terminated, truncated, _ = env.step(action)
-                assert sent[-1] == _bin(float(action[0]), n_actions)
+                assert sent[-1] == _bin(float(action[0]), n_actions)  # the row's own bin
                 if terminated or truncated:
                     obs, _ = env.reset(seed=0)
         assert set(sent) == set(range(n_actions))

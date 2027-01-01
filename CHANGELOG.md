@@ -17,6 +17,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed (Atari action choice for linear and evolutionary policies, #699) — **breaking**
+- `hill_climbing`, `genetic`, `cmaes`, `neural_net` and `lstm` on Atari now have one output per
+  legal action of the game and send the highest one, instead of cutting one value into bins; the
+  weighted sums mostly sat at -1 or 1, so they used only the first and last action. They also
+  observe each RAM byte relative to its value at reset.
+- **Saved Atari runs of these five policy types are refused** (resume, `--eval`,
+  `warm_start_from`): use a new experiment name, or `--re-initialize`. `ppo` and the other SB3
+  policies, and the table-row policies, load as before.
+- The weights are 128 per action (`action_<i>_weights`), so `cmaes` is slower on games with many
+  actions.
+- New: `framework.action_head.ScoredActions`, with which a game asks for this output. Other games
+  are unchanged.
+
 ### Fixed (SC2 headless install disk check, #736)
 - `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
   Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`

@@ -89,6 +89,8 @@ class LSTMCore(BasePolicy):
         Optional RNG seed for weight initialisation.
     """
 
+    _actions: np.ndarray | None = None  # the score head's table
+
     def __init__(
         self,
         obs_spec: ObsSpec,

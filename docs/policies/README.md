@@ -70,6 +70,16 @@ longer reaches back to it), the snapshot is left unchanged on this and later res
 To have a new one saved, or
 to start the comparison afresh after a reward change, move `*_sb3_model.zip` elsewhere: the recorded
 best is then void and the next finished episode becomes the best.
+
+A run that starts **without a model** (neither checkpoint nor best-reward snapshot; a
+[warm start](#warm-start) is one) inherits nothing from the folder: a leftover `run_progress.json`,
+`*_sb3_best.json` or `*_sb3_replay_buffer.pkl` is moved, untouched, into
+`discarded/<timestamp>-leftovers/`, with a warning; so is a TMNF best lap (`best_lap_trace.json.gz`,
+`best_lap_state.json`). Such a set holds no policy: only the newest one is kept, counted apart from
+the policy sets, and `--restore-discarded` of it would leave the folder without a model (rename it to
+keep it). The score of a new best is written after the model is serialised and just before it is
+renamed into place, so a run killed in between asks too much of the next episode instead of letting a
+worse one replace the new best.
 Off-policy algorithms (`sac`, `td3`, `qr_dqn`) additionally persist their
 replay buffer to `*_sb3_replay_buffer.pkl` at the same cadence, since losing
 the buffer on a multi-day run would mean re-warming it from scratch. On

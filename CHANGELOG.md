@@ -30,6 +30,37 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - New: `framework.action_head.ScoredActions`, with which a game asks for this output. Other games
   are unchanged.
 
+### Fixed — distributed grid search: workers resolve the track/map as a local grid does (issue #728)
+
+- The coordinator sent each worker the track *label* in place of the track override. An SC2 worker
+  took `sc2_MoveToBeacon` for the map name (wrong map, ladder observation preset unless
+  `obs_spec_preset` was set, weights under `experiments/sc2/<policy_type>/sc2_<Map>/`), and an Atari
+  map id with a `/` arrived with a `_`. Workers now get the override itself, usually none. The
+  coordinator alone needs updating; restart it.
+- A grid search whose `--bc-warmstart-dir` is a combination's own folder no longer marks the model in
+  it as a clone and warm-starts it again (which restarted DQN epsilon): the folder is resumed, and
+  with `--re-initialize` the grid is refused before any folder is written.
+- `docs/distributed.md` lists `bc_summary.json` among the files to copy to another machine.
+
+### Fixed — SB3 best-model records: leftover files and a kill window (issue #717)
+
+- An SB3 run that starts without a model (no checkpoint, no `*_sb3_model.zip`; also a
+  `warm_start_from` run) no longer inherits a leftover `run_progress.json`, `*_sb3_best.json`,
+  replay buffer or TMNF best lap: they are moved, untouched, into
+  `discarded/<timestamp>-leftovers/`. Only the newest such set is kept, counted apart from the
+  policy sets. Before, a leftover score could stop a better model from being saved, and a run
+  killed before its first checkpoint resumed with the leftover buffer. A budgeted such run counts
+  its episodes from 0.
+- The score of a new best SB3 model is now written after the model is serialised and just before it
+  is renamed into place. Under a run budget a kill could let a worse episode replace the new best.
+
+### Fixed (long_run.py old snapshots without a recorded track, #738)
+- A snapshot made before `long_run.py` recorded the folder and `--track`, holding no finished chunk, is now
+  refused (exit 2, nothing written or pushed) unless `--track` is given, instead of training the config's
+  default track after a warning. This includes calls on the machine that made it, so add `--track` to a
+  scheduled command that hits this. Snapshots with a finished chunk, and runs started now, are not affected.
+- `docs/long_runs.md`: machines sharing the branch of a run started by name should be on the same code version.
+
 ### Fixed (SC2 headless install disk check, #736)
 - `scripts/sc2_headless/install.sh` stops with a message if `du` or `df` does not print a number.
   Before, a non-numeric `du` got the full credit for a partly unpacked game, and a `df` printing `-`
@@ -716,6 +747,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ### Changed
 
+- TMNF `SimplePolicy` (the `--bc` demonstrator): heading gain 5 → 350, a 25 m/s speed cap (it lifts, and brakes above 30 m/s), and constructor arguments for the gains and the cap. Lap completion in the real game is not verified. `--bc` also needs the lap-counting fix (#608, PR #622), and an `in_game_episode_s` of at least 120 (more on A01) so that a lap fits. `games/tmnf/tools/estimate_curvature.py` reproduces the estimate behind the gain (#609).
 - **Behaviour change (TMNF, #603):** curiosity is off by default (`curiosity_type: "none"` in
   `games/tmnf/config/reward_config.yaml`, was `icm`), so new TMNF runs on the default config get no
   intrinsic reward and build no curiosity network. Experiment directories continued with `main.py`

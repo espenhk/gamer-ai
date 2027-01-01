@@ -29,6 +29,7 @@ MAPS=(BuildMarines CollectMineralShards CollectMineralsAndGas DefeatRoaches
 PYTHON_VERSION=3.11
 PEAK_KB=$((10 * 1024 * 1024)) # archive + unpacked game + venv
 VENV_KB=$((2 * 1024 * 1024))
+GAME_KB=$((4800 * 1024))      # the unpacked game (4.7 GiB)
 SMOKE_TIMEOUT_S="${SC2_SMOKE_TIMEOUT_S:-300}"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -86,9 +87,19 @@ mkdir -p "$PREFIX/downloads" "$STAMPS"
 exec 9>"$PREFIX/.lock"
 ! command -v flock >/dev/null || flock -n 9 || die "another install.sh is already running in $PREFIX"
 
+APT_UPDATED=0
+# A bare container often has empty package lists, where every install fails.
+apt_update() {
+    [ "$APT_UPDATED" = 0 ] || return 0
+    APT_UPDATED=1
+    log "refreshing the package lists with apt-get update"
+    apt-get update || log "apt-get update failed; trying the install with the package lists already here"
+}
+
 need_tool() { # command, apt package
     command -v "$1" >/dev/null && return 0
     if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null; then
+        apt_update
         log "installing $2 with apt-get"
         apt-get install -y --no-remove "$2" || die "could not install $2; install it and re-run"
     else
@@ -101,11 +112,20 @@ need_tool unzip unzip
 game_installed() { [ -e "$STAMPS/game" ] && [ -x "$GAME/$SC2_BINARY" ]; }
 
 check_disk() {
-    local need=$VENV_KB have free
+    local need=$VENV_KB have part free
     if ! game_installed; then
         have=0
         [ -f "$ARCHIVE" ] && have=$(($(stat -c %s "$ARCHIVE") / 1024))
+        # An interrupted unpack left part of the game; unzip -o writes over it.
+        if [ -d "$GAME" ]; then
+            part=$(du -sk "$GAME" 2>/dev/null | cut -f1) || true
+            part=${part:-0}
+            # Replays or maps added later must not count as unpacked game.
+            [ "$part" -le "$GAME_KB" ] || part=$GAME_KB
+            have=$((have + part))
+        fi
         need=$((PEAK_KB - have))
+        [ "$need" -ge "$VENV_KB" ] || need=$VENV_KB
     elif [ -e "$STAMPS/venv" ]; then
         return 0
     fi
@@ -117,7 +137,7 @@ check_disk() {
 # curl with resume and retries; the machine's proxy and CA settings apply as they
 # are. Returns 1 after the last attempt; exits at once if the network refuses the host.
 fetch() { # url destination
-    local url="$1" dest="$2" attempt status codes host
+    local url="$1" dest="$2" attempt status codes host hint
     for attempt in 1 2 3 4 5; do
         status=0
         codes=$(curl -fL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 120 \
@@ -128,8 +148,15 @@ fetch() { # url destination
                 host="${codes##* }"
                 host="${host#*://}"
                 host="${host%%/*}"
+                hint=""
+                case "$host" in
+                    github.com | release-assets.githubusercontent.com)
+                        hint="
+GitHub release downloads redirect from github.com to release-assets.githubusercontent.com: allow both."
+                        ;;
+                esac
                 die "download of $url was refused (HTTP 403/407). If this machine has a network allowlist,
-allow the host $host and re-run."
+allow the host $host and re-run.$hint"
                 ;;
         esac
         log "download failed (curl exit $status), attempt $attempt of 5"
@@ -226,10 +253,11 @@ install_venv() {
 allow pypi.org and files.pythonhosted.org, then re-run"
     if command -v uv >/dev/null; then
         if [ ! -e "$VENV" ]; then
-            # Without a system python3.11, uv downloads one from github.com.
+            # Without a system python3.11, uv downloads one.
             uv venv -q -p "${system_python:-$PYTHON_VERSION}" "$VENV" ||
-                die "uv could not create a Python $PYTHON_VERSION environment; install python$PYTHON_VERSION,
-or allow github.com and release-assets.githubusercontent.com so uv can download it"
+                die "uv could not create a Python $PYTHON_VERSION environment; install python$PYTHON_VERSION and re-run,
+or allow the hosts uv downloads it from: releases.astral.sh, or else github.com, which redirects
+to release-assets.githubusercontent.com"
         fi
         uv pip install -q -p "$PY" -r "$REQUIREMENTS" || die "$pip_hint"
     else

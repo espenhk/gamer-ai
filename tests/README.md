@@ -1172,8 +1172,10 @@ with the SC2 binary.
 
 ### test_sc2_headless_install.py — headless SC2 install script (issue #711)
 
-Not tested: the download, unpack, virtual environment and smoke test themselves (they need
-about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
+The stub tests (x86_64 Linux only) run `install.sh` with `--no-smoke-test` in a temporary
+prefix, with fake `curl`, `unzip`, `df`, `uv` and `apt-get` and a sparse file for the archive.
+Not tested: a real download, unpack, virtual environment or smoke test (they need about 10 GB
+and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 
 - `test_script_parses` — `install.sh` and `env.sh` pass `bash -n`.
 - `test_refuses_without_licence_acceptance` — without `--accept-eula` / `SC2_ACCEPT_EULA=1`
@@ -1181,6 +1183,19 @@ about 10 GB and the game; run `scripts/sc2_headless/install.sh` for real when ch
 - `test_env_sh_fails_without_an_install` — sourcing `env.sh` with no install says what to run.
 - `test_pins_satisfy_the_poetry_groups` — `requirements.txt` holds exact pins that satisfy the
   core and `sc2` Poetry dependencies.
+- `test_fresh_install_then_rerun_does_nothing` — a stubbed install finishes; a re-run with no
+  free disk fetches and unpacks nothing.
+- `test_rerun_after_interrupted_unpack_counts_the_partial_game` — a re-run after a killed unpack
+  passes a disk check that only fits with the partial game counted, without downloading again.
+- `test_disk_credit_for_a_partial_game_is_capped` — the disk needed with a partial game folder,
+  never credited beyond the game's size.
+- `test_too_little_disk_downloads_nothing` — too little disk fails before any download.
+- `test_apt_get_updates_once_before_installing_missing_tools` — one `apt-get update` before
+  installing `curl` and `unzip`, and the install is still tried if the update fails.
+- `test_missing_tool_without_apt_or_root_says_what_to_install` — without `apt-get` or root the
+  script names the package.
+- `test_refused_github_redirect_names_both_hosts`,
+  `test_failing_uv_names_the_python_download_hosts` — the error messages list every host.
 
 ### test_sc2_obs_spec.py — SC2 obs spec
 - minigame dim (15); ladder dim (46); rich dim (323 = exact breakdown); ladder extends minigame; default = minigame; get_spec for minigame / ladder; minigame count; obs_names match dims

@@ -60,7 +60,11 @@ source scripts/sc2_headless/env.sh                 # SC2PATH, SC2_PYTHON, one ma
   which covers the download. Without it nothing is downloaded.
 - `--prefix DIR` installs elsewhere; then `source DIR/env.sh`. `--no-smoke-test` skips the
   final check (start the game, play a few steps of MoveToBeacon).
-- It needs about 10 GB of free disk at the peak, and `python3.11` or `uv`.
+- It needs about 10 GB of free disk at the peak, and `python3.11` or `uv`. Without
+  `python3.11`, `uv` downloads one from `releases.astral.sh`, or else from `github.com`
+  (redirects to `release-assets.githubusercontent.com`).
+- If `curl` or `unzip` is missing and it runs as root, it installs them with `apt-get`,
+  after an `apt-get update`.
 - It downloads from `blzdistsc2-a.akamaihd.net` and PyPI (`pypi.org`,
   `files.pythonhosted.org`). The game archive ships the minigame maps; only if one is
   missing does it fetch PySC2's `mini_games.zip` from `github.com` (redirects to
@@ -69,6 +73,8 @@ source scripts/sc2_headless/env.sh                 # SC2PATH, SC2_PYTHON, one ma
   that host logs the refusals; the game runs all the same.
 - Safe to re-run: finished steps are skipped and an interrupted download resumes.
 - The environment has no torch or Stable-Baselines3; install them into it if a policy needs them.
+- In your own scripts, import `games.sc2` before `pysc2.env.sc2_env`: a bare PySC2 import
+  fails on Python 3.11 (see [Python dependencies](#python-dependencies)).
 
 The sections below are the manual steps, for other systems.
 

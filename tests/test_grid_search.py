@@ -393,6 +393,26 @@ class TestLocalDistributedWorkers:
             assert "--no-interrupt" in cmd
             assert "--re-initialize" in cmd
             assert f"local-{i}" in cmd
+            assert "--bc-warmstart-dir" not in cmd
+
+    def test_local_workers_are_given_the_bc_warmstart_dir(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr("grid_search.subprocess.Popen", calls.append)
+
+        _launch_local_workers(
+            coordinator_host="127.0.0.1",
+            coordinator_port=5555,
+            token="tok",
+            game_name="sc2",
+            local_workers=1,
+            no_interrupt=True,
+            re_initialize=False,
+            start_stagger_s=0,
+            bc_warmstart_dir="/bc dir",
+        )
+
+        [cmd] = calls
+        assert cmd[cmd.index("--bc-warmstart-dir") + 1] == "/bc dir"
 
     def test_launch_local_workers_cascading_stagger_between_spawns(self, monkeypatch):
         """Issue #254: each worker after the first waits ``start_stagger_s``

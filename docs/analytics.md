@@ -45,6 +45,12 @@ Which episodes carry a trajectory (`GreedySimResult.trace`):
 The speed map also needs `RunTrace.speed_trace`: TMNF runs saved before #560, and SB3 runs saved
 before it, have none (nor, for SB3, progress or finish times), so those plots are skipped.
 
+**Per-episode weights (#714).** `GreedySimResult.weights` is kept only when the snapshot holds
+at most `framework.training.MAX_SIM_WEIGHT_VALUES` (2,000) numbers, because every episode's
+record stays in memory and in `experiment_data.json`. The TMNF and TORCS weight-evolution plots
+read it and are skipped, with a log line, when it is absent. The champion itself is always saved
+in the weights file.
+
 **Per-game report declaration (#443).** A game's `analytics.py` may define a
 `framework.analytics.GameAnalytics` (greedy-table columns from `GREEDY_COLUMNS`
 or custom `GreedyColumn`s, plus a headline metric fn/label/formatter) and pass

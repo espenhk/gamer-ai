@@ -425,6 +425,13 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - single experiment: regenerates results.md / greedy_rewards.png; no summary without `--summary-name`; summary produced when `--summary-name` given; missing dir skipped without crash; `--no-individual` without summary raises ValueError
 - multiple experiments: summary.md written; contains experiment names; individual results regenerated; `--no-individual` skips results.md but writes summary; summary dir inferred from common parent; default summary name is 'combined'; missing experiment skipped; SC2 auto-detected and run without crash; summary varied-params include reward-config differences; duplicate experiment names no longer collide in varied-key detection; malformed/unreadable reward configs are tolerated
 
+### test_sim_weights_memory.py — per-episode weights and DQN resume (issue #714)
+- `_sim_weights`: small snapshots are returned unchanged; the 2,000-number limit; large lists and arrays are dropped
+- 500 q-learning episodes of a MoveToBeacon-sized `sc2_neural_dqn`: no record keeps weights, the chunk data is under 1 MB, SC2 analytics run and the data loads back
+- TMNF / TORCS weight-evolution plots skip with one log line; old data with large weights still loads
+- resume: step count, gradient steps, epsilon and replay buffer are restored and training continues; each replay array is read once
+- Fake environment; no run of StarCraft II or of `scripts/long_run.py`
+
 ### test_curiosity.py — ICM/RND curiosity bonuses
 - ICM: reward decreases on repeat / non-negative / dim mismatch raises / β raises / η scales
 - RND: reward decreases / target frozen / non-negative

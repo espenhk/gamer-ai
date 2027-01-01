@@ -38,6 +38,7 @@ from gymnasium import spaces
 from framework.base_env import BaseGameEnv
 from framework.belief import EWMABelief
 from framework.info_gain import RegionStalenessTracker
+from games.sc2 import per_unit
 from games.sc2.actions import (
     ALL_FUNCTION_NAMES,
     ATTACK_TARGET_FUNCTION_IDS,
@@ -189,10 +190,15 @@ class SC2Env(BaseGameEnv):
             self._belief = make_belief(self._belief_cfg)
             self._info_gain = make_info_gain(self._belief_cfg)
             spec = extend_obs_spec(spec, self._belief_cfg)
+        # Per-unit control (issue #766): one observation row per own unit, and
+        # one order per row as the action.
+        self._per_unit = per_unit.is_per_unit_spec(spec)
+        if self._per_unit and (enable_belief or max_apm is not None or self._use_spatial):
+            raise ValueError("obs_spec_preset per_unit does not support enable_belief, max_apm or spatial layers.")
         flat_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
-            shape=(spec.dim,),
+            shape=(per_unit.MAX_UNITS, spec.dim) if self._per_unit else (spec.dim,),
             dtype=np.float32,
         )
         if self._use_spatial:
@@ -334,7 +340,7 @@ class SC2Env(BaseGameEnv):
         # APM limiting: replace non-no-op actions with no_op when budget is
         # exhausted.  Uses game time (derived from game_loop) so max_apm is
         # expressed in game-time APM regardless of training speed.
-        _fn_idx_requested = int(action[0]) if len(action) > 0 else 0
+        _fn_idx_requested = int(action[0]) if len(action) > 0 and not self._per_unit else 0
         if self._apm_limiter is not None and not self._apm_limiter.allow(
             self._apm_game_time_s,
             _fn_idx_requested,
@@ -368,8 +374,10 @@ class SC2Env(BaseGameEnv):
         # action_target_x/y are normalised [0, 1] screen coordinates used by
         # click_attack_bonus to distinguish "click on unit" from "attack move".
         info["action_fn_idx"] = _executed_fn_idx
-        info["action_target_x"] = float(np.clip(action[1], 0.0, 1.0)) if len(action) > 1 else 0.5
-        info["action_target_y"] = float(np.clip(action[2], 0.0, 1.0)) if len(action) > 2 else 0.5
+        # Per-unit orders have no screen point.
+        has_point = not self._per_unit and len(action) > 2
+        info["action_target_x"] = float(np.clip(action[1], 0.0, 1.0)) if has_point else 0.5
+        info["action_target_y"] = float(np.clip(action[2], 0.0, 1.0)) if has_point else 0.5
         # A target order clicks the target, not the policy's x / y.
         target_xy = getattr(self._client, "last_target_xy", None)
         if isinstance(target_xy, tuple):
@@ -435,7 +443,12 @@ class SC2Env(BaseGameEnv):
         # 3. Normal step: count the policy-requested fn_idx so the chart
         #    reflects intent rather than intermediate select_* injections
         #    from the deferred-action resolver (issue #383).
-        if getattr(self._client, "last_was_deferred", False):
+        if self._per_unit:
+            # Units sent each order; ids index per_unit.ORDERS.
+            for name, count in self._client.last_orders.items():
+                code = per_unit.ORDERS.index(name)
+                self._ep_action_counts[code] = self._ep_action_counts.get(code, 0) + count
+        elif getattr(self._client, "last_was_deferred", False):
             pass  # already counted when the policy first requested this action
         elif getattr(self._client, "last_was_extreme_random", False):
             _sampled_fn_idx = int(getattr(self._client, "last_extreme_random_sampled_fn_idx", _executed_fn_idx))
@@ -443,7 +456,7 @@ class SC2Env(BaseGameEnv):
         else:
             self._ep_action_counts[_fn_idx_requested] = self._ep_action_counts.get(_fn_idx_requested, 0) + 1
         # Track 8×8 spatial-target histogram (analytics 2d).
-        if len(action) >= 3:
+        if not self._per_unit and len(action) >= 3:
             _xi = min(7, int(info["action_target_x"] * 8))
             _yi = min(7, int(info["action_target_y"] * 8))
             self._ep_xy_hist[_yi, _xi] += 1
@@ -505,6 +518,11 @@ class SC2Env(BaseGameEnv):
                     SPREAD_LINE_FN_IDX: "move",
                     **dict.fromkeys(MOVE_TARGET_FUNCTION_IDS, "move"),
                     **dict.fromkeys(ATTACK_TARGET_FUNCTION_IDS, "attack"),
+                }
+            if self._per_unit:
+                names = dict(enumerate(per_unit.ORDERS))
+                categories = {
+                    i: "attack" if name.startswith("attack_") else "move" for i, name in enumerate(per_unit.ORDERS)
                 }
             info["episode_action_name_map"] = names
             info["episode_action_category_map"] = categories

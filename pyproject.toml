@@ -18,7 +18,7 @@ matplotlib = ">=3.8"
 optional = true
 
 [tool.poetry.group.docs.dependencies]
-graphifyy = "^0.8.28"
+graphifyy = ">=0.8.28,<0.10.0"
 
 [tool.poetry.group.tmnf]
 # Optional: TMNF is Windows-only, so a plain `poetry install` on Linux/macOS must

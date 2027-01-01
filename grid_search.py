@@ -445,6 +445,18 @@ def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     logger.debug("BC warm-start: copied %s → %s", copied, experiment_dir)
 
 
+def _warm_start_combo(bc_warmstart_dir: str, experiment_dir: str, re_initialize: bool) -> None:
+    """Copy the BC weights into a combo's directory, unless the run starts over.
+
+    A re-initialized policy never loads them, and copying would overwrite the
+    champion before ``train_rl`` has moved it into ``discarded/``.
+    """
+    if re_initialize:
+        logger.warning("--re-initialize: BC warm-start weights are not used for %s", experiment_dir)
+        return
+    _copy_bc_weights(bc_warmstart_dir, experiment_dir)
+
+
 def _run_inline_bc(
     bc_cfg: dict[str, Any],
     adapter: Any,
@@ -837,7 +849,7 @@ def _run_local(
         )
 
         if bc_warmstart_dir is not None:
-            _copy_bc_weights(bc_warmstart_dir, experiment_dir)
+            _warm_start_combo(bc_warmstart_dir, experiment_dir, re_initialize)
 
         # Merge promoted policy params so grid axes like `epsilon: [0.5, 1.0]` work.
         t_with_pp = dict(t)
@@ -901,7 +913,7 @@ def _run_distributed(
             adapter, name, t, r, track_override, keep_weights=not re_initialize and bc_warmstart_dir is None
         )
         if bc_warmstart_dir is not None:
-            _copy_bc_weights(bc_warmstart_dir, experiment_dir)
+            _warm_start_combo(bc_warmstart_dir, experiment_dir, re_initialize)
         track = adapter.track_label(t, track_override)
         combo_specs.append(
             ComboSpec(

@@ -34,6 +34,7 @@ from framework.env_loader import load_dotenv
 
 load_dotenv()
 
+from framework.discard import discard_saved_policy
 from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy
 from framework.game_adapter import GAME_ADAPTERS
 from framework.run_config import RunConfig
@@ -359,7 +360,6 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
 
     experiment_dir = adapter.experiment_dir(args.experiment, master_p, args.track)
     weights_file = f"{experiment_dir}/policy_weights.yaml"
-    trainer_state_file = f"{experiment_dir}/trainer_state.npz"
     reward_cfg_file = f"{experiment_dir}/reward_config.yaml"
     training_params_file = f"{experiment_dir}/training_params.yaml"
 
@@ -401,15 +401,6 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
     with open(reward_cfg_file, "w") as f:
         yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
 
-    re_initialize = args.re_initialize
-    if re_initialize:
-        if os.path.exists(trainer_state_file):
-            os.remove(trainer_state_file)
-            logger.info("Removed existing trainer state for re-initialization: %s", trainer_state_file)
-        if os.path.exists(weights_file):
-            os.remove(weights_file)
-            logger.info("Removed existing policy weights for re-initialization: %s", weights_file)
-
     game_spec = adapter.build_game_spec(
         args.experiment,
         experiment_dir,
@@ -424,7 +415,7 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
         probe=adapter.build_probe(p),
         warmup=adapter.build_warmup(p),
         no_interrupt=args.no_interrupt,
-        re_initialize=re_initialize,
+        re_initialize=args.re_initialize,
     )
 
 
@@ -533,6 +524,10 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
     # Pass the resolved experiment directory through so adapters that build
     # an env during BC (e.g. TMNF) can find reward_config.yaml on disk.
     p = dict(p, _bc_experiment_dir=experiment_dir)
+
+    # BC writes over the saved policy, so --re-initialize moves it aside first.
+    if args.re_initialize:
+        discard_saved_policy(f"{experiment_dir}/policy_weights.yaml")
 
     try:
         bc_run(

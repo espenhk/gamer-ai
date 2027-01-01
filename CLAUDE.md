@@ -174,8 +174,11 @@ python -m pytest tests/
 
 First run with new name: `experiments/<track>/<name>/` created, both
 master configs copied in from `games/<game>/config/`. Edit experiment
-copies to tune without affecting others. `--re-initialize` ignores
-existing weights file, re-runs probe + cold-start.
+copies to tune without affecting others. `--re-initialize` starts over
+(probe + cold-start again for `hill_climbing`): `train_rl` first moves the saved
+policy into `<experiment>/discarded/<timestamp>/` (`framework/discard.py`,
+newest 5 kept) — never delete it elsewhere, and add any new saved-state file to
+`saved_policy_paths`. An SB3 crash checkpoint is resumed even with the flag.
 
 Other useful flags: `--track <name>` overrides the config's track/map
 (e.g. `aalborg`, `CollectMineralShards`); `--workers N` overrides

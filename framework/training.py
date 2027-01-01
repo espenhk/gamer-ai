@@ -2579,7 +2579,14 @@ def train_rl(
         raise ValueError(f"policy_params {list(LINEAR_OUTPUT_KEYS)} are not applied by the probe/cold-start phase")
 
     check_training_seed(game_name, policy_params)
-    check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=io_encoding)
+    # With re_initialize this moves the saved policy aside: the one place every entry point does it.
+    check_or_record_obs_fingerprint(
+        weights_file,
+        obs_spec,
+        re_initialize=re_initialize,
+        io_encoding=io_encoding,
+        resumes_checkpoint=not cold_start and _preflight_cls.LOOP_TYPE == "sb3",
+    )
 
     if cold_start and not no_interrupt:
         input("\n  [PROBE PHASE]  Press Enter to connect and start probe runs...")

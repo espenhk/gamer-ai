@@ -112,9 +112,38 @@ python grid_search.py config/my_grid.yaml [--no-interrupt] [--live-gui]
 
 Results land in `experiments/<game>/<name>/results/` (TMNF uses `experiments/<track>/<name>/results/`).
 
-`--re-initialize` ignores any existing weights file and reruns probe + cold-start from scratch.
+`--re-initialize` starts the experiment over (probe + cold-start again for `hill_climbing`). The old
+policy is not deleted: see [Starting over](#starting-over---re-initialize).
 `--live-gui` opens a live telemetry window that updates every step with reward-component bars
 (rolling average over the last 5 steps) and observation-value visualizations.
+
+### Starting over (`--re-initialize`)
+
+Before the new run starts, every file of the saved policy is moved (renamed, not copied) into
+`<experiment>/discarded/<UTC timestamp>/`: the weights (`policy_weights.yaml`, `.npz`, Q-table),
+the CMA-ES mean, `trainer_state.npz`, `es_theta.npy`, `resume/`, SB3 model and checkpoint zips, the
+replay buffer, `run_progress.json` and the observation-scale record. Your `training_params.yaml`,
+`reward_config.yaml`, `results/` and `replays/` stay where they are. If a file cannot be moved, the
+run stops before training and the files are left in place.
+
+- **SB3 policies with a crash checkpoint** (`*_sb3_checkpoint.zip`, which every finished SB3 run
+  has) resume it even with this flag, and nothing is moved. To start such a run over, move the
+  checkpoint and replay buffer away by hand first.
+- **The newest 5 sets are kept**; older ones are deleted, never the one just written. A set can be
+  as large as the replay buffer (hundreds of MB). To keep one for good, rename its directory (for
+  example to `discarded/champion-v1`): only timestamp-named directories are deleted.
+- Do not leave `--re-initialize` in a command that is relaunched automatically: each launch makes a
+  new set and pushes an older one out.
+
+**To restore a set**, stop the run, move what the new run saved out of the way, and move the set's
+files back:
+
+```bash
+cd experiments/<...>/<name>
+mkdir -p replaced
+mv policy_weights* trainer_state.npz es_theta.npy run_progress.json resume replaced/ 2>/dev/null
+mv discarded/<timestamp>/* .
+```
 
 ---
 
@@ -313,7 +342,7 @@ Useful flags:
 | `--worker-id ID` | hostname | Identifier shown in coordinator logs |
 | `--heartbeat-interval S` | `15` | Seconds between heartbeat POSTs |
 | `--no-interrupt` | off | Skip all "Press Enter" prompts |
-| `--re-initialize` | off | Ignore existing weights files |
+| `--re-initialize` | off | Start over; the saved policy moves to `discarded/` ([details](#starting-over---re-initialize)) |
 | `--post-retries N` | `5` | Attempts (exponential backoff) for `POST /result` before the result is kept on disk and re-posted later |
 | `--log-level LEVEL` | `INFO` | `DEBUG`/`INFO`/`WARNING`/`ERROR` |
 | `--max-attempts N` *(coordinator flag)* | `3` | Dispatches allowed per combo before it is recorded as failed (or `distribute.max_attempts`) |
@@ -631,4 +660,4 @@ tmnf-ai/
 | **Worker never picks up work** | Coordinator is unreachable. Double-check the `--coordinator` URL, any host firewall, and — on Azure — that the coordinator port (5555 by default) is reachable. The current Terraform NSG does **not** open 5555; use the VNet private IP, add an NSG rule, or RDP port-forward while testing. |
 | **`poetry install --with tmnf` on Linux/macOS: TMNF imports fail (`win32api`, `mss`, `tminterface` not found)** | Expected. The `tmnf` group is optional and `pywin32`, `mss` and `tminterface` carry `sys_platform == 'win32'` markers, so on Linux/macOS the install succeeds but skips those three packages (pandas, scipy, opencv-python, tensorboard and pygbx still install). The TMNF game itself needs Windows, or Wine through [`scripts/tmnf_headless/`](games/tmnf/README.md#headless-linux-wine). For unit tests on non-Windows machines, install `--with tmnf-test`. |
 | **No progress after cold-start** | The reward config is likely off. Start with the [Reward & parameter tuning reference](#reward--parameter-tuning-reference) tables — `progress_weight`, `centerline_weight`, and `accel_bonus` are the usual culprits. |
-| **Weights file schema mismatch on load** | `WeightedLinearPolicy` auto-migrates new observation keys, but if load still fails, rerun with `--re-initialize` to discard the stale weights and re-run probe + cold-start. |
+| **Weights file schema mismatch on load** | `WeightedLinearPolicy` auto-migrates new observation keys, but if load still fails, rerun with `--re-initialize` to move the stale weights to `discarded/` and re-run probe + cold-start. |

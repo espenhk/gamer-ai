@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 import numpy as np
 import yaml
 
+from framework.discard import discard_saved_policy
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 
@@ -527,9 +528,9 @@ class WeightedLinearPolicy(BasePolicy):
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
     ) -> WeightedLinearPolicy:
+        # train_rl has already moved the saved policy aside; this covers a direct caller.
         if re_initialize and os.path.exists(weights_file):
-            os.remove(weights_file)
-            logger.info("[WeightedLinearPolicy] removed existing weights file for re-initialization: %s", weights_file)
+            discard_saved_policy(weights_file)
         return cls(
             obs_spec,
             head_names,

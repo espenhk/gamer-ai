@@ -17,6 +17,22 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — data loss: `--re-initialize` deleted the old champion (issue #700)
+
+- `python main.py <name> --re-initialize` removed `policy_weights.yaml` and `trainer_state.npz`
+  before anything could keep them, although error messages promised they were moved to `discarded/`.
+  The whole saved policy (weights, CMA-ES mean, trainer state, ES centre, `resume/`, SB3 zips,
+  replay buffer, progress record, observation-scale record) is now moved to
+  `<experiment>/discarded/<UTC timestamp>/` by `train_rl`, for every entry point. The newest 5 sets
+  are kept. If a file cannot be moved, the run stops and everything stays. See
+  "Starting over" in the README.
+- Champions already deleted this way cannot be recovered by this fix.
+- An invalid `policy_params` key now stops a `--re-initialize` run before anything is moved.
+- `grid_search.py --re-initialize` with a BC warm-start no longer copies the BC weights (a
+  re-initialized run never loads them) over the champion. `main.py --bc --re-initialize` moves
+  the saved policy aside before writing the BC one.
+- Unchanged: an SB3 policy with a crash checkpoint resumes it even with `--re-initialize`.
+
 ### Fixed — Atari: a saturated policy output was sent as the wrong action (issue #688)
 
 - Continuous-head policies on Atari (`hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`,

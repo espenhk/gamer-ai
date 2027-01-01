@@ -67,14 +67,15 @@ model.num_timesteps` so training stops at the same absolute target regardless
 of how many times the process crashed and resumed. SB3 checkpoints and replay buffers use SB3's own (pickle-based) format: only resume from a trusted source. **`--re-initialize` is
 ignored when a `*_sb3_checkpoint.zip` exists** — a checkpoint exists
 specifically to be resumed after an interruption, so honoring the flag there
-would silently discard in-progress training on the routine relaunch that
+would set aside in-progress training on the routine relaunch that
 follows any crash/restart (a logical contradiction between "resume this
 checkpoint" and "start fresh"). A warning is logged when this happens. With
-no checkpoint present, `--re-initialize` still discards the best-reward
-`*_sb3_model.zip` and starts fresh, as with any other policy. To genuinely
-discard an existing checkpoint (e.g. after a code change invalidates it),
-delete `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` (or the whole
-experiment directory) rather than relying on `--re-initialize`.
+no checkpoint present, `--re-initialize` moves the saved policy (with the best-reward
+`*_sb3_model.zip`) into `discarded/` and starts fresh, as with any other policy. To genuinely
+start over from an existing checkpoint (e.g. after a code change invalidates it),
+move `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` out of the experiment directory
+first; `--re-initialize` then moves the rest into `discarded/<timestamp>/` (see
+[Starting over](../../README.md#starting-over---re-initialize)).
 
 `alphazero_mcts` is gated off every current game (`compatible_with` returns
 `False` for TMNF/SC2/TORCS/CarRacing/BeamNG/Assetto/Rocket League/iRacing/Atari/gym_classic/gym_mujoco/MineRL)

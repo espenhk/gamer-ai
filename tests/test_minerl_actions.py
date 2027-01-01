@@ -186,7 +186,8 @@ def test_weights_saved_under_the_old_encoding_are_refused(tmp_path):
         check()
     check(re_initialize=True)  # moves the old weights aside and records the tag
     assert not weights.exists()
-    assert (tmp_path / "discarded" / weights.name).exists()
+    [made] = (tmp_path / "discarded").iterdir()
+    assert (made / weights.name).exists()
     weights.write_text("action_weights: {}\n")
     check()  # weights trained under the current encoding load
 

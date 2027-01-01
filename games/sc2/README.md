@@ -809,13 +809,14 @@ python -m framework.compare_eval champion.jsonl mean.jsonl --out comparison.json
   generator seeded from the episode seed, and LSTM memory starts empty, so a seed replays.
 - `--verify K` replays in the same process. To check across processes, score twice and compare: `compare_eval` must
   report every episode as `same`.
-- **Seeded episodes do not score like unseeded ones.** On the real game, MoveToBeacon, the final search centre of one
-  finished `sc2_cmaes` run, 240 episodes of each kind: seeded 13.84 (SE 0.48), unseeded 16.08 (SE 0.48), difference
-  -2.23 (SE 0.68); on 100 each with seeds 100000..100099, 13.76 against 15.92 (difference -2.16, SE 1.09). The cause
-  is unknown: all episodes ran 240 steps, start positions had similar means and spreads, and in 40 traced episodes
-  of each kind the function mix, marine speed, camera and distance between beacons matched. So compare a seeded score
-  only with another seeded score on the same seeds, and never put a seeded mean beside an unseeded or a published
-  one. This is one policy on one map; other maps were not checked.
+- **Do not put a seeded mean beside an unseeded or a published one.** Compare a seeded score only with another
+  seeded score on the same seeds. Seeded and unseeded play are close but not the same mixture of
+  [draw orders](#seeded-and-unseeded-scores): over 50 seeds the marine was in the higher unit slot after 1 to 16
+  restarts in 32% of cases (never after 1 or 2 restarts, or after 5, 8, 11 or 14; about half the time otherwise),
+  against 25% in unseeded play. With about 9.5 points between the two groups on `MoveToBeacon`, that leaves seeded
+  scores roughly 0.7 higher.
+- Seeded `MoveToBeacon` scores from before `episode_seeding` 2 (a file with no `episode_seeding` in `settings`)
+  read low and cannot be compared with new ones.
 
 `compare_eval` is described in [`docs/analytics.md`](../../docs/analytics.md#paired-comparison-frameworkcompare_eval).
 
@@ -925,6 +926,10 @@ now adds 0 to 15 restarts of its own, and the marine is on top in about a third 
 - `MoveToBeacon` runs trained with `common_episode_seeds` before the change played the first episode of every
   generation with the beacon on top (in the second the marine was on top for 16 of 30 seeds). Every candidate saw
   the same, so the ranking within a generation was fair.
+- A run resumed across the change switches to the new episodes at its next generation. That is safe for the search,
+  because all candidates and the champion are scored again on each generation's episodes, but the rewards logged
+  before and after are of different episodes, and on `MoveToBeacon` they step up. The `code_version` in each chunk's
+  `experiment_data.json` is the only record of where.
 
 ---
 
@@ -964,7 +969,7 @@ How it works, as measured on SC2 4.10 `MoveToBeacon`:
 - The stride of 30 is there because one restart moves the random stream on by little more than a marine start and a
   first beacon: with neighbouring restarts, episode 1 was episode 0 with its first beacons skipped. With the stride,
   two episodes of a seed shared beacon positions only as often as episodes of unrelated seeds do (8%), and no two
-  consecutive beacons. Rewinding to episode 1 takes about 0.5 s, to episode 0 about 0.1 s.
+  consecutive beacons. Rewinding to episode 1 takes about 0.6 s, to episode 0 about 0.2 s.
 - Cost: with 2 workers, 32 candidates and 2 episodes each, evaluation took about 30% longer than without seeds
   (0.90 against 1.16 episodes per second, on a shared machine).
 - Each seed also adds 0 to 15 restarts of its own (`EPISODE_SEED_OFFSETS`), so that seeded episodes do not all

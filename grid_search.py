@@ -1181,11 +1181,11 @@ def _run_distributed(
         _stop_local_workers(worker_procs)
         coord.stop()
 
-    if combo_specs and not raw_runs:
-        reasons = dict.fromkeys(coord.failed_runs().values())
+    failed = coord.failed_runs()
+    if failed and not raw_runs:
         raise RuntimeError(
-            f"All {len(combo_specs)} combination(s) failed after {max_attempts} attempts each, so there are no "
-            f"results to summarise. Reason(s): {'; '.join(reasons) or 'none reported'}"
+            f"All {len(failed)} combination(s) failed after {max_attempts} attempts each, so there are no "
+            f"results to summarise. Reason(s): {'; '.join(dict.fromkeys(failed.values()))}"
         )
 
     # Override reward_config_file to the local path written above, then save results.

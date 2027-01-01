@@ -1,0 +1,207 @@
+{
+ "format": 1,
+ "files": [
+  {
+   "path": "run_progress.json",
+   "gzip": false,
+   "size": 211
+  },
+  {
+   "path": "resume/trainer_state.npz",
+   "gzip": true,
+   "size": 180280642
+  },
+  {
+   "path": "resume/policy_weights.yaml",
+   "gzip": true,
+   "size": 5931809
+  },
+  {
+   "path": "training_params.yaml",
+   "gzip": false,
+   "size": 542
+  },
+  {
+   "path": "reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "trainer_state.npz",
+   "gzip": true,
+   "size": 180280642
+  },
+  {
+   "path": "policy_weights.yaml",
+   "gzip": true,
+   "size": 5939418
+  },
+  {
+   "path": "policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 379
+  },
+  {
+   "path": "chunks/chunk_00005.json.gz",
+   "gzip": false,
+   "size": 88711
+  },
+  {
+   "path": "chunks/chunk_00004.json.gz",
+   "gzip": false,
+   "size": 287671
+  },
+  {
+   "path": "chunks/chunk_00003.json.gz",
+   "gzip": false,
+   "size": 315256
+  },
+  {
+   "path": "chunks/chunk_00002.json.gz",
+   "gzip": false,
+   "size": 394757
+  },
+  {
+   "path": "chunks/chunk_00001.json.gz",
+   "gzip": false,
+   "size": 580657
+  },
+  {
+   "path": "results/experiment_data.json",
+   "gzip": false,
+   "size": 416122
+  },
+  {
+   "path": "results/results.md",
+   "gzip": false,
+   "size": 17839
+  },
+  {
+   "path": "results/reward_trajectory.png",
+   "gzip": false,
+   "size": 169042
+  },
+  {
+   "path": "results/supply_capped.png",
+   "gzip": false,
+   "size": 66376
+  },
+  {
+   "path": "results/skipped_frames.png",
+   "gzip": false,
+   "size": 56969
+  },
+  {
+   "path": "results/outcome_breakdown.png",
+   "gzip": false,
+   "size": 56717
+  },
+  {
+   "path": "results/spatial_heatmap.png",
+   "gzip": false,
+   "size": 53810
+  },
+  {
+   "path": "results/obs_averages.png",
+   "gzip": false,
+   "size": 216639
+  },
+  {
+   "path": "results/action_frequency.png",
+   "gzip": false,
+   "size": 576430
+  },
+  {
+   "path": "results/reward_component_breakdown.png",
+   "gzip": false,
+   "size": 82151
+  },
+  {
+   "path": "results/reward_components.png",
+   "gzip": false,
+   "size": 517819
+  },
+  {
+   "path": "results/greedy_rewards.png",
+   "gzip": false,
+   "size": 120693
+  },
+  {
+   "path": "results/army_count.png",
+   "gzip": false,
+   "size": 39350
+  },
+  {
+   "path": "results/resource_series.png",
+   "gzip": false,
+   "size": 46669
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-13_2027-01-01-18-38-06.SC2Replay",
+   "gzip": false,
+   "size": 13711
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-12_2027-01-01-18-31-34.SC2Replay",
+   "gzip": false,
+   "size": 13820
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-11_2027-01-01-18-06-44.SC2Replay",
+   "gzip": false,
+   "size": 26546
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-10_2027-01-01-18-02-08.SC2Replay",
+   "gzip": false,
+   "size": 50226
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-09_2027-01-01-17-58-58.SC2Replay",
+   "gzip": false,
+   "size": 11258
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-08_2027-01-01-17-57-56.SC2Replay",
+   "gzip": false,
+   "size": 83090
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-07_2027-01-01-17-56-51.SC2Replay",
+   "gzip": false,
+   "size": 69126
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-06_2027-01-01-17-50-26.SC2Replay",
+   "gzip": false,
+   "size": 72924
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-05_2027-01-01-17-04-00.SC2Replay",
+   "gzip": false,
+   "size": 85379
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-04_2027-01-01-16-54-55.SC2Replay",
+   "gzip": false,
+   "size": 32375
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-03_2027-01-01-16-53-58.SC2Replay",
+   "gzip": false,
+   "size": 18209
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-02_2027-01-01-16-53-36.SC2Replay",
+   "gzip": false,
+   "size": 13653
+  },
+  {
+   "path": "replays/long_dqn_mtb_best-01_2027-01-01-16-53-16.SC2Replay",
+   "gzip": false,
+   "size": 7955
+  }
+ ],
+ "excluded": [],
+ "created_at": 1798838495.371008
+}

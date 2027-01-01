@@ -1,0 +1,27 @@
+map_name: MoveToBeacon
+policy_type: sc2_neural_dqn
+obs_spec_preset: minigame
+n_sims: 20000
+patience: 0
+policy_params:
+  hidden_sizes:
+  - 32
+  - 32
+  epsilon_decay_steps: 300000
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  replay_buffer_size: 50000
+  min_replay_size: 2000
+  batch_size: 64
+  target_update_freq: 200
+  learning_rate: 0.001
+  gamma: 0.99
+agent_race: terran
+step_mul: 8
+in_game_episode_s: 600.0
+screen_size: 64
+minimap_size: 64
+enable_belief: false
+self_play: false
+initial_extreme_random_fraction: 0.0
+log_stats_every_n_sims: 50

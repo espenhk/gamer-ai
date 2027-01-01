@@ -1,0 +1,50 @@
+{
+ "run_name": "sc2-dqn-mtb",
+ "game": "sc2",
+ "experiment": "long_dqn_mtb",
+ "branch": "runs/sc2-dqn-mtb",
+ "state": "paused",
+ "note": "",
+ "policy_type": "sc2_neural_dqn",
+ "unit": "iterations",
+ "iterations_done": 5000,
+ "target": 20000,
+ "best_reward": 14.488081741675598,
+ "last_checkpoint": "2027-01-01 18:38:06 UTC",
+ "code_version": "0.10.12+gde55eba",
+ "updated_at": 1798838474.362795,
+ "updated": "2027-01-01 21:21:14 UTC",
+ "history": [
+  {
+   "ended": "2027-01-01 18:29:34 UTC",
+   "iterations_done": 1437,
+   "best_reward": 13.82037088713286,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 19:21:30 UTC",
+   "iterations_done": 2550,
+   "best_reward": 14.488081741675598,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 20:13:24 UTC",
+   "iterations_done": 3653,
+   "best_reward": 14.488081741675598,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 21:05:15 UTC",
+   "iterations_done": 4684,
+   "best_reward": 14.488081741675598,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-01 21:21:14 UTC",
+   "iterations_done": 5000,
+   "best_reward": 14.488081741675598,
+   "relaunches": 0
+  }
+ ],
+ "excluded": []
+}

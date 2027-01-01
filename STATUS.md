@@ -5,11 +5,11 @@
 | State | running |
 | Game / experiment | sc2 / long_cmaes_dzb_spread4 |
 | Policy | sc2_cmaes |
-| Progress | 94 of 400 iterations |
+| Progress | 97 of 400 iterations |
 | Best reward | 192.75 |
-| Last checkpoint | 2027-01-01 20:45:10 UTC |
+| Last checkpoint | 2027-01-01 21:26:24 UTC |
 | Code version | 0.10.12+g4f53334 |
-| Updated | 2027-01-01 21:00:25 UTC |
+| Updated | 2027-01-01 21:30:43 UTC |
 
 ## Recent chunks
 

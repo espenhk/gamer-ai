@@ -709,7 +709,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - real-clock integration: a single end-to-end call against the real `time.sleep` / `time.monotonic` confirms the test-seam wiring matches actual behaviour
 
 ### test_obs_fingerprint.py — observation-scale record next to weights (issue #602)
-- silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to a `discarded/<timestamp>/` set and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move raises and keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / `train_rl` checks before connecting to the game
+- silent without saved weights or when the record matches / a changed scale warns on every resume, naming only the changed feature / weights without a record get one INFO notice and are not stamped / `re_initialize` moves old weights and trainer state to a `discarded/<timestamp>/` set and replaces the record (an interrupted re-initialize leaves nothing stale; a failed move raises and keeps the old record), except when an SB3 crash checkpoint will be resumed / added-only features get a softer warning / the SC2 benchmark's direct champion loader checks the record / models saved without YAML (SB3 zips, `.npz`, Q-table) are checked / added and removed features listed, bounded / unreadable record warns without raising / the record is written although the first rename raises `PermissionError`, as on Windows (issue #623) / a zero, negative, NaN or infinite scale makes the record unreadable to a game with former scales / `train_rl` checks before connecting to the game
 
 ### test_reinitialize.py — `--re-initialize` keeps the old champion (issue #700)
 - through `main.main()` on Gymnasium classic control: `genetic`, `cmaes` (mean file, trainer state), `neural_dqn`, `epsilon_greedy` and `hill_climbing` champions end up byte-identical in `discarded/<timestamp>/`, moved before the new run's first episode; the linear policy's construction leaves the old file alone
@@ -1133,7 +1133,7 @@ files are written without crashing).
 ## CarRacing
 
 ### test_car_racing_lateral_offset.py — CarRacing across-track lateral features (regression)
-- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
+- `lateral_offset_m` is ~0 on the centreline, +d for a d-metre right displacement, -d for left, and ~0 for along-track displacement (synthetic straight track at a non-trivial heading, plus the real CarRacing env). The `lookahead_{s}_lat` scales are `3.5 * s` (gymnasium's checkpoint spacing times the steps ahead); left and right arcs give mirrored values (also a left and a right bend of a generated track); on the centreline of 5 tracks and over a seeded 600-step scripted drive they stay within the scale and take both signs; (issue #716; old saved policies are tested in `test_car_racing_policies.py`). Not tested: the ranges under a trained policy, or whether learning changes. The whole file needs `gymnasium[box2d]` (`games.car_racing.env` cannot be imported without it) and is skipped at collection when Box2D is missing; it is run by the `car-racing` job in `integration-tests.yml`, not by `test-framework`
 - lookahead `lat` features are across-track with the same sign convention
 - real env: consecutive centreline points advance along `(-sin b, cos b)`, the axis the tests assume
 
@@ -1152,6 +1152,8 @@ files are written without crashing).
 - with 2 workers and shared seeds every candidate drives the same tracks
 - a grid rerun with incompatible linear weights leaves the old folder byte-identical and evaluable
 - `cmaes` `--eval-model mean` loads and evaluates the search mean
+- policies saved with the former lookahead scale of 5, with and without their scale record (issue #716): `genetic`, `epsilon_greedy` and `sac` resume with the same actions and rewards as with the old spec, and do not get a new record; `genetic` and `sac` `--eval` send the same actions and give the same rows (the current scales would not); new and `--re-initialize` runs record the new scales; a grid re-run continues an old Q-table; `warm_start_from` an old source is refused
+- an unreadable scale record is refused by `train_rl` and by a local or `--distribute` grid re-run with the folder unchanged
 - not tested: that any policy learns to drive
 
 ### test_episode_metrics_records.py — evolutionary records with `episode_metrics` (issue #655)
@@ -1852,7 +1854,8 @@ MineRL-specific obs dict parsing beyond compass + inventory fields.
 - for each policy in the README table, randomly weighted individuals on random observations make the env send all nine actions (`lstm` with `initial_sigma: 0.3`); the SB3 rows skip without SB3 and run in `test-sb3`
 - table rows and integer `Discrete(9)` actions decode to their own row; the master config acts on all-zero observations
 - weights saved under the old encoding are refused, and `--re-initialize` moves them aside
-- a `warm_start_from` source without the tag is refused (PPO through `train_rl`), as is `--eval` loading; an untagged game (CarRacing spec, stub env) warm-starts from a record without a tag, or with none, as before
+- a local or `--distribute` grid re-run over such a folder is refused before any config file is rewritten
+- a `warm_start_from` source without the tag is refused (PPO through `train_rl`), as is `--eval` loading; an untagged game (TORCS spec, stub env) warm-starts from a record without a tag, or with none, as before
 - not covered: the real MineRL env, learning
 
 ## Gymnasium classic control

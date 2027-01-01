@@ -153,7 +153,9 @@ Every file of the saved policy is moved (renamed, not copied) into
 `<experiment>/discarded/<UTC timestamp>/`: the weights (`policy_weights.yaml`, `.npz`, Q-table),
 the CMA-ES mean, `trainer_state.npz`, `es_theta.npy`, `resume/`, SB3 model and checkpoint zips, the
 best-model score record, the replay buffer, `run_progress.json`, `bc_summary.json` and the observation-scale record. Your `training_params.yaml`,
-`reward_config.yaml`, `results/` and `replays/` stay where they are.
+`reward_config.yaml`, `results/` and `replays/` stay where they are. Nothing of the policy is deleted
+(only sets beyond the newest 5 are, see below). The new run writes a new observation-scale record with
+the current scales; restoring a set brings its record back with it.
 
 The move happens just before the new run first writes. A run that is refused before that (a bad
 config key, a missing dependency, an env that will not start, too little memory for CMA-ES, bad

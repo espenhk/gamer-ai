@@ -216,7 +216,8 @@ def test_re_initialize_moves_the_old_best_lap_untouched_and_starts_afresh(tmp_pa
 def test_bc_does_not_record_the_demonstrators_laps(tmp_path, succeeds):
     directory = _experiment(tmp_path, "hill_climbing")
     params = yaml.safe_load((directory / "training_params.yaml").read_text())
-    params.update(bc_n_demo_laps=1, bc_max_demo_steps=100_000 if succeeds else 20)
+    # The failing run stops after a finished lap (about 100 steps) but short of the three it wants.
+    params.update(bc_n_demo_laps=1 if succeeds else 3, bc_max_demo_steps=100_000 if succeeds else 150)
     (directory / "training_params.yaml").write_text(yaml.safe_dump(params))
     shutil.copy(_CONFIG / "policy_weights.yaml", directory / "policy_weights.yaml")
     old = _saved_lap(directory, 5000)

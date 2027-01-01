@@ -251,6 +251,6 @@ def _prune(parent: str, new_set: str, keep: int) -> None:
     for path in older[: max(0, len(older) - max(0, keep - 1))]:
         try:
             shutil.rmtree(path)
-            logger.info("Removed the oldest discarded policy set %s (the newest %d are kept)", path, keep)
+            logger.warning("Removed the oldest discarded policy set %s (the newest %d are kept)", path, keep)
         except OSError as exc:
             logger.warning("Could not remove old discarded policy set %s: %s", path, exc)

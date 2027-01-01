@@ -25,6 +25,8 @@ Results are written to experiments/<game>/<policy>/<map>/<base_name>/<params>/.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
 import filecmp
 import itertools
 import json
@@ -35,12 +37,14 @@ import subprocess
 import sys
 import tempfile
 import uuid as _uuid
+from collections.abc import Iterator
+from functools import partial
 from time import sleep
 from typing import Any
 
 import yaml
 
-from framework.discard import discard_saved_policy, saved_policy_paths
+from framework.discard import saved_policy_paths
 from framework.env_loader import load_dotenv
 from framework.experiment import POLICY_PARAM_MAP as _POLICY_PARAM_MAP  # noqa: F401 (re-export)
 from framework.experiment import build_policy_params as _build_policy_params
@@ -53,7 +57,7 @@ load_dotenv()
 from distributed.coordinator import Coordinator
 from distributed.protocol import ComboSpec
 from framework.game_adapter import GAME_ADAPTERS
-from framework.run_config import RunConfig
+from framework.run_config import RunConfig, WarmStart
 from framework.training import train_rl
 from framework.version import code_version
 
@@ -378,28 +382,36 @@ def _holds_only(weights_file: str, source_dir: str) -> bool:
     return True
 
 
-def _warm_start_combo(bc_warmstart_dir: str, experiment_dir: str) -> None:
-    """Put the BC weights into a combo's directory; what was saved there goes to ``discarded/``.
+@contextlib.contextmanager
+def _warm_started(game_spec: Any, bc_warmstart_dir: str | None, re_initialize: bool) -> Iterator[Any]:
+    """*game_spec* for a combination's run, set to start from the BC weights if it should.
 
-    Nothing is moved if the directory holds no more than these weights (an
-    earlier attempt that did not train), so that relaunches do not push real
-    sets out.  The caller then trains without ``re_initialize``, which would
-    move the BC weights aside in turn.
+    A folder that has training progress of its own (any saved policy file that
+    is not byte for byte one of the BC files) is resumed, not warm-started
+    again, unless *re_initialize*.  Nothing in the folder is touched here:
+    ``train_rl`` builds the policy from a staged copy, and moves the old policy
+    and installs the BC files only once nothing can refuse the run.
     """
-    weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
-    with tempfile.TemporaryDirectory() as staged:
-        # First: *bc_warmstart_dir* may be inside the combo's directory, and may hold no weights.
+    if bc_warmstart_dir is None:
+        yield game_spec
+        return
+    weights_file = game_spec.weights_file
+    experiment_dir = os.path.dirname(weights_file)
+    with tempfile.TemporaryDirectory(prefix="gamer-ai-bc-") as staged:
+        # A copy: *bc_warmstart_dir* may be inside the combination's own folder.
         _copy_bc_weights(bc_warmstart_dir, staged)
-        if not _holds_only(weights_file, staged):
-            moved = discard_saved_policy(weights_file)
-            if moved:
-                logger.warning(
-                    "BC warm start: the saved policy of %s was moved to %s (restore with --restore-discarded %s)",
-                    experiment_dir,
-                    moved,
-                    os.path.basename(moved),
-                )
-        _copy_bc_weights(staged, experiment_dir)
+        if not re_initialize and not _holds_only(weights_file, staged):
+            logger.info(
+                "BC warm start skipped for %s: the run already has progress of its own and is resumed "
+                "(--re-initialize starts it again from the BC weights).",
+                experiment_dir,
+            )
+            yield game_spec
+            return
+        warm_start = WarmStart(
+            os.path.join(staged, "policy_weights.yaml"), partial(_copy_bc_weights, staged, experiment_dir)
+        )
+        yield dataclasses.replace(game_spec, warm_start=warm_start)
 
 
 def _run_inline_bc(
@@ -728,11 +740,8 @@ def _run_local(
         logger.info("=== Run %d/%d: %s ===", i, n, name)
 
         experiment_dir, weights_file, reward_cfg_file = _setup_experiment_dir(
-            adapter, name, t, r, track_override, keep_weights=not re_initialize and bc_warmstart_dir is None
+            adapter, name, t, r, track_override, keep_weights=not re_initialize
         )
-
-        if bc_warmstart_dir is not None:
-            _warm_start_combo(bc_warmstart_dir, experiment_dir)
 
         # Merge promoted policy params so grid axes like `epsilon: [0.5, 1.0]` work.
         t_with_pp = dict(t)
@@ -746,15 +755,15 @@ def _run_local(
             t_with_pp,
             track_override,
         )
-        data = train_rl(
-            game=game_spec,
-            config=RunConfig.from_training_params(t_with_pp),
-            probe=adapter.build_probe(t_with_pp),
-            warmup=adapter.build_warmup(t_with_pp),
-            no_interrupt=no_interrupt or i > 1,
-            # With a BC warm start the old policy is already moved aside.
-            re_initialize=re_initialize and bc_warmstart_dir is None,
-        )
+        with _warm_started(game_spec, bc_warmstart_dir, re_initialize) as spec:
+            data = train_rl(
+                game=spec,
+                config=RunConfig.from_training_params(t_with_pp),
+                probe=adapter.build_probe(t_with_pp),
+                warmup=adapter.build_warmup(t_with_pp),
+                no_interrupt=no_interrupt or i > 1,
+                re_initialize=re_initialize,
+            )
 
         save_experiment_data_json(data, results_dir=f"{experiment_dir}/results")
         all_runs.append((name, data))
@@ -787,6 +796,17 @@ def _run_distributed(
 ) -> list[tuple[str, Any]]:
     """Start coordinator, write local config files, block until all results arrive."""
 
+    if bc_warmstart_dir is not None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _copy_bc_weights(bc_warmstart_dir, tmp)  # fail now, not in every worker
+        # The workers apply the warm start, each once its own run has passed its checks.
+        bc_warmstart_dir = os.path.abspath(bc_warmstart_dir)
+        logger.warning(
+            "BC warm start: local workers get --bc-warmstart-dir %s. Workers that you start yourself need that "
+            "flag too, with the directory's path on their machine; without it they train without the BC weights.",
+            bc_warmstart_dir,
+        )
+
     # Build ComboSpec list and write local experiment dirs so reward_config_file
     # resolves on this machine when save_grid_summary reads it.
     combo_specs = []
@@ -794,10 +814,8 @@ def _run_distributed(
         t = combo["training_params"]
         r = combo["reward_params"]
         experiment_dir, _, _ = _setup_experiment_dir(
-            adapter, name, t, r, track_override, keep_weights=not re_initialize and bc_warmstart_dir is None
+            adapter, name, t, r, track_override, keep_weights=not re_initialize
         )
-        if bc_warmstart_dir is not None:
-            _warm_start_combo(bc_warmstart_dir, experiment_dir)
         track = adapter.track_label(t, track_override)
         combo_specs.append(
             ComboSpec(
@@ -807,12 +825,6 @@ def _run_distributed(
                 reward_params=r,
                 game=game_name,
             )
-        )
-
-    if bc_warmstart_dir is not None and re_initialize:
-        logger.warning(
-            "--re-initialize with a BC warm start: the old policies are already moved to discarded/, and local "
-            "workers are started without the flag. Do not pass it to workers you start yourself."
         )
 
     coord = Coordinator(
@@ -839,7 +851,8 @@ def _run_distributed(
             game_name=game_name,
             local_workers=local_workers,
             no_interrupt=no_interrupt,
-            re_initialize=re_initialize and bc_warmstart_dir is None,  # they would move the BC weights aside
+            re_initialize=re_initialize,
+            bc_warmstart_dir=bc_warmstart_dir,
             start_stagger_s=local_worker_start_stagger_s,
         )
         logger.info(
@@ -896,6 +909,7 @@ def _launch_local_workers(
     no_interrupt: bool,
     re_initialize: bool,
     start_stagger_s: float = 5.0,
+    bc_warmstart_dir: str | None = None,
 ) -> list[subprocess.Popen]:
     """Start local worker subprocesses for distributed mode.
 
@@ -942,6 +956,8 @@ def _launch_local_workers(
                 cmd.append("--no-interrupt")
             if re_initialize:
                 cmd.append("--re-initialize")
+            if bc_warmstart_dir is not None:
+                cmd += ["--bc-warmstart-dir", bc_warmstart_dir]
             procs.append(subprocess.Popen(cmd))
             if i < local_workers - 1 and start_stagger_s > 0:
                 sleep(start_stagger_s)

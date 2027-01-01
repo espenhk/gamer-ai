@@ -738,6 +738,68 @@ def test_first_budgeted_resume_of_a_folder_keeps_the_better_model(tmp_path, monk
     assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(9.0)
 
 
+def test_a_stale_progress_record_does_not_beat_the_models_own_episode(tmp_path, monkeypatch):
+    run = _Resumable(tmp_path)
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(5.0, 10.0)
+    monkeypatch.delenv("GAMER_AI_PROGRESS_FILE")
+    run.run(30.0)
+    run.record.unlink()  # a run without a budget, by the code before there was a score record
+    assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(10.0)
+    before = run.best.read_bytes()
+
+    run.run(15.0)
+
+    assert run.best.read_bytes() == before
+    assert run.score() == pytest.approx(30.0)
+
+
+def test_the_progress_record_counts_when_the_history_cannot_say(tmp_path, monkeypatch):
+    run = _Resumable(tmp_path)
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(5.0, 10.0)
+    monkeypatch.delenv("GAMER_AI_PROGRESS_FILE")
+    os.remove(_checkpoint_zip_path(run.spec.weights_file))  # resume from the best model itself
+    before = run.best.read_bytes()
+
+    run.run(8.0)
+    assert run.best.read_bytes() == before
+    run.run(12.0)
+    assert run.score() == pytest.approx(12.0)
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_moving_the_best_model_away_voids_the_recorded_best(budgeted, tmp_path, monkeypatch, caplog):
+    run = _Resumable(tmp_path)
+    if budgeted:
+        monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(5.0, 20.0)
+    run.best.rename(tmp_path / "kept.zip")
+    caplog.set_level(logging.INFO)
+
+    data = run.run(3.0, 10.0, 4.0)
+
+    assert "no best-reward model at" in caplog.text
+    assert [sim.improved for sim in data.greedy_sims] == [True, True, False]
+    score = json.loads(run.progress.read_text())["best_reward"] if budgeted else run.score()
+    assert score == pytest.approx(10.0)
+
+
+def test_a_model_saved_before_any_episode_finished_has_no_score(tmp_path):
+    run = _Resumable(tmp_path)
+    # Stopped in the first episode: the best model is just the state at that step.
+    env = _ScriptedEnv([50.0])
+    spec = dataclasses.replace(run.spec, make_env_fn=lambda: env)
+    train_rl(spec, _run_config("sac", **{**_SAC, "total_timesteps": 5}), no_interrupt=True)
+    run.record.unlink()  # as the code before there was one left it
+    before = run.best.read_bytes()
+
+    run.run(50.0, 60.0, 70.0)  # 19 steps are left: two episodes finish
+
+    assert run.best.read_bytes() != before
+    assert run.score() == pytest.approx(60.0)
+
+
 def test_best_score_passes_between_runs_with_and_without_a_budget(tmp_path, monkeypatch):
     run = _Resumable(tmp_path)
     monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))

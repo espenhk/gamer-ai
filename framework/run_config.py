@@ -18,6 +18,16 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class WarmStart:
+    """Weights a run starts from that are not yet in its experiment folder (a grid's BC warm start)."""
+
+    weights_file: str  # the policy is built from this file (and its siblings)
+    # Copies them into the folder; train_rl calls it with before_first_write, after
+    # moving a policy that re_initialize replaces into discarded/.
+    install: Callable[[], None]
+
+
+@dataclass(frozen=True)
 class GameSpec:
     """Game/track-specific binding, built once per experiment by the adapter."""
 
@@ -37,6 +47,7 @@ class GameSpec:
     # Called once by train_rl, when everything that can refuse the run has passed and before
     # it writes the first policy (main.py writes a decorated reward_config.yaml here).
     before_first_write: Callable[[], None] | None = None
+    warm_start: WarmStart | None = None
 
 
 # ---------------------------------------------------------------------------

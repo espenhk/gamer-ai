@@ -1128,6 +1128,23 @@ class TestWorkerRobustness:
             **kw,
         )
 
+    def test_bc_warm_start_dir_is_applied_to_each_run(self, coord_factory, fake_training, tmp_path, monkeypatch):
+        import contextlib
+
+        import grid_search
+
+        applied = []
+
+        @contextlib.contextmanager
+        def _spy(game_spec, bc_warmstart_dir, re_initialize):
+            applied.append((bc_warmstart_dir, re_initialize))
+            yield game_spec
+
+        monkeypatch.setattr(grid_search, "_warm_started", _spy)
+        self._run(coord_factory([_make_combo("a")]), tmp_path, bc_warmstart_dir="bc")
+
+        assert applied == [("bc", False)] and fake_training["calls"] == 1
+
     def test_wrong_token_stops_worker(self, coord_factory, fake_training, tmp_path):
         coord = coord_factory([_make_combo("a")])
         with pytest.raises(PermissionError):

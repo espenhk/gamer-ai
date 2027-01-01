@@ -193,9 +193,11 @@ copies to tune without affecting others. `--re-initialize` starts over
 (probe + cold-start again for `hill_climbing`): `train_rl` first moves the saved
 policy into `<experiment>/discarded/<timestamp>/` (`framework/discard.py`,
 newest 5 kept), only once the run is about to write (`start_over()`; put new
-refusals before it). `--bc` and a grid search's BC warm start use the same move
-before writing BC weights, with or without the flag (with a warm start the
-combination then trains without `re_initialize`). A symlinked policy file or
+refusals before it). `--bc` uses the same move before writing BC weights, with or
+without the flag. A grid search's BC warm start goes through `GameSpec.warm_start`
+(the policy is built from a staged copy; `train_rl` moves and installs in
+`start_over()`), and only for a folder with no progress of its own unless
+`re_initialize`. A symlinked policy file or
 `resume/` is refused (`check_movable`). Never delete it elsewhere, and add any new saved-state file
 to `saved_policy_paths`. An SB3 crash checkpoint is resumed even with the flag,
 unless its encoding is refused. `--restore-discarded <set>` swaps one back.

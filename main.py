@@ -494,14 +494,17 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
             p,
             found.track,
         )
-        train_rl(
-            game=dataclasses.replace(game_spec, reward_config_file=reward_cfg_file, before_first_write=commit),
-            config=RunConfig.from_training_params(p),
-            probe=adapter.build_probe(p),
-            warmup=adapter.build_warmup(p),
-            no_interrupt=args.no_interrupt,
-            re_initialize=args.re_initialize,
-        )
+        try:
+            train_rl(
+                game=dataclasses.replace(game_spec, reward_config_file=reward_cfg_file, before_first_write=commit),
+                config=RunConfig.from_training_params(p),
+                probe=adapter.build_probe(p),
+                warmup=adapter.build_warmup(p),
+                no_interrupt=args.no_interrupt,
+                re_initialize=args.re_initialize,
+            )
+        except DiscardError as exc:
+            raise SystemExit(str(exc)) from exc
         commit()
 
 

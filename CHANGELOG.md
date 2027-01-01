@@ -17,18 +17,32 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed — `patience` on a resumed SB3 run, and grid BC warm starts (issues #703, #704)
+
+- A resumed SB3 run without a run budget now counts `patience` against the best score of the earlier
+  runs, as a budgeted one does. Such a run can stop earlier than before.
+- A grid search with a BC warm start no longer copies the BC weights over a combination that has
+  training progress of its own: it resumes it, and says so in the log. `--re-initialize` starts it
+  again from the BC weights. A distributed worker takes `--bc-warmstart-dir`, which local workers are
+  given.
+
 ### Fixed — saved policies that were overwritten or mishandled (issues #704, #703, #705)
 
-- `--bc`, and a grid search with a BC warm start, wrote over a saved policy. It is now moved into
-  `discarded/<timestamp>/` first, with a warning naming the set.
+- `--bc` wrote over a saved policy. It is now moved into `discarded/<timestamp>/` first, with a
+  warning naming the set.
+- A grid search with a BC warm start wrote over a saved policy, on every relaunch and every chunk of a
+  budgeted run. It resumes it now.
 - A grid search with a BC warm start and `--re-initialize` ignored the BC weights and started from
-  scratch. It now moves the old policy aside and starts from the BC weights.
+  scratch. It now moves the old policy into `discarded/`, once nothing can refuse the run, and starts
+  from the BC weights.
 - A resumed SB3 run without a run budget overwrote `*_sb3_model.zip`, the best-reward model, with its
   first episode. Only a better episode replaces it now. Such runs record its score in
-  `*_sb3_best.json`. For an older folder the score is read from the checkpoint's history; if it is not
-  there, the model is left unchanged until you move it away.
-- `--re-initialize`, `--bc`, a BC warm start and `--restore-discarded` refuse, before anything moves,
-  to move a symbolic link or files out of a linked `resume/` folder.
+  `*_sb3_best.json`. For an older folder the score is read from the checkpoint's history or
+  `run_progress.json`; if neither says, the model is left unchanged until you move it away. Moving it
+  away voids the recorded score, also under a run budget.
+- `--re-initialize`, `--bc` and `--restore-discarded` refuse, before anything moves, to move a symbolic
+  link or files out of a linked `resume/` folder. They exit with the message, without a traceback.
+- Removing the oldest `discarded/` set is logged as a warning.
 - Naming a folder that has no `training_params.yaml` now says that the file is missing, not that
   there is no such directory.
 

@@ -291,6 +291,7 @@ def run_worker(
     game_filter: str | None = None,
     post_retries: int = 5,
     pending_dir: str = DEFAULT_PENDING_DIR,
+    bc_warmstart_dir: str | None = None,
 ) -> None:
     """Poll for work, run experiments, post results. Returns when queue is empty.
 
@@ -310,6 +311,8 @@ def run_worker(
             before the result is left on disk in ``pending_dir`` and re-posted
             on the next loop iteration instead of retraining.
         pending_dir: Where unacknowledged results are saved.
+        bc_warmstart_dir: BC weights (on this machine) that a run without
+            progress of its own starts from, as in a local grid search.
 
     Raises:
         PermissionError: the coordinator rejected the token (401); retrying
@@ -326,7 +329,7 @@ def run_worker(
     from framework.game_adapter import GAME_ADAPTERS
     from framework.run_config import RunConfig
     from framework.training import train_rl
-    from grid_search import _build_policy_params, _setup_experiment_dir
+    from grid_search import _build_policy_params, _setup_experiment_dir, _warm_started
 
     logger.info("Worker %s connecting to %s", worker_id, base)
 
@@ -425,14 +428,15 @@ def run_worker(
                 t_with_pp,
                 track_override,
             )
-            data = train_rl(
-                game=game_spec,
-                config=RunConfig.from_training_params(t_with_pp),
-                probe=adapter.build_probe(t_with_pp),
-                warmup=adapter.build_warmup(t_with_pp),
-                no_interrupt=no_interrupt,
-                re_initialize=re_initialize,
-            )
+            with _warm_started(game_spec, bc_warmstart_dir, re_initialize) as run_spec:
+                data = train_rl(
+                    game=run_spec,
+                    config=RunConfig.from_training_params(t_with_pp),
+                    probe=adapter.build_probe(t_with_pp),
+                    warmup=adapter.build_warmup(t_with_pp),
+                    no_interrupt=no_interrupt,
+                    re_initialize=re_initialize,
+                )
         except Exception as exc:
             logger.error("train_rl failed for %s: %s", spec.name, exc, exc_info=True)
             hb.stop()
@@ -505,6 +509,12 @@ def main() -> None:
         "--re-initialize", action="store_true", help="Ignore existing weights files and restart from scratch"
     )
     parser.add_argument(
+        "--bc-warmstart-dir",
+        default=None,
+        metavar="DIR",
+        help="BC weights on this machine that a run without progress of its own starts from",
+    )
+    parser.add_argument(
         "--post-retries",
         type=int,
         default=5,
@@ -544,6 +554,7 @@ def _run_worker_cli(args: argparse.Namespace, token: str) -> None:
         re_initialize=args.re_initialize,
         game_filter=args.game,
         post_retries=max(1, args.post_retries),
+        bc_warmstart_dir=args.bc_warmstart_dir,
     )
 
 

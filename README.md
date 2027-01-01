@@ -162,7 +162,8 @@ file stays where it was.
 A policy file that you replaced with a symbolic link (say, a replay buffer on another disk), or a
 `resume/` folder that is one, is not moved: the run is refused before anything happens, naming the
 link. Replace it with a copy of what it points to, or delete the link (its target stays). The same
-holds for `--bc`, a grid search's BC warm start and `--restore-discarded` (for the current policy).
+holds for `--bc`, a grid search's BC warm start with `--re-initialize` and `--restore-discarded` (for
+the current policy).
 
 - **SB3 policies with a crash checkpoint** (`*_sb3_checkpoint.zip`, which every finished SB3 run
   has) resume it even with this flag, and nothing is moved. To start such a run over, move the
@@ -179,21 +180,23 @@ holds for `--bc`, a grid search's BC warm start and `--restore-discarded` (for t
 
 #### Behaviour cloning over a saved policy
 
-BC writes `policy_weights.*` where the saved policy is, so it first moves that policy into
-`discarded/`, with or without `--re-initialize`, and logs a warning naming the set.
+BC never writes over a saved policy.
 
-- **`--bc`** moves it once the fit has succeeded; a BC run that fails leaves it in place.
-  `--bc --re-initialize` does the same, and also accepts the policy of another `policy_type`.
-- **A grid search with a BC warm start** moves each combination's policy when it copies the BC
-  weights in, just before that combination runs (so also if the run is then refused). A folder that
-  holds nothing but those weights is left as it is.
-- **A BC warm start with `--re-initialize`** means the same: the old policy is moved aside and the run
-  starts from the BC weights. With `--distribute`, local workers are started without the flag; do not
-  pass it to workers that you start yourself on the same folders.
+- **`--bc`** moves it into `discarded/` once the fit has succeeded, with or without
+  `--re-initialize`, and logs a warning naming the set; a BC run that fails leaves it in place.
+  `--re-initialize` only adds that the policy may be of another `policy_type`.
+- **A grid search with a BC warm start** starts a combination from the BC weights only if its folder
+  has no training progress of its own. A folder that has (a saved policy that is not just the BC
+  files) is resumed and the log says that the warm start was skipped, so a run that is relaunched,
+  by hand, by `scripts/long_run.py` in chunks or after a crash, carries on where it was.
+- **`--re-initialize` with a BC warm start** starts again from the BC weights, and the old policy
+  goes into `discarded/`. As with any run, nothing is moved if the run is refused.
+- With `--distribute`, each worker applies the warm start. Local workers are given
+  `--bc-warmstart-dir`; give it to workers that you start yourself, with the path on their machine.
 - `--re-initialize` on a later training run moves the BC weights aside like any saved policy, and
   starts from scratch.
 
-Each of these makes a set, so the limit of 5 above applies: rename a set that you want to keep.
+Every move makes a set, so the limit of 5 above applies: rename a set that you want to keep.
 
 **To restore a set**, stop any run of the experiment, then:
 

@@ -4,21 +4,31 @@ The runs go through ``main.main()`` on Gymnasium classic control, so the code
 under test is what ``python main.py <name> --re-initialize`` executes.
 """
 
+import dataclasses
+import datetime
 import hashlib
+import json
 import logging
 import os
 import sys
 from pathlib import Path
 
+import gymnasium
+import numpy as np
 import pytest
 import yaml
+from gymnasium import spaces
+from test_readme_policies import build_game_spec
 
 import grid_search
 import main
-from framework import discard, training
-from framework.discard import DiscardError, discard_saved_policy, saved_policy_paths
+from framework import bc, cmaes, discard, training
+from framework.base_env import BaseGameEnv
+from framework.discard import DiscardError, discard_saved_policy, restore_discarded, saved_policy_paths
+from framework.gym_support import GymnasiumEnv
 from framework.obs_fingerprint import fingerprint_path
 from framework.policies import WeightedLinearPolicy
+from framework.run_config import ProbeAction, ProbeSpec, RunConfig
 from games.gym_classic.adapter import GymClassicAdapter
 
 REPO = Path(__file__).resolve().parents[1]
@@ -88,24 +98,26 @@ def _sets(directory: Path) -> list[Path]:
     return sorted(parent.iterdir()) if parent.exists() else []
 
 
-def _spy_policy_start(monkeypatch, directory: Path) -> list[list[str]]:
-    """Record which saved files exist at the moment the new run builds its policy."""
+def _spy_first_episode(monkeypatch, directory: Path) -> list[list[str]]:
+    """Record which saved files exist when the new run starts its first episode."""
     seen: list[list[str]] = []
-    real = training._make_policy
+    real = GymnasiumEnv.reset
 
-    def spy(*args, **kwargs):
-        paths = saved_policy_paths(str(directory / WEIGHTS))
-        seen.append([os.path.basename(p) for p in paths if os.path.exists(p)])
-        return real(*args, **kwargs)
+    def spy(self, *args, **kwargs):
+        if not seen:
+            paths = saved_policy_paths(str(directory / WEIGHTS))
+            seen.append([os.path.basename(p) for p in paths if os.path.exists(p)])
+        return real(self, *args, **kwargs)
 
-    monkeypatch.setattr(training, "_make_policy", spy)
+    monkeypatch.setattr(GymnasiumEnv, "reset", spy)
     return seen
 
 
 def _assert_discarded_and_clean(directory, champion, before, seen):
     [made] = _sets(directory)
     assert _hashes(made, champion) == before
-    assert seen == [[SIDECAR]]  # only the new run's own record was there
+    # Only the new run's own record (a linear policy's first weights aside) was there.
+    assert seen == [[SIDECAR]]
 
 
 @pytest.mark.parametrize("policy_type", sorted(FRAMEWORK_POLICIES))
@@ -116,7 +128,7 @@ def test_champion_is_moved_not_deleted(policy_type, monkeypatch):
     champion = [*files, SIDECAR]
     before = _hashes(directory, champion)
 
-    seen = _spy_policy_start(monkeypatch, directory)
+    seen = _spy_first_episode(monkeypatch, directory)
     _run(monkeypatch, "--re-initialize")
 
     _assert_discarded_and_clean(directory, champion, before, seen)
@@ -153,7 +165,7 @@ def test_failed_move_stops_the_run_and_leaves_everything(monkeypatch):
         real(src, dst)
 
     monkeypatch.setattr(discard, "replace", fail_on_state)
-    built = _spy_policy_start(monkeypatch, directory)
+    built = _spy_first_episode(monkeypatch, directory)
     with pytest.raises(DiscardError, match="locked.*Nothing moved"):
         _run(monkeypatch, "--re-initialize")
 
@@ -248,13 +260,13 @@ def test_the_set_just_written_survives_a_clock_running_behind(tmp_path):
     assert sorted((tmp_path / "discarded").iterdir()) == [made, later[-1]]
 
 
-def test_linear_policy_built_directly_moves_the_old_file(tmp_path):
+def test_linear_policy_built_to_start_over_leaves_the_old_file(tmp_path):
     weights = tmp_path / WEIGHTS
     weights.write_text("old champion")
     adapter = GymClassicAdapter()
     spec = adapter.build_game_spec("x", str(tmp_path), str(weights), "unused", _params("genetic", {}), None)
 
-    WeightedLinearPolicy._construct_or_resume(
+    policy = WeightedLinearPolicy._construct_or_resume(
         obs_spec=spec.obs_spec,
         head_names=spec.head_names,
         discrete_actions=None,
@@ -263,8 +275,404 @@ def test_linear_policy_built_directly_moves_the_old_file(tmp_path):
         re_initialize=True,
     )
 
-    [made] = _sets(tmp_path)
-    assert (made / WEIGHTS).read_text() == "old champion"
+    assert weights.read_text() == "old champion"
+    assert policy._weights_file == str(weights)
+    assert not _sets(tmp_path)
+
+
+def _champion(policy_type="genetic"):
+    params, files = FRAMEWORK_POLICIES[policy_type]
+    directory = _experiment(policy_type, params)
+    return directory, [*files, SIDECAR]
+
+
+def _refusals(monkeypatch, directory):
+    """name -> (expected error, what makes the next run refuse)."""
+
+    def bad_env():
+        def boom(*_a, **_k):
+            raise ImportError("no such dependency")
+
+        monkeypatch.setattr(gymnasium, "make", boom)
+
+    def rewrite(**changes):
+        path = directory / "training_params.yaml"
+        path.write_text(yaml.dump({**yaml.safe_load(path.read_text()), **changes}))
+
+    return {
+        "env construction": (ImportError, bad_env),
+        "champion_confirm_episodes": (ValueError, lambda: rewrite(champion_confirm_episodes=-1)),
+        "cmaes memory": (ValueError, lambda: monkeypatch.setattr(cmaes, "_memory_limit_bytes", lambda: 1)),
+        "game compatibility": (ValueError, lambda: rewrite(policy_type="sc2_genetic", policy_params={})),
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["env construction", "champion_confirm_episodes", "cmaes memory", "game compatibility"]
+)
+def test_a_refused_run_moves_nothing(case, monkeypatch):
+    directory, champion = _champion("cmaes")
+    _run(monkeypatch)
+    before = _hashes(directory, champion)
+    error, arrange = _refusals(monkeypatch, directory)[case]
+    arrange()
+
+    with pytest.raises(error):
+        _run(monkeypatch, "--re-initialize")
+
+    assert _hashes(directory, champion) == before
+    assert not (directory / "discarded").exists()
+
+
+def test_sb3_model_that_cannot_be_built_moves_nothing(monkeypatch):
+    pytest.importorskip("stable_baselines3")
+    map_name, params, files = SB3_POLICIES["ppo"]
+    directory = _experiment("ppo", params, map_name)
+    _run(monkeypatch)
+    (directory / "policy_weights_sb3_checkpoint.zip").unlink()
+    before = _hashes(directory, [WEIGHTS, SIDECAR, *files])
+    path = directory / "training_params.yaml"
+    path.write_text(yaml.dump(_params("ppo", {**params, "n_steps": 1}, map_name)))
+
+    with pytest.raises(AssertionError):  # SB3 refuses n_steps=1 when it builds the model
+        _run(monkeypatch, "--re-initialize")
+
+    assert _hashes(directory, [WEIGHTS, SIDECAR, *files]) == before
+    assert not (directory / "discarded").exists()
+
+
+def test_linear_hill_climbing_starts_over_and_keeps_the_champion(monkeypatch):
+    directory = _experiment("hill_climbing", {}, "Pendulum-v1")
+    _run(monkeypatch)
+    before = _hashes(directory, [WEIGHTS, SIDECAR])
+
+    _run(monkeypatch, "--re-initialize")
+
+    [made] = _sets(directory)
+    assert _hashes(made, [WEIGHTS, SIDECAR]) == before
+    assert _hashes(directory, [WEIGHTS]) != {WEIGHTS: before[WEIGHTS]}
+
+
+@pytest.mark.parametrize("probes_fail", [False, True])
+def test_cold_start_moves_the_champion_only_after_the_probes(probes_fail, monkeypatch, tmp_path):
+    weights = tmp_path / WEIGHTS
+    weights.write_text("old champion")
+    spec = GymClassicAdapter().build_game_spec(
+        "x", str(tmp_path), str(weights), "unused", _params("hill_climbing", {}, "Pendulum-v1"), None
+    )
+    spec = dataclasses.replace(spec, make_env_fn=lambda: _StubEnv(spec.obs_spec.dim, 3), save_results_fn=None)
+    probe = ProbeSpec([ProbeAction(np.zeros(3, np.float32), "idle")], 1.0, 1, 1)
+    real = training._run_probes
+
+    def probes(*args, **kwargs):
+        assert weights.read_text() == "old champion"
+        if probes_fail:
+            raise RuntimeError("game crashed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(training, "_run_probes", probes)
+    config = RunConfig.from_training_params({**_params("hill_climbing", {}), "n_sims": 1})
+    try:
+        training.train_rl(spec, config, probe=probe, no_interrupt=True, re_initialize=True)
+    except RuntimeError:
+        assert probes_fail
+
+    if probes_fail:
+        assert weights.read_text() == "old champion"
+        assert not _sets(tmp_path)
+    else:
+        [made] = _sets(tmp_path)
+        assert (made / WEIGHTS).read_text() == "old champion"
+
+
+class _StubEnv(BaseGameEnv):
+    def __init__(self, obs_dim: int, action_dim: int) -> None:
+        self.observation_space = spaces.Box(-np.inf, np.inf, (obs_dim,), np.float32)
+        self.action_space = spaces.Box(-1.0, 1.0, (action_dim,), np.float32)
+        self._steps = 0
+
+    def _build_obs(self, step=None):
+        return np.ones(self.observation_space.shape, np.float32)
+
+    def reset(self, **_):
+        self._steps = 0
+        return np.ones(self.observation_space.shape, np.float32), {}
+
+    def step(self, action):
+        self._steps += 1
+        return np.ones(self.observation_space.shape, np.float32), 1.0, False, self._steps >= 4, {}
+
+    def get_episode_time_limit(self):
+        return None
+
+    def set_episode_time_limit(self, seconds):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# An SB3 folder whose recorded encoding is refused (games with io_encoding)
+# ---------------------------------------------------------------------------
+
+
+def _sb3_run(directory, game, **kwargs):
+    spec, params = build_game_spec(game, directory, "ppo")
+    params.update(n_sims=1, policy_params={"total_timesteps": 8, "n_steps": 8, "batch_size": 8, "seed": 0})
+    (directory / "reward_config.yaml").write_text((REPO / f"games/{game}/config/reward_config.yaml").read_text())
+    env = _StubEnv(spec.obs_spec.dim, len(spec.head_names))
+    spec = dataclasses.replace(spec, make_env_fn=lambda: env, save_results_fn=None)
+    assert spec.io_encoding is not None
+    training.train_rl(spec, RunConfig.from_training_params(params), no_interrupt=True, **kwargs)
+
+
+def _sb3_folder(tmp_path, game):
+    pytest.importorskip("stable_baselines3")
+    directory = tmp_path / game
+    directory.mkdir()
+    _sb3_run(directory, game)
+    return directory
+
+
+@pytest.mark.parametrize("game", ["atari", "minerl"])
+def test_refused_sb3_folder_starts_over_checkpoint_included(game, tmp_path):
+    directory = _sb3_folder(tmp_path, game)
+    record = directory / SIDECAR
+    data = json.loads(record.read_text())
+    tag = data.pop("io_encoding")  # what a run from before the tag existed looks like
+    record.write_text(json.dumps(data))
+    files = [WEIGHTS, SIDECAR, "policy_weights_sb3_checkpoint.zip", "policy_weights_sb3_model.zip"]
+    before = _hashes(directory, files)
+    with pytest.raises(ValueError, match="would not behave as trained"):
+        _sb3_run(directory, game)
+    assert _hashes(directory, files) == before
+
+    _sb3_run(directory, game, re_initialize=True)
+
+    [made] = _sets(directory)
+    assert _hashes(made, files) == before
+    assert json.loads(record.read_text())["io_encoding"] == tag
+    _sb3_run(directory, game)  # the new run resumes normally
+
+
+@pytest.mark.parametrize("game", ["atari", "minerl"])
+def test_current_sb3_folder_still_resumes_its_checkpoint(game, tmp_path, caplog):
+    directory = _sb3_folder(tmp_path, game)
+    caplog.set_level(logging.INFO)
+
+    _sb3_run(directory, game, re_initialize=True)
+
+    assert "will resume from saved model" in caplog.text
+    assert not (directory / "discarded").exists()
+
+
+# ---------------------------------------------------------------------------
+# --bc --re-initialize
+# ---------------------------------------------------------------------------
+
+
+class _StubBC:
+    name = "gym_classic"
+    supported_targets = ("stub",)
+    default_target = "stub"
+
+    def __init__(self, fail_at=None):
+        self.fail_at = fail_at
+
+    def _maybe_fail(self, step, error=ValueError):
+        if self.fail_at == step:
+            raise error(f"{step} failed")
+
+    def validate_replay_dir(self, replay_dir, *, race=None):
+        self._maybe_fail("validate")
+        self._maybe_fail("import", ImportError)
+
+    def build_dataset(self, *_a, **_k):
+        return {}
+
+    def fit_bc(self, *_a, **_k):
+        self._maybe_fail("fit")
+
+        class Fitted:
+            def save(self, path):
+                Path(path).write_text("bc: champion\n")
+
+        return Fitted(), 0.0
+
+
+def _run_bc(monkeypatch, fail_at=None, *flags, target="stub"):
+    monkeypatch.setattr(GymClassicAdapter, "bc", _StubBC(fail_at), raising=False)
+    monkeypatch.setattr(
+        main,
+        "_build_bc_obs_spec",
+        lambda *_a: GymClassicAdapter().build_game_spec("x", ".", "w", "r", _params("genetic", {}), None).obs_spec,
+    )
+    monkeypatch.setattr(bc, "load_dataset", lambda _p: {})
+    _run(monkeypatch, "--bc", "--bc-target", target, *flags)
+
+
+def test_bc_re_initialize_keeps_the_old_champion(monkeypatch):
+    directory, champion = _champion()
+    _run(monkeypatch)
+    before = _hashes(directory, champion)
+
+    _run_bc(monkeypatch, None, "--re-initialize")
+
+    [made] = _sets(directory)
+    assert _hashes(made, champion) == before
+    assert (directory / WEIGHTS).read_text() == "bc: champion\n"
+
+
+@pytest.mark.parametrize("fail_at", ["validate", "import", "fit", "target"])
+def test_failed_bc_re_initialize_moves_nothing(fail_at, monkeypatch):
+    directory, champion = _champion()
+    _run(monkeypatch)
+    before = _hashes(directory, champion)
+
+    with pytest.raises(SystemExit):
+        _run_bc(monkeypatch, fail_at, "--re-initialize", target="nope" if fail_at == "target" else "stub")
+
+    assert _hashes(directory, champion) == before
+    assert not (directory / "discarded").exists()
+
+
+# ---------------------------------------------------------------------------
+# --restore-discarded
+# ---------------------------------------------------------------------------
+
+
+def _policy(directory) -> dict:
+    return {
+        os.path.relpath(p, directory): Path(p).read_text()
+        for p in saved_policy_paths(str(directory / WEIGHTS))
+        if os.path.exists(p)
+    }
+
+
+def _write(directory, files: dict):
+    for name, text in files.items():
+        (directory / name).parent.mkdir(parents=True, exist_ok=True)
+        (directory / name).write_text(text)
+
+
+A = {WEIGHTS: "A", "trainer_state.npz": "A state", "resume/policy_weights.yaml": "A resume"}
+B = {WEIGHTS: "B", "resume/policy_weights.yaml": "B resume"}
+C = {WEIGHTS: "C", "es_theta.npy": "C theta"}
+
+
+def _sets_a_b_current_c(tmp_path):
+    weights = str(tmp_path / WEIGHTS)
+    _write(tmp_path, A)
+    a = Path(discard_saved_policy(weights))
+    _write(tmp_path, B)
+    b = Path(discard_saved_policy(weights))
+    _write(tmp_path, C)
+    return weights, a, b
+
+
+def test_restore_twice_loses_nothing_and_mixes_nothing(tmp_path):
+    weights, a, b = _sets_a_b_current_c(tmp_path)
+
+    c_set = Path(restore_discarded(weights, a.name))
+    assert _policy(tmp_path) == A
+    assert _policy_in(c_set) == C and not a.exists()
+
+    a_set = Path(restore_discarded(weights, b.name))
+    assert _policy(tmp_path) == B  # no trainer_state.npz of A left behind
+    assert _policy_in(a_set) == A and _policy_in(c_set) == C
+
+
+def _policy_in(set_dir) -> dict:
+    return {p.relative_to(set_dir).as_posix(): p.read_text() for p in set_dir.rglob("*") if p.is_file()}
+
+
+def test_restore_that_fails_halfway_changes_nothing(tmp_path, monkeypatch):
+    weights, a, b = _sets_a_b_current_c(tmp_path)
+    real = discard.replace
+
+    def fail_on_resume_from_a(src, dst):
+        if src == str(a / "resume" / WEIGHTS):
+            raise OSError("locked")
+        real(src, dst)
+
+    monkeypatch.setattr(discard, "replace", fail_on_resume_from_a)
+    with pytest.raises(DiscardError, match="locked.*Nothing moved"):
+        restore_discarded(weights, a.name)
+
+    assert _policy(tmp_path) == C
+    assert _policy_in(a) == A and _policy_in(b) == B
+    assert _sets(tmp_path) == [a, b]
+
+
+@pytest.mark.parametrize("name", ["nope", "", "..", "../x"])
+def test_restore_of_an_unknown_set_changes_nothing(name, tmp_path):
+    weights, a, b = _sets_a_b_current_c(tmp_path)
+    with pytest.raises(DiscardError, match=a.name):
+        restore_discarded(weights, name)
+    assert _policy(tmp_path) == C and _sets(tmp_path) == [a, b]
+
+
+def test_restore_command(monkeypatch, caplog):
+    directory, champion = _champion()
+    _run(monkeypatch)
+    before = _hashes(directory, champion)
+    _run(monkeypatch, "--re-initialize")
+    newer = _hashes(directory, champion)
+    [made] = _sets(directory)
+
+    _run(monkeypatch, "--restore-discarded", made.name)
+
+    assert _hashes(directory, champion) == before
+    [other] = _sets(directory)
+    assert _hashes(other, champion) == newer
+    caplog.set_level(logging.INFO)
+    _run(monkeypatch)
+    assert "seeded population from champion" in caplog.text
+    with pytest.raises(SystemExit, match="No saved policy"):
+        _run(monkeypatch, "--restore-discarded", "nope")
+    with pytest.raises(SystemExit, match="only restores"):
+        _run(monkeypatch, "--restore-discarded", other.name, "--re-initialize")
+
+
+# ---------------------------------------------------------------------------
+# Bounds of discarded/
+# ---------------------------------------------------------------------------
+
+
+def test_five_sets_are_kept_by_default(tmp_path):
+    weights = tmp_path / WEIGHTS
+    made = []
+    for i in range(7):
+        weights.write_text(str(i))
+        made.append(Path(discard_saved_policy(str(weights))))
+    assert _sets(tmp_path) == made[-5:]
+
+
+def test_two_sets_of_the_same_instant_do_not_share_a_directory(tmp_path, monkeypatch):
+    class Frozen(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2030, 1, 1, tzinfo=tz)
+
+    monkeypatch.setattr(discard.datetime, "datetime", Frozen)
+    weights = tmp_path / WEIGHTS
+    made = []
+    for text in ("first", "second"):
+        weights.write_text(text)
+        made.append(Path(discard_saved_policy(str(weights))))
+    assert [(m / WEIGHTS).read_text() for m in made] == ["first", "second"]
+
+
+def test_a_symlink_named_like_a_set_does_not_count(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "discarded").mkdir()
+    (tmp_path / "discarded" / "29990101T000000.000000Z").symlink_to(elsewhere)
+    weights = tmp_path / WEIGHTS
+    made = []
+    for i in range(2):
+        weights.write_text(str(i))
+        made.append(Path(discard_saved_policy(str(weights), keep=2)))
+    assert all((m / WEIGHTS).exists() for m in made)
+    assert elsewhere.exists()
 
 
 @pytest.mark.parametrize("policy_type", sorted(SB3_POLICIES))
@@ -278,7 +686,7 @@ def test_sb3_model_without_checkpoint_is_moved(policy_type, monkeypatch):
     champion = [WEIGHTS, SIDECAR, *files]
     before = _hashes(directory, champion)
 
-    seen = _spy_policy_start(monkeypatch, directory)
+    seen = _spy_first_episode(monkeypatch, directory)
     _run(monkeypatch, "--re-initialize")
 
     _assert_discarded_and_clean(directory, champion, before, seen)

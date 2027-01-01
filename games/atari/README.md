@@ -103,7 +103,7 @@ Before this change a continuous head at exactly `1.0` was sent as action 1 and a
 
 | Saved run's `policy_type` | What happens now |
 |---|---|
-| `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, `ppo`, `a2c`, `sac`, `td3`, `recurrent_ppo` | **Refused** with a `ValueError` before the game starts: on resume, `--eval` and `warm_start_from`. Use a new experiment name, or `--re-initialize`, which moves the old policy to `discarded/` (an SB3 crash checkpoint has to be moved away by hand first). |
+| `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm`, `ppo`, `a2c`, `sac`, `td3`, `recurrent_ppo` | **Refused** with a `ValueError` before the game starts: on resume, `--eval` and `warm_start_from`. Use a new experiment name, or `--re-initialize`, which moves the old policy (SB3 checkpoint included) to `discarded/`. |
 | `epsilon_greedy`, `ucb_q`, `neural_dqn`, `reinforce`, `qr_dqn` | Loads and behaves as before. |
 
 Scores of the refused policies from before this change are **not comparable** with scores from after it.

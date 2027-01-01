@@ -119,30 +119,52 @@ policy is not deleted: see [Starting over](#starting-over---re-initialize).
 
 ### Starting over (`--re-initialize`)
 
-Before the new run starts, every file of the saved policy is moved (renamed, not copied) into
+Every file of the saved policy is moved (renamed, not copied) into
 `<experiment>/discarded/<UTC timestamp>/`: the weights (`policy_weights.yaml`, `.npz`, Q-table),
 the CMA-ES mean, `trainer_state.npz`, `es_theta.npy`, `resume/`, SB3 model and checkpoint zips, the
 replay buffer, `run_progress.json` and the observation-scale record. Your `training_params.yaml`,
-`reward_config.yaml`, `results/` and `replays/` stay where they are. If a file cannot be moved, the
-run stops before training and the files are left in place.
+`reward_config.yaml`, `results/` and `replays/` stay where they are.
+
+The move happens just before the new run first writes. A run that is refused before that (a bad
+config key, a missing dependency, an env that will not start, too little memory for CMA-ES, bad
+`--bc` input) leaves the old policy in place. If a file cannot be moved, the run stops and every
+file stays where it was.
 
 - **SB3 policies with a crash checkpoint** (`*_sb3_checkpoint.zip`, which every finished SB3 run
   has) resume it even with this flag, and nothing is moved. To start such a run over, move the
-  checkpoint and replay buffer away by hand first.
+  checkpoint and replay buffer away by hand first. The exception is a folder that is refused for its
+  observation/action encoding (Atari, MineRL, Rocket League): it cannot be resumed, so the flag
+  moves all of it, checkpoint included.
 - **The newest 5 sets are kept**; older ones are deleted, never the one just written. A set can be
   as large as the replay buffer (hundreds of MB). To keep one for good, rename its directory (for
   example to `discarded/champion-v1`): only timestamp-named directories are deleted.
-- Do not leave `--re-initialize` in a command that is relaunched automatically: each launch makes a
-  new set and pushes an older one out.
+- Do not leave `--re-initialize` in a command that is relaunched automatically: each launch that
+  saves something makes a new set and pushes an older one out.
 
-**To restore a set**, stop the run, move what the new run saved out of the way, and move the set's
-files back:
+**To restore a set**, stop any run of the experiment, then:
+
+```bash
+python main.py <experiment_name> --game <game> --restore-discarded <set>
+```
+
+`<set>` is a directory name under `discarded/`; a wrong name lists the ones there are. The current
+policy moves into a new set and the chosen set's files move back, so you can switch between sets
+without losing either. Either everything moves or nothing does. For a grid-search combination, pass
+`<base_name>/<params>` as the experiment name (add `--track` if the run used it).
+
+By hand, if the command cannot be used (the subshell stops at the first error, and each use puts the
+current policy in a new `replaced-*` directory):
 
 ```bash
 cd experiments/<...>/<name>
-mkdir -p replaced
-mv policy_weights* trainer_state.npz es_theta.npy run_progress.json resume replaced/ 2>/dev/null
-mv discarded/<timestamp>/* .
+(
+  set -e
+  aside=$(mktemp -d replaced-XXXXXX)
+  for f in policy_weights* trainer_state.npz es_theta.npy run_progress.json resume; do
+    if [ -e "$f" ]; then mv "$f" "$aside"/; fi
+  done
+  mv discarded/<timestamp>/* .
+)
 ```
 
 ---

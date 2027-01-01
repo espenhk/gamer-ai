@@ -222,7 +222,8 @@ class _SB3Policy(BasePolicy):
         # resumed). If you genuinely want to start over, move the
         # `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` files away
         # rather than relying on this flag.
-        if re_initialize and has_checkpoint:
+        # train_rl sets _start_over when the checkpoint cannot be resumed (refused io_encoding).
+        if re_initialize and has_checkpoint and not (policy_params or {}).get("_start_over"):
             logger.warning(
                 "[%s] --re-initialize requested but a crash-safe checkpoint exists at %s; "
                 "resuming from it instead. Move the checkpoint (and replay buffer) files away "

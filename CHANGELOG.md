@@ -27,11 +27,17 @@ formatting, internal refactors with no behaviour change — can be skipped.
   are kept. If a file cannot be moved, the run stops and everything stays. See
   "Starting over" in the README.
 - Champions already deleted this way cannot be recovered by this fix.
-- An invalid `policy_params` key now stops a `--re-initialize` run before anything is moved.
+- Nothing is moved until the run is about to write: a refused run (bad config, missing dependency,
+  env that will not start, CMA-ES memory refusal, bad `--bc` input or a failed BC fit) leaves the
+  old policy in place.
+- New `python main.py <name> --restore-discarded <set>`: swaps a discarded set back, moving the
+  current policy into a new set.
 - `grid_search.py --re-initialize` with a BC warm-start no longer copies the BC weights (a
   re-initialized run never loads them) over the champion. `main.py --bc --re-initialize` moves
-  the saved policy aside before writing the BC one.
-- Unchanged: an SB3 policy with a crash checkpoint resumes it even with `--re-initialize`.
+  the saved policy aside once the BC policy is fitted.
+- An SB3 folder refused for its encoding (Atari, MineRL, Rocket League) is now started over by
+  `--re-initialize`, checkpoint included. Any other SB3 folder with a crash checkpoint still
+  resumes it.
 
 ### Fixed — Atari: a saturated policy output was sent as the wrong action (issue #688)
 

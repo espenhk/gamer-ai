@@ -23,7 +23,6 @@ from typing import Any, ClassVar
 import numpy as np
 import yaml
 
-from framework.discard import discard_saved_policy
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 
@@ -528,16 +527,17 @@ class WeightedLinearPolicy(BasePolicy):
     def _construct_or_resume(
         cls, *, obs_spec, head_names, discrete_actions, weights_file, policy_params, re_initialize
     ) -> WeightedLinearPolicy:
-        # train_rl has already moved the saved policy aside; this covers a direct caller.
-        if re_initialize and os.path.exists(weights_file):
-            discard_saved_policy(weights_file)
-        return cls(
+        # Starting over: leave the old file alone (train_rl moves it aside, then saves this policy).
+        hold_back = re_initialize and os.path.exists(weights_file)
+        policy = cls(
             obs_spec,
             head_names,
-            weights_file,
+            None if hold_back else weights_file,
             bias_term=policy_params.get("bias_term", False),
             proportional_pedals=policy_params.get("proportional_pedals", False),
         )
+        policy._weights_file = weights_file
+        return policy
 
 
 # ---------------------------------------------------------------------------

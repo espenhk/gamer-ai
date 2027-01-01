@@ -151,9 +151,19 @@ def check_io_encoding(weights_file: str, io_encoding: str) -> None:
         f"Cannot load the saved model for {weights_file}: this game now encodes observations and actions "
         f"differently ({io_encoding!r}, the saved run has {saved!r}), so it would not behave as trained. "
         "Train under a new experiment name, or pass --re-initialize (the saved policy is moved to "
-        "discarded/<timestamp>/ in the experiment directory; an SB3 policy resumes its crash checkpoint even then, "
-        "so move *_sb3_checkpoint.zip away by hand). See CHANGELOG.md."
+        "discarded/<timestamp>/ in the experiment directory, SB3 checkpoint included). See CHANGELOG.md."
     )
+
+
+def starts_over(weights_file: str, *, io_encoding: str | None, resumes_checkpoint: bool) -> bool:
+    """Whether ``--re-initialize`` moves the saved policy aside.
+
+    Not when an SB3 policy (*resumes_checkpoint*) has a crash checkpoint it can
+    resume.  A checkpoint refused for its *io_encoding* can never be resumed.
+    """
+    if not (resumes_checkpoint and os.path.exists(os.path.splitext(weights_file)[0] + "_sb3_checkpoint.zip")):
+        return True
+    return io_encoding is not None and read_io_encoding(weights_file) != io_encoding
 
 
 def check_or_record_obs_fingerprint(
@@ -166,17 +176,16 @@ def check_or_record_obs_fingerprint(
 ) -> None:
     """Call before training: record the scales for a fresh run, else check them.
 
-    With ``re_initialize`` the saved policy is first moved into ``discarded/``.
-    The exception: a policy that *resumes_checkpoint* (SB3) resumes its crash
-    checkpoint even then, so everything stays, keeps its record and is checked.
+    With ``re_initialize`` the saved policy is first moved into ``discarded/``,
+    unless :func:`starts_over` says its SB3 checkpoint is resumed: then it keeps
+    its record and is checked.
 
     Raises ValueError if saved weights lack the game's *io_encoding*, and
     :class:`framework.discard.DiscardError` if the saved policy cannot be moved.
     """
     if not weights_file:
         return
-    checkpoint = os.path.splitext(weights_file)[0] + "_sb3_checkpoint.zip"
-    if re_initialize and not (resumes_checkpoint and os.path.exists(checkpoint)):
+    if re_initialize and starts_over(weights_file, io_encoding=io_encoding, resumes_checkpoint=resumes_checkpoint):
         discard_saved_policy(weights_file)
     elif any(os.path.exists(p) for p in _saved_model_paths(weights_file)):
         if io_encoding is not None:

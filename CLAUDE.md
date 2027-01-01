@@ -177,8 +177,10 @@ master configs copied in from `games/<game>/config/`. Edit experiment
 copies to tune without affecting others. `--re-initialize` starts over
 (probe + cold-start again for `hill_climbing`): `train_rl` first moves the saved
 policy into `<experiment>/discarded/<timestamp>/` (`framework/discard.py`,
-newest 5 kept) — never delete it elsewhere, and add any new saved-state file to
-`saved_policy_paths`. An SB3 crash checkpoint is resumed even with the flag.
+newest 5 kept), only once the run is about to write (`start_over()`; put new
+refusals before it). Never delete it elsewhere, and add any new saved-state file
+to `saved_policy_paths`. An SB3 crash checkpoint is resumed even with the flag,
+unless its encoding is refused. `--restore-discarded <set>` swaps one back.
 
 Other useful flags: `--track <name>` overrides the config's track/map
 (e.g. `aalborg`, `CollectMineralShards`); `--workers N` overrides

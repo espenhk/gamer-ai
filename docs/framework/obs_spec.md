@@ -72,7 +72,7 @@ names or scales logs a warning that lists the changes; it never blocks the
 load. The record is not refreshed on resume, so the warning stays until you
 train under a new experiment name. That works for every policy;
 `--re-initialize` does not replace an SB3 run, which resumes its crash
-checkpoint. Weights saved before this record existed only get a one-line
+checkpoint (unless the run is refused, see below). Weights saved before this record existed only get a one-line
 notice.
 
 The one exception: a game that sets `GameSpec.io_encoding` (MineRL, Rocket League, and Atari for continuous-head policies)

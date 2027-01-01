@@ -65,7 +65,8 @@ present (with an empty buffer it collects `learning_starts` new steps before upd
 `run_sb3_loop` computes `remaining = target_total_timesteps -
 model.num_timesteps` so training stops at the same absolute target regardless
 of how many times the process crashed and resumed. SB3 checkpoints and replay buffers use SB3's own (pickle-based) format: only resume from a trusted source. **`--re-initialize` is
-ignored when a `*_sb3_checkpoint.zip` exists** — a checkpoint exists
+ignored when a `*_sb3_checkpoint.zip` exists** (unless the folder is refused for its
+observation/action encoding, which cannot be resumed) — a checkpoint exists
 specifically to be resumed after an interruption, so honoring the flag there
 would set aside in-progress training on the routine relaunch that
 follows any crash/restart (a logical contradiction between "resume this

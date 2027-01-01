@@ -63,6 +63,7 @@ class RunBudget:
         stop_at: int | None = None,
         flush_s: float = 300.0,
         clock: Callable[[], float] = time.time,
+        fresh: bool = False,
     ) -> None:
         self.progress_file = progress_file
         self.deadline = deadline
@@ -71,7 +72,7 @@ class RunBudget:
         self._clock = clock
         self._last_flush = clock()
         self._save: Callable[[], None] | None = None
-        data = read_progress(progress_file) if progress_file else {}
+        data = read_progress(progress_file) if progress_file and not fresh else {}
         self.done = int(data.get("iterations_done") or 0)
         self.episodes = int(data.get("episodes") or 0)
         self.best_reward = float(data["best_reward"]) if data.get("best_reward") is not None else -math.inf
@@ -90,7 +91,8 @@ class RunBudget:
         self.flush()
 
     @classmethod
-    def from_env(cls) -> RunBudget:
+    def from_env(cls, *, fresh: bool = False) -> RunBudget:
+        """The budget of this invocation; *fresh* ignores what an earlier one recorded."""
         path = os.environ.get(PROGRESS_ENV)
         if not path:
             return cls()
@@ -101,6 +103,7 @@ class RunBudget:
             deadline=float(deadline) if deadline else None,
             stop_at=int(stop_at) if stop_at else None,
             flush_s=float(os.environ.get(FLUSH_ENV) or 300.0),
+            fresh=fresh,
         )
 
     @property

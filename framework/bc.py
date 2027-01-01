@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import pathlib
 import tempfile
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from framework.bc_io import load_dataset, save_summary
@@ -156,6 +157,7 @@ def run(
     training_params: dict,
     race: str | None = None,
     max_replays: int | None = None,
+    before_save: Callable[[], None] | None = None,
 ) -> dict:
     """Drive a full BC run end to end via *bc_adapter*.
 
@@ -191,6 +193,9 @@ def run(
         Optional race filter forwarded to *bc_adapter*.
     max_replays :
         Optional cap on replays processed.
+    before_save :
+        Called once the policy is fitted, just before anything is written to
+        *experiment_dir* (``--re-initialize`` moves the old policy aside here).
 
     Returns
     -------
@@ -234,6 +239,9 @@ def run(
         target=target,
         training_params=training_params,
     )
+
+    if before_save is not None:
+        before_save()
 
     # Save weights.  Champion-based policies whose save() writes metadata
     # only (e.g. SC2CMAESPolicy) expose ``._champion`` — save that directly

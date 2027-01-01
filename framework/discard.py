@@ -78,29 +78,87 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
     moved: list[tuple[str, str]] = []
     try:
         set_dir = _new_set_dir(parent)
-        for path in present:
-            target = os.path.join(set_dir, os.path.relpath(path, root))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            replace(path, target)
-            moved.append((path, target))
+        _move(present, root, set_dir, moved)
     except BaseException as exc:
         stuck = _move_back(moved)
-        if set_dir is not None:
-            for directory in (os.path.join(set_dir, "resume"), set_dir, parent):
-                with contextlib.suppress(OSError):
-                    os.rmdir(directory)  # only ever removes an empty directory
+        _remove_empty_set(set_dir)
         if not isinstance(exc, OSError):
             raise
-        where = f"Could not move these back, they are in {set_dir}: {', '.join(stuck)}." if stuck else "Nothing moved."
         raise DiscardError(
-            f"Cannot re-initialize: moving the saved policy into {parent} failed ({exc}). {where} "
-            "Fix the problem and run again."
+            f"Cannot re-initialize: moving the saved policy into {parent} failed ({exc}). "
+            f"{_outcome(stuck, set_dir or parent)} Fix the problem and run again."
         ) from exc
 
     for path, target in moved:
         logger.info("Re-initializing: moved %s to %s", path, target)
     _prune(parent, set_dir, keep)
     return set_dir
+
+
+def restore_discarded(weights_file: str, name: str, *, keep: int = DEFAULT_KEEP) -> str | None:
+    """Swap the set ``discarded/<name>/`` with the current saved policy.
+
+    The current policy is moved into a new set (its directory is returned, None
+    if there was no file to move), then the files of *name* are moved back.  A
+    file the chosen set lacks is therefore absent afterwards, never mixed in
+    from the current policy.  Either everything moves or nothing does.
+    """
+    root = os.path.dirname(weights_file) or "."
+    parent = os.path.join(root, DISCARD_DIR)
+    chosen = os.path.join(parent, name)
+    relative = [os.path.relpath(p, root) for p in saved_policy_paths(weights_file)]
+    wanted = [os.path.join(chosen, r) for r in relative if os.path.lexists(os.path.join(chosen, r))]
+    if name in ("", ".", "..") or os.path.basename(name) != name or not wanted:
+        found = sorted(os.listdir(parent)) if os.path.isdir(parent) else []
+        sets = [n for n in found if os.path.isdir(os.path.join(parent, n))]
+        raise DiscardError(f"No saved policy in {chosen!r}. Sets in {parent}: {', '.join(sets) or 'none'}.")
+
+    present = [p for p in saved_policy_paths(weights_file) if os.path.lexists(p)]
+    set_dir = None
+    aside: list[tuple[str, str]] = []
+    back: list[tuple[str, str]] = []
+    try:
+        if present:
+            set_dir = _new_set_dir(parent)
+            _move(present, root, set_dir, aside)
+        _move(wanted, chosen, root, back)
+    except BaseException as exc:
+        stuck = _move_back(back) + _move_back(aside)
+        _remove_empty_set(set_dir)
+        if not isinstance(exc, OSError):
+            raise
+        raise DiscardError(
+            f"Cannot restore {chosen} ({exc}). {_outcome(stuck, parent)} Fix the problem and run again."
+        ) from exc
+
+    for path, target in aside + back:
+        logger.info("Restoring: moved %s to %s", path, target)
+    _remove_empty_set(chosen)
+    if set_dir is not None:
+        _prune(parent, set_dir, keep)
+    return set_dir
+
+
+def _move(paths: list[str], source: str, destination: str, moved: list[tuple[str, str]]) -> None:
+    """Rename *paths* from under *source* to under *destination*, recording each in *moved*."""
+    for path in paths:
+        target = os.path.join(destination, os.path.relpath(path, source))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        replace(path, target)
+        moved.append((path, target))
+
+
+def _remove_empty_set(set_dir: str | None) -> None:
+    """Remove *set_dir* and ``discarded/`` if they hold nothing."""
+    if set_dir is None:
+        return
+    for directory in (os.path.join(set_dir, "resume"), set_dir, os.path.dirname(set_dir)):
+        with contextlib.suppress(OSError):
+            os.rmdir(directory)  # only ever removes an empty directory
+
+
+def _outcome(stuck: list[str], where: str) -> str:
+    return f"Could not move these back, look under {where}: {', '.join(stuck)}." if stuck else "Nothing moved."
 
 
 def _new_set_dir(parent: str) -> str:

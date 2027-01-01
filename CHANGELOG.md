@@ -8,6 +8,16 @@ not cut numbered releases yet, so entries are grouped by date.
 **Updating this file is part of every PR.** See the
 [PR template](.github/PULL_REQUEST_TEMPLATE.md) checklist and the
 "Changelog" section in [CLAUDE.md](CLAUDE.md). Add an `## [Unreleased]`
+### Fixed — SB3 best-model records: leftover files and a kill window (issue #717)
+
+- An SB3 run that starts without a model (no checkpoint, no `*_sb3_model.zip`; also a
+  `warm_start_from` run) no longer inherits a leftover `run_progress.json`, `*_sb3_best.json` or
+  replay buffer: they are moved, untouched, into `discarded/<timestamp>-leftovers/`. Before, a
+  leftover score could stop a better model from being saved, and a run killed before its first
+  checkpoint resumed with the leftover buffer. A budgeted such run counts its episodes from 0.
+- Under a run budget the score of a new best is now written before the model, as without a budget.
+  A kill between the two no longer lets a worse episode replace the new best on resume.
+
 bullet whenever a change is user- or developer-meaningful (new feature,
 new config key, breaking change, bug fix, dependency change, doc-only
 change to a public-facing file). Trivial commits — experiment dumps,

@@ -665,12 +665,14 @@ class _Resumable:
         self.best = pathlib.Path(_model_zip_path(self.spec.weights_file))
         self.record = pathlib.Path(_best_record_path(self.spec.weights_file))
         self.progress = tmp_path / "run_progress.json"
+        self.extra: dict = {}  # further policy_params
 
     def run(self, *rewards):
         """Train one more episode per reward; returns the run's data."""
         self.episodes += len(rewards)
         params = dict(_SAC) if self.policy_type == "sac" else {"n_steps": _EP_LEN, "batch_size": _EP_LEN, "seed": 0}
         params["total_timesteps"] = self.episodes * _EP_LEN
+        params.update(self.extra)
         env = _ScriptedEnv(rewards)
         spec = dataclasses.replace(self.spec, make_env_fn=lambda: env)
         return train_rl(spec, _run_config(self.policy_type, **params), no_interrupt=True)
@@ -886,6 +888,151 @@ def test_best_score_passes_between_runs_with_and_without_a_budget(tmp_path, monk
     assert run.best.read_bytes() != before
     assert not run.record.exists()
     assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(15.0)
+
+
+# --------------------------------------------------------------------------- #
+# Records a fresh run must not inherit, and the kill window (issue #717)       #
+# --------------------------------------------------------------------------- #
+
+_TINY = {"hidden_sizes": [8], "buffer_size": 100}
+
+
+def _discarded(root) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in (root / "discarded").rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_a_fresh_start_does_not_inherit_leftover_records(budgeted, tmp_path, monkeypatch):
+    run = _Resumable(tmp_path)
+    run.extra = _TINY
+    if budgeted:
+        monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    run.run(5.0, 500.0)
+    # Model, checkpoint and buffer removed by hand; the progress file (and, unbudgeted, the score record) left.
+    os.remove(run.best)
+    os.remove(_checkpoint_zip_path(run.spec.weights_file))
+    leftovers = {p.name: p.read_bytes() for p in (run.progress, run.record) if p.exists()}
+    buffer = pathlib.Path(_replay_buffer_path(run.spec.weights_file))
+    if not budgeted:
+        run.progress.write_text('{"best_reward": 500.0}')  # from an earlier budgeted run
+        leftovers[run.progress.name] = run.progress.read_bytes()
+    leftovers[buffer.name] = buffer.read_bytes()
+    run.episodes = 0
+
+    data = run.run(6.0)
+
+    assert _discarded(tmp_path) == leftovers  # moved aside untouched
+    assert [(sim.sim, sim.improved) for sim in data.greedy_sims] == [(0, True)]
+    before = run.best.read_bytes()
+
+    run.run(9.0)  # the first resume
+
+    assert run.best.read_bytes() != before
+    score = json.loads(run.progress.read_text())["best_reward"] if budgeted else run.score()
+    assert score == pytest.approx(9.0)
+
+
+def test_a_fresh_start_does_not_load_a_leftover_replay_buffer_later(tmp_path):
+    run = _Resumable(tmp_path)
+    run.extra = _TINY
+    run.run(5.0, 500.0)
+    os.remove(run.best)
+    os.remove(_checkpoint_zip_path(run.spec.weights_file))
+
+    with pytest.raises(OSError, match="killed"):  # after the first best model, before any checkpoint
+        run.train([20.0], steps=40, checkpoint_freq=1000, dies_at=_EP_LEN + 2)
+
+    assert run.best.exists()
+    assert not os.path.exists(_replay_buffer_path(run.spec.weights_file))
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_a_warm_started_run_does_not_inherit_a_recorded_best(budgeted, tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    source.mkdir()
+    target.mkdir()
+    theirs = _Resumable(source)
+    theirs.extra = _TINY
+    theirs.run(1000.0)
+    untouched = _tree_bytes(source)
+    run = _Resumable(target)
+    run.extra = {**_TINY, "warm_start_from": str(source)}
+    if budgeted:
+        monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    # Records left in the target folder by an earlier run whose model is gone.
+    run.progress.write_text('{"iterations_done": 400, "episodes": 50, "best_reward": 500.0}')
+    run.record.write_text('{"best_reward": 500.0, "keep": false}')
+
+    data = run.run(6.0)
+
+    assert [(sim.sim, sim.improved) for sim in data.greedy_sims] == [(0, True)]
+    before = run.best.read_bytes()
+    run.run(9.0)
+    assert run.best.read_bytes() != before
+    score = json.loads(run.progress.read_text())["best_reward"] if budgeted else run.score()
+    assert score == pytest.approx(9.0)
+    assert set(_discarded(target)) == {run.progress.name, run.record.name}
+    assert _tree_bytes(source) == untouched
+
+
+# Where a budgeted run is cut while it persists a new best: around the progress record, the model
+# and the removal of an unbudgeted run's score record.
+_KILL_POINTS = ["before-record", "after-record", "before-model", "after-model", "before-drop"]
+
+
+@pytest.mark.parametrize("point", _KILL_POINTS)
+def test_a_kill_while_a_budgeted_run_saves_a_new_best(point, tmp_path, monkeypatch):
+    """A kill is simulated by an exception at that point, which skips every later write."""
+    run = _Resumable(tmp_path)
+    run.extra = _TINY
+    run.run(5.0, 9.0)  # unbudgeted: leaves a score record of 9
+    old = run.best.read_bytes()
+    when, _, what = point.partition("-")
+    real = {
+        "record": (sb3_support.RunBudget, "flush"),
+        "model": (sb3_support, "_atomic_save"),
+        "drop": (sb3_support, "_drop_best_record"),
+    }
+    owner, name = real[what]
+    original, step, training = getattr(owner, name), _ScriptedEnv.step, []
+
+    def _step(env, action):
+        training.append(True)
+        return step(env, action)
+
+    def _killing(*args, **kwargs):
+        if not training:  # the resume's own writes, before the first step
+            return original(*args, **kwargs)
+        if when == "after":
+            original(*args, **kwargs)
+        raise OSError("killed")
+
+    monkeypatch.setenv("GAMER_AI_PROGRESS_FILE", str(run.progress))
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, _killing)
+        patch.setattr(_ScriptedEnv, "step", _step)
+        with pytest.raises(OSError, match="killed"):
+            run.run(20.0)
+    at_kill = run.best.read_bytes()
+
+    # Better than the old best, worse than the one being saved.
+    run.run(15.0)
+
+    if at_kill != old:  # the new best reached the disk: nothing worse may replace it
+        assert run.best.read_bytes() == at_kill
+        expected = 20.0
+    elif point == "before-record":  # nothing was written: 15 beats the old 9
+        assert run.best.read_bytes() != old
+        expected = 15.0
+    else:  # the record is ahead of the model: too high a score, which only delays the next save
+        assert run.best.read_bytes() == old
+        expected = 20.0
+    assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(expected)
+
+    run.run(25.0)
+    assert run.best.read_bytes() not in (old, at_kill)
+    assert json.loads(run.progress.read_text())["best_reward"] == pytest.approx(25.0)
 
 
 # --------------------------------------------------------------------------- #

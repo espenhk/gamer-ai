@@ -18,6 +18,7 @@ import re
 import shutil
 
 from framework.fsio import replace
+from framework.run_budget import read_progress
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,49 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
     return set_dir
 
 
+def discard_sb3_leftovers(weights_file: str) -> str | None:
+    """Move what an SB3 run that starts without a model would otherwise inherit (issue #717).
+
+    That is the recorded best score (``*_sb3_best.json``, ``run_progress.json``) and the
+    replay buffer of a policy whose model files are gone.  They go into a new set named
+    ``<UTC timestamp>-leftovers``, which is neither counted nor removed by the pruning:
+    it holds no policy and must not push one out.  Returns its path, or None.
+
+    A progress record that counts nothing (a run stopped before its first step) stays.
+    """
+    root = os.path.dirname(weights_file) or "."
+    stem = os.path.join(root, os.path.splitext(os.path.basename(weights_file))[0])
+    progress = os.path.join(root, "run_progress.json")
+    paths = [stem + "_sb3_best.json", stem + "_sb3_replay_buffer.pkl"]
+    record = read_progress(progress)
+    # An unreadable record is moved too: under a run budget it would be written over.
+    counted = any(record.get(key) for key in ("iterations_done", "episodes", "last_step"))
+    if not record or counted or record.get("best_reward") is not None:
+        paths.append(progress)
+    present = [p for p in paths if os.path.lexists(p)]
+    if not present:
+        return None
+    linked = [p for p in present if os.path.islink(p)]
+    if linked:
+        raise DiscardError(f"Cannot move {', '.join(linked)} aside: a symbolic link. Delete the link and run again.")
+
+    parent = os.path.join(root, DISCARD_DIR)
+    set_dir = None
+    moved: list[tuple[str, str]] = []
+    try:
+        set_dir = _new_set_dir(parent, "-leftovers")
+        _move(present, root, set_dir, moved)
+    except BaseException as exc:
+        stuck = _move_back(moved)
+        _remove_empty_set(set_dir)
+        if not isinstance(exc, OSError):
+            raise
+        raise DiscardError(
+            f"Cannot move leftover files into {parent} ({exc}). {_outcome(stuck, set_dir or parent)}"
+        ) from exc
+    return set_dir
+
+
 def discarded_sets(weights_file: str) -> list[str]:
     """Names of the sets that can be restored (a symlink is not one)."""
     parent = os.path.join(os.path.dirname(weights_file) or ".", DISCARD_DIR)
@@ -216,9 +260,9 @@ def _outcome(stuck: list[str], where: str) -> str:
     return f"Could not move these back, look under {where}: {', '.join(stuck)}." if stuck else "Nothing moved."
 
 
-def _new_set_dir(parent: str) -> str:
+def _new_set_dir(parent: str, suffix: str = "") -> str:
     os.makedirs(parent, exist_ok=True)
-    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+    stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S.%fZ") + suffix
     path, n = os.path.join(parent, stamp), 0
     while True:
         try:

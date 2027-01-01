@@ -401,6 +401,43 @@ reproducibility limits are in
 | `record_chunk_episodes` | `50` | Episodes per compressed file |
 | `record_max_mb` | `500` | Disk cap. Sampled chunks are thinned first (keeping the spread over the run), then the oldest improvement chunks; if nothing can go, new episodes are not written |
 
+### Best lap
+
+Training keeps the fastest finished lap so far, with position, speed, steering, throttle and brake
+at every game tick, in `<experiment dir>/best_lap_trace.json.gz`, independent of
+`record_episodes`. It is replaced only by a faster lap, also across resumes
+([format](../../docs/tmnf_recording_format.md#best-lap-trace-best_lap_tracejsongz)).
+
+| Key | Default | Description |
+|---|---|---|
+| `track_best_lap` | `true` | Keep the best-lap trace |
+
+### Laps from a saved model
+
+For a run that trained without recording, drive its saved model again with recording on:
+
+```bash
+# Windows
+python main.py <experiment> --game tmnf --eval
+# headless Linux (use the TMNF_ROOT that has the run's dependencies; --sb3 for SB3 policies)
+TMNF_MAP=A03-Race OMP_NUM_THREADS=1 TMNF_ROOT=/opt/tmnf-headless \
+    scripts/tmnf_headless/run.sh main.py <experiment> --game tmnf --eval --num-episodes 3
+```
+
+`<experiment>` is the experiment's name, or its directory inside the repository. The saved
+policy drives `--num-episodes` episodes (default 3) with deterministic actions and the
+experiment's own settings, except that every episode is recorded. It takes the SB3 policies
+and `hill_climbing`, `genetic`, `neural_net` and `cmaes`; for SB3, `--eval-model best` takes the
+best-reward model instead of the latest checkpoint. Nothing is trained and no existing file
+of the experiment is changed. Each evaluation adds `<experiment>/eval_laps/<UTC time>/` with
+`recordings/` (the format above), `best_lap_trace.json.gz` (the fastest lap of this evaluation), `eval_<model>.json` (lap times; `--eval-output` puts it
+elsewhere) and `best_lap_trace.png`. Lap times are taken at 98% centre-line progress, not at
+the finish line. The figure can be redrawn with
+`python -m games.tmnf.lap_trace <experiment>/eval_laps/<UTC time>`.
+
+Only one `run.sh` can use a `TMNF_ROOT` at a time, so this cannot run beside a training run
+on the same install.
+
 ---
 
 ## Policy Guide

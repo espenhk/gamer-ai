@@ -149,12 +149,14 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--eval",
         action="store_true",
         help=(
-            "Evaluation mode (SC2, Atari, car_racing, gym_classic, gym_mujoco).  "
+            "Evaluation mode (TMNF, SC2, Atari, car_racing, gym_classic, gym_mujoco).  "
             "Loads the saved policy from the experiment and runs it for "
             "--num-episodes episodes, reporting aggregate statistics.  "
             "For Atari, opens a human-visible game window automatically.  "
             "car_racing and the Gymnasium games play a fixed list of held-out seeds "
-            "and write the results to a JSON file.  No weight updates occur."
+            "and write the results to a JSON file.  TMNF drives the saved policy "
+            "with episode recording on and writes laps, results and a race trace "
+            "into a new eval_laps/ folder.  No weight updates occur."
         ),
     )
     mode_group.add_argument(
@@ -218,7 +220,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Number of evaluation episodes (used with --eval).  Default: 100 held-out "
-            "seeds for car_racing / gym_classic / gym_mujoco, 1 for SC2 and Atari."
+            "seeds for car_racing / gym_classic / gym_mujoco, 3 for TMNF, 1 for SC2 and Atari."
         ),
     )
     parser.add_argument(
@@ -228,14 +230,17 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help=(
             "Which SB3 model --eval loads: 'final' (default, the last resume checkpoint) or "
             "'best' (saved at the best single training episode), or 'mean' for the CMA-ES search "
-            "mean instead of its champion.  car_racing / gym_* only."
+            "mean instead of its champion.  tmnf / car_racing / gym_* only."
         ),
     )
     parser.add_argument(
         "--eval-output",
         default=None,
         metavar="PATH",
-        help="JSON file for --eval results (car_racing / gym_*; default <experiment>/results/eval_<model>.json).",
+        help=(
+            "JSON file for --eval results (tmnf / car_racing / gym_*; default "
+            "<experiment>/results/eval_<model>.json, for tmnf in its eval_laps/ folder)."
+        ),
     )
     parser.add_argument(
         "--bot-difficulty",
@@ -351,8 +356,8 @@ def main() -> None:
     if args.play and args.game != "sc2":
         raise SystemExit("--play is only supported with --game sc2")
 
-    if args.eval and args.game not in ("sc2", "atari", *SEEDED_EVAL_GAMES):
-        raise SystemExit(f"--eval is only supported with --game sc2, atari, {', '.join(SEEDED_EVAL_GAMES)}")
+    if args.eval and args.game not in ("tmnf", "sc2", "atari", *SEEDED_EVAL_GAMES):
+        raise SystemExit(f"--eval is only supported with --game tmnf, sc2, atari, {', '.join(SEEDED_EVAL_GAMES)}")
 
     if args.restore_discarded is not None:
         if args.re_initialize or args.bc or args.play or args.eval:
@@ -367,6 +372,11 @@ def main() -> None:
     if args.eval:
         if args.game in SEEDED_EVAL_GAMES:
             eval_saved_policy(GAME_ADAPTERS[args.game](), args)
+            return
+        if args.game == "tmnf":
+            from games.tmnf.eval import eval_tmnf
+
+            eval_tmnf(GAME_ADAPTERS[args.game](), args)
             return
         args.num_episodes = args.num_episodes or 1
         if args.game == "sc2":

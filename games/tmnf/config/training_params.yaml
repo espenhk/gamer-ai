@@ -33,6 +33,10 @@ record_trace_every_ticks: 10  # car position/rotation sample interval, 100 Hz ti
 record_chunk_episodes: 50     # episodes per compressed file
 record_max_mb: 500            # disk cap; older sampled chunks are thinned out first
 
+# Keep the fastest finished lap with its controls at every tick in
+# <experiment dir>/best_lap_trace.json.gz (independent of record_episodes).
+track_best_lap: true
+
 # Action windowing (issue #65) — act only every X game ticks instead of every tick.
 # Counted in game ticks, independent of `speed`.
 #

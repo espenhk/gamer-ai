@@ -93,6 +93,10 @@ def set_episode_time_limit(self, seconds: float) -> None:
     pass          # default: no-op
 ```
 
+`hold_saved_artifacts(held)` (default no-op) is for an env that writes files beside the saved
+policy (TMNF's best lap): with `--re-initialize` the framework holds it until the old policy has
+been moved to `discarded/`.
+
 Override both if your env supports a variable per-episode time limit.
 The limit is wall-clock seconds unless the env sets the class attribute
 `time_limit_in_game_seconds = True` (TMNF), in which case it is measured on

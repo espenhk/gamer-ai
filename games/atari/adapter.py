@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
-from games.atari.actions import DISCRETE_ACTIONS, io_encoding_for
+from games.atari.actions import (
+    DISCRETE_ACTIONS,
+    SCORE_HEAD_POLICY_TYPES,
+    io_encoding_for,
+    score_head_actions,
+)
 from games.atari.analytics import save_experiment_results
-from games.atari.env import make_env
+from games.atari.env import legal_action_count, make_env
 from games.atari.obs_spec import ATARI_OBS_SPEC
 
 
@@ -66,8 +71,11 @@ class AtariAdapter:
 
         map_name = track_override or training_params.get("map_name", "Pong-v5")
         render_mode = training_params.get("render_mode")
+        policy_type = training_params.get("policy_type", "hill_climbing")
         # None for the row-emitting policies, whose saved weights behave as before.
-        io_encoding = io_encoding_for(training_params.get("policy_type", "hill_climbing"))
+        io_encoding = io_encoding_for(policy_type)
+        score_head = policy_type in SCORE_HEAD_POLICY_TYPES
+        actions = score_head_actions(legal_action_count(map_name)) if score_head else DISCRETE_ACTIONS
 
         def _make_env():
             return make_env(
@@ -76,6 +84,7 @@ class AtariAdapter:
                 max_episode_time_s=training_params["in_game_episode_s"],
                 render_mode=render_mode,
                 row_actions=io_encoding is None,
+                centre_obs=score_head,
             )
 
         return GameSpec(
@@ -84,7 +93,7 @@ class AtariAdapter:
             make_env_fn=_make_env,
             obs_spec=ATARI_OBS_SPEC,
             head_names=["action"],
-            discrete_actions=DISCRETE_ACTIONS,
+            discrete_actions=actions,
             weights_file=weights_file,
             reward_config_file=reward_cfg_file,
             save_results_fn=save_experiment_results,

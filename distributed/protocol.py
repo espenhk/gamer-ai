@@ -29,6 +29,8 @@ class ComboSpec:
     """One grid-search combination, ready for a worker to execute."""
 
     name: str
+    # The track/map override of the grid (--track or the config's top-level track:),
+    # "" when there is none and training_params names the track/map.
     track: str
     training_params: dict[str, Any]
     reward_params: dict[str, Any]
@@ -39,6 +41,8 @@ class ComboSpec:
     # Filled in by the coordinator on dispatch; 0 / "" when not dispatched.
     attempt: int = 0
     run_id: str = ""
+    # What the coordinator's monitor shows as the track/map. Not sent to workers.
+    label: str = ""
 
 
 @dataclasses.dataclass
@@ -155,6 +159,7 @@ def experiment_from_dict(d: dict[str, Any]) -> Any:
 
 def combo_to_dict(spec: ComboSpec) -> dict[str, Any]:
     d = dataclasses.asdict(spec)
+    del d["label"]
     if spec.bc_files is None:
         del d["bc_files"]  # workers of an earlier version know no such field
     return d

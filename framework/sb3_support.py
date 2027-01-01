@@ -380,6 +380,7 @@ def run_sb3_loop(
     live_monitor: Any = None,
     log_stats_every_n_sims: int = 0,
     budget: RunBudget | None = None,
+    before_training: Callable[[], None] | None = None,
 ):
     """Drive an SB3-backed policy and return a GreedyLoopResult.
 
@@ -443,6 +444,8 @@ def run_sb3_loop(
             stop=stop,
         )
 
+        if before_training is not None:
+            before_training()  # the model is built: nothing below can refuse the run
         if remaining_timesteps > 0 and not budget.exhausted(already_done) and not stop.requested:
             model.learn(
                 total_timesteps=remaining_timesteps,

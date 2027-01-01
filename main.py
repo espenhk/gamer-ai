@@ -27,6 +27,7 @@ import logging
 import os
 import shutil
 import sys
+from functools import partial
 
 import yaml
 
@@ -34,7 +35,8 @@ from framework.env_loader import load_dotenv
 
 load_dotenv()
 
-from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy
+from framework.discard import DiscardError, discard_saved_policy, discarded_sets, restore_discarded
+from framework.evaluate import SEEDED_EVAL_GAMES, eval_saved_policy, resolve_experiment_dir
 from framework.game_adapter import GAME_ADAPTERS
 from framework.run_config import RunConfig
 from framework.training import train_rl
@@ -78,6 +80,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--no-interrupt",
         action="store_true",
         help="Skip all 'Press Enter' prompts and run all phases automatically",
+    )
+    parser.add_argument(
+        "--restore-discarded",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="SET",
+        help=(
+            "Put the saved policy in discarded/SET/ of the experiment back, moving the current one "
+            "into a new set, then exit.  Without SET, list the sets.  The experiment may be a name or "
+            "its directory.  Stop any run of the experiment first."
+        ),
     )
     parser.add_argument(
         "--re-initialize",
@@ -322,6 +336,12 @@ def main() -> None:
     if args.eval and args.game not in ("sc2", "atari", *SEEDED_EVAL_GAMES):
         raise SystemExit(f"--eval is only supported with --game sc2, atari, {', '.join(SEEDED_EVAL_GAMES)}")
 
+    if args.restore_discarded is not None:
+        if args.re_initialize or args.bc or args.play or args.eval:
+            raise SystemExit("--restore-discarded only restores: drop --re-initialize / --bc / --play / --eval")
+        _restore_discarded(GAME_ADAPTERS[args.game](), args)
+        return
+
     if args.play:
         _run_play_sc2(args)
         return
@@ -359,7 +379,6 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
 
     experiment_dir = adapter.experiment_dir(args.experiment, master_p, args.track)
     weights_file = f"{experiment_dir}/policy_weights.yaml"
-    trainer_state_file = f"{experiment_dir}/trainer_state.npz"
     reward_cfg_file = f"{experiment_dir}/reward_config.yaml"
     training_params_file = f"{experiment_dir}/training_params.yaml"
 
@@ -401,15 +420,6 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
     with open(reward_cfg_file, "w") as f:
         yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
 
-    re_initialize = args.re_initialize
-    if re_initialize:
-        if os.path.exists(trainer_state_file):
-            os.remove(trainer_state_file)
-            logger.info("Removed existing trainer state for re-initialization: %s", trainer_state_file)
-        if os.path.exists(weights_file):
-            os.remove(weights_file)
-            logger.info("Removed existing policy weights for re-initialization: %s", weights_file)
-
     game_spec = adapter.build_game_spec(
         args.experiment,
         experiment_dir,
@@ -424,8 +434,30 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
         probe=adapter.build_probe(p),
         warmup=adapter.build_warmup(p),
         no_interrupt=args.no_interrupt,
-        re_initialize=re_initialize,
+        re_initialize=args.re_initialize,
     )
+
+
+def _restore_discarded(adapter, args: argparse.Namespace) -> None:
+    """``--restore-discarded``: swap a discarded set back into the experiment."""
+    experiment_dir = resolve_experiment_dir(adapter, args.experiment, args.track)
+    weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
+    sets = discarded_sets(weights_file)
+    if not sets:
+        raise SystemExit(
+            f"No discarded/ sets in {experiment_dir}. A name is looked up under the game's master policy_type "
+            "and map; for a grid-search combination or another policy_type, pass the experiment directory "
+            "instead of the name."
+        )
+    if not args.restore_discarded:
+        raise SystemExit(f"Sets in {os.path.join(experiment_dir, 'discarded')}: {', '.join(sets)}")
+    try:
+        previous = restore_discarded(weights_file, args.restore_discarded)
+    except DiscardError as exc:
+        raise SystemExit(str(exc)) from exc
+    logger.info("Restored %s into %s", args.restore_discarded, experiment_dir)
+    if previous is not None:
+        logger.info("The policy that was there is now in %s", previous)
 
 
 # ======================================================================
@@ -544,6 +576,10 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
             training_params=p,
             race=race,
             max_replays=p.get("bc_max_replays"),
+            # BC writes over the saved policy: with --re-initialize it is moved aside first.
+            before_save=partial(discard_saved_policy, f"{experiment_dir}/policy_weights.yaml")
+            if args.re_initialize
+            else None,
         )
     except ValueError as exc:
         # Adapter/orchestrator validation errors (missing --replay-dir,

@@ -118,7 +118,7 @@ The pixel observation (`pov`, 64×64×3) is available from the underlying MineRL
 
 All keys not listed default to `0` (or `"none"` for craft/equip/place slots).
 
-**Saved models from before issue #682 are refused.** Both the action bins and the observation scaling changed, so an old champion would not behave as trained. Training it again under the same name raises a `ValueError`; use a new experiment name or `--re-initialize`.
+**Saved models from before issue #682 are refused.** Both the action bins and the observation scaling changed, so an old champion would not behave as trained. Training it again under the same name raises a `ValueError`; use a new experiment name or `--re-initialize`, which moves the old policy, SB3 checkpoint included, to `discarded/` ([details](../../README.md#starting-over---re-initialize)).
 
 ---
 

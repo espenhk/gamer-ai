@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import logging
 import os
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 import numpy as np
@@ -445,6 +446,7 @@ def run_alphazero_loop(
     warmup_steps: int = 0,
     live_monitor: Any = None,
     log_stats_every_n_sims: int = 0,
+    before_training: Callable[[], None] | None = None,
 ):
     """Self-play AlphaZero training. ``n_sims`` = number of self-play games."""
     from framework.analytics import GreedySimResult
@@ -458,6 +460,8 @@ def run_alphazero_loop(
             f"alphazero_mcts requires a cloneable env (clone() or copy.deepcopy). Cloning failed: {exc}"
         ) from exc
 
+    if before_training is not None:
+        before_training()
     net = policy._net
     rng = np.random.default_rng(policy._seed)
     mcts = _MCTS(

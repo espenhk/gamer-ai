@@ -316,7 +316,8 @@ def test_re_initialize_moves_old_weights_aside_and_tags_the_new_record(tmp_path)
     spec, _ = build_game_spec("atari", tmp_path, "genetic")
     _write_old_folder(tmp_path, spec, "untagged")
     check_or_record_obs_fingerprint(spec.weights_file, spec.obs_spec, re_initialize=True, io_encoding=spec.io_encoding)
-    assert (tmp_path / "discarded" / "policy_weights.yaml").exists()
+    [made] = (tmp_path / "discarded").iterdir()
+    assert (made / "policy_weights.yaml").exists()
     record = json.loads((tmp_path / "policy_weights_obs_scales.json").read_text())
     assert record["io_encoding"] == IO_ENCODING
 

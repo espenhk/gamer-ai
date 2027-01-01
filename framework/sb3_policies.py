@@ -219,14 +219,15 @@ class _SB3Policy(BasePolicy):
         # throw away in-progress training on the routine relaunch that
         # follows any crash/restart (issue: --re-initialize logically
         # contradicts resuming a checkpoint that exists precisely to be
-        # resumed). If you genuinely want to discard it, delete the
-        # `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` files (or the
-        # whole experiment directory) rather than relying on this flag.
-        if re_initialize and has_checkpoint:
+        # resumed). If you genuinely want to start over, move the
+        # `*_sb3_checkpoint.zip` / `*_sb3_replay_buffer.pkl` files away
+        # rather than relying on this flag.
+        # train_rl sets _start_over when the checkpoint cannot be resumed (refused io_encoding).
+        if re_initialize and has_checkpoint and not (policy_params or {}).get("_start_over"):
             logger.warning(
                 "[%s] --re-initialize requested but a crash-safe checkpoint exists at %s; "
-                "resuming from it instead. Delete the checkpoint (and replay buffer) files "
-                "manually if you actually want to discard this run's progress.",
+                "resuming from it instead. Move the checkpoint (and replay buffer) files away "
+                "by hand if you actually want to start this run over.",
                 cls.__name__,
                 checkpoint_path,
             )

@@ -39,7 +39,7 @@ from framework.analytics import (
 from framework.evaluate import check_training_seed
 from framework.fsio import atomic_path
 from framework.live_monitor import make_live_monitor
-from framework.obs_fingerprint import check_or_record_obs_fingerprint
+from framework.obs_fingerprint import check_or_record_obs_fingerprint, starts_over
 from framework.obs_spec import ObsSpec
 from framework.policies import (
     LINEAR_OUTPUT_KEYS,
@@ -2579,7 +2579,33 @@ def train_rl(
         raise ValueError(f"policy_params {list(LINEAR_OUTPUT_KEYS)} are not applied by the probe/cold-start phase")
 
     check_training_seed(game_name, policy_params)
-    check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=io_encoding)
+    # With re_initialize the saved policy is moved aside, but only once everything that can
+    # refuse the run has passed: start_over() below, called just before the first write.
+    starting_over = (
+        re_initialize
+        and bool(weights_file)
+        and starts_over(
+            weights_file,
+            io_encoding=io_encoding,
+            resumes_checkpoint=not cold_start and _preflight_cls.LOOP_TYPE == "sb3",
+        )
+    )
+    if not starting_over:
+        check_or_record_obs_fingerprint(weights_file, obs_spec, re_initialize=re_initialize, io_encoding=io_encoding)
+    move_pending = starting_over
+
+    def start_over(policy: Any = None) -> None:
+        """The one place every entry point moves the old policy into ``discarded/``."""
+        nonlocal move_pending
+        if not move_pending:
+            return
+        move_pending = False
+        check_or_record_obs_fingerprint(
+            weights_file, obs_spec, re_initialize=True, io_encoding=io_encoding, resumes_checkpoint=False
+        )
+        # A linear policy holds its first weights back while the old file is still there.
+        if isinstance(policy, WeightedLinearPolicy) and not os.path.exists(weights_file):
+            policy.save(weights_file)
 
     if cold_start and not no_interrupt:
         input("\n  [PROBE PHASE]  Press Enter to connect and start probe runs...")
@@ -2610,6 +2636,7 @@ def train_rl(
         if not no_interrupt:
             input("\n  [COLD-START SEARCH]  Press Enter to start random-restart search...")
         time.sleep(1)
+        start_over()
         cold: ColdStartPhaseResult = _cold_start_search(
             env,
             obs_spec,
@@ -2639,7 +2666,11 @@ def train_rl(
             head_names=head_names,
             discrete_actions=discrete_actions,
             weights_file=load_from,
-            policy_params={**policy_params, "_mutation_scale_fallback": mutation_scale},
+            policy_params={
+                **policy_params,
+                "_mutation_scale_fallback": mutation_scale,
+                **({"_start_over": True} if starting_over else {}),
+            },
             re_initialize=re_initialize,
             game_name=game_name,
         )
@@ -2674,7 +2705,8 @@ def train_rl(
 
     loop_type = best_policy.LOOP_TYPE
 
-    budget = RunBudget.from_env()
+    # Starting over: the old progress record is about to be moved aside, so do not count on from it.
+    budget = RunBudget.from_env(fresh=starting_over)
     if budget.active and budget.done:
         logger.info("Continuing from iteration %d (best reward %+.1f)", budget.done, budget.best_reward)
 
@@ -2717,6 +2749,8 @@ def train_rl(
     )
 
     try:
+        if loop_type in ("hill_climbing", "q_learning", "cmaes", "genetic"):
+            start_over(best_policy)  # the SB3 and AlphaZero loops call it after their own checks
         if loop_type == "hill_climbing":
             loop: GreedyLoopResult = _greedy_loop(
                 env=env,
@@ -2789,12 +2823,14 @@ def train_rl(
                 patience=patience,
                 log_stats_every_n_sims=log_stats_every_n_sims,
                 budget=budget,
+                before_training=start_over,
                 **kw,
             )
         elif loop_type == "alphazero":
             from framework.alphazero import run_alphazero_loop
 
             loop = run_alphazero_loop(
+                before_training=start_over,
                 env=env,
                 policy=best_policy,
                 n_sims=n_sims,

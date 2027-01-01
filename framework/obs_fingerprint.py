@@ -8,9 +8,9 @@ The sidecar describes where the training *started*.  It is written only when a
 run begins without saved weights, never refreshed on resume, so weights that
 were trained under other scales keep warning, and weights that predate the
 sidecar are never stamped with scales they may not have been trained under.
-For the same reason a re-initialized run moves the weights it ignores into
-``discarded/`` before it writes a new sidecar: a run that stops before saving
-must not leave old weights next to a current record.
+For the same reason a re-initialized run moves the saved policy into
+``discarded/`` (:mod:`framework.discard`) before it writes a new sidecar: a run
+that stops before saving must not leave old weights next to a current record.
 
 A game can also tag the record with an ``io_encoding``.  Saved weights without
 that tag are refused, not just warned about: they would load and then act
@@ -25,6 +25,7 @@ import os
 
 import numpy as np
 
+from framework.discard import discard_saved_policy
 from framework.fsio import atomic_path
 from framework.obs_spec import ObsSpec
 
@@ -50,32 +51,6 @@ def _saved_model_paths(weights_file: str) -> list[str]:
         base + "_sb3_model.zip",
         base + "_sb3_checkpoint.zip",
     ]
-
-
-def _discard_saved_weights(weights_file: str) -> bool:
-    """Move saved weights and trainer state into ``discarded/`` beside them.
-
-    One generation is kept (the next re-initialize overwrites it).  Returns
-    False if a file could not be moved.
-    """
-    root = os.path.dirname(weights_file) or "."
-    state = [
-        os.path.join(root, "trainer_state.npz"),
-        os.path.join(root, "resume", "trainer_state.npz"),
-        os.path.join(root, "es_theta.npy"),
-    ]
-    for path in _saved_model_paths(weights_file) + state:
-        if not os.path.exists(path):
-            continue
-        target = os.path.join(root, "discarded", os.path.relpath(path, root))
-        try:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            os.replace(path, target)
-        except OSError as exc:
-            logger.warning("Could not move %s aside for re-initialization: %s", path, exc)
-            return False
-        logger.info("Re-initializing: moved %s to %s", path, target)
-    return True
 
 
 def write_obs_fingerprint(weights_file: str, obs_spec: ObsSpec, *, io_encoding: str | None = None) -> None:
@@ -175,29 +150,46 @@ def check_io_encoding(weights_file: str, io_encoding: str) -> None:
     raise ValueError(
         f"Cannot load the saved model for {weights_file}: this game now encodes observations and actions "
         f"differently ({io_encoding!r}, the saved run has {saved!r}), so it would not behave as trained. "
-        "Train under a new experiment name, or pass --re-initialize (old weights are moved to discarded/; "
-        "an SB3 crash checkpoint has to be deleted by hand). See CHANGELOG.md."
+        "Train under a new experiment name, or pass --re-initialize (the saved policy is moved to "
+        "discarded/<timestamp>/ in the experiment directory, SB3 checkpoint included). See CHANGELOG.md."
     )
 
 
+def starts_over(weights_file: str, *, io_encoding: str | None, resumes_checkpoint: bool) -> bool:
+    """Whether ``--re-initialize`` moves the saved policy aside.
+
+    Not when an SB3 policy (*resumes_checkpoint*) has a crash checkpoint it can
+    resume.  A checkpoint refused for its *io_encoding* can never be resumed.
+    """
+    if not (resumes_checkpoint and os.path.exists(os.path.splitext(weights_file)[0] + "_sb3_checkpoint.zip")):
+        return True
+    return io_encoding is not None and read_io_encoding(weights_file) != io_encoding
+
+
 def check_or_record_obs_fingerprint(
-    weights_file: str, obs_spec: ObsSpec, *, re_initialize: bool = False, io_encoding: str | None = None
+    weights_file: str,
+    obs_spec: ObsSpec,
+    *,
+    re_initialize: bool = False,
+    io_encoding: str | None = None,
+    resumes_checkpoint: bool = True,
 ) -> None:
     """Call before training: record the scales for a fresh run, else check them.
 
-    With ``re_initialize`` the ignored weights are moved aside first.  An SB3
-    crash checkpoint is resumed even then, so it stays, keeps its record and is
-    checked.
+    With ``re_initialize`` the saved policy is first moved into ``discarded/``,
+    unless :func:`starts_over` says its SB3 checkpoint is resumed: then it keeps
+    its record and is checked.
 
-    Raises ValueError if saved weights lack the game's *io_encoding*.
+    Raises ValueError if saved weights lack the game's *io_encoding*, and
+    :class:`framework.discard.DiscardError` if the saved policy cannot be moved.
     """
     if not weights_file:
         return
-    checkpoint = os.path.splitext(weights_file)[0] + "_sb3_checkpoint.zip"
-    has_saved = any(os.path.exists(p) for p in _saved_model_paths(weights_file))
-    if has_saved and (not re_initialize or os.path.exists(checkpoint)):
+    if re_initialize and starts_over(weights_file, io_encoding=io_encoding, resumes_checkpoint=resumes_checkpoint):
+        discard_saved_policy(weights_file)
+    elif any(os.path.exists(p) for p in _saved_model_paths(weights_file)):
         if io_encoding is not None:
             check_io_encoding(weights_file, io_encoding)
         check_obs_fingerprint(weights_file, obs_spec)
-    elif not re_initialize or _discard_saved_weights(weights_file):
-        write_obs_fingerprint(weights_file, obs_spec, io_encoding=io_encoding)
+        return
+    write_obs_fingerprint(weights_file, obs_spec, io_encoding=io_encoding)

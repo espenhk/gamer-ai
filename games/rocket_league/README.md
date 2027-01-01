@@ -105,7 +105,7 @@ scales.
 
 `epsilon_greedy`, `ucb_q`, `neural_dqn` and `reinforce` pick one of 21 rows of `DISCRETE_ACTIONS` (rows 15-20 cover pitch, yaw and roll).
 
-**Saved models from before issue #682 are refused.** The heads and the table changed, so training an old experiment again raises a `ValueError`; use a new experiment name or `--re-initialize`.
+**Saved models from before issue #682 are refused.** The heads and the table changed, so training an old experiment again raises a `ValueError`; use a new experiment name or `--re-initialize`, which moves the old policy to `discarded/` ([details](../../README.md#starting-over---re-initialize)).
 
 ---
 

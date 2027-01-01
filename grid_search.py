@@ -25,7 +25,6 @@ Results are written to experiments/<game>/<policy>/<map>/<base_name>/<params>/.
 from __future__ import annotations
 
 import argparse
-import importlib
 import itertools
 import json
 import logging
@@ -40,8 +39,11 @@ from typing import Any
 import yaml
 
 from framework.env_loader import load_dotenv
+from framework.experiment import POLICY_PARAM_MAP as _POLICY_PARAM_MAP  # noqa: F401 (re-export)
+from framework.experiment import build_policy_params as _build_policy_params
+from framework.experiment import saved_training_params
 from framework.obs_fingerprint import fingerprint_path
-from framework.policies import LINEAR_OUTPUT_KEYS, POLICY_REGISTRY, check_linear_output
+from framework.policies import LINEAR_OUTPUT_KEYS, check_linear_output
 
 load_dotenv()
 
@@ -247,94 +249,6 @@ _ABBREV = {
     "warm_start_model": "wsm",
     "warm_start_replay_buffer": "wsrb",
 }
-
-# Top-level training_params keys that should be forwarded into policy_params.
-# Allows grid axes like `epsilon: [0.5, 1.0]` without nesting inside policy_params.
-# mcts_c is renamed to c because that's what MCTSPolicy.from_cfg expects.
-_POLICY_PARAM_MAP = {
-    "hidden_sizes": "hidden_sizes",  # neural_net / reinforce / neural_dqn
-    "hidden_size": "hidden_size",  # lstm
-    "learning_rate": "learning_rate",  # reinforce / neural_dqn
-    "entropy_coeff": "entropy_coeff",  # reinforce
-    "baseline": "baseline",  # reinforce
-    "batch_size": "batch_size",  # neural_dqn
-    "target_update_freq": "target_update_freq",  # neural_dqn
-    "epsilon_decay_steps": "epsilon_decay_steps",  # neural_dqn
-    "double_dqn": "double_dqn",  # neural_dqn (v0.3.1)
-    "dueling": "dueling",  # neural_dqn (v0.3.1)
-    "huber_loss": "huber_loss",  # neural_dqn (v0.3.1)
-    "huber_kappa": "huber_kappa",  # neural_dqn (v0.3.1)
-    "max_grad_norm": "max_grad_norm",  # neural_dqn (v0.3.1)
-    "epsilon": "epsilon",  # epsilon_greedy
-    "epsilon_decay": "epsilon_decay",  # epsilon_greedy
-    "epsilon_min": "epsilon_min",  # epsilon_greedy
-    "alpha": "alpha",  # epsilon_greedy / mcts
-    "gamma": "gamma",  # epsilon_greedy / mcts / neural_dqn / reinforce
-    "n_bins": "n_bins",  # epsilon_greedy / mcts
-    "mcts_c": "c",  # mcts (renamed)
-    "population_size": "population_size",  # genetic / cmaes / lstm
-    "elite_k": "elite_k",  # genetic
-    "mutation_scale": "mutation_scale",  # genetic (sc2_genetic / genetic)
-    "mutation_share": "mutation_share",  # genetic (sc2_genetic / genetic)
-    "initial_sigma": "initial_sigma",  # cmaes
-    "covariance": "covariance",  # cmaes
-    "eval_episodes": "eval_episodes",  # genetic / cmaes
-}
-
-# Guard against silent regressions when adding or editing promoted top-level
-# training_params keys. If one of these entries is removed or renamed
-# incorrectly, grid configs can silently fall back to policy defaults.
-_EXPECTED_POLICY_PARAM_MAP = {
-    "hidden_sizes": "hidden_sizes",
-    "hidden_size": "hidden_size",
-    "learning_rate": "learning_rate",
-    "entropy_coeff": "entropy_coeff",
-    "baseline": "baseline",
-    "batch_size": "batch_size",
-    "target_update_freq": "target_update_freq",
-    "epsilon_decay_steps": "epsilon_decay_steps",
-    "epsilon": "epsilon",
-    "epsilon_decay": "epsilon_decay",
-    "epsilon_min": "epsilon_min",
-    "alpha": "alpha",
-    "gamma": "gamma",
-    "n_bins": "n_bins",
-    "mcts_c": "c",
-    "population_size": "population_size",
-    "elite_k": "elite_k",
-    "mutation_scale": "mutation_scale",
-    "mutation_share": "mutation_share",
-    "initial_sigma": "initial_sigma",
-    "covariance": "covariance",
-    "eval_episodes": "eval_episodes",
-    "double_dqn": "double_dqn",
-    "dueling": "dueling",
-    "huber_loss": "huber_loss",
-    "huber_kappa": "huber_kappa",
-    "max_grad_norm": "max_grad_norm",
-}
-
-
-def _validate_policy_param_map() -> None:
-    """Fail fast if promoted training_params keys are miswired.
-
-    This provides a lightweight regression check in environments where the
-    pure-logic promotion path is imported without the full training stack.
-    """
-    mismatches = {
-        src: (expected_dst, _POLICY_PARAM_MAP.get(src))
-        for src, expected_dst in _EXPECTED_POLICY_PARAM_MAP.items()
-        if _POLICY_PARAM_MAP.get(src) != expected_dst
-    }
-    if mismatches:
-        details = ", ".join(
-            f"{src}->{actual!r} (expected {expected!r})" for src, (expected, actual) in sorted(mismatches.items())
-        )
-        raise RuntimeError(f"Invalid _POLICY_PARAM_MAP entries: {details}")
-
-
-_validate_policy_param_map()
-
 
 # ---------------------------------------------------------------------------
 # BC warm-start helpers
@@ -710,54 +624,6 @@ def _extract_map_axis(training_spec: dict[str, Any]) -> tuple[str | None, list |
 
 
 # ---------------------------------------------------------------------------
-# Policy param helpers
-# ---------------------------------------------------------------------------
-
-
-def _only_the_training_loop_reads(policy_type: str, key: str) -> bool:
-    """True if *key* must stay out of *policy_type*'s policy_params.
-
-    That is ``mutation_scale`` for a hill-climbing policy without such a
-    parameter: the loop takes it from RunConfig.  Any other key that a policy
-    does not take is read by nothing, so it stays in and the policy refuses it.
-    """
-    if key != "mutation_scale":
-        return False
-    if policy_type.startswith("sc2_"):
-        # _run_local and the distributed worker build policy_params before the
-        # SC2 adapter has registered its policies.
-        importlib.import_module("games.sc2.sc2_policies")
-    cls = POLICY_REGISTRY.get(policy_type)
-    if cls is None or cls.LOOP_TYPE != "hill_climbing":
-        return False
-    # hill_climbing itself declares no parameters and accepts any key.
-    return bool(cls.VALID_POLICY_PARAMS) and key not in cls.VALID_POLICY_PARAMS
-
-
-def _build_policy_params(t: dict[str, Any]) -> dict[str, Any]:
-    """
-    Build the policy_params dict for train_rl from a training combo.
-
-    Policy-specific hyperparams can be specified in two ways in a grid config:
-      1. Nested:   policy_params: {epsilon: 0.5}  (passes through as-is)
-      2. Top-level: epsilon: 0.5                  (promoted via _POLICY_PARAM_MAP)
-
-    Top-level keys take precedence so that grid search axes like
-    `epsilon: [0.5, 1.0]` work without nesting inside policy_params.
-
-    A top-level ``mutation_scale`` is not promoted to a hill-climbing policy
-    without that parameter. Nested keys are passed through, and validated by
-    the policy.
-    """
-    params = dict(t.get("policy_params") or {})
-    policy_type = t.get("policy_type", "hill_climbing")
-    for tkey, pkey in _POLICY_PARAM_MAP.items():
-        if tkey in t and not _only_the_training_loop_reads(policy_type, pkey):
-            params[pkey] = t[tkey]
-    return params
-
-
-# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -774,20 +640,6 @@ def _check_saved_linear_weights(weights_file: str, t: dict[str, Any]) -> None:
         params = _build_policy_params(t)
         asked = {k: bool(params.get(k, False)) for k in LINEAR_OUTPUT_KEYS}
         check_linear_output(cfg, **asked, source=weights_file)
-
-
-def _saved_training_params(t: dict[str, Any]) -> dict[str, Any]:
-    """*t* as written to an experiment's ``training_params.yaml``.
-
-    ``main.py`` (resume, ``--eval``) reads ``policy_params`` only, and a CMA-ES
-    trainer state does not load under the other ``covariance``, so a top-level
-    ``covariance`` (a grid axis) is saved under ``policy_params``.
-    """
-    if "covariance" not in t:
-        return t
-    saved = {k: v for k, v in t.items() if k != "covariance"}
-    saved["policy_params"] = {**(t.get("policy_params") or {}), "covariance": t["covariance"]}
-    return saved
 
 
 def _setup_experiment_dir(
@@ -820,7 +672,7 @@ def _setup_experiment_dir(
     with open(reward_cfg_file, "w") as f:
         yaml.dump(reward_cfg, f, default_flow_style=False, sort_keys=False)
     with open(training_params_file, "w") as f:
-        yaml.dump(_saved_training_params(t), f, default_flow_style=False, sort_keys=False)
+        yaml.dump(saved_training_params(t), f, default_flow_style=False, sort_keys=False)
 
     return experiment_dir, weights_file, reward_cfg_file
 

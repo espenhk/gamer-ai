@@ -777,8 +777,8 @@ def test_restore_by_directory_of_a_grid_combination(monkeypatch, caplog):
         monkeypatch.setattr(sys, "argv", ["main.py", *args, "--game", "gym_classic", "--restore-discarded"])
         main.main()
 
-    with pytest.raises(SystemExit, match="pass the experiment directory"):
-        restore("gs/n2")  # the name resolves under the master config's policy_type
+    with pytest.raises(SystemExit, match=f"Sets in .*{made.name}"):
+        restore("gs/n2")  # found under cmaes, not the master config's policy_type (issue #697)
     with pytest.raises(SystemExit, match=f"Sets in .*{made.name}"):
         restore(str(directory))
     _run_args = ["main.py", str(directory), "--game", "gym_classic", "--restore-discarded", made.name]

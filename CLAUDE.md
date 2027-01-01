@@ -125,7 +125,8 @@ gamer-ai/
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml
 ├── framework/              # Game-agnostic training loop, obs spec, analytics, base policies,
-│                           #   game_adapter registry, parallel_eval, version, gym_support (shared Gymnasium-family helpers)
+│                           #   game_adapter registry, experiment (folder lookup, promoted keys),
+│                           #   parallel_eval, version, gym_support (shared Gymnasium-family helpers)
 ├── games/                  # Per-game integrations; each holds its own config/ master files
 │   ├── tmnf/               # TMNF-specific env, reward, lidar, steering, policies, clients/, tracks/, replays/, runs/, tools/
 │   ├── torcs/              # TORCS racing simulator integration
@@ -171,6 +172,14 @@ python grid_search.py games/sc2/config/grid_search_template.yaml [--no-interrupt
 # Tests
 python -m pytest tests/
 ```
+
+Every entry point that takes an experiment takes a name or a directory
+(`framework/experiment.py::find_experiment`). A name is looked up under every
+`policy_type` and track of the game: one match is used (and logged), several or
+a grid-search base folder are refused and listed, none starts a new run under the
+master config's `policy_type`. Saved experiments hold top-level policy settings
+(`POLICY_PARAM_MAP`) under `policy_params` too; `load_training_params` is the one
+reader of an experiment's `training_params.yaml` for entry points.
 
 First run with new name: `experiments/<track>/<name>/` created, both
 master configs copied in from `games/<game>/config/`. Edit experiment

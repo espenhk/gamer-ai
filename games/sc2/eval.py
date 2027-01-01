@@ -86,30 +86,25 @@ def eval_sc2(experiment_name: str, args: argparse.Namespace) -> None:
         ``--track``, ``--num-episodes``, ``--bot-difficulty``,
         ``--eval-speed``.
     """
+    from framework.experiment import ExperimentLookupError, find_experiment, load_training_params
     from framework.policies import start_evaluation
     from games.sc2.adapter import SC2Adapter
     from games.sc2.play import _load_champion_policy
 
     adapter = SC2Adapter()
-    master_cfg = os.path.join(adapter.config_dir, "training_params.yaml")
-    with open(master_cfg) as f:
-        master_p = yaml.safe_load(f)
-
-    track_override = getattr(args, "track", None)
-    experiment_dir = adapter.experiment_dir(experiment_name, master_p, track_override)
+    try:
+        found = find_experiment(adapter, experiment_name, getattr(args, "track", None), must_exist=True)
+    except ExperimentLookupError as exc:
+        raise SystemExit(f"{exc}\nTrain the agent first:  python main.py {experiment_name} --game sc2") from exc
+    experiment_dir, track_override = found.path, found.track
     training_params_file = os.path.join(experiment_dir, "training_params.yaml")
     reward_cfg_file = os.path.join(experiment_dir, "reward_config.yaml")
     weights_file = os.path.join(experiment_dir, "policy_weights.yaml")
 
-    if not os.path.isdir(experiment_dir):
-        raise SystemExit(
-            f"Experiment directory not found: {experiment_dir}\n"
-            f"Train the agent first:  python main.py {experiment_name} --game sc2"
-        )
-
-    p = master_p
     if os.path.exists(training_params_file):
-        with open(training_params_file) as f:
+        p = load_training_params(training_params_file)
+    else:
+        with open(os.path.join(adapter.config_dir, "training_params.yaml")) as f:
             p = yaml.safe_load(f)
 
     # Load reward config (needed for shaped reward, consistent with training).

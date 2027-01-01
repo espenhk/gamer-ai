@@ -116,7 +116,7 @@ def _make_fake_s2api():
 _pysc2_pkg, _run_configs_mod, _features_mod = _make_fake_pysc2()
 _s2_pkg, _sc2_api_mod = _make_fake_s2api()
 
-from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC, get_spec
 from games.sc2.replay_bc import (
     _parse_replay_info,
     _pick_best_action,
@@ -489,6 +489,26 @@ class TestPickBestAction(unittest.TestCase):
         result = _pick_best_action(calls, "first_non_noop")
         self.assertEqual(result.function, 0)
 
+    def _pick(self, *fn_ids):
+        # PySC2's own ids: no_op, move_camera, select_control_group, select_army, Move_screen, Move_minimap.
+        real = {0: 0, 7: 1, 331: 2, 332: 11}
+        with patch("games.sc2.client._get_pysc2_id_to_fn_idx", return_value=real):
+            return _pick_best_action([_FakeFunctionCall(i) for i in fn_ids], "first_non_noop").function
+
+    def test_actions_outside_the_action_set_are_passed_over(self):
+        self.assertEqual(self._pick(4, 331), 331)
+        self.assertEqual(self._pick(0, 4, 7), 7)
+        self.assertEqual(self._pick(331, 1), 331)
+
+    def test_screen_action_after_a_camera_move_is_skipped(self):
+        """Its coordinates belong to the new camera; the observation shows the old one."""
+        self.assertEqual(self._pick(1, 331), 1)  # move_camera maps to nothing, so the step is dropped
+        self.assertEqual(self._pick(1, 4, 331, 7), 1)
+
+    def test_camera_move_does_not_affect_actions_without_screen_coordinates(self):
+        self.assertEqual(self._pick(1, 7), 7)
+        self.assertEqual(self._pick(1, 332), 332)
+
     def test_single_action_returned_regardless_of_strategy(self):
         calls = [_FakeFunctionCall(5)]
         self.assertEqual(_pick_best_action(calls, "first_non_noop").function, 5)
@@ -509,10 +529,12 @@ class TestReplayObservations(unittest.TestCase):
     def tearDown(self):
         _reset_fakes()
 
-    def _run(self, obs_dicts, actions_per_step, *, winner_pid=1, races=None, player_id="winner", screen_size=64):
+    def _run(
+        self, obs_dicts, actions_per_step, *, winner_pid=1, races=None, player_id="winner", screen_size=64, spec=None
+    ):
         if races is None:
             races = {1: 1, 2: 3}
-        spec = SC2_MINIGAME_OBS_SPEC
+        spec = spec or SC2_MINIGAME_OBS_SPEC
         info = _fake_replay_info(winner_pid=winner_pid, races=races)
         ctrl = _build_mock_controller(info, obs_dicts, actions_per_step)
         rc = _patch_run_config(ctrl)
@@ -546,6 +568,18 @@ class TestReplayObservations(unittest.TestCase):
         actions = [[move], [], [_FakeFunctionCall(1)]]
         pairs, _ = self._run(obs_dicts, actions)
         self.assertEqual([(float(o[minerals]), int(a[0])) for o, a in pairs], [(0.0, 2), (200.0, 1)])
+
+    def test_observation_has_the_action_that_led_to_it_as_last_action(self):
+        spec = get_spec("MoveToBeacon", preset="rich")
+        move = _FakeFunctionCall(2, [[0], [10, 10]])
+        # After an action, after an idle step, after a skipped (unknown) action, then one to pair with.
+        actions = [[move], [], [_FakeFunctionCall(9999)], [move]]
+        pairs, _ = self._run([{} for _ in actions] + [{}], actions + [[move]], spec=spec)
+
+        last = [i for i, name in enumerate(spec.names) if name.startswith("last_fn_")]
+        seen = [[spec.names[i] for i in last if obs[i]] for obs, _ in pairs]
+        # Pairs: before the first move (no action yet), after it, and the two after no usable action.
+        self.assertEqual(seen, [["last_fn_0"], ["last_fn_0"], ["last_fn_2"]])
 
     def test_action_shape_and_dtype(self):
         obs_dicts = [{}]

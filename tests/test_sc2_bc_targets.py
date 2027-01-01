@@ -20,6 +20,7 @@ import yaml
 
 import grid_search
 import main
+from framework.discard import discard_saved_policy
 from framework.experiment import new_training_params
 from framework.game_adapter import GAME_ADAPTERS
 from framework.training import _make_policy
@@ -168,6 +169,64 @@ def test_track_chooses_the_observation_of_the_clone_as_it_does_for_training():
     policy, game = _training_policy(track="Simple64")
     assert game.obs_spec.dim == 46 == np.asarray(saved["trunk_weights"][0]).shape[1]
     assert policy._trunk_w[0].shape[1] == 46
+
+
+@pytest.mark.parametrize(("bc_step_mul", "read_at"), [(None, 8), (2, 2)])
+def test_replays_are_read_at_step_mul_unless_bc_step_mul_says_otherwise(bc_step_mul, read_at):
+    params = yaml.safe_load(Path("config/training_params.yaml").read_text())
+    assert params["bc_step_mul"] is None  # the shipped default
+    params.update(step_mul=8, **({"bc_step_mul": bc_step_mul} if bc_step_mul else {}))
+
+    with mock.patch("games.sc2.replay_bc.build_dataset") as build:
+        SC2BCAdapter().build_dataset("replays", "demos.npz", obs_spec=None, training_params=params)
+
+    assert build.call_args.kwargs["step_mul"] == read_at
+
+
+def test_starting_over_moves_the_summary_of_the_old_clone_aside():
+    _bc()
+    experiment = Path("experiments/sc2/sc2_genetic/MoveToBeacon/run")
+    summary = _summary(experiment)
+    del summary["extras"]["replay_extraction"]
+    (experiment / "bc_summary.json").write_text(json.dumps(summary))
+
+    moved = discard_saved_policy(str(experiment / "policy_weights.yaml"))
+
+    assert (Path(moved) / "bc_summary.json").exists()
+    assert stale_clone_warning(experiment) is None
+
+
+@pytest.mark.parametrize(
+    ("policy_type", "target"),
+    [(["sc2_genetic"], "sc2_genetic"), (["sc2_genetic", "sc2_cmaes"], "sc2_genetic"), (["sc2_lstm"], "sc2_lstm")],
+)
+def test_inline_grid_bc_takes_the_target_from_listed_policy_types(policy_type, target):
+    training_spec = {"policy_type": policy_type, "map_name": "MoveToBeacon"}
+
+    with mock.patch("games.sc2.replay_bc.run") as bc_run:
+        bc_dir = grid_search._run_inline_bc({"replay_dir": "replays"}, _adapter(), "gs", training_spec, None, "sc2")
+
+    assert bc_run.call_args.kwargs["target"] == target
+    assert bc_dir == f"experiments/sc2/{policy_type[0]}/MoveToBeacon/gs__bc_warmstart"
+
+
+@pytest.mark.parametrize(
+    ("policy_type", "bc_target"),
+    [
+        (["sc2_genetic", "sc2_reinforce"], None),
+        (["sc2_hierarchical"], None),
+        (["sc2_genetic", "sc2_cmaes"], "sc2_reinforce"),
+    ],
+)
+def test_inline_grid_bc_refuses_before_cloning_when_no_target_serves_every_policy_type(policy_type, bc_target):
+    training_spec = {"policy_type": policy_type, "bc_target": bc_target, "map_name": "MoveToBeacon"}
+    before = _tree()
+
+    with mock.patch("games.sc2.replay_bc.run") as bc_run, pytest.raises(ValueError, match="one BC clone"):
+        grid_search._run_inline_bc({"replay_dir": "replays"}, _adapter(), "gs", training_spec, None, "sc2")
+
+    bc_run.assert_not_called()
+    assert _tree() == before
 
 
 @pytest.mark.parametrize("re_initialize", [False, True])

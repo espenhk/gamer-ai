@@ -173,6 +173,11 @@ def _scenario(tmp: str) -> None:
 
     run_configs.get = RunConfig
 
+    ids = {name: int(getattr(features.actions.FUNCTIONS, name).id) for name in ("move_camera", "select_control_group")}
+    assert ids["move_camera"] == replay_bc._MOVE_CAMERA_ID
+    calls = [features.actions.FunctionCall(ids["select_control_group"], []), features.actions.FunctionCall(7, [[0]])]
+    assert replay_bc._pick_best_action(calls, "first_non_noop") is calls[1]
+
     os.chdir(tmp)
     pathlib.Path("replays").mkdir()
     pathlib.Path("replays/game.SC2Replay").write_bytes(b"replay")

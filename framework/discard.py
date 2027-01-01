@@ -41,6 +41,11 @@ def _sidecar(weights_file: str) -> str:
     return os.path.splitext(weights_file)[0] + "_obs_scales.json"
 
 
+def _only_records(paths: list[str], weights_file: str) -> bool:
+    """True if *paths* hold nothing but records about a policy, none of the policy itself."""
+    return all(p == _sidecar(weights_file) or os.path.basename(p) == "bc_summary.json" for p in paths)
+
+
 def saved_policy_paths(weights_file: str) -> list[str]:
     """Every file that makes up the saved policy of *weights_file*, present or not."""
     root = os.path.dirname(weights_file) or "."
@@ -62,6 +67,7 @@ def saved_policy_paths(weights_file: str) -> list[str]:
         "run_progress.json",
         "best_lap_trace.json.gz",  # a game's fastest lap and its counters (TMNF, issue #723)
         "best_lap_state.json",
+        "bc_summary.json",  # says which BC clone the policy started from
     ]
     # resume/ holds the latest learner state of a q_learning run under a run budget.
     resume = [os.path.join("resume", name) for name in [*weights, "trainer_state.npz"]]
@@ -77,7 +83,7 @@ def check_movable(weights_file: str) -> None:
     """
     root = os.path.dirname(weights_file) or "."
     present = [p for p in saved_policy_paths(weights_file) if os.path.lexists(p)]
-    if all(p == _sidecar(weights_file) for p in present):
+    if _only_records(present, weights_file):
         return
     problems = [
         f"{p} is a symbolic link to {os.path.realpath(p)}: replace the link with a copy of that file, "
@@ -99,15 +105,15 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
     """Move the saved policy of *weights_file* into a new ``discarded/`` set.
 
     Each file is renamed, never copied.  Returns the set's directory, or None
-    when there is nothing to keep (the observation-scale record alone describes
-    no policy, and making a set for it would push a real one out).
+    when there is nothing to keep (the observation-scale record and the BC summary
+    describe no policy, and making a set for them would push a real one out).
 
     Raises :class:`DiscardError` if a file cannot be moved, after moving the
     others back, or, before moving any, as :func:`check_movable` does.
     """
     root = os.path.dirname(weights_file) or "."
     present = [p for p in saved_policy_paths(weights_file) if os.path.lexists(p)]
-    if all(p == _sidecar(weights_file) for p in present):
+    if _only_records(present, weights_file):
         return None
     check_movable(weights_file)
 

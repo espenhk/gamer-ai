@@ -227,6 +227,9 @@ def _resolve_player_id(player_id: int | str, winner_id: int) -> int:
     return pid
 
 
+_MOVE_CAMERA_ID = 1  # PySC2 function id; not in the action set
+
+
 def _pick_best_action(function_calls: list[Any], strategy: str) -> Any | None:
     """Select one FunctionCall from a per-step list.
 
@@ -235,8 +238,11 @@ def _pick_best_action(function_calls: list[Any], strategy: str) -> Any | None:
     function_calls:
         Non-empty list of PySC2 ``FunctionCall`` objects for this step.
     strategy:
-        ``"first_non_noop"`` — return the first non-no_op, falling back to
-        the first element when all are no_op.
+        ``"first_non_noop"`` — return the first call that maps to a function
+        other than no_op, falling back to the first element.  If the camera
+        moved before it and it takes screen coordinates, the camera move is
+        returned instead, so the step is skipped: the observation shows the
+        old camera.
         ``"first"`` — always return the first element regardless of type.
 
     Returns ``None`` when *function_calls* is empty.
@@ -245,10 +251,22 @@ def _pick_best_action(function_calls: list[Any], strategy: str) -> Any | None:
         return None
     if strategy == "first":
         return function_calls[0]
-    # "first_non_noop" (default): skip no_op (PySC2 fn id 0)
+    # "first_non_noop" (default)
+    from games.sc2.actions import FUNCTION_IDS, SPATIAL_FN_IDS
+    from games.sc2.client import _get_pysc2_id_to_fn_idx
+
+    fn_idx_of = _get_pysc2_id_to_fn_idx()
+    camera_move = None
     for fc in function_calls:
-        if int(fc.function) != 0:
-            return fc
+        fn_idx = fn_idx_of.get(int(fc.function))
+        if fn_idx is None:
+            if int(fc.function) == _MOVE_CAMERA_ID:
+                camera_move = fc
+            continue
+        if fn_idx == 0:
+            continue
+        on_screen = fn_idx in SPATIAL_FN_IDS and not FUNCTION_IDS[fn_idx].endswith("_minimap")
+        return camera_move if on_screen and camera_move is not None else fc
     return function_calls[0]
 
 

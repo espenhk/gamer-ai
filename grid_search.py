@@ -695,12 +695,12 @@ def _bc_file_hashes(bc_warmstart_dir: str) -> dict[str, str]:
 def _holds_only(weights_file: str, source_dir: str) -> bool:
     """True if every saved policy file beside *weights_file* is also in *source_dir*, byte for byte.
 
-    The observation-scale record alone describes no policy, so it is not compared.
+    The observation-scale record and the BC summary describe no policy, so they are not compared.
     """
     root = os.path.dirname(weights_file)
     record = fingerprint_path(weights_file)
     for path in saved_policy_paths(weights_file):
-        if path == record or not os.path.lexists(path):
+        if path == record or os.path.basename(path) == "bc_summary.json" or not os.path.lexists(path):
             continue
         source = os.path.join(source_dir, os.path.relpath(path, root))
         if os.path.islink(path) or not os.path.isfile(source) or not filecmp.cmp(path, source, shallow=False):
@@ -895,15 +895,15 @@ def _run_inline_bc(
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)
 
     # BC experiment dir is a sibling of the per-combo experiment dirs.
-    policy_type = training_spec.get("policy_type", "sc2_genetic")
-    follows = isinstance(policy_type, str) and policy_type in _BC_COMPATIBLE_POLICY_TYPES
-    bc_target = (
-        bc_cfg.get("bc_target")
-        or bc_cfg.get("target")
-        or training_spec.get("bc_target")
-        or (policy_type if follows else "sc2_reinforce")
-    )
-    summary_root = adapter.experiment_dir_root(training_spec, track_override)
+    listed = training_spec.get("policy_type") or "sc2_genetic"
+    policy_types = _distinct(listed if isinstance(listed, list) else [listed]) or ["sc2_genetic"]
+
+    def serves_all(target: str) -> bool:
+        return all(p in _BC_COMPATIBLE_POLICY_TYPES.get(target, ()) for p in policy_types)
+
+    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target")
+    bc_target = bc_target or next((p for p in policy_types if serves_all(p)), None)
+    summary_root = adapter.experiment_dir_root({**training_spec, "policy_type": policy_types[0]}, track_override)
     bc_dir = os.path.join(summary_root, f"{base_name}__bc_warmstart")
 
     # Skip if already completed.  sc2_cnn saves policy_weights.npz instead of
@@ -920,6 +920,13 @@ def _run_inline_bc(
         return bc_dir
 
     # Before anything is written: this refuses a grid that one clone cannot serve.
+    if bc_target is None or (bc_target in _BC_COMPATIBLE_POLICY_TYPES and not serves_all(bc_target)):
+        clone_name = "no target can" if bc_target is None else f"a {bc_target!r} clone cannot"
+        raise ValueError(
+            f"The grid has one BC clone, and {clone_name} serve all of policy_type "
+            f"{', '.join(map(repr, policy_types))}. Run one grid per policy_type, each with its own base_name, "
+            "or set a bc_target that every one of them can load."
+        )
     clone = _inline_clone_settings(bc_cfg, bc_target, training_spec)
     _check_bc_observations(obs_spec, bc_target, map_specs or [training_spec], track_override)
     os.makedirs(bc_dir, exist_ok=True)

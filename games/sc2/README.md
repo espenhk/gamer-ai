@@ -1421,10 +1421,15 @@ action. Where a replay cannot give that:
 
 - An order that changes nothing, such as `select_army` with the army already
   selected, is not recorded in a replay. Such a step is not cloned, and the next
-  observation of the `rich` preset does not have it as last action.
+  observation of the `rich` preset does not have it as last action: in two
+  scripted `MoveToBeacon` episodes read at the live `step_mul`, 8 of 33 and 5 of
+  13 `rich` pairs differed from live in the `last_fn_*` inputs only. With a
+  `bc_step_mul` finer than `step_mul` those inputs are almost always "no_op".
 - The `enable_belief` inputs and the two `spread_line` inputs are 0.
-- The replay is read every `bc_step_mul` ticks; of several actions in one such
-  window, one is kept.
+- The replay is read every `bc_step_mul` ticks (empty: `step_mul`). Of several
+  actions in one such window, the first in our action set other than `no_op` is
+  kept. A window is skipped if it has none, or if that one takes screen
+  coordinates and the camera moved before it.
 
 **Clones made before replay extraction version 2** (`replay_extraction` missing
 from `bc_summary.json`) were fitted with fog of war off, on the state after each

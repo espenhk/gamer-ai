@@ -28,6 +28,13 @@ formatting, internal refactors with no behaviour change — can be skipped.
   refuses a target the `policy_type` cannot load, before writing anything. Experiments copied from the
   old master config hold `bc_target: sc2_reinforce`: empty that key.
 - `--bc --track` fits on that map's observation.
+- **Changed default:** `bc_step_mul` is now empty in the SC2 master config and means `step_mul` (it was
+  1). Existing experiment copies keep their explicit `bc_step_mul: 1`.
+- Replay windows with several actions keep the first one in the action set (an unmapped one, such as
+  `select_control_group`, no longer drops the step). A screen action after a camera move is still skipped.
+- An inline grid `bc:` section takes the target from listed `policy_type` values and refuses, before
+  cloning, a grid that one clone cannot serve.
+- Moving a saved policy into `discarded/` now takes `bc_summary.json` with it.
 - SC2 policies raise on a saved weights file of another format instead of loading all-zero weights
   or starting a random policy over it.
 

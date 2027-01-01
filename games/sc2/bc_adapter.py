@@ -72,7 +72,7 @@ class SC2BCAdapter:
             obs_spec=obs_spec,
             player_id=player_id,
             race=race,
-            step_mul=training_params.get("bc_step_mul", training_params.get("step_mul", 1)),
+            step_mul=training_params.get("bc_step_mul") or training_params.get("step_mul", 1),
             screen_size=training_params.get("screen_size", 64),
             minimap_size=training_params.get("minimap_size", 64),
             max_replays=max_replays,

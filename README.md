@@ -152,7 +152,7 @@ or a directory.
 Every file of the saved policy is moved (renamed, not copied) into
 `<experiment>/discarded/<UTC timestamp>/`: the weights (`policy_weights.yaml`, `.npz`, Q-table),
 the CMA-ES mean, `trainer_state.npz`, `es_theta.npy`, `resume/`, SB3 model and checkpoint zips, the
-best-model score record, the replay buffer, `run_progress.json` and the observation-scale record. Your `training_params.yaml`,
+best-model score record, the replay buffer, `run_progress.json`, `bc_summary.json` and the observation-scale record. Your `training_params.yaml`,
 `reward_config.yaml`, `results/` and `replays/` stay where they are.
 
 The move happens just before the new run first writes. A run that is refused before that (a bad

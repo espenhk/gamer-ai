@@ -1631,7 +1631,7 @@ No SC2 binary. Training on the game with a subset is not tested.
   explicit int id with zero winner
 - `TestPickBestAction`: empty returns None; `"first"` returns first even if no_op; `"first_non_noop"` skips
   no_op; fallback to first when all no_op; single action returned regardless of strategy
-- `TestReplayObservations`: each action is paired with the observation before the one that lists it (issue #635); obs shape matches spec (float32, `[D]`); action shape+dtype `([4], float32)`;
+- `TestReplayObservations`: `last_fn_*` holds the action that led to the observation; `TestPickBestAction` also covers actions outside the action set and screen actions after a camera move; each action is paired with the observation before the one that lists it (issue #635); obs shape matches spec (float32, `[D]`); action shape+dtype `([4], float32)`;
   fn_idx preserved in action vector; temporal order preserved via monotonically increasing x-coord;
   steps with no actions skipped; `[no_op, Move_screen]` → `Move_screen` selected; unknown PySC2 fn_id
   skipped; `winner_id=0` falls back to player 1; explicit `player_id=2` overrides winner; `controller.step()`
@@ -1701,7 +1701,8 @@ No SC2 binary. Training on the game with a subset is not tested.
 - a target the `policy_type` cannot load, or a `policy_type` without cloning, is refused with and without `--re-initialize`, new experiment or existing, with the whole tree unchanged
 - a weights file of another format is refused and left as it is, for each SC2 policy
 - clones without the current `replay_extraction` are recognised; a run and a grid warm start warn
-- an inline grid `bc:` with no target follows `policy_type`
+- an inline grid `bc:` with no target follows `policy_type`, listed values included; one no clone can serve is refused before cloning
+- `bc_step_mul` empty means `step_mul`; moving a policy aside takes `bc_summary.json`
 - not tested: reading replays (the dataset is faked), and training after loading
 
 ### test_sc2_bc_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)

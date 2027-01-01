@@ -17,6 +17,22 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Changed — Q-table policies bin over the `ObsSpec` range; old Q-tables are refused (issue #679)
+
+- `epsilon_greedy` and `ucb_q` binned every feature over a fixed -3..3, while scaled observations
+  lie in about -1..1. At `n_bins: 3` only the sign was left, and features that are never negative
+  were constant: Atari RAM was one state, MountainCar two. Bins now cover -scale..+scale, and the
+  default `n_bins` is 4 (was 3), which keeps each feature's sign.
+- **Breaking:** a saved Q-table now records its state encoding and `n_bins`. Resuming, `--eval`,
+  `--play` or a BC warm start with a table from an older version (or a legacy `.pkl`), or with
+  another `n_bins`, is refused before anything is written. Train under a new experiment name, or
+  pass `--re-initialize` (the old policy is moved to `discarded/`). For a BC warm-start directory,
+  delete it so BC runs again.
+- `n_bins` below 2 is rejected. Inline grid BC takes `n_bins` from the grid's own value when
+  `bc.n_bins` is not set. The SC2 `epsilon_greedy` grid template sweeps `[3, 4, 6]`.
+- The tables can now hold many states where they held one. `max_states` (500,000) still caps them:
+  about 0.7 GB in memory on Atari and 1.7 GB on SC2's `rich` preset when full.
+
 ### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
 
 - A policy setting written at the top level of a grid config (`population_size`, `eval_episodes`,

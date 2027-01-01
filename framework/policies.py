@@ -33,6 +33,14 @@ logger = logging.getLogger(__name__)
 # states are evicted past it (#536).
 _MAX_QTABLE_ENTRIES = 500_000
 
+# Default bins per feature for the tabular policies.  Even, so that zero is a bin
+# edge and the sign of every feature is part of the state.
+DEFAULT_N_BINS = 4
+
+# Version of the state keys in ``*_qtable.npz``.  Bump it whenever _discretize_obs
+# maps an observation differently: older tables are then refused, not reinterpreted.
+QTABLE_STATE_ENCODING = 2
+
 
 def _qtable_path(yaml_path: str) -> str:
     base, _ = os.path.splitext(yaml_path)
@@ -48,14 +56,46 @@ def _pack_table(table: dict, width: int, dtype) -> tuple[np.ndarray, np.ndarray]
     return keys, vals
 
 
-def save_qtable_npz(path: str, q_table: dict, n_sa: dict, n_s: dict, n_actions: int) -> None:
-    """Write the three tabular-policy tables as a pickle-free ``.npz``."""
+def save_qtable_npz(
+    path: str, q_table: dict, n_sa: dict, n_s: dict, n_actions: int, *, n_bins: int | None = None
+) -> None:
+    """Write the three tabular-policy tables as a pickle-free ``.npz``.
+
+    *n_bins* says the keys come from :func:`_discretize_obs` with that many bins.
+    Without it the file records no state encoding and the policies refuse it.
+    """
     qk, qv = _pack_table(q_table, n_actions, np.float32)
     nk, nv = _pack_table(n_sa, n_actions, np.float32)
     sk, sv = _pack_table({k: [v] for k, v in n_s.items()}, 1, np.int64)
     tmp = path + ".tmp.npz"  # np.savez appends .npz unless already present
-    np.savez(tmp, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0])
+    binning = {} if n_bins is None else {"state_encoding": QTABLE_STATE_ENCODING, "n_bins": n_bins}
+    np.savez(tmp, q_keys=qk, q_vals=qv, n_sa_keys=nk, n_sa_vals=nv, n_s_keys=sk, n_s_vals=sv[:, 0], **binning)
     os.replace(tmp, path)
+
+
+_REFUSED_TABLE_ADVICE = (
+    "Train under a new experiment name, or pass --re-initialize (the saved policy is moved to "
+    "discarded/<timestamp>/ in the experiment directory). See CHANGELOG.md."
+)
+
+
+def check_qtable_binning(table_path: str, n_bins: int) -> None:
+    """Raise ValueError unless the keys in *table_path* are states as *n_bins* forms them today."""
+    with np.load(table_path, allow_pickle=False) as data:
+        encoding = int(data["state_encoding"]) if "state_encoding" in data.files else 1
+        saved_bins = int(data["n_bins"]) if "n_bins" in data.files else None
+    if encoding != QTABLE_STATE_ENCODING:
+        raise ValueError(
+            f"Cannot load the saved Q-table {table_path}: it forms states in another way than this version "
+            f"(state encoding {encoding}, now {QTABLE_STATE_ENCODING}), so its entries would be looked up under "
+            f"the wrong states. {_REFUSED_TABLE_ADVICE}"
+        )
+    if saved_bins != n_bins:
+        raise ValueError(
+            f"Cannot load the saved Q-table {table_path}: it was built with n_bins={saved_bins}, but "
+            f"n_bins={n_bins} is configured. Set n_bins: {saved_bins} in policy_params to continue it. "
+            f"{_REFUSED_TABLE_ADVICE}"
+        )
 
 
 def load_qtable_npz(path: str, n_actions: int | None = None) -> tuple[dict, dict, dict]:
@@ -652,12 +692,12 @@ def _discretize_obs(obs: np.ndarray, scales: np.ndarray, n_bins: int) -> tuple[i
     """
     Map a continuous observation vector to a discrete state key.
 
-    Each feature is normalised by *scales*, clipped to [-3, 3], then
-    mapped to one of *n_bins* integer buckets.  Returns a hashable tuple.
+    Each feature is divided by its ``ObsSpec`` scale, clipped to [-1, 1] (the
+    range the scales describe) and mapped to one of *n_bins* equal-width
+    buckets.  Returns a hashable tuple.
     """
-    norm = obs / scales
-    clipped = np.clip(norm, -3.0, 3.0)
-    bins = ((clipped + 3.0) / 6.0 * (n_bins - 1)).astype(np.int32)
+    clipped = np.clip(obs / scales, -1.0, 1.0)
+    bins = np.minimum((clipped + 1.0) * 0.5 * n_bins, n_bins - 1).astype(np.int32)
     return tuple(bins.tolist())
 
 
@@ -680,11 +720,13 @@ class QTablePolicy(BasePolicy):
         discrete_actions: np.ndarray,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        n_bins: int = 3,
+        n_bins: int = DEFAULT_N_BINS,
         max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
         if max_states < 2:
             raise ValueError(f"max_states must be >= 2, got {max_states}")
+        if n_bins < 2:
+            raise ValueError(f"n_bins must be >= 2, got {n_bins}")
         self._max_states = int(max_states)
         self._evictions = 0
         self._obs_spec = obs_spec
@@ -796,12 +838,13 @@ class QTablePolicy(BasePolicy):
     def save(self, path: str) -> None:
         super().save(path)
         table_path = _qtable_path(path)
-        save_qtable_npz(table_path, self._q_table, self._n_sa, self._n_s, self._n_actions)
+        save_qtable_npz(table_path, self._q_table, self._n_sa, self._n_s, self._n_actions, n_bins=self._n_bins)
         logger.info("Q-table saved: %d states → %s", len(self._q_table), table_path)
 
     def _load_table(self, path: str) -> None:
         table_path = _qtable_path(path)
         if os.path.exists(table_path):
+            check_qtable_binning(table_path, self._n_bins)
             self._q_table, self._n_sa, self._n_s = load_qtable_npz(table_path, self._n_actions)
             if len(self._q_table) > self._max_states:
                 logger.warning(
@@ -815,12 +858,9 @@ class QTablePolicy(BasePolicy):
             return
         legacy = os.path.splitext(table_path)[0] + ".pkl"
         if os.path.exists(legacy):
-            logger.warning(
-                "Found legacy Q-table %s but no %s; starting with an empty table. "
-                "Convert it once with: python scripts/migrate_qtable_pkl.py %s",
-                legacy,
-                table_path,
-                legacy,
+            raise ValueError(
+                f"Cannot load the legacy Q-table {legacy}: its states were formed another way than this version "
+                f"forms them. {_REFUSED_TABLE_ADVICE}"
             )
 
 
@@ -849,7 +889,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
         self,
         obs_spec: ObsSpec,
         discrete_actions: np.ndarray,
-        n_bins: int = 3,
+        n_bins: int = DEFAULT_N_BINS,
         epsilon: float = 1.0,
         epsilon_decay: float = 0.995,
         epsilon_min: float = 0.05,
@@ -903,7 +943,7 @@ class EpsilonGreedyPolicy(QTablePolicy):
         policy = cls(
             obs_spec=obs_spec,
             discrete_actions=discrete_actions,
-            n_bins=policy_params.get("n_bins", 3),
+            n_bins=policy_params.get("n_bins", DEFAULT_N_BINS),
             epsilon=epsilon,
             epsilon_decay=policy_params.get("epsilon_decay", 0.995),
             epsilon_min=policy_params.get("epsilon_min", 0.05),
@@ -947,7 +987,7 @@ class UCBQPolicy(QTablePolicy):
         c: float = 1.41,
         alpha: float = 0.1,
         gamma: float = 0.99,
-        n_bins: int = 3,
+        n_bins: int = DEFAULT_N_BINS,
         max_states: int = _MAX_QTABLE_ENTRIES,
     ) -> None:
         super().__init__(obs_spec, discrete_actions, alpha=alpha, gamma=gamma, n_bins=n_bins, max_states=max_states)
@@ -988,7 +1028,7 @@ class UCBQPolicy(QTablePolicy):
             c=policy_params.get("c", 1.41),
             alpha=policy_params.get("alpha", 0.1),
             gamma=policy_params.get("gamma", 0.99),
-            n_bins=policy_params.get("n_bins", 3),
+            n_bins=policy_params.get("n_bins", DEFAULT_N_BINS),
             max_states=policy_params.get("max_states", _MAX_QTABLE_ENTRIES),
         )
         if os.path.exists(weights_file) and not re_initialize:

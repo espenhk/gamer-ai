@@ -75,6 +75,7 @@ jobs:
               - 'tests/test_car_racing_evaluate.py'
               - 'tests/test_car_racing_render_skip.py'
               - 'tests/test_car_racing_policies.py'
+              - 'tests/test_car_racing_qtable.py'
               - 'tests/integration/test_convergence_smoke.py'
               - 'framework/**'
               - 'main.py'
@@ -204,6 +205,11 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m pytest tests/test_car_racing_policies.py -v -rs
+
+      - name: Run CarRacing Q-table state tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest tests/test_car_racing_qtable.py -v -rs
 
   # -----------------------------------------------------------------
   # Gymnasium classic control — pure Python, no external binary.  The

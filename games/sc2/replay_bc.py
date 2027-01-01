@@ -64,6 +64,7 @@ import numpy as np
 from framework.bc_io import load_dataset
 from framework.obs_fingerprint import write_obs_fingerprint
 from framework.obs_spec import ObsSpec
+from framework.policies import DEFAULT_N_BINS
 
 logger = logging.getLogger(__name__)
 
@@ -1435,7 +1436,7 @@ def fit_bc(
     bc_ignore_noop: bool = True,
     seed: int | None = None,
     n_channels: int = 1,
-    n_bins: int = 3,
+    n_bins: int = DEFAULT_N_BINS,
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
     covariance: str = "full",
@@ -1637,7 +1638,7 @@ def run(
     bc_ignore_noop: bool = True,
     seed: int | None = None,
     n_channels: int = 1,
-    n_bins: int = 3,
+    n_bins: int = DEFAULT_N_BINS,
     bc_lstm_hidden_size: int = 64,
     fn_subset: Any = None,
     covariance: str = "full",

@@ -79,11 +79,10 @@ def test_save_leaves_no_tmp_file(tmp_path):
     assert sorted(os.listdir(tmp_path)) == ["q.npz"]
 
 
-def test_legacy_pkl_only_warns(tmp_path, caplog):
+def test_legacy_pkl_is_refused(tmp_path):
     from framework.policies import EpsilonGreedyPolicy
 
     (tmp_path / "w_qtable.pkl").write_bytes(b"not read")
     policy = EpsilonGreedyPolicy.__new__(EpsilonGreedyPolicy)
-    with caplog.at_level("WARNING"):
+    with pytest.raises(ValueError, match=r"w_qtable\.pkl.*--re-initialize"):
         policy._load_table(str(tmp_path / "w.yaml"))
-    assert "migrate_qtable_pkl.py" in caplog.text and "w_qtable.pkl" in caplog.text

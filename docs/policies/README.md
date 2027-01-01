@@ -165,13 +165,11 @@ sampling. The output says which. Training is unaffected.
 
 The other policies act deterministically once loaded and print nothing.
 
-What a Q-table champion does depends on `n_bins`, because features are binned
-over -3..3. Features in 0..1 (all of Atari RAM, most of SC2) all fall in one bin
-with the default `n_bins: 3`, so the whole game is one state and the champion
-plays one constant action, the best of that row. A larger `n_bins` gives more
-states; a state that training never visited plays action row 0, and how often
-that happens depends on the game, `n_bins` and the amount of training. Atari
-`--eval` prints the share of such steps.
+What a Q-table champion does depends on how observations are binned into states
+([How states are formed](hyperparameters.md#how-states-are-formed)). A state
+that training never visited plays action row 0, and how often that happens
+depends on the game, `n_bins` and the amount of training. Atari `--eval` prints
+the share of such steps.
 
 Which command supports which policy is in the game READMEs: the held-out
 `--eval` of CarRacing and the Gymnasium games does not load DQN or Q-table

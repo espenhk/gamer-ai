@@ -13,6 +13,7 @@ import pathlib
 from typing import Any
 
 from framework.obs_spec import ObsSpec
+from framework.policies import DEFAULT_N_BINS
 
 SUPPORTED_TARGETS: tuple[str, ...] = (
     "sc2_reinforce",
@@ -128,7 +129,7 @@ class SC2BCAdapter:
             bc_ignore_noop=training_params.get("bc_ignore_noop", True),
             seed=training_params.get("seed"),
             n_channels=training_params.get("_n_channels", 1),
-            n_bins=settings.get("n_bins", 3),
+            n_bins=settings.get("n_bins", DEFAULT_N_BINS),
             # The BC-only key, else the sc2_lstm policy's own size.
             bc_lstm_hidden_size=training_params.get("bc_lstm_hidden_size") or settings.get("hidden_size", 64),
             fn_subset=pp.get("fn_subset"),

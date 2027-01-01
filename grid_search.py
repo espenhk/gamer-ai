@@ -43,7 +43,12 @@ from framework.experiment import POLICY_PARAM_MAP as _POLICY_PARAM_MAP  # noqa: 
 from framework.experiment import build_policy_params as _build_policy_params
 from framework.experiment import saved_training_params
 from framework.obs_fingerprint import fingerprint_path
-from framework.policies import LINEAR_OUTPUT_KEYS, check_linear_output
+from framework.policies import (
+    DEFAULT_N_BINS,
+    LINEAR_OUTPUT_KEYS,
+    check_linear_output,
+    check_qtable_binning,
+)
 
 load_dotenv()
 
@@ -322,6 +327,32 @@ def _validate_bc_warmstart_combos(
     return bc_target
 
 
+def _combo_n_bins(training_params: dict[str, Any]) -> int:
+    policy_params = training_params.get("policy_params") or {}
+    return training_params.get("n_bins", policy_params.get("n_bins", DEFAULT_N_BINS))
+
+
+def _base_n_bins(training_spec: dict[str, Any]) -> int:
+    """``n_bins`` for inline BC: the grid's own value unless it is swept."""
+    n_bins = _combo_n_bins(training_spec)
+    return DEFAULT_N_BINS if isinstance(n_bins, list) else n_bins
+
+
+def _check_bc_qtable(bc_warmstart_dir: str, combos: list[dict[str, Any]]) -> None:
+    """Refuse a BC Q-table that a combo could not load, before any combo is written."""
+    table = os.path.join(bc_warmstart_dir, "policy_weights_qtable.npz")
+    if not os.path.exists(table):
+        return
+    for n_bins in sorted({_combo_n_bins(c["training_params"]) for c in combos}):
+        try:
+            check_qtable_binning(table, n_bins)
+        except ValueError as exc:
+            raise ValueError(
+                f"{exc}\nThis is a BC warm-start table: delete {bc_warmstart_dir} to run BC again, "
+                "and sweep n_bins only at the value the BC run used (bc.n_bins)."
+            ) from exc
+
+
 def _copy_bc_weights(bc_warmstart_dir: str, experiment_dir: str) -> None:
     """Copy BC-trained weight files from *bc_warmstart_dir* into *experiment_dir*.
 
@@ -474,7 +505,7 @@ def _run_inline_bc(
         bc_ignore_noop=bc_ignore_noop,
         seed=bc_cfg.get("seed"),
         n_channels=bc_cfg.get("n_channels", 1),
-        n_bins=bc_cfg.get("n_bins", 3),
+        n_bins=bc_cfg.get("n_bins") or _base_n_bins(training_spec),
         bc_lstm_hidden_size=bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size", 64),
         hidden_sizes=bc_cfg.get("hidden_sizes"),
         fn_subset=(training_spec.get("policy_params") or {}).get("fn_subset"),
@@ -1035,6 +1066,8 @@ def _run_map_grid(
 
     if bc_warmstart_dir is not None:
         _validate_bc_warmstart_combos(bc_warmstart_dir, combos, names)
+        if not re_initialize:
+            _check_bc_qtable(bc_warmstart_dir, combos)
         logger.info("BC warm-start directory: %s", bc_warmstart_dir)
 
     if distribute:

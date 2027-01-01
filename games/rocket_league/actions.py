@@ -60,8 +60,9 @@ POLICY_HEADS: list[str] = [
     "handbrake",
 ]
 
-#: Tag for saved weights: the heads and the discrete table above (issue #682).
-IO_ENCODING = "rocket_league-paired-heads"
+#: Tag for saved weights: the heads and the discrete table above (issue #682) and
+#: the observation of ``games.rocket_league.obs_builder`` (issue #690).
+IO_ENCODING = "rocket_league-raw-obs"
 
 
 def decode_action(action: np.ndarray) -> np.ndarray:

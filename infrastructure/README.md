@@ -83,6 +83,13 @@ $env:TMNF_GRID_TOKEN = "mysharedtoken"
 poetry run python grid_search.py config/my_grid.yaml --game tmnf --distribute
 ```
 
+The worker VMs join only after step 4, which takes minutes. By default the
+coordinator also starts one local worker, and if that one exits it stops 30 s
+later, before any VM is back. When workers join later, add `--local-workers 0`
+(the coordinator then waits without a limit), or keep the local worker and add a
+larger `--worker-idle-timeout`, such as `1800`. See
+[`docs/distributed.md`](../docs/distributed.md).
+
 Note the coordinator's private IP address (visible in Azure Portal or
 `terraform output`).
 
@@ -92,12 +99,16 @@ Update `terraform.tfvars` with the coordinator's private IP and re-apply:
 
 ```hcl
 coordinator_ip = "10.0.0.5"
-worker_command = "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mysharedtoken --game tmnf --no-interrupt"
+worker_command = "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mysharedtoken --game tmnf --no-interrupt --max-failed-polls 0"
 ```
 
 ```sh
 terraform apply
 ```
+
+The boot task runs `worker_command` once per boot, so keep
+`--max-failed-polls 0`: without it a worker that finds no coordinator exits after
+about 5 minutes, and nothing starts it again until the next boot.
 
 Workers will pick up the new startup command on their next boot.  To trigger
 an immediate restart:
@@ -112,7 +123,7 @@ To switch from TMNF to SC2 (for example), update `terraform.tfvars`:
 
 ```hcl
 worker_game    = "sc2"
-worker_command = "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mysharedtoken --game sc2 --no-interrupt"
+worker_command = "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mysharedtoken --game sc2 --no-interrupt --max-failed-polls 0"
 ```
 
 Then `terraform apply` and restart the VMs.  Because all games were installed
@@ -125,7 +136,7 @@ on first boot, no additional installation time is needed.
 .\setup_and_run.ps1 -Game sc2
 
 # Setup + start a distributed worker for SC2:
-.\setup_and_run.ps1 -Game sc2 "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mytoken --game sc2 --no-interrupt"
+.\setup_and_run.ps1 -Game sc2 "python -m distributed.worker --coordinator http://10.0.0.5:5555 --token mytoken --game sc2 --no-interrupt --max-failed-polls 0"
 
 # Dry run to inspect what would be installed:
 .\setup_and_run.ps1 -Game torcs -DryRun

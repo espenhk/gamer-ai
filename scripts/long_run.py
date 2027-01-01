@@ -20,8 +20,9 @@ repository-relative paths; it must hand the run-budget variables
 (``framework/run_budget.py``) on to the trainer, stop it gracefully on SIGTERM
 within ``$GAMER_AI_STOP_WAIT_S`` seconds (``--stop-wait``), and exit with its status.
 
-Exit codes: 0 chunk finished (or nothing to do), 1 training failed, 2 the
-snapshot branch could not be read, 3 another runner owns the run, 4 the final
+Exit codes: 0 chunk finished (or nothing to do), 1 training failed, 2 nothing
+started (the snapshot branch could not be read, or the arguments or the local
+folder conflict with it), 3 another runner owns the run, 4 the final
 snapshot could not be pushed (this chunk exists only on this machine).
 """
 
@@ -53,6 +54,8 @@ sys.path.insert(0, str(REPO_ROOT))
 from framework import run_budget
 from framework.fsio import atomic_path
 from framework.snapshot import (
+    MANIFEST,
+    PAYLOAD,
     STATE_FILE,
     TEMP_PREFIX,
     GitSnapshotStore,
@@ -114,9 +117,11 @@ def read_state(exp_dir: Path) -> dict:
     return run_budget.read_progress(str(exp_dir / STATE_FILE))
 
 
-def write_state(exp_dir: Path, sha: str | None, pending: str | None = None, *, push_failed: bool = False) -> None:
+def write_state(
+    exp_dir: Path, sha: str | None, pending: str | None = None, *, push_failed: bool = False, branch: str | None = None
+) -> None:
     exp_dir.mkdir(parents=True, exist_ok=True)
-    state = {"snapshot_sha": sha, "pending_sha": pending, "push_failed": push_failed}
+    state = {"snapshot_sha": sha, "pending_sha": pending, "push_failed": push_failed, "branch": branch}
     with atomic_path(exp_dir / STATE_FILE) as tmp:
         Path(tmp).write_text(json.dumps(state), encoding="utf-8")
 
@@ -150,13 +155,180 @@ def restore_experiment(store: GitSnapshotStore, tip: str | None, exp_dir: Path) 
         shutil.rmtree(incoming, ignore_errors=True)
         exp_dir.parent.mkdir(parents=True, exist_ok=True)
         store.restore(tip, incoming)
+        write_state(incoming, tip, branch=store.branch)
         if exp_dir.exists():
             aside = exp_dir.with_name(f"{exp_dir.name}.pre-restore-{time.strftime('%Y%m%d-%H%M%S')}")
             exp_dir.rename(aside)
             logger.warning("local experiment differed from the snapshot; moved it to %s", aside)
         incoming.rename(exp_dir)
-        write_state(exp_dir, tip)
     return decision
+
+
+class Refusal(Exception):
+    """The arguments or this machine disagree with the snapshot; the message says what to do."""
+
+
+def _is_run_path(path: str) -> bool:
+    """True for ``experiments/<game>/<policy_type>/<track>/<name...>``."""
+    parts = path.split("/")
+    return len(parts) >= 5 and parts[0] == "experiments" and not {"", ".", ".."} & set(parts)
+
+
+def repo_path(exp_dir: Path) -> str | None:
+    """*exp_dir* (resolved) as the snapshot records it: relative to the repository, None outside it."""
+    for root, prefix in ((REPO_ROOT, ""), (REPO_ROOT / "experiments", "experiments")):  # the latter may be a link
+        with contextlib.suppress(ValueError):
+            path = (Path(prefix) / exp_dir.relative_to(root.resolve())).as_posix()
+            if _is_run_path(path):
+                return path
+    return None
+
+
+def _folder_label(adapter, track: str | None, params: dict | None = None) -> str:
+    return os.path.basename(adapter.experiment_dir_root(params or {}, track))
+
+
+def _stored_file(store: GitSnapshotStore, tip: str, files: dict, rel: str) -> bytes:
+    """*rel* of the snapshotted experiment, unpacked; empty if it is not stored."""
+    if rel not in files:
+        return b""
+    raw = store.read(tip, f"{PAYLOAD}/{rel}" + (".gz" if files[rel]["gzip"] else "")) or b""
+    while raw[:2] == b"\x1f\x8b":  # chunk files are gzipped before they are stored
+        raw = gzip.decompress(raw)
+    return raw
+
+
+def recorded_run(
+    store: GitSnapshotStore, tip: str, previous: dict, adapter, name: str | None, track: str | None
+) -> tuple[str | None, str | None]:
+    """``(experiment folder, --track override)`` of the run on the branch, None where nothing says.
+
+    A snapshot from before both were recorded is read from its chunk data, which
+    names the weights file and track; before the first finished chunk, the folder
+    of a *name* follows from the saved settings and *track*.
+    """
+    if "experiment_path" in previous:
+        path = previous["experiment_path"]
+        if path is not None and not _is_run_path(path):
+            raise Refusal(f"{store.branch} records an experiment folder that is not under experiments/: {path!r}")
+        return path, previous.get("track")
+    files = {e["path"]: e for e in store.read_json(tip, MANIFEST).get("files", [])}
+    params = yaml.safe_load(_stored_file(store, tip, files, "training_params.yaml")) or {}
+    chunks = sorted(rel for rel in files if rel.startswith(f"{CHUNK_DIR}/"))[-1:]
+    for rel in [f"results/{run_budget.CHUNK_DATA_NAME}", *chunks, "results/experiment_data.json"]:
+        try:
+            data = json.loads(_stored_file(store, tip, files, rel))
+            parts = str(data["weights_file"]).replace("\\", "/").split("/")[:-1]
+            path = "/".join(parts[len(parts) - 1 - parts[::-1].index("experiments") :])
+        except (OSError, EOFError, ValueError, KeyError, TypeError):
+            continue
+        if not _is_run_path(path):
+            continue
+        trained = str(data.get("track") or "").removeprefix("sc2_")  # SC2 labels the map sc2_<map>
+        if trained.startswith("ALE_"):  # Atari's ids have a "/", which a label cannot
+            trained = trained.replace("_", "/", 1)
+        if trained and _folder_label(adapter, trained, params) != _folder_label(adapter, None, params):
+            return path, trained
+        return path, None
+    logger.warning(
+        "%s does not record the run's --track, and holds no finished chunk to tell it from. "
+        "If the run was started with --track, pass it again.",
+        store.branch,
+    )
+    if name is None or not previous.get("policy_type"):
+        return None, None
+    path = adapter.experiment_dir(name, {**params, "policy_type": previous["policy_type"]}, track)
+    return (path if _is_run_path(path) else None), None
+
+
+def locate_experiment(args, store: GitSnapshotStore, tip: str | None, previous: dict) -> Path:
+    """The experiment folder to restore and train, which is where the trainer will look.
+
+    Sets ``args.track`` to the run's recorded override when the flag is missing.
+    """
+    from framework.experiment import ExperimentLookupError, find_experiment
+    from framework.game_adapter import GAME_ADAPTERS
+
+    adapter = GAME_ADAPTERS[args.game]()
+    by_name = args.experiment is not None and not is_directory(args.experiment)
+    recorded = None
+    if tip is not None:
+        name = args.experiment if by_name else None
+        recorded, track = recorded_run(store, tip, previous, adapter, name, args.track)
+        have = track or (recorded.split("/")[3] if recorded else None)
+        if args.track and have and _folder_label(adapter, args.track) != _folder_label(adapter, have):
+            raise Refusal(
+                f"--track {args.track} conflicts with {store.branch}, whose run is on {have}. Leave --track out, "
+                "or give the new run another --run-name."
+            )
+        args.track = args.track or track
+    target = (REPO_ROOT / recorded).resolve() if recorded else None
+    elsewhere = f"Give this run another --run-name, or use the arguments {store.branch} was made with."
+    if target is not None and by_name:
+        if recorded.split("/", 4)[4] != os.path.normpath(args.experiment).replace(os.sep, "/"):
+            raise Refusal(f"{store.branch} holds the run in {recorded}, not one named {args.experiment!r}. {elsewhere}")
+        try:  # main.py gets the name, so no other folder may answer to it
+            found = find_experiment(adapter, args.experiment, args.track, read_settings=False, base=str(REPO_ROOT))
+        except ExperimentLookupError as exc:
+            raise Refusal(f"{exc}\n{store.branch} holds the run in {recorded}.") from exc
+        other = Path(found.path)
+        if found.exists and other.resolve() != target and any(other.iterdir()):
+            raise Refusal(
+                f"{store.branch} holds the run in {recorded}, but {other} here is another run of that name. "
+                "Move that folder away, then run again."
+            )
+        return target
+    exp_dir = rs.resolve_experiment_dir(
+        game=args.game,
+        experiment=args.experiment,
+        grid_config=args.grid_config,
+        track=args.track,
+        missing_ok=tip is not None,
+    )
+    if target is not None and exp_dir != target:
+        raise Refusal(f"{store.branch} holds the run in {recorded}, but these arguments mean {exp_dir}. {elsewhere}")
+    return exp_dir
+
+
+def trainer_argument(args, exp_dir: Path) -> str | None:
+    """What ``main.py`` is given to train exactly *exp_dir*; None for a grid config.
+
+    A directory is passed on resolved: the trainer runs in the repository root.
+    Raises Refusal unless ``main.py`` opens *exp_dir* for it, as a chunk trained
+    anywhere else would never be stored.
+    """
+    if args.experiment is None:
+        return None
+    if is_directory(args.experiment):
+        experiment, argument = str(exp_dir), trainer_path(exp_dir, args.runner)
+    else:
+        experiment = argument = os.path.normpath(args.experiment)
+    try:
+        opened = rs.resolve_experiment_dir(
+            game=args.game, experiment=experiment, grid_config=None, track=args.track, missing_ok=False
+        )
+    except SystemExit as exc:
+        raise Refusal(str(exc)) from exc
+    if opened != exp_dir:
+        raise Refusal(f"main.py would train {opened} for {argument!r}, not {exp_dir}")
+    return argument
+
+
+def other_run_in(exp_dir: Path, branch: str) -> str | None:
+    """Why *exp_dir* must not be replaced by the snapshot on *branch*, or None."""
+    if not exp_dir.is_dir() or not any(exp_dir.iterdir()):
+        return None
+    state = read_state(exp_dir)
+    if not (state.get("snapshot_sha") or state.get("pending_sha")):
+        owner = f"was not restored from or pushed to {branch}"
+    elif state.get("branch") not in (None, branch):
+        owner = f"belongs to {state['branch']}, not {branch}"
+    else:
+        return None
+    return (
+        f"{exp_dir} already holds a run that {owner}. Move the folder away to restore the snapshot, "
+        "or pass another --run-name to keep training the folder under a branch of its own."
+    )
 
 
 def archive_chunk(exp_dir: Path, max_bytes: int) -> None:
@@ -240,6 +412,7 @@ def status_markdown(status: dict) -> str:
     rows = [
         ("State", status["state"]),
         ("Game / experiment", f"{status['game']} / {status['experiment']}"),
+        *([("Folder", status["experiment_path"])] if status.get("experiment_path") else []),
         ("Policy", status["policy_type"]),
         ("Progress", f"{status['iterations_done']} of {status['target'] or '?'} {status['unit']}"),
         ("Best reward", status["best_reward"]),
@@ -581,8 +754,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("experiment", nargs="?", default=None, help="main.py experiment name (or use --grid-config)")
     p.add_argument("--grid-config", type=Path, default=None, help="single-combo grid-search YAML to run")
-    p.add_argument("--game", default="tmnf")
-    p.add_argument("--track", default=None, help="track/map override")
+    p.add_argument("--game", default=None, help="default: the snapshot's game, else tmnf")
+    p.add_argument("--track", default=None, help="track/map override (default: the one the snapshot records)")
     p.add_argument(
         "--runner",
         default=None,
@@ -639,12 +812,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="[long-run %(asctime)s] %(message)s")
 
     label = experiment_label(args.experiment) if args.experiment else args.grid_config.stem
-    run_name = args.run_name or f"{args.game}-{label}".replace("/", "-").replace(" ", "-")
+    run_name = args.run_name or f"{args.game or 'tmnf'}-{label}".replace("/", "-").replace(" ", "-")
     try:
         store = GitSnapshotStore(REPO_ROOT, args.remote, args.branch or f"runs/{run_name}")
     except ValueError as exc:
         parser.error(str(exc))
-    meta = {"run_name": run_name, "game": args.game, "experiment": label, "branch": store.branch}
 
     try:
         tip = store.remote_tip()
@@ -659,13 +831,30 @@ def main(argv: list[str] | None = None) -> int:
         print(status_markdown(previous) if previous else f"No snapshot on {store.branch} yet.")
         return 0
 
-    exp_dir = rs.resolve_experiment_dir(
-        game=args.game,
-        experiment=args.experiment,
-        grid_config=args.grid_config,
-        track=args.track,
-        missing_ok=tip is not None,
-    )
+    game = previous.get("game")
+    if game and args.game not in (None, game):
+        logger.error("--game %s conflicts with %s, which holds a %s run", args.game, store.branch, game)
+        return 2
+    args.game = game or args.game or "tmnf"
+    try:
+        exp_dir = locate_experiment(args, store, tip, previous)
+        conflict = other_run_in(exp_dir, store.branch) if tip else None
+        if conflict:
+            raise Refusal(conflict)
+    except Refusal as exc:
+        logger.error("not starting: %s", exc)
+        return 2
+    except (SnapshotError, subprocess.TimeoutExpired) as exc:
+        logger.error("cannot read the snapshot branch, not starting: %s", exc)
+        return 2
+    meta = {
+        "run_name": run_name,
+        "game": args.game,
+        "experiment": label,
+        "branch": store.branch,
+        "experiment_path": repo_path(exp_dir),
+        "track": args.track,
+    }
     interval_s = args.snapshot_interval_min * 60
     if (
         not args.takeover
@@ -709,6 +898,11 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     except (SnapshotError, subprocess.TimeoutExpired) as exc:
         logger.error("restore failed, not starting: %s", exc)
         return 2
+    try:
+        argument = trainer_argument(args, exp_dir)
+    except Refusal as exc:
+        logger.error("not starting: %s", exc)
+        return 2
     marker = exp_dir / rs.MARKER_NAME
     unsent = False  # complete here, but the branch never heard of it
     if marker.exists():
@@ -720,7 +914,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
         elif previous.get("state") == "complete":
             if left_by_this_machine(read_state(exp_dir), tip):  # the final push landed unconfirmed: no alert yet
                 send_run_alert(args, run_name, exp_dir, "complete")
-                write_state(exp_dir, tip)
+                write_state(exp_dir, tip, branch=store.branch)
             logger.info("%s exists - run already complete; nothing to do.", marker)
             return 0
         else:
@@ -738,7 +932,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
         if parent is not None and parent == attempted:  # an earlier push from here landed unconfirmed
             owns_branch = True
         expected, attempted = parent, sha
-        write_state(exp_dir, parent, sha)  # before the push, in case we never hear back
+        write_state(exp_dir, parent, sha, branch=store.branch)  # before the push, in case we never hear back
 
     def snapshot(state: str = "running", note: str = "") -> None:
         nonlocal expected, owns_branch
@@ -755,7 +949,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
             attempted=attempted,
             on_attempt=on_attempt,
         )
-        write_state(exp_dir, expected)
+        write_state(exp_dir, expected, branch=store.branch)
         owns_branch = True
         logger.info("snapshot %s pushed to %s", expected[:9], store.branch)
 
@@ -775,7 +969,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
                 logger.warning("snapshot failed, retrying: %s", exc)
                 time.sleep(args.retry_delay * 2**attempt)
         if owns_branch:  # lets the next call from here past the "running" status
-            write_state(exp_dir, expected, attempted, push_failed=True)
+            write_state(exp_dir, expected, attempted, push_failed=True, branch=store.branch)
         return 4
 
     if unsent:
@@ -818,8 +1012,7 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
     if args.grid_config is not None:
         cmd += ["grid_search.py", trainer_path(args.grid_config.resolve(), args.runner)]
     else:
-        # A directory is passed on resolved: the trainer runs in the repository root.
-        cmd += ["main.py", trainer_path(exp_dir, args.runner) if is_directory(args.experiment) else args.experiment]
+        cmd += ["main.py", argument]
     cmd += ["--game", args.game, "--no-interrupt"]
     if args.track:
         cmd += ["--track", args.track]

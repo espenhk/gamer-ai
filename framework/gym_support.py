@@ -485,6 +485,11 @@ class GymnasiumEnv(BaseGameEnv):
             )
         return arr
 
+    @property
+    def max_episode_steps(self) -> int:
+        """The step cap of an episode, recorded by ``--eval``."""
+        return self._max_episode_steps
+
     def get_episode_time_limit(self) -> float | None:
         """Report the step cap as a time limit only when progressive scaling is opted in.
 

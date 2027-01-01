@@ -287,28 +287,28 @@ Full superset for research / ablation / CNN-conditioning experiments.
 | 68 | `topk_enemy_0_hp_ratio` | 1 | Top-1 closest enemy: HP / max HP |
 | 69 | `topk_enemy_1_hp_ratio` | 1 | Top-2 closest enemy: HP / max HP |
 | 70 | `topk_enemy_2_hp_ratio` | 1 | Top-3 closest enemy: HP / max HP |
-| 71–76 | `available_fn_{0..5}` | 1 | Binary mask of currently-available SC2 function ids |
-| 77–82 | `last_fn_{0..5}` | 1 | One-hot of the last *executed* fn_idx (post-fallback) |
-| 83 | `enemy_count_Marine` | 50 | Enemy count of unit type Marine |
-| 84 | `enemy_count_SCV` | 50 | Enemy count of unit type SCV |
-| 85 | `enemy_count_Zergling` | 50 | Enemy count of unit type Zergling |
-| 86 | `enemy_count_Drone` | 50 | Enemy count of unit type Drone |
-| 87 | `enemy_count_Probe` | 50 | Enemy count of unit type Probe |
-| 88 | `enemy_count_Stalker` | 50 | Enemy count of unit type Stalker |
-| 89 | `enemy_count_Roach` | 50 | Enemy count of unit type Roach |
-| 90 | `enemy_count_Mutalisk` | 50 | Enemy count of unit type Mutalisk |
-| 91 | `screen_self_shield_mean` | 100 | Mean shield of friendly units on screen |
-| 92 | `screen_enemy_shield_mean` | 100 | Mean shield of enemy units on screen |
-| 93 | `screen_self_energy_mean` | 200 | Mean energy of friendly units on screen |
-| 94 | `minimap_creep_frac` | 1 | Fraction of minimap covered by Zerg creep |
-| 95 | `upgrade_count` | 30 | Number of completed upgrades |
-| 96 | `build_queue_size` | 20 | Units/structures currently under construction |
-| 97 | `cargo_count` | 10 | Units currently in transports |
-| 98 | `selected_avg_shields` | 100 | Mean shield of currently selected units |
-| 99 | `selected_avg_energy` | 200 | Mean energy of currently selected units |
-| 100 | `screen_visibility_frac` | 1 | Fraction of screen tiles currently visible |
-| 101 | `screen_unit_density_aa_mean` | 16 | Mean anti-air unit density across screen |
-| 102 | `self_weapon_cooldown_mean` | 50 | Mean weapon cooldown for friendly units (0 = all ready) |
+| 71–186 | `available_fn_{0..115}` | 1 | Binary mask of currently-available SC2 function ids |
+| 187–302 | `last_fn_{0..115}` | 1 | One-hot of the last *executed* fn_idx (post-fallback) |
+| 303 | `enemy_count_Marine` | 50 | Enemy count of unit type Marine |
+| 304 | `enemy_count_SCV` | 50 | Enemy count of unit type SCV |
+| 305 | `enemy_count_Zergling` | 50 | Enemy count of unit type Zergling |
+| 306 | `enemy_count_Drone` | 50 | Enemy count of unit type Drone |
+| 307 | `enemy_count_Probe` | 50 | Enemy count of unit type Probe |
+| 308 | `enemy_count_Stalker` | 50 | Enemy count of unit type Stalker |
+| 309 | `enemy_count_Roach` | 50 | Enemy count of unit type Roach |
+| 310 | `enemy_count_Mutalisk` | 50 | Enemy count of unit type Mutalisk |
+| 311 | `screen_self_shield_mean` | 100 | Mean shield of friendly units on screen |
+| 312 | `screen_enemy_shield_mean` | 100 | Mean shield of enemy units on screen |
+| 313 | `screen_self_energy_mean` | 200 | Mean energy of friendly units on screen |
+| 314 | `minimap_creep_frac` | 1 | Fraction of minimap covered by Zerg creep |
+| 315 | `upgrade_count` | 30 | Number of completed upgrades |
+| 316 | `build_queue_size` | 20 | Units/structures currently under construction |
+| 317 | `cargo_count` | 10 | Units currently in transports |
+| 318 | `selected_avg_shields` | 100 | Mean shield of currently selected units |
+| 319 | `selected_avg_energy` | 200 | Mean energy of currently selected units |
+| 320 | `screen_visibility_frac` | 1 | Fraction of screen tiles currently visible |
+| 321 | `screen_unit_density_aa_mean` | 16 | Mean anti-air unit density across screen |
+| 322 | `self_weapon_cooldown_mean` | 50 | Mean weapon cooldown for friendly units (0 = all ready) |
 
 **Block view:** ladder (46) + per-unit-type counts (8) + screen quadrants (8) + top-3 closest enemies × {rel_x, rel_y, hp_ratio} (9) + available-actions mask (116) + last-action one-hot (116) + enemy unit-type counts (8) + shield/energy means (3) + creep (1) + economy pipeline (3) + selected extras (2) + screen visibility (1) + anti-air density (1) + weapon cooldown (1) = 323.
 
@@ -351,17 +351,9 @@ All other scales are 1.
 
 **Targets** are enemy units, plus neutral ones on `MoveToBeacon` and `CollectMineralShards`. "Nearest" is the distance to the closest own unit (not to the army's centre), or to the screen centre when no own unit is visible. Five covers all four Banelings of `DefeatZerglingsAndBanelings` when they are the closest; if Zerglings are closer, some Banelings are left out.
 
-**Size** (weights):
-
-| Policy | `move_attack` (74) | `minigame` (15) |
-|---|---:|---:|
-| `sc2_genetic` / `sc2_cmaes`, `fn_subset: minigame_move` | 444 | 90 |
-| `sc2_genetic` / `sc2_cmaes`, all functions | 8,732 | 1,770 |
-| `sc2_reinforce`, `hidden_sizes: [128, 64]` (default) | 25,526 | 17,974 |
-| `sc2_lstm`, `hidden_size: 64` (default) | 43,709 | 28,605 |
-| `sc2_lstm`, `hidden_size: 16` | 7,949 | 4,173 |
-
-Use `fn_subset: minigame_move` for the evolutionary policies: CMA-ES keeps a full covariance matrix, which needs about 14 MiB at 444 weights and 5 GiB at 8,732 ([table](#covariance-full-or-diagonal)). 444 is still five times the 15-dim search, so expect slower convergence. The tabular policies are not suited to 74 dims. No training run has used this preset yet.
+**Size.** Weight counts per preset are in the two tables under
+[Covariance: full or diagonal](#covariance-full-or-diagonal). Use `fn_subset: minigame_move` for the
+evolutionary policies: CMA-ES keeps a full covariance matrix, which needs about 14 MiB at 444 weights and 5.1 GiB at 8,732. 444 is still five times the 15-dim search, so expect slower convergence. The tabular policies are not suited to 74 dims. No training run has used this preset yet.
 
 **Actions.** `fn_subset: minigame_move` orders whatever is selected, which after `select_army` is everyone. To order single units or clusters, see [slot selection](#slot-selection-issue-641).
 
@@ -971,7 +963,7 @@ policy_params:
 ```
 
 The distribution parameters (mean, σ, covariance) are saved to `trainer_state.npz`: only the upper
-triangle of the covariance, compressed (about 12 MB on a minigame with all functions, far less with
+triangle of the covariance, compressed (about 12 MiB on a minigame with all functions, far less with
 an `fn_subset`); the eigendecomposition is recomputed on load. With `covariance: diagonal` the
 file holds one variance per weight instead.
 
@@ -993,7 +985,7 @@ Below that, keep `full`: it learns which weights move together, and the diagonal
 Weights per observation preset and action set (`fn_subset`), and the estimated peak memory of the
 full covariance (9 × 8 × weights² bytes). "—": the action set needs inputs the preset lacks.
 Belief "on" is `enable_belief: true` with the shipped `belief_config.yaml`. The diagonal mode needs
-memory linear in the weights: under 0.3 GiB at 400,610 weights and λ = 30.
+memory linear in the weights: under 0.4 GiB at 400,610 weights and λ = 30.
 
 | `obs_spec_preset` | Belief | Inputs | `all` | `minigame_move` | `minigame_split` | `minigame_targets` | `minigame_spread` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1011,6 +1003,28 @@ memory linear in the weights: under 0.3 GiB at 400,610 weights and λ = 30.
 | `move_attack_split` | on | 3,156 | 372,408 / 9.1 TiB | 18,936 / 24 GiB | 50,496 / 171 GiB | — | — |
 | `move_attack_targets` | on | 3,166 | 373,588 / 9.1 TiB | 18,996 / 24 GiB | 50,656 / 172 GiB | 82,316 / 454 GiB | — |
 | `move_attack_spread` | on | 3,168 | 373,824 / 9.2 TiB | 19,008 / 24 GiB | 50,688 / 172 GiB | 82,368 / 455 GiB | 15,840 / 17 GiB |
+
+Weights of the other policies per preset, at their default layer sizes: `hidden_sizes` `[128, 64]`
+(`sc2_reinforce`, without its value head), `[16, 16]` (`sc2_neural_net`) and `[64, 64]`
+(`sc2_neural_dqn`, one of its two networks), `sc2_lstm` at the `hidden_size` in the column head, and
+`sc2_cnn` with two spatial layers. None of them keeps a covariance matrix.
+
+| `obs_spec_preset` | Belief | Inputs | `sc2_reinforce` | `sc2_neural_net` | `sc2_neural_dqn` | `sc2_lstm` 16 | `sc2_lstm` 64 | `sc2_lstm` 128 | `sc2_cnn` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `minigame` | off | 15 | 17,974 | 596 | 229,759 | 4,173 | 28,605 | 89,853 | 331,861 |
+| `ladder` | off | 46 | 21,942 | 1,092 | 231,743 | 6,157 | 36,541 | 105,725 | 339,797 |
+| `rich` | off | 323 | 57,398 | 5,524 | 249,471 | 23,885 | 107,453 | 247,549 | 410,709 |
+| `move_attack` | off | 74 | 25,526 | 1,540 | 233,535 | 7,949 | 43,709 | 120,061 | 346,965 |
+| `move_attack_split` | off | 84 | 26,806 | 1,700 | 234,175 | 8,589 | 46,269 | 125,181 | 349,525 |
+| `move_attack_targets` | off | 94 | 28,086 | 1,860 | 234,815 | 9,229 | 48,829 | 130,301 | 352,085 |
+| `move_attack_spread` | off | 96 | 28,342 | 1,892 | 234,943 | 9,357 | 49,341 | 131,325 | 352,597 |
+| `minigame` | on | 3,087 | 411,190 | 49,748 | 426,367 | 200,781 | 815,037 | 1,662,717 | 1,118,293 |
+| `ladder` | on | 3,118 | 415,158 | 50,244 | 428,351 | 202,765 | 822,973 | 1,678,589 | 1,126,229 |
+| `rich` | on | 3,395 | 450,614 | 54,676 | 446,079 | 220,493 | 893,885 | 1,820,413 | 1,197,141 |
+| `move_attack` | on | 3,146 | 418,742 | 50,692 | 430,143 | 204,557 | 830,141 | 1,692,925 | 1,133,397 |
+| `move_attack_split` | on | 3,156 | 420,022 | 50,852 | 430,783 | 205,197 | 832,701 | 1,698,045 | 1,135,957 |
+| `move_attack_targets` | on | 3,166 | 421,302 | 51,012 | 431,423 | 205,837 | 835,261 | 1,703,165 | 1,138,517 |
+| `move_attack_spread` | on | 3,168 | 421,558 | 51,044 | 431,551 | 205,965 | 835,773 | 1,704,189 | 1,139,029 |
 
 ### Function subset (`fn_subset`)
 
@@ -1136,8 +1150,8 @@ FC(1024 + obs_dim → 256, ReLU)   single shared trunk
     │
   ┌───┴────────┐
 fn_head        spatial_head
-Linear(256→6)  Linear(256→9)
-argmax→fn_idx  argmax→grid cell → (x, y)
+Linear(256→116) Linear(256→65)
+argmax→fn_idx  argmax→screen point (x, y)
 ```
 
 The network is **evolved, not gradient-trained**. Weights are updated by an isotropic Gaussian ES with the 1/5 success rule (same algorithm used by `sc2_lstm`); no backpropagation occurs at any stage. This makes the implementation purely numpy and avoids the need for a deep learning framework.
@@ -1151,18 +1165,22 @@ CONV1 (weights + biases) : 32 × C × 9 + 32
 CONV2 (weights + biases) : 64 × 32 × 9 + 64    = 18,496  (fixed)
 FC   (weights + biases)  : 256 × (1024 + obs_dim) + 256
 fn_head                  : 116 × 256 + 116       = 29,812  (fixed)
-spatial_head             : 3455 × 256 + 3455     = 887,935 (fixed)
+spatial_head             : 65 × 256 + 65           = 16,705  (fixed)
 ```
 
 Example totals:
 
 | C | obs_dim (preset) | Total params |
 |---|---|---|
-| 2 | 15 (minigame) | 1,203,091 |
-| 2 | 323 (rich) | 1,281,939 |
-| 4 | 15 (minigame) | 1,203,667 |
+| 2 | 15 (minigame) | 331,861 |
+| 2 | 323 (rich) | 410,709 |
+| 4 | 15 (minigame) | 332,437 |
 
-The spatial head dominates (888 K, one output per `DISCRETE_ACTIONS` row), then the FC layer `256 × (1024 + obs_dim)` (266–345 K). With rich obs this is **~34× the `sc2_cmaes` linear space** (38,114 params) and **~26× the LSTM space** (h=32: 49,693 params).
+The FC layer `256 × (1024 + obs_dim)` dominates. The spatial head has one output per distinct
+screen point of `DISCRETE_ACTIONS` (an 8×8 grid and the centre). It used to have one per action row
+(3,455 outputs, 871,230 weights more); a champion saved that way still loads, plays and resumes with
+its own head. For the linear and LSTM search spaces on the same presets, see the
+[weight tables](#covariance-full-or-diagonal).
 
 #### What is fundamentally different from every other SC2 policy
 
@@ -1172,7 +1190,7 @@ The spatial head dominates (888 K, one output per `DISCRETE_ACTIONS` row), then 
 | **`screen_layers` required** | Ignored (silently set to `[]`) | **Mandatory** — must be non-empty |
 | **Spatial information** | Pre-aggregated scalars (centroid, pixel count) | Raw feature-layer pixels; CNN learns its own aggregation |
 | **Learning mechanism** | Gradient descent **or** ES | Isotropic ES only (no backprop) |
-| **Parameter space** | 640–50 K params | ~1.2–1.3 M params |
+| **Parameter space** | see the [weight tables](#covariance-full-or-diagonal) | 0.33 M params or more (above) |
 | **Champion save format** | YAML (`*_weights` keys) | NumPy `.npz` (`flat`, `n_channels`, `obs_dim`, `flat_dim`) |
 | **Weight loading** | `policy.load_champion(weights_file)` on a `.yaml` path | `policy.load_champion(weights_file.replace(".yaml", ".npz"))` |
 
@@ -1349,6 +1367,20 @@ differs by architecture:
 `sc2_genetic` ↔ `sc2_cmaes` are cross-compatible because both use
 `SC2MultiHeadLinearPolicy` as the underlying weight format. All other pairs are
 incompatible — the weight layout differs.
+
+**What the clone takes from the config.** `hidden_sizes`, `n_bins`, `hidden_size`, `covariance`,
+`fn_subset` and `agent_race` are the training run's own (`agent_race` is recorded in the
+`sc2_reinforce`, `sc2_neural_net` and `sc2_neural_dqn` champions). An `sc2_cnn` clone has one input
+channel per entry of `screen_layers` and `minimap_layers`. An `sc2_cnn` champion that does not fit
+the run's layers or observation settings (such as a one-channel clone made before this) is refused;
+pass `--re-initialize` to start over.
+
+**Grid search (`bc:` section or `--bc-warmstart-dir`).** One clone serves every combination, so the
+grid may not vary a setting the clone is built with (`hidden_sizes`, `hidden_size`, `n_bins`,
+`covariance`, the number of spatial layers), and `bc:` may not contradict it. Such a grid stops
+before anything is written: run one grid per value, each with its own `base_name`. A clone whose
+sizes differ from a combination's is refused the same way. With differing `agent_race` values the
+inline clone records `random`.
 
 ### Coordinate and resolution caveats
 
@@ -1686,7 +1718,7 @@ Continuous `Box([fn_idx, x, y, queue], shape=(4,))`.  `DISCRETE_ACTIONS` (used b
 
 ### Observation space (issue #126)
 
-Six preset specs, opt-in via the `obs_spec_preset` training param:
+Seven preset specs, opt-in via the `obs_spec_preset` training param:
 
 | Preset | Dim | Default for | Notes |
 |---|---|---|---|

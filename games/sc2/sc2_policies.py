@@ -2273,7 +2273,7 @@ class SC2LSTMEvolutionPolicy(_FrameworkLSTMEvo):
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
             if isinstance(cfg, dict) and cfg.get("policy_type") == "sc2_lstm":
-                champion = SC2LSTMPolicy.from_cfg(cfg, obs_spec)
+                champion = SC2LSTMPolicy.from_cfg(cfg, obs_spec, race=pp.get("_agent_race", "random"))
                 policy.initialize_from_champion(champion)
             ts = trainer_state_path(weights_file)
             if os.path.exists(ts):

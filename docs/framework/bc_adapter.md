@@ -195,5 +195,9 @@ to the caller.
 | SC2 | `games/sc2/bc_adapter.py` | `.SC2Replay` files (requires `--replay-dir`) | `sc2_reinforce`, `sc2_genetic`, `sc2_cmaes`, `sc2_neural_net`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, `epsilon_greedy`, `ucb_q` |
 | TMNF | `games/tmnf/bc_adapter.py` | In-game `SimplePolicy` live demos (no `--replay-dir` needed) | `hill_climbing` |
 
+A grid search warm-starts every combination from one clone, so `grid_search.py` refuses a grid
+whose combinations differ in a setting the clone is built with (SC2: see
+"Running behaviour cloning" in `games/sc2/README.md`).
+
 See the per-game READMEs (`games/sc2/README.md`, `games/tmnf/README.md`)
 for game-specific workflow details and CLI examples.

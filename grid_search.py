@@ -36,6 +36,7 @@ import uuid as _uuid
 from time import sleep
 from typing import Any
 
+import numpy as np
 import yaml
 
 from framework.env_loader import load_dotenv
@@ -270,6 +271,72 @@ _BC_COMPATIBLE_POLICY_TYPES: dict[str, frozenset[str]] = {
 }
 
 
+# Per bc_target, the policy settings a clone is built with and so every combo it
+# warm-starts must agree on: key -> what a run uses when the key is not set
+# (None: the run takes the size from the clone's file, so only a set value counts).
+_BC_CLONE_SETTINGS: dict[str, dict[str, Any]] = {
+    "sc2_reinforce": {"hidden_sizes": None},
+    "sc2_neural_net": {"hidden_sizes": None},
+    "sc2_neural_dqn": {"hidden_sizes": None},
+    "sc2_lstm": {"hidden_size": 64},
+    "sc2_cmaes": {"covariance": "full"},
+    "epsilon_greedy": {"n_bins": 3},
+    "ucb_q": {"n_bins": 3},
+}
+
+
+def _distinct(values) -> list:
+    """The different values among *values* (which may be lists), without None."""
+    out: list = []
+    for value in values:
+        if value is not None and value not in out:
+            out.append(value)
+    return out
+
+
+def _combo_setting(training_params: dict[str, Any], key: str, default: Any) -> Any:
+    """The value of policy setting *key* that the combo's run gets."""
+    # Only a policy that takes the key is bound by it.
+    if key == "covariance" and training_params.get("policy_type") != "sc2_cmaes":
+        return None
+    value = _build_policy_params(training_params).get(key)
+    return default if value is None else value
+
+
+def _spatial_channels(training_params: dict[str, Any]) -> int:
+    from games.sc2.bc_adapter import spatial_channels
+
+    return spatial_channels(training_params)
+
+
+def _clone_mismatches(bc_warmstart_dir: str, bc_target: str, combos: list, names: list[str]) -> list[str]:
+    """Combos whose settings differ from those the saved clone was built with."""
+    weights = os.path.join(bc_warmstart_dir, "policy_weights.yaml")
+    keys = _BC_CLONE_SETTINGS.get(bc_target, {})
+    saved: dict[str, Any] = {}
+    if keys and os.path.exists(weights):
+        with open(weights) as f:
+            cfg = yaml.safe_load(f) or {}
+        saved = {key: cfg[key] for key in keys if key in cfg}
+    errors = []
+    for name, combo in zip(names, combos):
+        for key, value in saved.items():
+            wanted = _combo_setting(combo["training_params"], key, keys[key])
+            if wanted is not None and wanted != value:
+                errors.append(f"  {name}: {key}={wanted!r}, but the clone was built with {key}={value!r}")
+    npz = os.path.join(bc_warmstart_dir, "policy_weights.npz")
+    if bc_target == "sc2_cnn" and os.path.exists(npz):
+        with np.load(npz) as data:
+            channels = int(data["n_channels"]) if "n_channels" in data else None
+        for name, combo in zip(names, combos):
+            wanted = _spatial_channels(combo["training_params"])
+            if channels is not None and wanted != channels:
+                errors.append(
+                    f"  {name}: {wanted} spatial layer(s), but the clone was built with {channels} channel(s)"
+                )
+    return errors
+
+
 def _validate_bc_warmstart_combos(
     bc_warmstart_dir: str,
     combos: list[dict[str, Any]],
@@ -313,6 +380,14 @@ def _validate_bc_warmstart_combos(
         raise ValueError(
             f"BC warm-start (target={bc_target!r}) is incompatible with the following "
             "combo(s):\n" + "\n".join(errors) + f"\nCompatible policy_type values: {sorted(compatible)}"
+        )
+    errors = _clone_mismatches(bc_warmstart_dir, bc_target, combos, names)
+    if errors:
+        raise ValueError(
+            f"The BC clone in {bc_warmstart_dir!r} does not fit these combo(s):\n"
+            + "\n".join(errors)
+            + "\nGive the grid the clone's settings, or delete that directory (inline 'bc:' section) "
+            "or make another clone (--bc-warmstart-dir)."
         )
     logger.info(
         "BC warm-start compatibility check passed: target=%s compatible with all %d combo(s).",
@@ -371,6 +446,39 @@ def _warm_start_combo(bc_warmstart_dir: str, experiment_dir: str, re_initialize:
     _copy_bc_weights(bc_warmstart_dir, experiment_dir)
 
 
+def _inline_clone_settings(bc_cfg: dict[str, Any], bc_target: str, training_spec: dict[str, Any]) -> dict[str, Any]:
+    """The settings to build the inline clone with, taken from the grid's combos.
+
+    There is one clone for the whole grid, so a setting of it that the grid
+    varies, or that ``bc:`` contradicts, is refused.
+    """
+    combos, _ = _expand_grid(training_spec, {})
+    params = [combo["training_params"] for combo in combos]
+    given: dict[str, Any] = {key: bc_cfg.get(key) for key in ("hidden_sizes", "n_bins", "covariance")}
+    given["hidden_size"] = (
+        bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size") or bc_cfg.get("hidden_size")
+    )
+    found = {
+        key: _distinct([given[key], *(_combo_setting(t, key, default) for t in params)])
+        for key, default in _BC_CLONE_SETTINGS.get(bc_target, {}).items()
+    }
+    if bc_target == "sc2_cnn":
+        found["n_channels"] = _distinct([bc_cfg.get("n_channels"), *map(_spatial_channels, params)])
+        if found["n_channels"] == [0]:
+            raise ValueError("sc2_cnn requires at least one spatial layer.  Set screen_layers in training_params.")
+    for key, values in found.items():
+        if len(values) > 1:
+            raise ValueError(
+                f"The grid has one BC clone, but {key} differs between its combos or its 'bc:' section: "
+                f"{', '.join(map(repr, values))}. Run one grid per value, each with its own base_name."
+            )
+    settings = {key: values[0] for key, values in found.items() if values}
+    # Recorded in the clone and loaded by every combo, so one race or none.
+    races = _distinct(t.get("agent_race", "random") for t in params)
+    settings["agent_race"] = races[0] if len(races) == 1 else "random"
+    return settings
+
+
 def _run_inline_bc(
     bc_cfg: dict[str, Any],
     adapter: Any,
@@ -414,9 +522,9 @@ def _run_inline_bc(
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)
 
     # BC experiment dir is a sibling of the per-combo experiment dirs.
+    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target", "sc2_reinforce")
     summary_root = adapter.experiment_dir_root(training_spec, track_override)
     bc_dir = os.path.join(summary_root, f"{base_name}__bc_warmstart")
-    os.makedirs(bc_dir, exist_ok=True)
 
     # Skip if already completed.  sc2_cnn saves policy_weights.npz instead of
     # policy_weights.yaml, so accept either file alongside bc_summary.json.
@@ -431,8 +539,11 @@ def _run_inline_bc(
         )
         return bc_dir
 
+    # Before anything is written: this refuses a grid that one clone cannot serve.
+    clone = _inline_clone_settings(bc_cfg, bc_target, training_spec)
+    os.makedirs(bc_dir, exist_ok=True)
+
     # Resolve BC options; bc_cfg keys take precedence over training_spec fallbacks.
-    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target", "sc2_reinforce")
     player_id: str | int = bc_cfg.get("player_id") or bc_cfg.get("bc_player_id", "winner")
     if player_id in ("1", "2"):
         player_id = int(player_id)
@@ -473,10 +584,12 @@ def _run_inline_bc(
         bc_batch_size=bc_batch,
         bc_ignore_noop=bc_ignore_noop,
         seed=bc_cfg.get("seed"),
-        n_channels=bc_cfg.get("n_channels", 1),
-        n_bins=bc_cfg.get("n_bins", 3),
-        bc_lstm_hidden_size=bc_cfg.get("bc_lstm_hidden_size") or bc_cfg.get("lstm_hidden_size", 64),
-        hidden_sizes=bc_cfg.get("hidden_sizes"),
+        n_channels=clone.get("n_channels", 1),
+        n_bins=clone.get("n_bins", 3),
+        bc_lstm_hidden_size=clone.get("hidden_size", 64),
+        hidden_sizes=clone.get("hidden_sizes"),
+        covariance=clone.get("covariance", "full"),
+        agent_race=clone["agent_race"],
         fn_subset=(training_spec.get("policy_params") or {}).get("fn_subset"),
     )
     logger.info("=== Inline BC pre-training complete → %s ===", bc_dir)

@@ -128,12 +128,16 @@ def _run_episode(client: SC2Client, policy) -> None:
 
     try:
         while True:
+            prev_obs = obs
             action = policy(obs)
-            obs, _, done, info = client.step(action)
+            obs, reward, done, info = client.step(action)
             step_count += 1
+            # What is available changes during a game: refresh the action mask.
             if getattr(policy, "uses_slot_actions", False) is True:
-                # Slots empty and fill during a game: refresh the action mask.
                 policy.on_episode_start(info=info)
+            elif hasattr(policy, "update"):
+                # As in --eval.  The champion does not learn.
+                policy.update(prev_obs, action, reward, obs, done, info=info)
 
             if done:
                 break

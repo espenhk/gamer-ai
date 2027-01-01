@@ -17,6 +17,32 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — StarCraft II `--play` and behaviour-cloning gaps (issue #694)
+
+- `--play` now gives the champion each step's available functions. Before, action sets without
+  slot or target actions were limited to what was available at the start of the game.
+- The inline `bc:` clone of `grid_search.py` is built with the grid's `hidden_sizes`, `n_bins`,
+  `hidden_size`, `covariance`, `agent_race` and spatial layer count. A grid that varies one of
+  these, or a saved clone of another size (also with `--bc-warmstart-dir`), is refused.
+  `gs_neural_dqn_bc_template.yaml` swept `hidden_sizes` and now uses one size.
+- `--bc --bc-target sc2_cnn` builds one input channel per spatial layer, not always one. An
+  `sc2_cnn` champion that does not fit the run is now refused; before, the run warned, started
+  from random weights and saved over it.
+- `--bc` champions of `sc2_reinforce`, `sc2_neural_net` and `sc2_neural_dqn` record `agent_race`,
+  and a resumed `sc2_lstm` champion keeps the race mask.
+- `sc2_cnn`: the spatial head has one output per screen point (65) instead of one per action row
+  (3,455), 871,230 weights fewer. Saved champions keep their own head and load unchanged.
+
+### Fixed — SC2 genetic grid template and quoted weight / memory sizes (issue #692)
+
+- `gs_genetic_template.yaml` is now a run that can be made: `DefeatZerglingsAndBanelings` with
+  `move_attack_spread` / `minigame_spread` (480 weights), 6 combinations of 3,000 episodes
+  (was `Simple64` with 400,610 weights, 18 combinations and up to 20,000 episodes each).
+- The SC2 README's weight counts and memory figures are corrected (the `rich` index table, the
+  `sc2_cnn` totals, the diagonal CMA-ES figure: under 0.4 GiB, not 0.3), gained a table for the
+  other policies, and are checked against the code. Out-of-date figures are gone from the SC2
+  config comments.
+
 ### Fixed — `main.py` ignored a grid folder's settings, and did not find it (issues #697, #701)
 
 - A policy setting written at the top level of a grid config (`population_size`, `eval_episodes`,

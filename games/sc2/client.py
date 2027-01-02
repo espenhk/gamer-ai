@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from framework.obs_spec import ObsSpec
+from games.sc2 import per_unit
 from games.sc2.actions import (
     ATTACK_TARGET_FUNCTION_IDS,
     DUPLICATE_FN_IDS,
@@ -368,6 +369,9 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
     return _pysc2_id_to_fn_idx
 
 
+# Fog of war of the agent's observations, live and in replay cloning (issue #635).
+DISABLE_FOG = False
+
 # What SC2Client keeps per player.  In self-play the opponent's values are swapped
 # in for its turn, so neither player reads or overwrites the other's.  Anything
 # new that _action_to_call or _timestep_to_obs_info writes belongs here.
@@ -601,6 +605,14 @@ class SC2Client:
         # emits a selection this step, the original action is stored here
         # and replayed on the next step().
         self._deferred_action: np.ndarray | None = None
+        # Per-unit control (issue #766): raw unit commands instead of screen
+        # actions.  The frame is the last step's units; rebuilt every step.
+        self._per_unit: bool = per_unit.is_per_unit_spec(self._spec)
+        if self._per_unit and (play_mode or self_play or self._is_ladder):
+            raise ValueError("obs_spec_preset per_unit is only supported for single-agent minigames.")
+        self._per_unit_frame: per_unit.Frame | None = None
+        #: Orders sent by the last per-unit step, order name -> number of units.
+        self.last_orders: dict[str, int] = {}
         # Flags set each step so env.py can update action counts correctly.
         # last_was_deferred: True when the deferred queue fired (the fn_idx
         #   was already counted at the request step; env must not count again).
@@ -673,6 +685,8 @@ class SC2Client:
         self._screen_xy_by_unit_type = {}
         self._geyser_screen_positions = []
         self._deferred_action = None
+        self._per_unit_frame = None
+        self.last_orders = {}
         self._last_state_log_wall_s = None
         self._unit_slots.reset()
         self._opponent_unit_slots.reset()
@@ -772,6 +786,8 @@ class SC2Client:
         """
         self._last_was_deferred = False
         self._last_was_extreme_random = False
+        if self._per_unit:
+            return self._step_per_unit(action)
         if self._deferred_action is not None:
             # The selector was already emitted last step; send the original
             # action directly without re-resolving.  If the selection still
@@ -819,6 +835,55 @@ class SC2Client:
         done = bool(timestep.last())
         score = float(getattr(timestep, "reward", 0.0) or 0.0)
         return obs, score, done, info
+
+    def _step_per_unit(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, dict]:
+        """Send each unit its order, all in one game step (issue #766).
+
+        *action* is ``(rows, 1)`` order ids, rows as in the last observation.
+        Any other shape, such as the screen actions of the warm-up step, sends
+        nothing.  Extreme-random exploration does not apply.
+        """
+        from pysc2.lib import actions as pysc2_actions  # type: ignore[import-untyped]
+
+        raw = pysc2_actions.RAW_FUNCTIONS
+        frame = self._per_unit_frame
+        orders = np.asarray(action)
+        calls: list[Any] = []  # at most per_unit.MAX_UNITS
+        self.last_orders = {}
+        if frame is not None and orders.ndim == 2 and orders.shape[1] == 1:
+            px = self._raw_px_per_unit()[0]
+            for row in range(min(len(orders), len(frame.own_tags))):
+                code = int(orders[row, 0])
+                name = per_unit.ORDERS[code] if 0 <= code < len(per_unit.ORDERS) else "none"
+                order = per_unit.resolve_order(frame, row, name)
+                if order is None:
+                    continue
+                kind, target = order
+                tag = int(frame.own_tags[row])
+                if kind == "attack":
+                    calls.append(raw.Attack_unit("now", tag, target))
+                elif kind == "move":
+                    point = [int(np.clip(round(v * px), 0, per_unit.RAW_RESOLUTION - 1)) for v in target]
+                    calls.append(raw.Move_pt("now", tag, point))
+                else:
+                    calls.append(raw.HoldPosition_quick("now", tag))
+                self.last_orders[name] = self.last_orders.get(name, 0) + 1
+        self._last_fn_idx = 0
+        timestep = self._sc2_env.step([calls])[0]
+        obs, info = self._timestep_to_obs_info(timestep)
+        score = float(getattr(timestep, "reward", 0.0) or 0.0)
+        return obs, score, bool(timestep.last()), info
+
+    def _raw_px_per_unit(self) -> tuple[float, tuple[float, float, float, float]]:
+        """Raw positions per game unit, and the playable area in game units.
+
+        PySC2 scales the larger map side to ``raw_resolution`` and flips y.
+        """
+        start = self._sc2_env.game_info[0].start_raw
+        width, height = start.map_size.x, start.map_size.y
+        area = start.playable_area
+        bounds = (float(area.p0.x), float(height - area.p1.y), float(area.p1.x), float(height - area.p0.y))
+        return per_unit.RAW_RESOLUTION / max(width, height), bounds
 
     def close(self) -> None:
         if self._sc2_env is not None:
@@ -995,6 +1060,10 @@ class SC2Client:
                     )
                 )
 
+        raw_interface: dict[str, Any] = {}
+        if self._per_unit:
+            raw_interface = {"use_raw_actions": True, "raw_resolution": per_unit.RAW_RESOLUTION}
+
         return sc2_env.SC2Env(
             map_name=self._map_name,
             players=agents,
@@ -1005,13 +1074,14 @@ class SC2Client:
                 ),
                 use_feature_units=True,
                 # Unit tags for the own-unit slots; feature_units has none.
-                use_raw_units=self._use_unit_slots,
+                use_raw_units=self._use_unit_slots or self._per_unit,
+                **raw_interface,
             ),
             step_mul=self._step_mul,
             game_steps_per_episode=0,
             visualize=self._visualize,
             realtime=self._realtime,
-            disable_fog=False,
+            disable_fog=DISABLE_FOG,
             random_seed=random_seed,
         )
 
@@ -1411,20 +1481,7 @@ class SC2Client:
     def _neutral_target_features(
         self, feat_screen: np.ndarray | None, feat_minimap: np.ndarray | None
     ) -> dict[str, float]:
-        """``*_enemy_*`` obs values that also count neutral pixels as targets.
-
-        Only the observation vector uses these; reward shaping keeps the true
-        enemy values.
-        """
-        out: dict[str, float] = {}
-        for prefix, feat, screen in (("screen", feat_screen, True), ("minimap", feat_minimap, False)):
-            layer = self._extract_player_relative(feat, screen=screen)
-            if layer is None:
-                continue
-            mask = (layer == 3) | (layer == 4)
-            out[f"{prefix}_enemy_count"] = float(mask.sum())
-            out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = self._centroid(mask)
-        return out
+        return _neutral_target_features(feat_screen, feat_minimap)
 
     def _timestep_to_obs_info(self, timestep: Any, unit_slots: UnitSlots | None = None) -> tuple[np.ndarray, dict]:
         """Convert a PySC2 TimeStep into ``(flat_obs, info)``.
@@ -1633,6 +1690,10 @@ class SC2Client:
                         channels.append(np.zeros((self._screen_size, self._screen_size), dtype=np.float32))
             if channels:
                 info["spatial_obs"] = np.stack(channels, axis=0)
+
+        if self._per_unit:
+            px_per_unit, bounds = self._raw_px_per_unit()
+            flat, self._per_unit_frame = per_unit.observe(self._safe_array(ob, "raw_units"), px_per_unit, bounds)
 
         return flat, info
 
@@ -2437,12 +2498,12 @@ class SC2Client:
 # ---------------------------------------------------------------------------
 # Shared, stateless observation extraction (issue #350)
 # ---------------------------------------------------------------------------
-# The functions below are the single implementation of the PySC2-TimeStep →
-# flat-observation projection.  ``SC2Client._timestep_to_obs_info`` delegates
-# its obs-building half to :func:`extract_flat_obs`, and the per-block instance
-# methods on ``SC2Client`` are thin wrappers around the matching free function
-# here.  The offline replay reader (BC, issue #349) imports these directly, so
-# training and behaviour cloning never drift.
+# The functions below are the per-block implementation of the PySC2-TimeStep →
+# flat-observation projection; the instance methods on ``SC2Client`` are thin
+# wrappers around them.  The replay reader (BC) uses :func:`extract_flat_obs`.
+# ``SC2Client._timestep_to_obs_info`` assembles the blocks itself, because which
+# blocks it computes also decides what goes into ``info``;
+# ``tests/test_sc2_replay_live_parity.py`` checks that the two give one vector.
 #
 # Low-level PySC2 accessors (``_safe_array`` / ``_centroid`` / …) remain
 # ``@staticmethod`` on ``SC2Client`` and are reused by reference; cross-step
@@ -2877,6 +2938,23 @@ def _weapon_cooldown_features(ob: Any) -> dict[str, float]:
     return out
 
 
+def _neutral_target_features(feat_screen: np.ndarray | None, feat_minimap: np.ndarray | None) -> dict[str, float]:
+    """``*_enemy_*`` obs values that also count neutral pixels as targets.
+
+    Only the observation vector uses these; reward shaping keeps the true
+    enemy values.
+    """
+    out: dict[str, float] = {}
+    for prefix, feat, screen in (("screen", feat_screen, True), ("minimap", feat_minimap, False)):
+        layer = SC2Client._extract_player_relative(feat, screen=screen)
+        if layer is None:
+            continue
+        mask = (layer == 3) | (layer == 4)
+        out[f"{prefix}_enemy_count"] = float(mask.sum())
+        out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = SC2Client._centroid(mask)
+    return out
+
+
 def extract_flat_obs(
     timestep: Any,
     obs_names: tuple[str, ...] | list[str],
@@ -2885,9 +2963,8 @@ def extract_flat_obs(
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Project a PySC2 ``TimeStep`` onto a flat observation vector.
 
-    This is the single source of truth for SC2 observation building, shared
-    by the live :class:`SC2Client` and the offline replay reader (issue #350)
-    so training and behaviour cloning use identical features.
+    The replay reader's observation vector (issue #350), built from the same
+    per-block functions as the live :class:`SC2Client`'s.
 
     Parameters
     ----------
@@ -2900,7 +2977,7 @@ def extract_flat_obs(
     state :
         Optional :class:`_ObsExtractState` carrying cross-step state
         (explored-mask accumulation, last-action one-hot index, unit-type
-        lookup cache).  A fresh state is created when omitted; pass a
+        lookup cache) and whether neutral units count as targets.  A fresh state is created when omitted; pass a
         persistent instance to reproduce the live client's exact,
         history-dependent output.  Mutated in place.
 
@@ -2961,11 +3038,9 @@ def extract_flat_obs(
                 by_selection="own_0_busy" in obs_names,
             )
         )
-        if state.neutral_targets:
-            # As in the live client: this preset's minimap target is the neutral one.
-            layer = SC2Client._extract_player_relative(feat_minimap, screen=False)
-            if layer is not None:
-                feats["minimap_enemy_cx"], feats["minimap_enemy_cy"] = SC2Client._centroid((layer == 3) | (layer == 4))
+
+    if state.neutral_targets:
+        feats.update(_neutral_target_features(feat_screen, feat_minimap))
 
     # Project feature dict → ordered ndarray driven by the active spec.
     flat = np.array(

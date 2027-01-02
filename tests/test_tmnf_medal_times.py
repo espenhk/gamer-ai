@@ -10,7 +10,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.path import Path
 
-from games.tmnf.long_run_plots import LAP_TIME_NOTE, annotate_finish_times
+from games.tmnf.long_run_plots import GAME_TIME_NOTE, LAP_TIME_NOTE, all_game_timed, annotate_finish_times
 from games.tmnf.tools import medal_times
 from games.tmnf.tools.gbx_replay import parse_replay
 
@@ -174,9 +174,28 @@ def test_report_passes_the_track_to_task_metrics(tmp_path, monkeypatch):
     from tests.long_run_fixture import make_long_run
 
     tracks = []
-    monkeypatch.setattr(analytics, "annotate_finish_times", lambda ax, track, best: tracks.append(track))
+    monkeypatch.setattr(analytics, "annotate_finish_times", lambda ax, track, best, game_timed: tracks.append(track))
     data = make_long_run(60, trace_every=1)
     if not any(s.finish_time_s is not None for s in data.greedy_sims):
         pytest.fail("fixture has no finishes")
     analytics.save_experiment_results(data, str(tmp_path))
     assert tracks == ["a03"]
+
+
+def test_the_note_says_game_times_only_when_every_finish_is_marked():
+    from tests.long_run_fixture import make_long_run
+
+    sims = make_long_run(50, trace_every=10).greedy_sims
+    finishes = [s for s in sims if s.finish_time_s is not None]
+    assert finishes and not all_game_timed(sims)  # saved without the mark
+    for sim in finishes:
+        sim.game_extras = {**(sim.game_extras or {}), "finish_time_source": "game"}
+    assert all_game_timed(sims)
+    finishes[0].game_extras.pop("finish_time_source")  # a run resumed across the change
+    assert not all_game_timed(sims)
+
+    for game_timed, note in ((True, GAME_TIME_NOTE), (False, LAP_TIME_NOTE)):
+        fig, ax = plt.subplots()
+        annotate_finish_times(ax, "a03", 20.0, game_timed)
+        assert note in ax.get_xlabel()
+        plt.close(fig)

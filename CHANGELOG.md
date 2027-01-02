@@ -17,16 +17,85 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
-### Fixed (Atari `--eval`, #680)
-- `--game atari --eval` of an SB3 policy (`ppo`, `a2c`, `qr_dqn`, ...) failed with `no model`; it now
-  loads the saved model as the other games do, with `--eval-model final` (default) or `best`.
-- Atari `--eval` plays the held-out seeds, writes `results/eval_<model>.json` with `settings`
-  (`--eval-output` overrides; `framework.compare_eval` reads it), and honours `--eval-model mean` for
-  `cmaes`. The printed score is now the native game score, not the shaped reward. `reinforce` still
-  samples its actions, from a generator `--eval` seeds, so a second evaluation repeats the first.
-- **Breaking for Atari runs with such a seed:** a `policy_params.seed` from 1,000,000,000 to
-  1,000,009,999 (the held-out seeds) is now refused, when training, when resuming an existing run and
-  by `--eval`. The experiment's files are left untouched.
+### Fixed — SC2 behaviour cloning learns from what the live agent sees, and writes what the run can load (issues #635, #643, #645)
+
+- Replays are observed with fog of war as in training (it was off), each action is paired with the
+  observation before it (it was the one after), and on `MoveToBeacon` and `CollectMineralShards` the
+  neutral targets are in the `*_enemy_*` inputs of every preset, as live.
+- **Older clones are not equivalent.** `bc_summary.json` now records `replay_extraction: 2`; a run or
+  grid warm start from a clone without it warns. Run `--bc` on the replays again.
+- `bc_target` is now empty in the SC2 master config and means the experiment's `policy_type`. `--bc`
+  refuses a target the `policy_type` cannot load, before writing anything. Experiments copied from the
+  old master config hold `bc_target: sc2_reinforce`: empty that key.
+- `--bc --track` fits on that map's observation.
+- **Changed default:** `bc_step_mul` is now empty in the SC2 master config and means `step_mul` (it was
+  1). Existing experiment copies keep their explicit `bc_step_mul: 1`.
+- Replay windows with several actions keep the first one in the action set (an unmapped one, such as
+  `select_control_group`, no longer drops the step). A screen action after a camera move is still skipped.
+- An inline grid `bc:` section takes the target from listed `policy_type` values and refuses, before
+  cloning, a grid that one clone cannot serve.
+- Moving a saved policy into `discarded/` now takes `bc_summary.json` with it.
+- SC2 policies raise on a saved weights file of another format instead of loading all-zero weights
+  or starting a random policy over it.
+
+### Changed — TMNF finishes and lap times come from the game (issues #599, #632, #745)
+
+- A TMNF lap now ends when the game reports the finish line, and is timed with the game's own
+  finish time. Before, it ended when centreline progress reached 0.98: 0.36 to 1.3 s late on A03
+  and A05, and 0.2 to 0.4 s early on A02, where a lap restarted before the line could count.
+- The 0.98 progress fallback is gone (issue #632): track progress never ends a lap. A car passing
+  beside the finish gate gets no `finish_bonus`, no `finish_time` term and no lap time. Its episode
+  ends as a crash once the car is `crash_threshold_m` past the last centreline point (the end of the
+  line now counts like its sides), or earlier by another rule. Before, such a lap was paid
+  as a finish (45 of 976 threshold laps in one A03 run's log had no finish report).
+- Behaviour change: `finish_time_s`, recorded `finish_time_ms`, the best-lap trace, `--eval` lap
+  times and the `finish_time` reward term use the game's time. Progress is earned up to the line, so
+  on A05 (line at 0.96) a finished lap's total reward is **lower**, by about 285 with the master
+  weights and 57 with the headless long-horizon weights (estimated from recorded ticks).
+- Do not compare times or rewards directly with earlier runs, and do not update an off-policy
+  run (such as SAC) that is in progress: its replay buffer keeps the old rewards.
+- The lap-time notes on the finish-time plots, in the best-lap and `--eval` files and in the docs
+  say this.
+- Finished episodes are stored with `finish_time_source: "game"`; a run in which every one has it gets
+  the note without the old rule. The race-trace plot counts an episode's last race as a lap only if
+  the episode ended in a finish.
+
+### Added — SC2 per-unit control: `obs_spec_preset: per_unit` (issues #766, #649)
+
+- One small policy (147 weights) looks at each own unit's own view and gives that unit its own order, all units in
+  one game step, through PySC2's raw unit commands. `sc2_cmaes` and `sc2_genetic` train it; the new
+  `policy_params.initial_weights` starts a run from a hand-written reference. Built for
+  `DefeatZerglingsAndBanelings`, where hand-written per-unit play scores far above the best whole-army play
+  (table in `games/sc2/README.md`). Long-run config: `games/sc2/config/long_cmaes_dzb_per_unit.yaml`.
+- Other presets, their actions and saved runs are unchanged.
+- `fn_subset` or per-unit control with a policy type that cannot use them is now refused with a message naming the
+  types that can (before: "unknown `policy_params` key").
+- The SC2 README records the in-game findings on the slot selections (misses when units stand 2 px or closer) and
+  that a move onto an enemy follows it.
+
+### Fixed — `long_run.py`: a chunk is measured from where the trainer really starts (issue #748)
+
+- The chunk's stop step (`--max-iterations`) and the "did it advance" check took their starting
+  count from `run_progress.json`, even when an SB3 run was about to start elsewhere. With a
+  leftover record at step 2,000 and no model, `--max-iterations 500` trained 2,500 steps, and a
+  chunk that overran or exited late after real progress could be reported `failed`. An SB3 run now
+  counts from its checkpoint's (else best model's) timesteps, 0 without either, by the same rule
+  the trainer uses. This also covers a record that is ahead of or behind the saved model.
+- A record the chunk never touched no longer counts as progress or as `complete` when the chunk
+  did not start from it.
+- The same for the other policies: under a run budget, a run whose record counts something but that
+  has no learner state (weights, `_mean`, `_qtable`, `trainer_state.npz`, `es_theta.npy`, `resume/`)
+  now starts from 0 and moves the record into `discarded/<timestamp>-leftovers/`. Before, it took
+  over the old best score and could run for ever without saving a champion. A run with any learner
+  state counts on as before.
+
+### Added — StarCraft II episode recorder and replay viewer (issue #725)
+
+- `python -m games.sc2.tools.record_episodes <experiment | weights.yaml> --out x.json.gz` plays a saved policy on fixed
+  episode seeds and records unit positions, health, the order at each step and the score. It loads and plays as
+  `games.sc2.benchmark score --seeds` does; `--check` fails unless score, steps and action hash match a scored file.
+- `python -m games.sc2.tools.build_viewer a.json.gz [b.json.gz] --out viewer.html [--fragment]` builds one HTML file with
+  no network access: two policies side by side on the same seeds, a scrubber, play / pause, light and dark, phone width.
 
 ### Fixed (TORCS observations, #689)
 - The TORCS env now reads the raw SCR sensors, so each feature is scaled once by the `ObsSpec`.
@@ -205,7 +274,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ### Added (TMNF medal times, #726)
 - `games/tmnf/tracks/registry.yaml` holds each shipped track's medal times (`medal_times_s`, read from
   the replays by `python -m games.tmnf.tools.medal_times`), and the finish-time plots draw them, with
-  the note that laps are timed at 98% centre-line progress.
+  a note on how laps are timed.
 - The registry's `source_replay` paths for a01, a02, a04 and a05 now name the files that exist.
 
 ### Fixed (docs, #726)

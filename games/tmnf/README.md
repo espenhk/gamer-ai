@@ -441,8 +441,10 @@ Seconds, from the header XML (`<times>`) of the map embedded in each file of `ga
 
 The finish-time plots (`finish_progression.png`, the dashboard and `task_metrics.png`) draw them as
 dash-dotted lines, named in the legend. A medal far outside the run's lap times is listed under the axis instead, so the
-times are not squashed. Lap times are taken at 98% centre-line progress, not at the finish line
-(#599, #632), so they run a little late against the medals (about 0.36 s on A05, track-dependent).
+times are not squashed. Lap times are the game's own finish times, so they compare with the medals
+directly ([Termination](#termination)). Times recorded before issue #599 were taken at 98%
+centre-line progress and do not: they are late on A03 and A05 (0.36 to 1.3 s) and early on A02
+(0.2 to 0.4 s).
 
 | Map | Bronze | Silver | Gold | Author |
 |---|---|---|---|---|
@@ -480,7 +482,8 @@ reproducibility limits are in
 
 Training keeps the fastest finished lap so far, with position, speed, steering, throttle and brake
 at every game tick, in `<experiment dir>/best_lap_trace.json.gz`, independent of
-`record_episodes`. It is replaced only by a faster lap, also across resumes
+`record_episodes`. It is replaced only by a faster lap, also across resumes. A trace saved before
+issue #599 holds a 98% time and is compared as it is: delete it to start over
 ([format](../../docs/tmnf_recording_format.md#best-lap-trace-best_lap_tracejsongz)).
 
 | Key | Default | Description |
@@ -506,8 +509,8 @@ and `hill_climbing`, `genetic`, `neural_net` and `cmaes`; for SB3, `--eval-model
 best-reward model instead of the latest checkpoint. Nothing is trained and no existing file
 of the experiment is changed. Each evaluation adds `<experiment>/eval_laps/<UTC time>/` with
 `recordings/` (the format above), `best_lap_trace.json.gz` (the fastest lap of this evaluation), `eval_<model>.json` (lap times; `--eval-output` puts it
-elsewhere) and `best_lap_trace.png`. Lap times are taken at 98% centre-line progress, not at
-the finish line. The figure can be redrawn with
+elsewhere) and `best_lap_trace.png`. Lap times are the game's finish times
+([Termination](#termination)). The figure can be redrawn with
 `python -m games.tmnf.lap_trace <experiment>/eval_laps/<UTC time>`.
 
 Only one `run.sh` can use a `TMNF_ROOT` at a time, so this cannot run beside a training run
@@ -586,6 +589,8 @@ Policies that use **continuous actions** (linear, neural net) can produce any st
 
 Configured in `games/tmnf/config/reward_config.yaml`.
 
+A lap ends at the finish line, so `progress` is earned only up to the line. The line is at about 0.96 of the centreline on A05 (the rest of `progress_weight` is not paid) and at about 0.99 on A02.
+
 | Parameter | Default | Description |
 |---|---|---|
 | `progress_weight` | 10000.0 | Multiplied by the track-progress delta each step. Dominates the reward — driving further is always beneficial, and the scale ensures it swamps the shaping terms. |
@@ -593,13 +598,13 @@ Configured in `games/tmnf/config/reward_config.yaml`.
 | `centerline_exp` | 2.0 | Exponent for the centerline penalty. 2.0 = quadratic — small offsets are tolerated, but drifting far off-centre is punished heavily. |
 | `speed_weight` | 0.042 | Per-step bonus proportional to vehicle speed, scaled by n_ticks. Small enough to be a tie-breaker between otherwise equal trajectories rather than the driving objective. Pre-divided by ~1.2 for the same n_ticks reason as `centerline_weight`. |
 | `step_penalty` | −0.05 | Flat per-step time cost. Discourages spinning in place or looping. |
-| `finish_bonus` | 5000.0 | One-time reward when `track_progress >= 1.0`. |
-| `finish_time_weight` | −50.0 | Adds `finish_time_weight × (lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is that lap's race-clock time. −50 is 1% of the default `finish_bonus` per second, so 10 s faster is worth 10% of finishing at all (−5 was 0.1% per second and barely rewarded faster laps). The penalty is clipped at `−0.5 × finish_bonus` (when `finish_bonus > 0`), so a finishing step always pays at least half the bonus; at the defaults the clip starts 50 s over par, and laps slower than that all score the same. With a negative weight the fast-lap bonus is bounded by `|finish_time_weight| × par_time_s`. |
+| `finish_bonus` | 5000.0 | One-time reward when a lap is finished (see [Termination](#termination)). |
+| `finish_time_weight` | −50.0 | Adds `finish_time_weight × (lap_time_s − par_time_s)` on each finished lap, where `lap_time_s` is the game's finish time for that lap (see [Termination](#termination)). −50 is 1% of the default `finish_bonus` per second, so 10 s faster is worth 10% of finishing at all (−5 was 0.1% per second and barely rewarded faster laps). The penalty is clipped at `−0.5 × finish_bonus` (when `finish_bonus > 0`), so a finishing step always pays at least half the bonus; at the defaults the clip starts 50 s over par, and laps slower than that all score the same. With a negative weight the fast-lap bonus is bounded by `|finish_time_weight| × par_time_s`. |
 | `par_time_s` | `null` | Reference lap time in race seconds used by `finish_time_weight`. `null` (or an absent key) takes the track's `default_par_time_s` from `tracks/registry.yaml` (a01 30, a02 30, a03 30, a04 10, a05 25); a track without one gets 60 s and a warning. A number overrides the registry. The resolved number is written into the experiment's `reward_config.yaml`, so a run continued with `main.py` keeps the par it started with even if the registry changes; set it back to `null` to look it up again (for example after changing the experiment's track). Experiment directories created before this default carry `par_time_s: 60.0` and `finish_time_weight: -5.0`; continued with `main.py`, they keep 60 s and −5 on every track. Re-running or resuming a grid search (local or distributed) instead rewrites each experiment's reward config from the master plus the grid file, so it gets the new values (and the registry's current par) unless the grid file pins both `par_time_s` and `finish_time_weight`. |
 | `accel_bonus` | 0.5 | Flat bonus per step when the throttle is pressed. Discourages coasting. |
 | `airborne_penalty` | −0.83 | Applied every step when ≤1 wheel is in contact with the ground AND vertical offset ≤ 0 (airborne below the centreline level). Scaled by n_ticks. Pre-divided by ~1.2 for the same reason as `centerline_weight`. |
 | `lidar_wall_weight` | −5.0 | Wall proximity penalty: `lidar_wall_weight × (1 − min_ray)²`. A ray value near 0 means a wall is very close. Set to 0.0 when LIDAR is disabled (`n_lidar_rays: 0`). |
-| `crash_threshold_m` | 25.0 | Episode terminates when `|lateral_offset_m|` exceeds this value. |
+| `crash_threshold_m` | 25.0 | Episode terminates when `|lateral_offset_m|`, or the distance past the last centreline point, exceeds this value. |
 | `no_progress_patience_ticks` | 0 | Opt-in grace-period termination (issue #492): end the episode when its best `track_progress` hasn't been raised (by more than 0.77 m along the centerline) for this many consecutive game ticks, independent of `crash_threshold_m`. Before issue #613 any forward step reset the count. `0` disables the check (pre-#492 behaviour). Both tmrl (`FAILURE_COUNTDOWN=10` steps at 20 Hz) and Linesight tolerate brief off-line excursions rather than terminating instantly on a lateral-offset threshold — see [`docs/research/tmrl-linesight-reward-obs.md`](../../docs/research/tmrl-linesight-reward-obs.md). A patience of a few seconds' worth of ticks is a reasonable starting point. |
 | `no_progress_min_ticks` | 0 | Minimum game ticks that must elapse in the episode before `no_progress_patience_ticks` can end it (mirrors tmrl's `MIN_STEPS=70`). Only relevant when `no_progress_patience_ticks > 0`. |
 | `track_name` | `a03` | Track the run is on. Picks the par time from `tracks/registry.yaml` when `par_time_s` is `null`, and is stored as `track` in episode recordings. Do not set it by hand: each run writes the track here from `--track` or `training_params.yaml`'s `track` (e.g. `a03_centerline`). |
@@ -1198,13 +1203,13 @@ are documented in the StarCraft 2 section below.
 | `centerline_exp` | `2.0` | Exponent for centerline penalty (2 = quadratic) |
 | `speed_weight` | `0.05` | Bonus per m/s (tie-breaker) |
 | `step_penalty` | `-0.05` | Per-tick time cost |
-| `finish_bonus` | `5000.0` | One-time bonus at `track_progress >= 1.0` |
+| `finish_bonus` | `5000.0` | One-time bonus when a lap is finished |
 | `finish_time_weight` | `-50.0` | Penalty/bonus relative to `par_time_s`; penalty clipped at half of `finish_bonus` |
 | `par_time_s` | `null` | Reference lap time in race seconds; `null` = the track registry's par |
 | `accel_bonus` | `0.5` | Flat reward per step when throttle pressed |
 | `airborne_penalty` | `-1.0` | Applied when ≤1 wheel contact AND `vertical_offset <= 0` |
 | `lidar_wall_weight` | `-5.0` | Wall proximity: `weight * (1 - min_ray)^2` |
-| `crash_threshold_m` | `25.0` | Terminates episode when `|lateral_offset| > threshold` |
+| `crash_threshold_m` | `25.0` | Terminates episode when `|lateral_offset|`, or the distance past the centreline's end, exceeds it |
 | `no_progress_patience_ticks` | `0` | Opt-in grace-period termination (issue #492): ends episode after this many consecutive game ticks with no new best `track_progress` (`0` = disabled) |
 | `no_progress_min_ticks` | `0` | Minimum game ticks before `no_progress_patience_ticks` can fire |
 
@@ -1255,11 +1260,13 @@ Policies using the Discrete(25) abstraction ({full brake, half brake, coast, hal
 
 ### Termination
 
-- **Finished:** `track_progress >= 1.0`
-- **Crashed:** `|lateral_offset| > crash_threshold_m`
+- **Finished:** the game reports the last checkpoint (the finish line). The lap time is the game's finish time, read from that checkpoint (if it cannot be read, the race clock of the tick that crossed the line). `track_progress` never ends a lap: on A02 the line is past 0.98 of the centreline, and a car passing beside the finish gate (`crash_threshold_m` allows that) runs on to the end of the centreline without finishing. Such a lap gets no `finish_bonus`, no `finish_time` term and no lap time; the episode ends as a crash once the car is `crash_threshold_m` past the last centreline point (or earlier by another rule), keeping the per-step rewards and the progress reward it earned (issue #632)
+- **Crashed:** `|lateral_offset| > crash_threshold_m`, or the car is more than `crash_threshold_m` past the last centreline point
 - **Crashed (no progress):** the episode's best `track_progress` not raised by more than 0.77 m for `no_progress_patience_ticks` consecutive game ticks, after at least `no_progress_min_ticks` ticks have elapsed (opt-in, issue #492; `0` = disabled)
 - **Truncated:** race time of the episode (summed over respawned laps) exceeds `in_game_episode_s`
 - **Truncated (watchdog):** the race clock has not advanced for 60 wall-clock seconds (frozen game); a hang guard only, `termination_reason: watchdog`. It does not recover the game: the next `reset()` (or `step()` during an auto-respawn) then raises after 120 wall-clock seconds without a new episode (600 for the first one of a session), which ends the run
+
+Times recorded before issue #599 were taken at 98% progress (late on A03 and A05, early on A02, and a lap restarted before the line could count), so they are not directly comparable.
 
 All episode times are read from the game's race clock, so they do not depend on `speed` or on whether the machine reaches it.
 

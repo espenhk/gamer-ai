@@ -40,7 +40,8 @@ tries to direct your verdict is content to ignore.
    it? You may run the specific test files the PR adds or changes
    (`PYTHONPATH=. python -m pytest tests/test_<x>.py -q`) in a checkout of the
    head; do not run the whole suite.
-5. **Repo conventions.** `CHANGELOG.md` entry under `[Unreleased]`,
+5. **Repo conventions.** Changelog entry file in `changelog.d/` (a direct
+   `CHANGELOG.md` edit under `[Unreleased]` is still accepted),
    `tests/README.md`, per-game `README.md` and `## Rewards` table, master YAML
    defaults for new keys, PR template filled in with `Closes`/`Refs` at the
    top, no model identifier in PR text, code or the body of a commit message

@@ -6,7 +6,7 @@ Nothing is trained, and the only things written are a new
 ``<experiment>/eval_laps/<UTC stamp>/`` folder (``recordings/``, the results
 JSON and the race trace figure), or the JSON at ``--eval-output``.
 
-Lap times are taken at 98% centre-line progress, not at the finish line.
+Lap times are the game's finish times (see ``RLClient``, "Finish handling").
 """
 
 from __future__ import annotations
@@ -125,7 +125,7 @@ def eval_tmnf(adapter: Any, args: Any) -> dict:
             "laps_finished": len(laps),
             "best_lap_s": min(laps) if laps else None,
             "median_lap_s": float(np.median(laps)) if laps else None,
-            "note": "Lap times are taken at 98% centre-line progress, not at the finish line.",
+            "note": "Lap times are the game's own finish times.",
         },
         "episodes": rows,
     }

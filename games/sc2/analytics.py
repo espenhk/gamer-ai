@@ -62,6 +62,7 @@ from framework.analytics import (
     save_grid_summary as _framework_save_grid_summary,
 )
 from games.sc2.actions import ALL_FUNCTION_NAMES
+from games.sc2.per_unit import COUNT_NAMES
 from games.sc2.reward import SC2RewardConfig
 
 logger = logging.getLogger(__name__)
@@ -116,7 +117,7 @@ _WARNED_NON_NUMERIC_WEIGHT: bool = False
 
 def _action_label(fn_idx: int) -> str:
     """Short human-readable label for a policy fn_idx integer."""
-    return ALL_FUNCTION_NAMES.get(fn_idx, f"fn{fn_idx}")
+    return ALL_FUNCTION_NAMES.get(fn_idx) or COUNT_NAMES.get(fn_idx, f"fn{fn_idx}")
 
 
 # ---------------------------------------------------------------------------

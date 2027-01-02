@@ -50,8 +50,6 @@ def _scenario(tmp: str) -> None:
     import logging
     import os
 
-    import numpy as np
-
     # isort: off
     import games.sc2  # noqa: F401  (patches random.shuffle, so before pysc2 on Python 3.11)
     from pysc2 import run_configs
@@ -60,7 +58,7 @@ def _scenario(tmp: str) -> None:
 
     from pysc2.lib import features
 
-    from games.sc2 import replay_bc
+    from games.sc2 import client, replay_bc
     from games.sc2.actions import FUNCTION_IDS
     from games.sc2.obs_spec import get_spec
 
@@ -98,12 +96,12 @@ def _scenario(tmp: str) -> None:
         action_raw=raw_pb2.ActionRaw(unit_command=raw_pb2.ActionRawUnitCommand(ability_id=16)),
     )
 
-    def response(actions, *, over=False):
+    def response(actions, *, minerals, over=False):
         obs = sc2api_pb2.ResponseObservation(
             actions=actions,
             observation=sc2api_pb2.Observation(
                 game_loop=1,
-                player_common=sc2api_pb2.PlayerCommon(player_id=1, minerals=50),
+                player_common=sc2api_pb2.PlayerCommon(player_id=1, minerals=minerals),
                 score=score_pb2.Score(score=7),
             ),
         )
@@ -132,8 +130,15 @@ def _scenario(tmp: str) -> None:
             assert request.options.raw and request.options.score
             assert (request.options.feature_layer.resolution.x, request.options.feature_layer.width) == (64, 24)
             self.options = request.options
+            assert request.disable_fog is False is client.DISABLE_FOG  # as the live agent (issue #635)
+            # Each observation lists the actions that led to it.
             self.responses = iter(
-                [response([select_army]), response([move]), response([raw_only]), response([], over=True)]
+                [
+                    response([], minerals=50),
+                    response([select_army], minerals=60),
+                    response([raw_only], minerals=70),
+                    response([move], minerals=80, over=True),
+                ]
             )
 
         def game_info(self):
@@ -168,6 +173,11 @@ def _scenario(tmp: str) -> None:
 
     run_configs.get = RunConfig
 
+    ids = {name: int(getattr(features.actions.FUNCTIONS, name).id) for name in ("move_camera", "select_control_group")}
+    assert ids["move_camera"] == replay_bc._MOVE_CAMERA_ID
+    calls = [features.actions.FunctionCall(ids["select_control_group"], []), features.actions.FunctionCall(7, [[0]])]
+    assert replay_bc._pick_best_action(calls, "first_non_noop") is calls[1]
+
     os.chdir(tmp)
     pathlib.Path("replays").mkdir()
     pathlib.Path("replays/game.SC2Replay").write_bytes(b"replay")
@@ -178,7 +188,8 @@ def _scenario(tmp: str) -> None:
         [fn_idx["select_army"], 0.5, 0.5, 0.0],
         [fn_idx["Move_screen"], 1.0, 0.0, 0.0],
     ]
-    assert pairs[0][0][list(spec.names).index("minerals")] == np.float32(50)
+    # The observation before each action, and the last step's action is not lost.
+    assert [obs[list(spec.names).index("minerals")] for obs, _action in pairs] == [50, 70]
 
     # Only move_attack needs raw_units (unit tags for its own-unit slots); without
     # them cloning would match slots by position while the live agent uses tags.

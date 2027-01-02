@@ -413,6 +413,12 @@ def _validate_bc_warmstart_combos(
             f"BC warm-start (target={bc_target!r}) is incompatible with the following "
             "combo(s):\n" + "\n".join(errors) + f"\nCompatible policy_type values: {sorted(compatible)}"
         )
+    if bc_target.startswith(("sc2_", "epsilon_greedy", "ucb_q")):
+        from games.sc2.replay_bc import stale_clone_warning
+
+        stale = stale_clone_warning(bc_warmstart_dir)
+        if stale:
+            logger.warning(stale)
     errors = _clone_mismatches(bc_warmstart_dir, bc_target, combos, names)
     if errors:
         raise ValueError(
@@ -734,12 +740,12 @@ def _bc_file_hashes(bc_warmstart_dir: str) -> dict[str, str]:
 def _holds_only(weights_file: str, source_dir: str) -> bool:
     """True if every saved policy file beside *weights_file* is also in *source_dir*, byte for byte.
 
-    The observation-scale record alone describes no policy, so it is not compared.
+    The observation-scale record and the BC summary describe no policy, so they are not compared.
     """
     root = os.path.dirname(weights_file)
     record = fingerprint_path(weights_file)
     for path in saved_policy_paths(weights_file):
-        if path == record or not os.path.lexists(path):
+        if path == record or os.path.basename(path) == "bc_summary.json" or not os.path.lexists(path):
             continue
         source = os.path.join(source_dir, os.path.relpath(path, root))
         if os.path.islink(path) or not os.path.isfile(source) or not filecmp.cmp(path, source, shallow=False):
@@ -932,10 +938,20 @@ def _run_inline_bc(
     belief = training_spec.get("enable_belief", False)
     enable_belief = any(belief) if isinstance(belief, list) else bool(belief)
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)
+    if "unit_present" in obs_spec.names:  # as SC2BCAdapter: a linear clone does not fit per-unit weights
+        raise ValueError("SC2 BC does not support obs_spec_preset per_unit.")
 
     # BC experiment dir is a sibling of the per-combo experiment dirs.
-    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target", "sc2_reinforce")
-    summary_root = adapter.experiment_dir_root(training_spec, track_override)
+    listed_in_spec = bool(training_spec.get("policy_type"))
+    listed = training_spec.get("policy_type") or "sc2_genetic"
+    policy_types = _distinct(listed if isinstance(listed, list) else [listed]) or ["sc2_genetic"]
+
+    def serves_all(target: str) -> bool:
+        return all(p in _BC_COMPATIBLE_POLICY_TYPES.get(target, ()) for p in policy_types)
+
+    bc_target = bc_cfg.get("bc_target") or bc_cfg.get("target") or training_spec.get("bc_target")
+    bc_target = bc_target or next((p for p in policy_types if serves_all(p)), None)
+    summary_root = adapter.experiment_dir_root({**training_spec, "policy_type": policy_types[0]}, track_override)
     bc_dir = os.path.join(summary_root, f"{base_name}__bc_warmstart")
 
     # Skip if already completed.  sc2_cnn saves policy_weights.npz instead of
@@ -952,6 +968,15 @@ def _run_inline_bc(
         return bc_dir
 
     # Before anything is written: this refuses a grid that one clone cannot serve.
+    # A spec without policy_type is left to the combo check that follows the BC step.
+    unserved = listed_in_spec and bc_target in _BC_COMPATIBLE_POLICY_TYPES and not serves_all(bc_target)
+    if bc_target is None or unserved:
+        clone_name = "no target can" if bc_target is None else f"a {bc_target!r} clone cannot"
+        raise ValueError(
+            f"The grid has one BC clone, and {clone_name} serve all of policy_type "
+            f"{', '.join(map(repr, policy_types))}. Run one grid per policy_type, each with its own base_name, "
+            "or set a bc_target that every one of them can load."
+        )
     clone = _inline_clone_settings(bc_cfg, bc_target, training_spec)
     _check_bc_observations(obs_spec, bc_target, map_specs or [training_spec], track_override)
     os.makedirs(bc_dir, exist_ok=True)

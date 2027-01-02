@@ -215,6 +215,40 @@ def test_a_finish_without_a_respawn_ends_the_lap_at_98_percent():
     assert best.time_s[-1] == pytest.approx(9.8)
 
 
+@pytest.mark.parametrize("reason", ["no_progress", "timeout"])
+def test_a_last_race_that_did_not_finish_is_not_a_lap(reason):
+    """Lap 1 finished; lap 2 passes 98% beside the gate and the episode ends otherwise."""
+    slow, beside = np.arange(0.0, 200.0, 4.0), np.arange(0.0, 202.0, 2.0)
+    trace = RunTrace(
+        pos_x=[0.0] * len(slow) + [20.0 if z > 150 else 0.0 for z in beside],
+        pos_z=[*slow.tolist(), *beside.tolist()],
+        throttle_state=[],
+        total_reward=0.0,
+        speed_trace=[20.0] * (len(slow) + len(beside)),
+        time_ms=[int(z * 50) for z in slow] + [int(z * 50) for z in beside],
+    )
+    sim = dataclasses.replace(_sim(1, finish=9.9), trace=trace, termination_reason=reason)
+    (lap,) = lap_trace._trace_laps(sim, _LINE)
+    assert lap.distance[-1] == pytest.approx(196.0) and np.abs(lap.offset).max() < 1.0
+    best, _ = lap_trace.laps_from_sims([sim], _LINE)
+    assert np.abs(best.offset).max() < 1.0
+
+
+def test_a_last_race_that_ended_in_a_finish_is_a_lap_wherever_the_line_is():
+    slow, last = np.arange(0.0, 200.0, 4.0), np.arange(0.0, 194.0, 2.0)  # the second line is at 96%
+    trace = RunTrace(
+        pos_x=[0.0] * (len(slow) + len(last)),
+        pos_z=[*slow.tolist(), *last.tolist()],
+        throttle_state=[],
+        total_reward=0.0,
+        speed_trace=[20.0] * (len(slow) + len(last)),
+        time_ms=[int(z * 50) for z in slow] + [int(z * 50) for z in last],
+    )
+    sim = dataclasses.replace(_sim(1, finish=9.6), trace=trace, termination_reason="finish")
+    first, second = lap_trace._trace_laps(sim, _LINE)
+    assert second.distance[-1] == pytest.approx(192.0)
+
+
 def test_an_unfinished_episode_is_not_a_lap():
     sim = dataclasses.replace(_sim(1), trace=_two_lap_trace())
     assert lap_trace.laps_from_sims([sim], _LINE) is None

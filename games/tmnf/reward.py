@@ -72,7 +72,7 @@ class RewardConfig:
     step_penalty:
         Tiny negative reward every tick so the agent prefers finishing fast.
     finish_bonus:
-        One-time bonus when track_progress reaches 1.0.
+        One-time bonus when the lap is finished.
     finish_time_weight:
         Additional bonus/penalty relative to par_time_s.
         Negative weight means slower = more negative reward.  When

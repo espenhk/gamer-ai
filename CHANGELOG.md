@@ -38,6 +38,30 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - SC2 policies raise on a saved weights file of another format instead of loading all-zero weights
   or starting a random policy over it.
 
+### Fixed — `long_run.py`: a chunk is measured from where the trainer really starts (issue #748)
+
+- The chunk's stop step (`--max-iterations`) and the "did it advance" check took their starting
+  count from `run_progress.json`, even when an SB3 run was about to start elsewhere. With a
+  leftover record at step 2,000 and no model, `--max-iterations 500` trained 2,500 steps, and a
+  chunk that overran or exited late after real progress could be reported `failed`. An SB3 run now
+  counts from its checkpoint's (else best model's) timesteps, 0 without either, by the same rule
+  the trainer uses. This also covers a record that is ahead of or behind the saved model.
+- A record the chunk never touched no longer counts as progress or as `complete` when the chunk
+  did not start from it.
+- The same for the other policies: under a run budget, a run whose record counts something but that
+  has no learner state (weights, `_mean`, `_qtable`, `trainer_state.npz`, `es_theta.npy`, `resume/`)
+  now starts from 0 and moves the record into `discarded/<timestamp>-leftovers/`. Before, it took
+  over the old best score and could run for ever without saving a champion. A run with any learner
+  state counts on as before.
+
+### Added — StarCraft II episode recorder and replay viewer (issue #725)
+
+- `python -m games.sc2.tools.record_episodes <experiment | weights.yaml> --out x.json.gz` plays a saved policy on fixed
+  episode seeds and records unit positions, health, the order at each step and the score. It loads and plays as
+  `games.sc2.benchmark score --seeds` does; `--check` fails unless score, steps and action hash match a scored file.
+- `python -m games.sc2.tools.build_viewer a.json.gz [b.json.gz] --out viewer.html [--fragment]` builds one HTML file with
+  no network access: two policies side by side on the same seeds, a scrubber, play / pause, light and dark, phone width.
+
 ### Fixed (TORCS observations, #689)
 - The TORCS env now reads the raw SCR sensors, so each feature is scaled once by the `ObsSpec`.
   Before, `speed_ms` reached the policy 21.6 times too large, the track edges 200 times too small,

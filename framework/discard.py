@@ -7,7 +7,8 @@ Every file a loader could pick up again is moved into
 experiment directory, so moving the files back restores the run.  Only the
 newest :data:`DEFAULT_KEEP` such sets are kept.  What an SB3 run without a model
 leaves behind goes into ``<timestamp>-leftovers`` sets, which hold no policy and
-are counted apart: only the newest :data:`LEFTOVER_KEEP` is kept.
+are counted apart: only the newest :data:`LEFTOVER_KEEP` is kept.  So does the
+progress record of a budgeted framework run that has no learner state left.
 """
 
 from __future__ import annotations
@@ -50,28 +51,50 @@ def saved_policy_paths(weights_file: str) -> list[str]:
     """Every file that makes up the saved policy of *weights_file*, present or not."""
     root = os.path.dirname(weights_file) or "."
     stem = os.path.splitext(os.path.basename(weights_file))[0]
+    names = [
+        stem + "_sb3_model.zip",
+        stem + "_sb3_checkpoint.zip",
+        stem + "_sb3_replay_buffer.pkl",
+        stem + "_sb3_best.json",  # score of the best-reward model
+        "run_progress.json",
+        "best_lap_trace.json.gz",  # a game's fastest lap and its counters (TMNF, issue #723)
+        "best_lap_state.json",
+        "bc_summary.json",  # says which BC clone the policy started from
+    ]
+    return [os.path.join(root, name) for name in names] + _learner_state_paths(weights_file) + [_sidecar(weights_file)]
+
+
+def _learner_state_paths(weights_file: str) -> list[str]:
+    """The files a framework (non-SB3) loop continues from, present or not."""
+    root = os.path.dirname(weights_file) or "."
+    stem = os.path.splitext(os.path.basename(weights_file))[0]
     weights = [
         os.path.basename(weights_file),
         stem + ".npz",
         stem + "_qtable.npz",
         stem + "_qtable.pkl",  # legacy table: never loaded, but named in a warning
     ]
-    names = weights + [
-        stem + "_mean.yaml",
-        stem + "_sb3_model.zip",
-        stem + "_sb3_checkpoint.zip",
-        stem + "_sb3_replay_buffer.pkl",
-        stem + "_sb3_best.json",  # score of the best-reward model
-        "trainer_state.npz",
-        "es_theta.npy",
-        "run_progress.json",
-        "best_lap_trace.json.gz",  # a game's fastest lap and its counters (TMNF, issue #723)
-        "best_lap_state.json",
-        "bc_summary.json",  # says which BC clone the policy started from
-    ]
+    names = weights + [stem + "_mean.yaml", "trainer_state.npz", "es_theta.npy"]
     # resume/ holds the latest learner state of a q_learning run under a run budget.
     resume = [os.path.join("resume", name) for name in [*weights, "trainer_state.npz"]]
-    return [os.path.join(root, name) for name in names + resume] + [_sidecar(weights_file)]
+    return [os.path.join(root, name) for name in names + resume]
+
+
+def _counts(record: dict) -> bool:
+    """True when a progress record holds steps, episodes or a score."""
+    return any(record.get(key) for key in ("iterations_done", "episodes", "last_step")) or (
+        record.get("best_reward") is not None
+    )
+
+
+def orphaned_progress(weights_file: str) -> bool:
+    """True when a framework run would start without a saved policy but with an earlier run's record.
+
+    Such a record must not be counted on from: its best score would stop the new
+    policy from ever being saved (issue #748).  Not for SB3, which goes by its model.
+    """
+    record = read_progress(os.path.join(os.path.dirname(weights_file) or ".", "run_progress.json"))
+    return _counts(record) and not any(os.path.lexists(p) for p in _learner_state_paths(weights_file))
 
 
 def check_movable(weights_file: str) -> None:
@@ -140,7 +163,7 @@ def discard_saved_policy(weights_file: str, *, keep: int = DEFAULT_KEEP) -> str 
 
 
 def discard_sb3_leftovers(weights_file: str) -> str | None:
-    """Move what an SB3 run that starts without a model would otherwise inherit (issue #717).
+    """Move what a run that starts without a saved policy would otherwise inherit (issues #717, #748).
 
     That is the recorded best score (``*_sb3_best.json``, ``run_progress.json``), the
     replay buffer and a game's best lap, of a policy whose model files are gone.  They go
@@ -157,8 +180,7 @@ def discard_sb3_leftovers(weights_file: str) -> str | None:
     paths += [os.path.join(root, name) for name in ("best_lap_trace.json.gz", "best_lap_state.json")]
     record = read_progress(progress)
     # An unreadable record is moved too: under a run budget it would be written over.
-    counted = any(record.get(key) for key in ("iterations_done", "episodes", "last_step"))
-    if not record or counted or record.get("best_reward") is not None:
+    if not record or _counts(record):
         paths.append(progress)
     present = [p for p in paths if os.path.lexists(p)]
     if not present:

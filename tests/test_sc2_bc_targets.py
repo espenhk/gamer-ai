@@ -20,7 +20,7 @@ import yaml
 
 import grid_search
 import main
-from framework.discard import discard_saved_policy
+from framework.discard import discard_saved_policy, orphaned_progress
 from framework.experiment import new_training_params
 from framework.game_adapter import GAME_ADAPTERS
 from framework.training import _make_policy
@@ -194,6 +194,13 @@ def test_starting_over_moves_the_summary_of_the_old_clone_aside():
 
     assert (Path(moved) / "bc_summary.json").exists()
     assert stale_clone_warning(experiment) is None
+
+
+def test_a_bc_summary_does_not_count_as_a_saved_policy_beside_a_progress_record(tmp_path):
+    (tmp_path / "run_progress.json").write_text(json.dumps({"iterations_done": 3, "best_reward": 1.0}))
+    (tmp_path / "bc_summary.json").write_text("{}")
+
+    assert orphaned_progress(str(tmp_path / "policy_weights.yaml"))
 
 
 @pytest.mark.parametrize(

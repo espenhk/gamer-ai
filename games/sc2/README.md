@@ -492,7 +492,7 @@ policy_params:
 
 **Cost.** Every function row is one weight per input: `minigame_split` is (14 + 2) × 84 = 1,344 weights, against 444 for `move_attack` with `minigame_move`. CMA-ES keeps a 1,344² covariance matrix (about 124 MiB at its peak) and adapts it slowly. A list with only the slots a map can fill is cheaper, e.g. two marines on `CollectMineralShards`: `[no_op, select_army, Move_screen, select_slot_0, select_slot_1]` = 588.
 
-**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit"; [target orders](#target-orders-issue-649) add that. A short equal-budget comparison is under [action sets compared](#action-sets-compared-on-collectmineralshards-issue-649).
+**What a linear policy can and cannot do with it.** It can learn which slot to select (each row sees every slot's count and selected flag). The `x` / `y` head is shared and linear, so it can shift the target by which slot is selected but cannot switch to "the shard nearest the selected unit"; [target orders](#target-orders-issue-649) add that. The equal-budget comparison of the action sets is still open ([#649](https://github.com/espenhk/gamer-ai/issues/649)).
 
 **Other policies.** Only `sc2_genetic` and `sc2_cmaes` take `fn_subset` ([why](#which-policies-can-use-which-action-set)). The function table, `fn_subset: all` (116 functions), `DISCRETE_ACTIONS` and the rich preset are unchanged, so no other policy can emit a slot action or target order. A replay's `select_point` still clones as `select_point`; no replay action maps to `select_slot_*`, so with `--bc` those rows start at zero.
 
@@ -738,11 +738,6 @@ action encoding (a softmax or scalar over the 6 default functions, or the
 `DISCRETE_ACTIONS` table), so each would need a new action head, and the
 gradient and Q-learning types would also need to learn from many units sharing
 one reward.
-
-### Action sets compared on `CollectMineralShards` (issue #649)
-
-The three action sets of #649 (444, 588 and 1,344 weights) are being compared
-at equal budget; the table is added here before merge.
 
 ## Rewards
 

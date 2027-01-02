@@ -28,6 +28,7 @@ from games.sc2.actions import WARMUP_ACTION
 from games.sc2.env import SC2Env
 from games.sc2.obs_spec import get_spec
 from games.sc2.sc2_policies import SC2CMAESPolicy, SC2GeneticPolicy
+from games.sc2.tools import record_episodes
 from tests.test_sc2_slot_select import fake_pysc2
 
 MAP = "DefeatZerglingsAndBanelings"
@@ -332,6 +333,15 @@ class TestClientAndEnv(_FakeGameCase):
             sc2_eval._print_aggregate_summary([result], result["action_counts"])
         self.assertEqual(dict(result["action_counts"]), {"spread": 6, "attack_baneling": 3})
         self.assertEqual(result["substitution_count"], 0)
+
+    def test_a_recording_names_no_function_for_per_unit_orders(self):
+        self.start()
+        recorder = record_episodes.EpisodeRecorder(self.env, 64)
+        self.env.reset()
+        self.step(["spread", "spread", "attack_baneling"])
+        frame = recorder.frames[0]
+        self.assertEqual((frame["action"], frame["sent"], frame["target"]), (-1, -1, None))
+        self.assertEqual(record_episodes._function_names(recorder.function_ids), {"-1": "per-unit orders"})
 
     def test_state_does_not_grow(self):
         self.start()

@@ -8,6 +8,9 @@
 #   TMNF_MAP=A03-Race   campaign track (A01..A15) to load
 #   TMNF_DRAW=0         1 keeps the game rendering (needed for LIDAR)
 #   OMP_NUM_THREADS=1   torch/BLAS threads in the command
+#   TMNF_LOAD_TIMEOUT=180   seconds per launch attempt to reach a running race
+#   TMNF_LOAD_ATTEMPTS=5    launch attempts
+#   TMNF_CONNECT_TIMEOUT_S=120  seconds the command waits for TMInterface
 #   TMNF_STOP_WAIT=90   seconds the command gets to finish after SIGINT/SIGTERM;
 #                       under scripts/long_run.py its --stop-wait is used instead
 #   TMNF_ROOT, TMNF_DISPLAY   see common.sh
@@ -24,6 +27,12 @@ DRAW=false
 # long_run.py kills this script a minute after GAMER_AI_STOP_WAIT_S, so that wins.
 STOP_WAIT="${GAMER_AI_STOP_WAIT_S:-${TMNF_STOP_WAIT:-90}}"
 [ "${TMNF_DRAW:-0}" = 1 ] && DRAW=true
+
+LOAD_TIMEOUT="${TMNF_LOAD_TIMEOUT:-180}"
+LOAD_ATTEMPTS="${TMNF_LOAD_ATTEMPTS:-5}"
+[[ "$LOAD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "TMNF_LOAD_TIMEOUT must be a whole number of seconds"
+[[ "$LOAD_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || die "TMNF_LOAD_ATTEMPTS must be a whole number above 0"
+INTRO_FLAG=/tmp/tmnf_intro  # inside the chroot
 
 [ $# -gt 0 ] || die "usage: run.sh <python args...>"
 require_root
@@ -51,36 +60,67 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# Injection occasionally hangs on "Please wait", so allow a few attempts.
+# Record the failed attempt and leave nothing of it running.
+fail_attempt() {
+    failed=$((failed + 1))
+    log "launch attempt $attempt failed after $((SECONDS - started)) s (failed attempts: $failed)"
+    save_screenshot || log "no screenshot"
+    stop_game
+    kill_chroot_processes # a hung game ignores wineserver -k; this takes Xvfb too
+    restart_xvfb
+}
+
+# Injection occasionally hangs on "Please wait", so allow a few attempts. Each one ends
+# with a race whose clock runs, or with the game and everything it started killed.
 loaded=0
-for attempt in 1 2 3 4 5; do
-    log "starting the game (attempt $attempt)"
-    start_wine
+failed=0
+for attempt in $(seq 1 "$LOAD_ATTEMPTS"); do
+    log "starting the game (attempt $attempt of $LOAD_ATTEMPTS)"
+    rm -f "$CHROOT$INTRO_FLAG"
+    started=$SECONDS
+    if ! bounded 60 start_wine; then
+        log "Wine did not start (it failed, or took over 60 s)"
+        fail_attempt
+        continue
+    fi
     start_game
     (
         sleep 20
         while true; do
             click_through_dialogs
+            # The loader sets the flag while the map intro shows.
+            [ ! -e "$CHROOT$INTRO_FLAG" ] || press_return
             sleep 4
         done
     ) &
     clicker=$!
     # In the background: bash runs a trap only between foreground commands.
-    win_python -m games.tmnf.tools.headless_load_map "$MAP" --draw "$DRAW" --timeout 180 &
+    loading=$SECONDS
+    win_python -m games.tmnf.tools.headless_load_map "$MAP" --draw "$DRAW" \
+        --timeout "$LOAD_TIMEOUT" --intro-flag "$INTRO_FLAG" &
     loader=$!
-    if wait "$loader"; then
+    # The loader keeps to its timeout; this is for a Wine that hangs under it.
+    while kill -0 "$loader" 2>/dev/null && [ "$SECONDS" -lt $((loading + LOAD_TIMEOUT + 60)) ]; do
+        sleep 1 &
+        wait $! || true
+    done
+    if kill -0 "$loader" 2>/dev/null; then
+        log "the loader did not return; killing it"
+        kill "$loader" 2>/dev/null || true
+    elif wait "$loader"; then
         loaded=1
     fi
     loader=
     kill "$clicker" 2>/dev/null || true
     wait "$clicker" 2>/dev/null || true
     clicker=
-    [ "$loaded" = 1 ] && break
-    save_screenshot
-    stop_game
-    restart_xvfb
+    if [ "$loaded" = 1 ]; then
+        log "race running after $((SECONDS - started)) s (failed attempts before it: $failed)"
+        break
+    fi
+    fail_attempt
 done
-[ "$loaded" = 1 ] || die "could not reach a race on $MAP"
+[ "$loaded" = 1 ] || die "could not reach a race on $MAP in $LOAD_ATTEMPTS attempts (the stage each failed at is above)"
 
 log "running: python $*"
 # From here a stop goes to the command first, so that it can save.

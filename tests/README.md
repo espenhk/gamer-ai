@@ -82,6 +82,7 @@
   - [test\_tmnf\_eval\_laps.py — `main.py --eval` for TMNF (issue #723)](#test_tmnf_eval_lapspy--mainpy---eval-for-tmnf-issue-723)
   - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
   - [test\_tmnf\_finish\_time.py — finish and lap time from the game (issue #599)](#test_tmnf_finish_timepy--finish-and-lap-time-from-the-game-issue-599)
+  - [test\_tmnf\_headless\_launch.py — headless launch and TMInterface connect (issue #752)](#test_tmnf_headless_launchpy--headless-launch-and-tminterface-connect-issue-752)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
@@ -1101,7 +1102,7 @@ game itself are mocked.
 - a reader that keeps up gets the respawn on the next tick; a `reset()` with the finish still unread respawns without counting it
 - a finish read by `wait_episode_ready()` releases the held respawn; held ticks are left out of the recording
 - `give_up()` 0 ticks to longer than the restart wait late, on a `reset()` of a car stopped past the line and on a lap respawn: no finish in the new episode, the lap counted once
-- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back `give_up()` is repeated after the wait, with a warning, and if it never takes effect no state is handed over
+- restart during the countdown, at race time 0, mid-race and on a session's first reset: ready on the first state of the new race; if the clock never goes back `give_up()` is repeated after the wait, with a warning, and if it never takes effect no state is handed over and the reset raises, naming `give_up()`
 - while waiting: no throttle or steering, the brake only until the car stops or speeds up, with and without a recorder (issue #600)
 - a race clock standing still at a positive time while `give_up()` is late is not taken for a restart (issue #594)
 - a respawn requested while a tick is declaring the episode ready discards that tick's state
@@ -1118,6 +1119,15 @@ game itself are mocked.
 - as on A02 (line past 0.98): the race runs on without a restart until the report; a lap cut off by the episode limit past 0.98 is no finish, also as the second lap
 - a car beside the finish gate (past 0.98 and past the end of the centre line, no report) gets no finish, bonus, lap time, restart or best lap, and times out
 - Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
+
+### test_tmnf_headless_launch.py — headless launch and TMInterface connect (issue #752)
+- `connect()` with a fake interface on a fake clock: waits past 15 s, makes an unanswered or refused registration again
+  and logs it, gives up within the timeout; `TMNF_CONNECT_TIMEOUT_S` is read and checked
+- `headless_load_map` with a fake game: a long intro is not restarted by another `map` command; the intro flag file
+  exists only during the intro, so that the shell can end it; a slow load is resent at growing intervals; each failure
+  (`server`, `connect`, `menu`, `intro`, `countdown`) is named within the timeout; every client is released with its message thread stopped first (also a refused one), and
+  the loader then waits for the game to drop the last one (`TMNFEnv.close()`: `test_env_termination.py`)
+- Not tested: `run.sh` itself, and the real game's behaviour (checked by hand when #752 was fixed)
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
 - real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish
@@ -1900,6 +1910,9 @@ The real TMNF env (TMInterface + Trackmania) is not exercised —
 - End-to-end through `framework.bc.run` with a stubbed env: canonical
   summary shape; `policy_weights.yaml` and `bc_summary.json` written
 - `TMNFAdapter.bc` is a `TMNFBCAdapter` instance
+- `--bc` with the default and a non-default lookahead plus LIDAR, through `framework.bc.run` and a fake env factory:
+  the clone's observation record and weight names equal the training run's, and it loads without a warning;
+  changing the spacing afterwards warns; demos of another width are rejected (issue #630)
 - `do_pretrain` removal: `do_pretrain` no longer a `RunConfig` field;
   `rl/pretrain.py` deleted; legacy `do_pretrain: true` in
   `training_params.yaml` is silently dropped by

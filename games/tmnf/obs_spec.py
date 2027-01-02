@@ -55,6 +55,18 @@ def build_lookahead_steps(
     return [spacing * (i + 1) for i in range(n)]
 
 
+def lookahead_steps_from_params(training_params: dict) -> list[int]:
+    """The lookahead schedule of an experiment's training params.
+
+    The training run, ``--bc``'s demonstration env and its fit all use this, so
+    that they see the same observation (issue #630).
+    """
+    return build_lookahead_steps(
+        n_lookahead_points=training_params.get("n_lookahead_points"),
+        lookahead_step_spacing=training_params.get("lookahead_step_spacing"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # TMNF observation spec — 21 base features (no LIDAR) with the legacy 3-point
 # lookahead; use build_tmnf_obs_spec() for a custom lookahead schedule.

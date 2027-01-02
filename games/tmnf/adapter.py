@@ -84,16 +84,13 @@ class TMNFAdapter:
     ) -> GameSpec:
         from games.tmnf.actions import DISCRETE_ACTIONS
         from games.tmnf.analytics import save_experiment_results
-        from games.tmnf.obs_spec import build_lookahead_steps, build_tmnf_obs_spec_from_steps
+        from games.tmnf.obs_spec import build_tmnf_obs_spec_from_steps, lookahead_steps_from_params
         from games.tmnf.recording import RecordingConfig
 
         n_lidar_rays = training_params.get("n_lidar_rays", 0)
         # Configurable lookahead schedule (issue #493). Leaving both keys unset
         # reproduces the legacy 3-point [10, 25, 50] schedule exactly.
-        lookahead_steps = build_lookahead_steps(
-            n_lookahead_points=training_params.get("n_lookahead_points"),
-            lookahead_step_spacing=training_params.get("lookahead_step_spacing"),
-        )
+        lookahead_steps = lookahead_steps_from_params(training_params)
         obs_spec = build_tmnf_obs_spec_from_steps(lookahead_steps).with_lidar(n_lidar_rays)
         track = self.track_label(training_params, track_override)
         recording = RecordingConfig.from_training_params(training_params)

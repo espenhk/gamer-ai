@@ -170,7 +170,7 @@ def _freeze_clock(game: _FakeGame) -> None:
 
 
 # 500: the longest delay measured on the real game.  The last one outlasts the wait.
-_LATE = (0, 1, 2, 3, 5, 50, 500, _RESTART_WAIT_TICKS + 50)
+_LATE = (0, 1, 2, 3, 5, 50, 200, 500, _RESTART_WAIT_TICKS + 50)
 
 
 class TestLateGiveUp(unittest.TestCase):
@@ -283,7 +283,7 @@ class TestRestartWait(unittest.TestCase):
                 game.tick()
         self.assertTrue(client._state_queue.empty())
         self.assertEqual(game.iface.give_up.call_count, 3)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, r"did not restart the race \(called 3 times\)"):
             client.wait_episode_ready(timeout=0.0)
 
     def test_respawn_requested_while_a_tick_is_declaring_ready(self):

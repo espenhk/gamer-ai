@@ -1,0 +1,332 @@
+{
+ "format": 1,
+ "files": [
+  {
+   "path": "policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3366
+  },
+  {
+   "path": "run_progress.json",
+   "gzip": false,
+   "size": 207
+  },
+  {
+   "path": "trainer_state.npz",
+   "gzip": false,
+   "size": 34939
+  },
+  {
+   "path": "policy_weights.yaml",
+   "gzip": false,
+   "size": 3364
+  },
+  {
+   "path": "training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "chunks/chunk_00002.json.gz",
+   "gzip": false,
+   "size": 944198
+  },
+  {
+   "path": "chunks/chunk_00001.json.gz",
+   "gzip": false,
+   "size": 322106
+  },
+  {
+   "path": "results/experiment_data.json",
+   "gzip": false,
+   "size": 266222
+  },
+  {
+   "path": "results/results.md",
+   "gzip": false,
+   "size": 13930
+  },
+  {
+   "path": "results/reward_trajectory.png",
+   "gzip": false,
+   "size": 124601
+  },
+  {
+   "path": "results/army_count.png",
+   "gzip": false,
+   "size": 39750
+  },
+  {
+   "path": "results/resource_series.png",
+   "gzip": false,
+   "size": 47396
+  },
+  {
+   "path": "results/supply_capped.png",
+   "gzip": false,
+   "size": 65957
+  },
+  {
+   "path": "results/skipped_frames.png",
+   "gzip": false,
+   "size": 56456
+  },
+  {
+   "path": "results/outcome_breakdown.png",
+   "gzip": false,
+   "size": 51170
+  },
+  {
+   "path": "results/spatial_heatmap.png",
+   "gzip": false,
+   "size": 51828
+  },
+  {
+   "path": "results/obs_averages.png",
+   "gzip": false,
+   "size": 103660
+  },
+  {
+   "path": "results/action_frequency.png",
+   "gzip": false,
+   "size": 213764
+  },
+  {
+   "path": "results/reward_component_breakdown.png",
+   "gzip": false,
+   "size": 75319
+  },
+  {
+   "path": "results/reward_components.png",
+   "gzip": false,
+   "size": 259938
+  },
+  {
+   "path": "results/greedy_rewards.png",
+   "gzip": false,
+   "size": 103088
+  },
+  {
+   "path": "checkpoints/mark400/scores.jsonl",
+   "gzip": false,
+   "size": 65200
+  },
+  {
+   "path": "checkpoints/mark400/generation",
+   "gzip": false,
+   "size": 3
+  },
+  {
+   "path": "checkpoints/mark400/reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "checkpoints/mark400/training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "checkpoints/mark400/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "checkpoints/mark400/policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3372
+  },
+  {
+   "path": "checkpoints/mark400/policy_weights.yaml",
+   "gzip": false,
+   "size": 3366
+  },
+  {
+   "path": "checkpoints/mark300/scores.jsonl",
+   "gzip": false,
+   "size": 65200
+  },
+  {
+   "path": "checkpoints/mark300/generation",
+   "gzip": false,
+   "size": 3
+  },
+  {
+   "path": "checkpoints/mark300/reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "checkpoints/mark300/training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "checkpoints/mark300/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "checkpoints/mark300/policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3354
+  },
+  {
+   "path": "checkpoints/mark300/policy_weights.yaml",
+   "gzip": false,
+   "size": 3365
+  },
+  {
+   "path": "checkpoints/mark200/scores.jsonl",
+   "gzip": false,
+   "size": 65188
+  },
+  {
+   "path": "checkpoints/mark200/generation",
+   "gzip": false,
+   "size": 3
+  },
+  {
+   "path": "checkpoints/mark200/reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "checkpoints/mark200/training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "checkpoints/mark200/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "checkpoints/mark200/policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3377
+  },
+  {
+   "path": "checkpoints/mark200/policy_weights.yaml",
+   "gzip": false,
+   "size": 3374
+  },
+  {
+   "path": "checkpoints/mark100/scores.jsonl",
+   "gzip": false,
+   "size": 65100
+  },
+  {
+   "path": "checkpoints/mark100/generation",
+   "gzip": false,
+   "size": 3
+  },
+  {
+   "path": "checkpoints/mark100/reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "checkpoints/mark100/training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "checkpoints/mark100/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "checkpoints/mark100/policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3375
+  },
+  {
+   "path": "checkpoints/mark100/policy_weights.yaml",
+   "gzip": false,
+   "size": 3384
+  },
+  {
+   "path": "checkpoints/mark050/scores.jsonl",
+   "gzip": false,
+   "size": 65100
+  },
+  {
+   "path": "checkpoints/mark050/generation",
+   "gzip": false,
+   "size": 2
+  },
+  {
+   "path": "checkpoints/mark050/reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "checkpoints/mark050/training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "checkpoints/mark050/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "checkpoints/mark050/policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3399
+  },
+  {
+   "path": "checkpoints/mark050/policy_weights.yaml",
+   "gzip": false,
+   "size": 3402
+  },
+  {
+   "path": "checkpoints/mark025/scores.jsonl",
+   "gzip": false,
+   "size": 65100
+  },
+  {
+   "path": "checkpoints/mark025/generation",
+   "gzip": false,
+   "size": 2
+  },
+  {
+   "path": "checkpoints/mark025/reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "checkpoints/mark025/training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "checkpoints/mark025/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "checkpoints/mark025/policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3405
+  },
+  {
+   "path": "checkpoints/mark025/policy_weights.yaml",
+   "gzip": false,
+   "size": 3414
+  }
+ ],
+ "excluded": [],
+ "created_at": 1798870915.694723
+}

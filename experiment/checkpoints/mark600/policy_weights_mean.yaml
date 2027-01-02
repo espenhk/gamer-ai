@@ -1,0 +1,101 @@
+fn_subset:
+- 0
+- 1
+- 2
+- 3
+fn_idx_0_weights:
+  minerals: -3.275843620300293
+  vespene: 3.871384859085083
+  food_used: -9.744976997375488
+  food_cap: 2.6944921016693115
+  army_count: -8.290486335754395
+  selected_count: 5.753270626068115
+  selected_avg_hp: -6.432849407196045
+  screen_self_count: -0.7991799712181091
+  screen_enemy_count: -7.907212257385254
+  screen_self_cx: -8.99708366394043
+  screen_self_cy: 0.8648554682731628
+  screen_enemy_cx: 0.29454052448272705
+  screen_enemy_cy: -1.1565874814987183
+  minimap_enemy_cx: 0.6813910007476807
+  minimap_enemy_cy: -6.039867877960205
+fn_idx_1_weights:
+  minerals: 4.728524208068848
+  vespene: -3.389200210571289
+  food_used: -2.7728466987609863
+  food_cap: 4.179806232452393
+  army_count: 5.126842975616455
+  selected_count: -1.264953374862671
+  selected_avg_hp: 3.6669085025787354
+  screen_self_count: -1.6111996173858643
+  screen_enemy_count: -8.872095108032227
+  screen_self_cx: -7.359513759613037
+  screen_self_cy: 12.042963027954102
+  screen_enemy_cx: -0.29686814546585083
+  screen_enemy_cy: 5.172884941101074
+  minimap_enemy_cx: 5.806671142578125
+  minimap_enemy_cy: -6.568068981170654
+fn_idx_2_weights:
+  minerals: -3.3562774658203125
+  vespene: -5.048053741455078
+  food_used: -3.765423059463501
+  food_cap: -1.8515413999557495
+  army_count: -9.51131820678711
+  selected_count: 8.808794021606445
+  selected_avg_hp: 1.7957724332809448
+  screen_self_count: 1.3660309314727783
+  screen_enemy_count: -0.616600751876831
+  screen_self_cx: 4.064220428466797
+  screen_self_cy: 3.5075578689575195
+  screen_enemy_cx: 10.365325927734375
+  screen_enemy_cy: 1.7310154438018799
+  minimap_enemy_cx: 5.415038585662842
+  minimap_enemy_cy: -0.2006446272134781
+fn_idx_3_weights:
+  minerals: 6.64683198928833
+  vespene: -0.7994491457939148
+  food_used: -10.04240894317627
+  food_cap: 4.326910972595215
+  army_count: 3.7668044567108154
+  selected_count: 0.5747672915458679
+  selected_avg_hp: -0.9449395537376404
+  screen_self_count: -10.653629302978516
+  screen_enemy_count: 1.0069825649261475
+  screen_self_cx: -2.3470330238342285
+  screen_self_cy: -9.871265411376953
+  screen_enemy_cx: 0.5873297452926636
+  screen_enemy_cy: -2.3906657695770264
+  minimap_enemy_cx: 1.6864120960235596
+  minimap_enemy_cy: 8.741303443908691
+x_weights:
+  minerals: 7.199140548706055
+  vespene: 2.5803372859954834
+  food_used: 6.324957847595215
+  food_cap: 8.719569206237793
+  army_count: -7.675049304962158
+  selected_count: -4.611963748931885
+  selected_avg_hp: -1.468113899230957
+  screen_self_count: -2.4647932052612305
+  screen_enemy_count: -19.116897583007812
+  screen_self_cx: -12.968253135681152
+  screen_self_cy: 2.719308376312256
+  screen_enemy_cx: 14.55081558227539
+  screen_enemy_cy: -4.42362117767334
+  minimap_enemy_cx: 9.238628387451172
+  minimap_enemy_cy: 6.87265682220459
+y_weights:
+  minerals: -5.514244556427002
+  vespene: 4.2670159339904785
+  food_used: 9.472957611083984
+  food_cap: 10.337559700012207
+  army_count: -2.1760592460632324
+  selected_count: 9.982086181640625
+  selected_avg_hp: -8.961400985717773
+  screen_self_count: -8.310410499572754
+  screen_enemy_count: 2.016972780227661
+  screen_self_cx: -1.4039984941482544
+  screen_self_cy: -16.460262298583984
+  screen_enemy_cx: 1.2450520992279053
+  screen_enemy_cy: 20.136962890625
+  minimap_enemy_cx: -0.43267419934272766
+  minimap_enemy_cy: 2.478726863861084

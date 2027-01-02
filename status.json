@@ -5,7 +5,7 @@
  "branch": "runs/tmnf-sac-a03-gold",
  "experiment_path": "experiments/tmnf/sac/a03_centerline/gs_sac_a03_gold",
  "track": null,
- "state": "paused",
+ "state": "running",
  "note": "",
  "policy_type": "sac",
  "unit": "timesteps",
@@ -14,8 +14,8 @@
  "best_reward": 7282.202619,
  "last_checkpoint": "2027-01-02 12:28:05 UTC",
  "code_version": "0.10.12+ga25722d",
- "updated_at": 1798892911.546843,
- "updated": "2027-01-02 12:28:31 UTC",
+ "updated_at": 1798892918.418595,
+ "updated": "2027-01-02 12:28:38 UTC",
  "history": [
   {
    "ended": "2027-01-02 01:49:39 UTC",

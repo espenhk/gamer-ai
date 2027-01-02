@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | running |
 | Game / experiment | tmnf / gs_sac_a03_gold |
 | Folder | experiments/tmnf/sac/a03_centerline/gs_sac_a03_gold |
 | Policy | sac |
@@ -10,7 +10,7 @@
 | Best reward | 7282.202619 |
 | Last checkpoint | 2027-01-02 12:28:05 UTC |
 | Code version | 0.10.12+ga25722d |
-| Updated | 2027-01-02 12:28:31 UTC |
+| Updated | 2027-01-02 12:28:38 UTC |
 
 ## Recent chunks
 

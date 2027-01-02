@@ -6,11 +6,11 @@
 | Game / experiment | sc2 / long_cmaes_mtb |
 | Folder | experiments/sc2/sc2_cmaes/MoveToBeacon/long_cmaes_mtb |
 | Policy | sc2_cmaes |
-| Progress | 503 of 625 iterations |
+| Progress | 561 of 625 iterations |
 | Best reward | 38.50363286127131 |
-| Last checkpoint | 2027-01-02 06:19:46 UTC |
+| Last checkpoint | 2027-01-02 06:51:29 UTC |
 | Code version | 0.10.12+gb0ea8f2 |
-| Updated | 2027-01-02 06:21:55 UTC |
+| Updated | 2027-01-02 06:51:55 UTC |
 
 ## Recent chunks
 

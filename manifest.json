@@ -2,11 +2,6 @@
  "format": 1,
  "files": [
   {
-   "path": "policy_weights_mean.yaml",
-   "gzip": false,
-   "size": 3366
-  },
-  {
    "path": "run_progress.json",
    "gzip": false,
    "size": 207
@@ -14,12 +9,17 @@
   {
    "path": "trainer_state.npz",
    "gzip": false,
-   "size": 34939
+   "size": 34965
   },
   {
    "path": "policy_weights.yaml",
    "gzip": false,
-   "size": 3364
+   "size": 3369
+  },
+  {
+   "path": "policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3361
   },
   {
    "path": "training_params.yaml",
@@ -115,6 +115,41 @@
    "path": "results/greedy_rewards.png",
    "gzip": false,
    "size": 103088
+  },
+  {
+   "path": "checkpoints/mark500/scores.jsonl",
+   "gzip": false,
+   "size": 65200
+  },
+  {
+   "path": "checkpoints/mark500/generation",
+   "gzip": false,
+   "size": 3
+  },
+  {
+   "path": "checkpoints/mark500/reward_config.yaml",
+   "gzip": false,
+   "size": 914
+  },
+  {
+   "path": "checkpoints/mark500/training_params.yaml",
+   "gzip": false,
+   "size": 494
+  },
+  {
+   "path": "checkpoints/mark500/policy_weights_obs_scales.json",
+   "gzip": false,
+   "size": 418
+  },
+  {
+   "path": "checkpoints/mark500/policy_weights_mean.yaml",
+   "gzip": false,
+   "size": 3356
+  },
+  {
+   "path": "checkpoints/mark500/policy_weights.yaml",
+   "gzip": false,
+   "size": 3365
   },
   {
    "path": "checkpoints/mark400/scores.jsonl",
@@ -328,5 +363,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798870915.694723
+ "created_at": 1798872715.8505092
 }

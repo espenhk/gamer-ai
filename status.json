@@ -5,17 +5,17 @@
  "branch": "runs/sc2-cmaes-mtb-visible",
  "experiment_path": "experiments/sc2/sc2_cmaes/MoveToBeacon/long_cmaes_mtb",
  "track": null,
- "state": "running",
+ "state": "paused",
  "note": "",
  "policy_type": "sc2_cmaes",
  "unit": "iterations",
- "iterations_done": 561,
+ "iterations_done": 600,
  "target": 625,
  "best_reward": 38.50363286127131,
- "last_checkpoint": "2027-01-02 06:51:29 UTC",
+ "last_checkpoint": "2027-01-02 07:12:00 UTC",
  "code_version": "0.10.12+gb0ea8f2",
- "updated_at": 1798872715.4122336,
- "updated": "2027-01-02 06:51:55 UTC",
+ "updated_at": 1798873936.736302,
+ "updated": "2027-01-02 07:12:16 UTC",
  "history": [
   {
    "ended": "2027-01-02 03:31:03 UTC",
@@ -27,6 +27,12 @@
    "ended": "2027-01-02 05:21:47 UTC",
    "iterations_done": 398,
    "best_reward": 37.661870685283446,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 07:12:16 UTC",
+   "iterations_done": 600,
+   "best_reward": 38.50363286127131,
    "relaunches": 0
   }
  ],

@@ -9,17 +9,17 @@
   {
    "path": "trainer_state.npz",
    "gzip": false,
-   "size": 34965
+   "size": 34961
   },
   {
    "path": "policy_weights.yaml",
    "gzip": false,
-   "size": 3369
+   "size": 3355
   },
   {
    "path": "policy_weights_mean.yaml",
    "gzip": false,
-   "size": 3361
+   "size": 3358
   },
   {
    "path": "training_params.yaml",
@@ -37,6 +37,11 @@
    "size": 418
   },
   {
+   "path": "chunks/chunk_00003.json.gz",
+   "gzip": false,
+   "size": 968325
+  },
+  {
    "path": "chunks/chunk_00002.json.gz",
    "gzip": false,
    "size": 944198
@@ -49,72 +54,72 @@
   {
    "path": "results/experiment_data.json",
    "gzip": false,
-   "size": 266222
+   "size": 264050
   },
   {
    "path": "results/results.md",
    "gzip": false,
-   "size": 13930
+   "size": 14460
   },
   {
    "path": "results/reward_trajectory.png",
    "gzip": false,
-   "size": 124601
+   "size": 128421
   },
   {
    "path": "results/army_count.png",
    "gzip": false,
-   "size": 39750
+   "size": 39807
   },
   {
    "path": "results/resource_series.png",
    "gzip": false,
-   "size": 47396
+   "size": 47654
   },
   {
    "path": "results/supply_capped.png",
    "gzip": false,
-   "size": 65957
+   "size": 65788
   },
   {
    "path": "results/skipped_frames.png",
    "gzip": false,
-   "size": 56456
+   "size": 55693
   },
   {
    "path": "results/outcome_breakdown.png",
    "gzip": false,
-   "size": 51170
+   "size": 50962
   },
   {
    "path": "results/spatial_heatmap.png",
    "gzip": false,
-   "size": 51828
+   "size": 51922
   },
   {
    "path": "results/obs_averages.png",
    "gzip": false,
-   "size": 103660
+   "size": 103858
   },
   {
    "path": "results/action_frequency.png",
    "gzip": false,
-   "size": 213764
+   "size": 300368
   },
   {
    "path": "results/reward_component_breakdown.png",
    "gzip": false,
-   "size": 75319
+   "size": 74020
   },
   {
    "path": "results/reward_components.png",
    "gzip": false,
-   "size": 259938
+   "size": 189382
   },
   {
    "path": "results/greedy_rewards.png",
    "gzip": false,
-   "size": 103088
+   "size": 106703
   },
   {
    "path": "checkpoints/mark500/scores.jsonl",
@@ -363,5 +368,5 @@
   }
  ],
  "excluded": [],
- "created_at": 1798872715.8505092
+ "created_at": 1798873937.1394627
 }

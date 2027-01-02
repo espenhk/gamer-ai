@@ -6,11 +6,11 @@
 | Game / experiment | sc2 / long_cmaes_roaches_per_unit |
 | Folder | experiments/sc2/sc2_cmaes/DefeatRoaches/long_cmaes_roaches_per_unit |
 | Policy | sc2_cmaes |
-| Progress | 98 of 400 iterations |
-| Best reward | 104.375 |
-| Last checkpoint | 2027-01-02 06:51:49 UTC |
+| Progress | 107 of 400 iterations |
+| Best reward | 106.5 |
+| Last checkpoint | 2027-01-02 07:21:24 UTC |
 | Code version | 0.10.12+ga8347de |
-| Updated | 2027-01-02 06:54:45 UTC |
+| Updated | 2027-01-02 07:24:45 UTC |
 
 ## Recent chunks
 

@@ -24,8 +24,10 @@ with ``poetry install --with deep_rl``.
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import os
+import zipfile
 from typing import Any, ClassVar
 
 import numpy as np
@@ -102,6 +104,28 @@ def _act_with_policy_during_warmup(model: Any) -> None:
 # --------------------------------------------------------------------------- #
 # Base class                                                                   #
 # --------------------------------------------------------------------------- #
+
+
+def resume_model_path(weights_file: str) -> str | None:
+    """The model a run of *weights_file* continues from; None when it starts at step 0.
+
+    The periodic resume checkpoint (latest training state, correct cumulative
+    timestep count) comes before the best-reward snapshot, which may lag well
+    behind the crash point on a long off-policy run.
+    """
+    for path in (_checkpoint_zip_path(weights_file), _model_zip_path(weights_file)):
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def saved_timesteps(model_zip: str) -> int | None:
+    """The ``num_timesteps`` an SB3 model file was saved at, read without torch; None if unreadable."""
+    try:
+        with zipfile.ZipFile(model_zip) as archive:
+            return int(json.loads(archive.read("data"))["num_timesteps"])
+    except (OSError, EOFError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+        return None
 
 
 class _SB3Policy(BasePolicy):
@@ -207,18 +231,9 @@ class _SB3Policy(BasePolicy):
             weights_file=weights_file,
             policy_params=params,
         )
-        # Prefer the periodic resume checkpoint (latest training state, correct
-        # cumulative timestep count) over the best-reward snapshot, which may
-        # lag well behind the crash point on a long off-policy run.
         checkpoint_path = _checkpoint_zip_path(weights_file)
-        best_path = _model_zip_path(weights_file)
         has_checkpoint = os.path.exists(checkpoint_path)
-        if has_checkpoint:
-            resume_path = checkpoint_path
-        elif os.path.exists(best_path):
-            resume_path = best_path
-        else:
-            resume_path = None
+        resume_path = resume_model_path(weights_file)
 
         # A crash-safe checkpoint exists specifically to be resumed after an
         # interruption — that's its entire purpose, distinct from the

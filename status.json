@@ -5,17 +5,17 @@
  "branch": "runs/tmnf-sac-a03-noline",
  "experiment_path": "experiments/tmnf/sac/a03_centerline/gs_sac_long_horizon_headless",
  "track": null,
- "state": "running",
+ "state": "paused",
  "note": "",
  "policy_type": "sac",
  "unit": "timesteps",
- "iterations_done": 340000,
+ "iterations_done": 375854,
  "target": 3000000,
  "best_reward": 6218.049473,
- "last_checkpoint": "2027-01-02 12:55:57 UTC",
+ "last_checkpoint": "2027-01-02 13:27:52 UTC",
  "code_version": "0.10.12+ga25722d",
- "updated_at": 1798895273.3976202,
- "updated": "2027-01-02 13:07:53 UTC",
+ "updated_at": 1798896509.4694982,
+ "updated": "2027-01-02 13:28:29 UTC",
  "history": [
   {
    "ended": "2027-01-02 09:53:50 UTC",
@@ -27,6 +27,12 @@
    "ended": "2027-01-02 11:35:36 UTC",
    "iterations_done": 250000,
    "best_reward": 3041.546623,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 13:28:29 UTC",
+   "iterations_done": 375854,
+   "best_reward": 6218.049473,
    "relaunches": 0
   }
  ],

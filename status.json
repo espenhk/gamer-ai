@@ -1,0 +1,21 @@
+{
+ "run_name": "tmnf-sac-a02-transfer",
+ "game": "tmnf",
+ "experiment": "gs_sac_a02_transfer",
+ "branch": "runs/tmnf-sac-a02-transfer",
+ "experiment_path": "experiments/tmnf/sac/a02_centerline/gs_sac_a02_transfer",
+ "track": null,
+ "state": "running",
+ "note": "",
+ "policy_type": null,
+ "unit": "iterations",
+ "iterations_done": 0,
+ "target": null,
+ "best_reward": null,
+ "last_checkpoint": null,
+ "code_version": "0.10.12+ga25722d",
+ "updated_at": 1798895608.0784383,
+ "updated": "2027-01-02 13:13:28 UTC",
+ "history": [],
+ "excluded": []
+}

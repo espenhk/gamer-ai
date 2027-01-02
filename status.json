@@ -9,13 +9,13 @@
  "note": "",
  "policy_type": "sac",
  "unit": "timesteps",
- "iterations_done": 280000,
+ "iterations_done": 310000,
  "target": 3000000,
  "best_reward": 4362.153625,
- "last_checkpoint": "2027-01-02 12:05:18 UTC",
+ "last_checkpoint": "2027-01-02 12:29:26 UTC",
  "code_version": "0.10.12+ga25722d",
- "updated_at": 1798891672.9546893,
- "updated": "2027-01-02 12:07:52 UTC",
+ "updated_at": 1798893472.9748614,
+ "updated": "2027-01-02 12:37:52 UTC",
  "history": [
   {
    "ended": "2027-01-02 09:53:50 UTC",

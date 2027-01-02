@@ -5,22 +5,28 @@
  "branch": "runs/tmnf-sac-a02-transfer",
  "experiment_path": "experiments/tmnf/sac/a02_centerline/gs_sac_a02_transfer",
  "track": null,
- "state": "running",
+ "state": "paused",
  "note": "",
  "policy_type": "sac",
  "unit": "timesteps",
- "iterations_done": 8000,
+ "iterations_done": 13000,
  "target": 1500000,
- "best_reward": 766.511797,
- "last_checkpoint": "2027-01-02 13:18:14 UTC",
+ "best_reward": 1430.060938,
+ "last_checkpoint": "2027-01-02 13:25:00 UTC",
  "code_version": "0.10.12+ga25722d",
- "updated_at": 1798895925.2540267,
- "updated": "2027-01-02 13:18:45 UTC",
+ "updated_at": 1798896323.754633,
+ "updated": "2027-01-02 13:25:23 UTC",
  "history": [
   {
    "ended": "2027-01-02 13:18:37 UTC",
    "iterations_done": 8000,
    "best_reward": 766.511797,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 13:25:23 UTC",
+   "iterations_done": 13000,
+   "best_reward": 1430.060938,
    "relaunches": 0
   }
  ],

@@ -4,13 +4,13 @@
 
 ## Timings
 
-- **Start:** 2027-01-02 13:14:23
-- **End:** 2027-01-02 13:18:14
-- **Total runtime:** 3m 51.1s
+- **Start:** 2027-01-02 13:19:39
+- **End:** 2027-01-02 13:25:00
+- **Total runtime:** 5m 20.9s
 
 | Phase | Duration |
 |-------|----------|
-| Greedy | 3m 48.7s |
+| Greedy | 5m 18.6s |
 
 ## Run Parameters
 
@@ -83,54 +83,59 @@ Text summary: [summary.md](summary.md)
 
 ## Greedy Phase
 
-Best reward: **+766.5**
+Best reward: **+1430.1**
 
 | Sim  | Reward   | Progress | Finish Time | Mean abs lat | Reason       | Result       |
 |------|----------|----------|-------------|--------------|--------------|-------------|
-|    0 |    +26.7 | 0.000    | —           | 1.09m   | no_progress  | **NEW BEST** |
-|    1 |    +23.1 | 0.000    | —           | 1.46m   | no_progress  |  |
-|    2 |    +22.4 | 0.000    | —           | 0.26m   | no_progress  |  |
-|    3 |    +25.6 | 0.000    | —           | 1.25m   | no_progress  |  |
-|    4 |    +17.1 | 0.000    | —           | 1.09m   | no_progress  |  |
-|    5 |    +31.1 | 0.000    | —           | 1.90m   | no_progress  | **NEW BEST** |
-|    6 |    +23.2 | 0.000    | —           | 1.17m   | no_progress  |  |
-|    7 |    +25.7 | 0.000    | —           | 0.15m   | no_progress  |  |
-|    8 |    +32.3 | 0.000    | —           | 1.13m   | no_progress  | **NEW BEST** |
-|    9 |    +26.0 | 0.000    | —           | 0.21m   | no_progress  |  |
-|   10 |   +206.7 | 0.079    | —           | 5.85m   | no_progress  | **NEW BEST** |
-|   11 |   +316.7 | 0.085    | —           | 4.19m   | no_progress  | **NEW BEST** |
-|   12 |    +17.6 | 0.007    | —           | 1.03m   | no_progress  |  |
-|   13 |    +44.7 | 0.000    | —           | 0.39m   | no_progress  |  |
-|   14 |    +36.2 | 0.000    | —           | 3.63m   | no_progress  |  |
-|   15 |   +706.7 | 0.283    | —           | 7.17m   | no_progress  | **NEW BEST** |
-|   16 |    +40.9 | 0.000    | —           | 1.09m   | no_progress  |  |
-|   17 |    -23.4 | 0.000    | —           | 4.71m   | no_progress  |  |
-|   18 |    +27.7 | 0.000    | —           | 1.86m   | no_progress  |  |
-|   19 |   +430.2 | 0.140    | —           | 3.75m   | no_progress  |  |
-|   20 |     -6.8 | 0.000    | —           | 3.99m   | no_progress  |  |
-|   21 |     +6.3 | 0.000    | —           | 0.62m   | no_progress  |  |
-|   22 |   +253.3 | 0.067    | —           | 5.29m   | no_progress  |  |
-|   23 |    +30.1 | 0.000    | —           | 1.59m   | no_progress  |  |
-|   24 |    +36.8 | 0.000    | —           | 6.02m   | no_progress  |  |
-|   25 |   +766.5 | 0.271    | —           | 4.15m   | timeout      | **NEW BEST** |
-|   26 |    +14.2 | 0.000    | —           | 0.22m   | no_progress  |  |
-|   27 |    -21.9 | 0.000    | —           | 0.63m   | no_progress  |  |
-|   28 |    +28.5 | 0.000    | —           | 1.31m   | no_progress  |  |
-|   29 |    +28.0 | 0.000    | —           | 1.44m   | no_progress  |  |
-|   30 |    -26.7 | 0.021    | —           | 6.65m   | no_progress  |  |
-|   31 |    +27.4 | 0.000    | —           | 0.43m   | no_progress  |  |
-|   32 |    +13.2 | 0.000    | —           | 0.65m   | no_progress  |  |
-|   33 |    +29.7 | 0.000    | —           | 0.30m   | no_progress  |  |
-|   34 |     -0.9 | 0.000    | —           | 2.67m   | no_progress  |  |
-|   35 |    -49.7 | 0.000    | —           | 5.88m   | no_progress  |  |
-|   36 |    +10.9 | 0.000    | —           | 1.19m   | no_progress  |  |
-|   37 |    +16.4 | 0.000    | —           | 0.88m   | no_progress  |  |
-|   38 |    +35.9 | 0.000    | —           | 1.74m   | no_progress  |  |
-|   39 |    +47.0 | 0.000    | —           | 1.50m   | no_progress  |  |
-|   40 |    -17.7 | 0.000    | —           | 3.59m   | no_progress  |  |
-|   41 |    +54.6 | 0.000    | —           | 0.96m   | no_progress  |  |
-|   42 |    +27.8 | 0.000    | —           | 1.24m   | no_progress  |  |
-|   43 |     -5.2 | 0.021    | —           | 6.10m   | no_progress  |  |
+|   44 |    +15.5 | 0.000    | —           | 3.04m   | no_progress  |  |
+|   45 |     -3.4 | 0.000    | —           | 3.08m   | no_progress  |  |
+|   46 |    +41.5 | 0.000    | —           | 0.66m   | no_progress  |  |
+|   47 |    -50.4 | 0.000    | —           | 7.80m   | no_progress  |  |
+|   48 |    +43.0 | 0.000    | —           | 4.94m   | no_progress  |  |
+|   49 |    +34.9 | 0.000    | —           | 1.79m   | no_progress  |  |
+|   50 |    +31.7 | 0.000    | —           | 2.72m   | no_progress  |  |
+|   51 |    +12.1 | 0.000    | —           | 3.47m   | no_progress  |  |
+|   52 |    -11.8 | 0.000    | —           | 5.16m   | no_progress  |  |
+|   53 |   +684.1 | 0.228    | —           | 6.18m   | no_progress  |  |
+|   54 |    +31.9 | 0.000    | —           | 5.27m   | no_progress  |  |
+|   55 |    +26.2 | 0.000    | —           | 2.38m   | no_progress  |  |
+|   56 |   +263.2 | 0.087    | —           | 6.36m   | no_progress  |  |
+|   57 |     +6.1 | 0.000    | —           | 5.48m   | no_progress  |  |
+|   58 |   -166.6 | 0.000    | —           | 11.23m  | no_progress  |  |
+|   59 |     +0.6 | 0.000    | —           | 5.43m   | no_progress  |  |
+|   60 |    +17.5 | 0.000    | —           | 1.94m   | no_progress  |  |
+|   61 |    +16.7 | 0.000    | —           | 6.87m   | no_progress  |  |
+|   62 |     -2.5 | 0.000    | —           | 0.19m   | no_progress  |  |
+|   63 |    +30.6 | 0.000    | —           | 1.23m   | no_progress  |  |
+|   64 |    +23.5 | 0.000    | —           | 1.18m   | no_progress  |  |
+|   65 |    +58.6 | 0.034    | —           | 4.87m   | no_progress  |  |
+|   66 |     -1.2 | 0.000    | —           | 2.08m   | no_progress  |  |
+|   67 |    +35.6 | 0.000    | —           | 0.73m   | no_progress  |  |
+|   68 |    +46.2 | 0.000    | —           | 1.11m   | no_progress  |  |
+|   69 |    +33.3 | 0.027    | —           | 6.95m   | no_progress  |  |
+|   70 |    +19.5 | 0.000    | —           | 1.38m   | no_progress  |  |
+|   71 |  +1430.1 | 0.499    | —           | 4.68m   | timeout      | **NEW BEST** |
+|   72 |   +268.9 | 0.129    | —           | 8.41m   | no_progress  |  |
+|   73 |     +6.4 | 0.000    | —           | 0.87m   | no_progress  |  |
+|   74 |    +74.5 | 0.039    | —           | 6.19m   | no_progress  |  |
+|   75 |    +11.1 | 0.000    | —           | 0.12m   | no_progress  |  |
+|   76 |    -24.4 | 0.000    | —           | 7.26m   | no_progress  |  |
+|   77 |     +4.9 | 0.000    | —           | 0.49m   | no_progress  |  |
+|   78 |  +1007.4 | 0.375    | —           | 5.38m   | no_progress  |  |
+|   79 |    +76.7 | 0.037    | —           | 6.86m   | no_progress  |  |
+|   80 |   +715.6 | 0.226    | —           | 6.02m   | timeout      |  |
+|   81 |    +70.9 | 0.032    | —           | 8.09m   | no_progress  |  |
+|   82 |   +189.8 | 0.071    | —           | 6.50m   | no_progress  |  |
+|   83 |   +203.5 | 0.062    | —           | 5.04m   | no_progress  |  |
+|   84 |   +660.5 | 0.248    | —           | 4.08m   | no_progress  |  |
+|   85 |   +992.6 | 0.359    | —           | 5.31m   | no_progress  |  |
+|   86 |    +89.9 | 0.039    | —           | 5.92m   | no_progress  |  |
+|   87 |   +275.2 | 0.139    | —           | 8.07m   | no_progress  |  |
+|   88 |   +430.3 | 0.192    | —           | 8.36m   | no_progress  |  |
+|   89 |   +153.9 | 0.062    | —           | 7.07m   | no_progress  |  |
+|   90 |   +253.6 | 0.104    | —           | 6.43m   | no_progress  |  |
+|   91 |   +989.7 | 0.398    | —           | 6.85m   | timeout      |  |
+|   92 |   +197.8 | 0.058    | —           | 4.68m   | no_progress  |  |
 
 ![Greedy rewards](greedy_rewards.png)
 
@@ -146,10 +151,10 @@ Best reward: **+766.5**
 
 | Metric | Value |
 |--------|-------|
-| Finish rate | 0.0% (0/44 sims) |
-| Best track progress | 0.2834 |
-| Mean track progress | 0.0221 |
-| Mean abs lateral offset | 2.328m |
+| Finish rate | 0.0% (0/49 sims) |
+| Best track progress | 0.4988 |
+| Mean track progress | 0.0703 |
+| Mean abs lateral offset | 4.617m |
 
 ![Task metrics](task_metrics.png)
 

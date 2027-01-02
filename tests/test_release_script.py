@@ -163,5 +163,26 @@ def test_invalid_entry_is_named_and_nothing_is_written(repo, monkeypatch, name, 
     assert (repo / "changelog.d" / name).exists()
 
 
+def test_second_run_for_the_same_version_changes_nothing(repo, monkeypatch):
+    _run_main(monkeypatch, "1.1.0")
+    before = (repo / "CHANGELOG.md").read_bytes()
+    _entry(repo, "2-late.md", "section: Fixed\n\n- late\n")
+    with pytest.raises(SystemExit, match="already has"):
+        _run_main(monkeypatch, "1.1.0")
+    assert (repo / "CHANGELOG.md").read_bytes() == before
+    assert (repo / "changelog.d" / "2-late.md").exists()
+
+
+def test_non_utf8_entry_is_named_and_nothing_is_written(repo, monkeypatch):
+    (repo / "changelog.d").mkdir()
+    (repo / "changelog.d" / "1-a.md").write_bytes("section: Fixed\n\n- café\n".encode("cp1252"))
+    before = (repo / "CHANGELOG.md").read_bytes()
+    for args in (["--check-entries"], ["1.1.0"]):
+        with pytest.raises(SystemExit, match=r"changelog\.d/1-a\.md: is not UTF-8"):
+            _run_main(monkeypatch, *args)
+    assert (repo / "CHANGELOG.md").read_bytes() == before
+    assert 'FALLBACK_VERSION: str = "1.0.0"' in (repo / "framework" / "version.py").read_text()
+
+
 def test_repository_entry_files_are_valid(monkeypatch):
     _run_main(monkeypatch, "--check-entries")

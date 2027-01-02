@@ -63,7 +63,8 @@ The script updates `FALLBACK_VERSION` and rewrites `CHANGELOG.md` so
 `## [Unreleased]` becomes `## [0.2.0] - YYYY-MM-DD`. Each entry file's
 bullets go under a `### <section>` heading there (after any already in that
 block, ordered by number, then name) and the files are deleted; an invalid file
-stops the script before anything is written. It commits and tags nothing;
+stops the script before anything is written, as does a
+`## [0.2.0]` heading that is already there. It commits and tags nothing;
 commit it, deletions included, and open a PR. When it merges, the workflow sees the new
 top changelog heading is ahead of the latest tag and matches `FALLBACK_VERSION`, and tags exactly `v0.2.0`.
 

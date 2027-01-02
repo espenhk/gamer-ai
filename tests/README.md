@@ -859,6 +859,8 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - `changelog.d/` entry files are gathered into their `### <section>` blocks (existing or new) by number then name, then deleted; `README.md` is kept; CRLF and a BOM are accepted
 - without entry files the written changelog is byte-identical to the previous behaviour
 - `--preview-unreleased` prints the assembled section and writes nothing
+- a second run for the same version changes nothing and keeps a late entry file
+- a non-UTF-8 entry file is named and nothing is written
 - an invalid name, section, empty or heading-carrying text, or conflict markers stop the script with the file named, before any write; the repository's own entry files pass `--check-entries`
 
 ### test_policy_registry.py — `POLICY_REGISTRY` + `BasePolicy` registry machinery

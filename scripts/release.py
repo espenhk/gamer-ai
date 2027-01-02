@@ -106,8 +106,11 @@ def _read_entries() -> list[Entry]:
     for path in sorted(_entry_dir().glob("*")):
         if path.name == "README.md" or path.name.startswith("."):
             continue
-        content = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
-        problem = _entry_problem(path.name, content)
+        try:
+            content = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+            problem = _entry_problem(path.name, content)
+        except UnicodeDecodeError:
+            problem = "is not UTF-8 text; save it as UTF-8"
         if problem:
             problems.append(f"changelog.d/{path.name}: {problem}")
             continue
@@ -211,6 +214,14 @@ def main() -> None:
         latest = max(tags, key=_version_key)
         if _version_key(tag) <= _version_key(latest):
             sys.exit(f"{tag} is not newer than the latest tag {latest}")
+
+    # The tag only exists once the release PR merges, so a second run gets this far.
+    heading = rf"^## \[{re.escape(args.new_version)}\]"
+    if re.search(heading, CHANGELOG.read_text(encoding="utf-8"), flags=re.MULTILINE):
+        sys.exit(
+            f"CHANGELOG.md already has a '## [{args.new_version}]' heading; nothing was written. "
+            "To prepare it again, first restore CHANGELOG.md and any deleted changelog.d/ files."
+        )
 
     entries = _read_entries()  # before any write, so a bad file changes nothing
     _bump_version_py(args.new_version)

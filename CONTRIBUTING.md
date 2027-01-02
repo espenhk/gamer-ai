@@ -333,7 +333,7 @@ When you change code, ask which of these need to follow:
 
 | Change | Update |
 |---|---|
-| Any user- or developer-visible change (new feature, new config key, breaking change, bug fix, dependency change) | `changelog.d/<number>-<slug>.md` — add one entry file ([format](changelog.d/README.md)); do not edit `CHANGELOG.md` |
+| Any user- or developer-visible change (new feature, new config key, breaking change, bug fix, dependency change) | `changelog.d/<number>-<slug>.md` — add one entry file ([format](changelog.d/README.md)) instead of editing `CHANGELOG.md` (direct edits are still accepted during the transition) |
 | New / changed CLI flag, config key, or install step | `README.md` + relevant `games/<name>/README.md` |
 | New training-loop semantics, observation features, or policy | `CLAUDE.md` |
 | New / removed / substantially-changed tests | `tests/README.md` |

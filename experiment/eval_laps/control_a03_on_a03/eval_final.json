@@ -1,0 +1,38 @@
+{
+  "game": "tmnf",
+  "experiment_dir": "experiments\\tmnf\\sac\\a03_centerline\\control-a03",
+  "policy_type": "sac",
+  "model": "final",
+  "model_file": "Z:\\root\\repo\\experiments\\tmnf\\sac\\a03_centerline\\control-a03\\policy_weights_sb3_checkpoint.zip",
+  "num_timesteps": 3000000,
+  "action_selection": "deterministic (predict(deterministic=True): no epsilon or action noise)",
+  "code_version": "0.10.12",
+  "recordings_dir": "experiments\\tmnf\\sac\\a03_centerline\\control-a03\\eval_laps\\20270102T131233Z\\recordings",
+  "summary": {
+    "episodes": 2,
+    "laps_finished": 2,
+    "best_lap_s": 21.08,
+    "median_lap_s": 21.284999999999997,
+    "note": "Lap times are the game's own finish times."
+  },
+  "episodes": [
+    {
+      "steps": 2552,
+      "reward": 7182.836493978526,
+      "termination_reason": "timeout",
+      "progress": 0.8093301330464026,
+      "lap_times_s": [
+        21.08
+      ]
+    },
+    {
+      "steps": 2604,
+      "reward": 7019.438047904952,
+      "termination_reason": "timeout",
+      "progress": 0.7623904339015203,
+      "lap_times_s": [
+        21.49
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | running |
 | Game / experiment | tmnf / gs_sac_a02_transfer |
 | Folder | experiments/tmnf/sac/a02_centerline/gs_sac_a02_transfer |
 | Policy | sac |
@@ -10,7 +10,7 @@
 | Best reward | 1430.060938 |
 | Last checkpoint | 2027-01-02 13:25:00 UTC |
 | Code version | 0.10.12+ga25722d |
-| Updated | 2027-01-02 13:25:23 UTC |
+| Updated | 2027-01-02 13:26:15 UTC |
 
 ## Recent chunks
 

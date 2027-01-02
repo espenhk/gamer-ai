@@ -150,6 +150,31 @@
    "path": "results/long_run_dashboard.png",
    "gzip": false,
    "size": 199274
+  },
+  {
+   "path": "eval_laps/control_a03_on_a03/eval_final.json",
+   "gzip": false,
+   "size": 1157
+  },
+  {
+   "path": "eval_laps/untrained_a03_on_a02/best_lap_state.json",
+   "gzip": false,
+   "size": 36
+  },
+  {
+   "path": "eval_laps/untrained_a03_on_a02/eval_final.json",
+   "gzip": false,
+   "size": 1763
+  },
+  {
+   "path": "eval_laps/untrained_a03_on_a02/recordings/state.json",
+   "gzip": false,
+   "size": 83
+  },
+  {
+   "path": "eval_laps/untrained_a03_on_a02/recordings/sample_000000.jsonl.gz",
+   "gzip": false,
+   "size": 19313
   }
  ],
  "excluded": [
@@ -158,5 +183,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798896324.0816915
+ "created_at": 1798896375.3633168
 }

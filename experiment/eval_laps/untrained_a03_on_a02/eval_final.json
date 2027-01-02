@@ -1,0 +1,62 @@
+{
+  "game": "tmnf",
+  "experiment_dir": "experiments\\tmnf\\sac\\a02_centerline\\a03-untrained-on-a02",
+  "policy_type": "sac",
+  "model": "final",
+  "model_file": "Z:\\root\\repo\\experiments\\tmnf\\sac\\a02_centerline\\a03-untrained-on-a02\\policy_weights_sb3_checkpoint.zip",
+  "num_timesteps": 3000000,
+  "action_selection": "deterministic (predict(deterministic=True): no epsilon or action noise)",
+  "code_version": "0.10.12",
+  "recordings_dir": "experiments\\tmnf\\sac\\a02_centerline\\a03-untrained-on-a02\\eval_laps\\20270102T131031Z\\recordings",
+  "summary": {
+    "episodes": 6,
+    "laps_finished": 0,
+    "best_lap_s": null,
+    "median_lap_s": null,
+    "note": "Lap times are the game's own finish times."
+  },
+  "episodes": [
+    {
+      "steps": 583,
+      "reward": 21.699102586904065,
+      "termination_reason": "no_progress",
+      "progress": 0.0,
+      "lap_times_s": []
+    },
+    {
+      "steps": 558,
+      "reward": 20.44850314576924,
+      "termination_reason": "no_progress",
+      "progress": 0.0,
+      "lap_times_s": []
+    },
+    {
+      "steps": 532,
+      "reward": 24.223726564035108,
+      "termination_reason": "no_progress",
+      "progress": 0.0,
+      "lap_times_s": []
+    },
+    {
+      "steps": 560,
+      "reward": 20.750446081165723,
+      "termination_reason": "no_progress",
+      "progress": 0.0,
+      "lap_times_s": []
+    },
+    {
+      "steps": 588,
+      "reward": 20.68874006277892,
+      "termination_reason": "no_progress",
+      "progress": 0.0,
+      "lap_times_s": []
+    },
+    {
+      "steps": 479,
+      "reward": 14.884861001231704,
+      "termination_reason": "no_progress",
+      "progress": 0.0,
+      "lap_times_s": []
+    }
+  ]
+}

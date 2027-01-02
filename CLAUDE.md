@@ -210,7 +210,7 @@ Other useful flags: `--track <name>` overrides the config's track/map
 `n_workers` for SC2 intra-run parallel evaluation; `--log-level` sets
 verbosity (`DEBUG` / `INFO` / `WARNING` / `ERROR`, default `INFO`).
 `--play` is SC2-only (see the StarCraft 2 section). `--eval` evaluates a saved policy without
-training: SC2 and Atari have their own modes; `car_racing`, `gym_classic` and `gym_mujoco` play
+training: SC2 has its own mode; `atari`, `car_racing`, `gym_classic` and `gym_mujoco` play
 fixed held-out seeds (`framework/evaluate.py`, reserved from training) and write a JSON summary.
 Games can add scalar per-episode results to `GreedySimResult.game_extras` through
 `info["episode_metrics"]` (CarRacing: the standard, unshaped score).

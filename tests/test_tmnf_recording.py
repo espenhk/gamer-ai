@@ -83,6 +83,17 @@ class _FakeGame:
         self.races.append(self.applied)
         self.applied, self.time_ms, self.progress = {}, -210, 0.0
 
+    def report_finish(self, cp_time_ms: int | None, current: int = 3) -> None:
+        """The game's checkpoint callback, as it fires between two run steps."""
+        self.iface.get_simulation_state.return_value.cp_data.cp_times[-1].time = cp_time_ms
+        self.client.on_checkpoint_count_changed(self.iface, current, 3)
+
+    def cross_line(self) -> None:
+        """The tick at time_ms, before which the game reported the finish at that time."""
+        self.client._last_race_time_ms = self.time_ms - 10
+        self.report_finish(self.time_ms)
+        self.tick()
+
     def tick(self):
         self.applied[self.time_ms] = tuple(self.input)
         data = make_state_data(track_progress=self.progress, speed=(0.0, 0.0, 0.0))
@@ -138,7 +149,7 @@ class TestEpisodeRoundTrip(unittest.TestCase):
                     game.tick()  # transit ticks of the action window emit no state
                 env.step(action)
             game.progress = 1.0
-            game.tick()  # a finish forces a commit and a state in any window phase
+            game.cross_line()  # a finish forces a commit and a state in any window phase
             env._auto_respawn_on_finish = False  # end the episode on this finish
             env._client._finish_respawn_pending = False
             _, _, terminated, _, _ = env.step(np.zeros(3, dtype=np.float32))
@@ -171,7 +182,7 @@ class TestEpisodeRoundTrip(unittest.TestCase):
                 game.tick()
             env.step(drive)
             game.progress = 1.0
-            game.tick()
+            game.cross_line()
             env.step(drive)  # lap: the env waits through the respawn
             env._max_episode_time_s = -1.0  # time out now; this fake lap ends at race time <= 0
             game.tick()

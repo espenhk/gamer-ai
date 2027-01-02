@@ -46,9 +46,10 @@ mention it in your report.
   dataclass or file format changes, keep a read path for the old shape.
 - Keep scope to the issue. No drive-by refactors.
 - Ship with the change, in the same PR: tests, `tests/README.md`, an entry
-  under `## [Unreleased]` in `CHANGELOG.md`, the game's `README.md` (including
-  the `## Rewards` table for any `reward_config.yaml` key), new config keys in
-  the master YAML, and `CLAUDE.md` when architecture or config knobs change.
+  file `changelog.d/<issue-or-pr>-<slug>.md` (format in `changelog.d/README.md`;
+  do not edit `CHANGELOG.md`), the game's `README.md` (including the
+  `## Rewards` table for any `reward_config.yaml` key), new config keys in the
+  master YAML, and `CLAUDE.md` when architecture or config knobs change.
 
 ## 3. Validate
 

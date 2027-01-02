@@ -54,6 +54,7 @@ from games.tmnf.lap_trace import PLOT_NAME as LAP_TRACE_PLOT
 from games.tmnf.lap_trace import plot_best_lap_trace
 from games.tmnf.long_run_plots import (
     PLOT_FILES,
+    all_game_timed,
     annotate_finish_times,
     in_race_time,
     save_long_run_plots,
@@ -680,7 +681,9 @@ def save_experiment_results(data: ExperimentData, results_dir: str) -> None:
             plot_task_metrics(
                 data,
                 results_dir,
-                annotate_finish_times=lambda ax, best: annotate_finish_times(ax, data.track, best),
+                annotate_finish_times=lambda ax, best: annotate_finish_times(
+                    ax, data.track, best, all_game_timed(data.greedy_sims)
+                ),
             )
             plot_reward_components(data, results_dir)
             sections.append(_greedy_table_md(data))

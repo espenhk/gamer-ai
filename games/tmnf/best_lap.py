@@ -24,7 +24,7 @@ FILE_NAME = "best_lap_trace.json.gz"
 STATE_NAME = "best_lap_state.json"  # episode and step counters, for resumed runs
 SCHEMA_VERSION = 1
 COLUMNS = ("time_ms", "x", "y", "z", "speed_ms", "steer", "throttle", "brake")
-LAP_TIME_NOTE = "Lap times are taken at 98% centre-line progress, not at the finish line (issues #599, #632)."
+LAP_TIME_NOTE = "The lap time is the game's own finish time."
 # 5 minutes at 100 ticks a second.  A longer lap is not considered.
 MAX_LAP_SAMPLES = 30_000
 

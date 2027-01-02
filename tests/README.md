@@ -81,6 +81,7 @@
   - [test\_tmnf\_lap\_trace.py — controls in traces and the best-lap race trace (issue #723)](#test_tmnf_lap_tracepy--controls-in-traces-and-the-best-lap-race-trace-issue-723)
   - [test\_tmnf\_eval\_laps.py — `main.py --eval` for TMNF (issue #723)](#test_tmnf_eval_lapspy--mainpy---eval-for-tmnf-issue-723)
   - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
+  - [test\_tmnf\_finish\_time.py — finish and lap time from the game (issue #599)](#test_tmnf_finish_timepy--finish-and-lap-time-from-the-game-issue-599)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
   - [test\_torcs\_obs\_spec.py — TORCS observation spec (19-dim)](#test_torcs_obs_specpy--torcs-observation-spec-19-dim)
@@ -392,8 +393,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
 - the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; on both finish-time figures the personal-best label moves off a medal line, and to a place clear of both the medal lines and the median curve
-- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the 98%-progress note
+- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the lap-time note
 - the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
+- a run whose finished episodes are all marked as game-timed gets the game-time note; one with an unmarked episode keeps the note naming both rules
 - Not tested: how the lines and legend look
 
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
@@ -858,6 +860,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_release_script.py — `scripts/release.py`
 - rejects a version equal to or below the latest tag and leaves files untouched
 - a newer version sets `FALLBACK_VERSION` and promotes `[Unreleased]` in `CHANGELOG.md`
+- `changelog.d/` entry files are gathered into their `### <section>` blocks (existing or new) by number then name, then deleted; `README.md` is kept; CRLF and a BOM are accepted
+- without entry files the written changelog is byte-identical to the previous behaviour
+- `--preview-unreleased` prints the assembled section and writes nothing
+- a second run for the same version changes nothing and keeps a late entry file
+- a non-UTF-8 entry file is named and nothing is written
+- an invalid name, section, empty or heading-carrying text, or conflict markers stop the script with the file named, before any write; the repository's own entry files pass `--check-entries`
 
 ### test_policy_registry.py — `POLICY_REGISTRY` + `BasePolicy` registry machinery
 - `register_policy` raises on duplicate `POLICY_TYPE`
@@ -1067,7 +1075,7 @@ game itself are mocked.
 - `TMNFEnv` on the fake game: `info["applied_inputs"]` is what the game is driven with (action windows of 1 and 3), with the race time
 - SB3 trace sampler: controls and times at the sampled steps, `throttle_counts` over every step, buffers cleared per episode, nothing extra for games without the hooks, thinning keeps the first and fastest lap
 - framework loop records `time_ms`; old saved traces load and new fields survive JSON round trips
-- `lap_trace`: cut at respawns and at 98%, derived timing without sample times, unfinished episodes are no lap, sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
+- `lap_trace`: cut at respawns, the last race of an episode at 98%, derived timing without sample times, unfinished episodes are no lap, an episode's last race only counts when it ended in a finish (or no reason was saved), sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
 - Not tested: how the figure looks; a real track's lap in TMNF
 
 ### test_tmnf_eval_laps.py — `main.py --eval` for TMNF (issue #723)
@@ -1087,6 +1095,17 @@ game itself are mocked.
 - a respawn requested while a tick is declaring the episode ready discards that tick's state
 - a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
 - Not tested: real TMNF/TMInterface timing
+
+### test_tmnf_finish_time.py — finish and lap time from the game (issue #599)
+- `RLClient` + `TMNFEnv` driven by a fake game: the game's last-checkpoint report ends the lap on the next tick with the checkpoint's time, in the reward, `finish_time_s` and the recording, with action windows of 1 and 3 ticks
+- the time is read before `prevent_simulation_finish()`; an unusable checkpoint time falls back to the crossing tick's race clock, with a warning
+- the finish stays on the states until a lagging reader gets it; earlier checkpoints and a report during a restart are no finish
+- the best-lap trace takes the game's time, not that of the tick that saw the report
+- report and 0.98 progress for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after the finish was handed over is not read
+- on a real centre line, past its end with no report: the episode ends as `crash`, with no bonus or lap time; a finish just before the end still counts
+- as on A02 (line past 0.98): the race runs on without a restart until the report; a lap cut off by the episode limit past 0.98 is no finish, also as the second lap
+- a car beside the finish gate (past 0.98 and past the end of the centre line, no report) gets no finish, bonus, lap time, restart or best lap, and times out
+- Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)
 - real `RLClient`, `StateData` and centrelines, all five shipped tracks: after a lap respawn or a `reset()`, with `give_up()` immediate or 3 ticks late, the first states report progress near 0, a small lateral offset and no finish

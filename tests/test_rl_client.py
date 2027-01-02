@@ -40,7 +40,6 @@ _iface.TMInterface = MagicMock
 # ---------------------------------------------------------------------------
 from games.tmnf.clients.rl_client import (
     _DEFAULT_ACTION,
-    _FINISH_THRESHOLD,
     RLClient,
 )
 
@@ -292,7 +291,9 @@ class TestActionWindow(unittest.TestCase):
             self.client._state_queue.get_nowait()
         iface.set_input_state.reset_mock()
         # Tick 3: transit, but inject finish.
-        finished_state = _make_state_data(track_progress=_FINISH_THRESHOLD)
+        finished_state = _make_state_data(track_progress=0.99)
+        iface.get_simulation_state.return_value.cp_data.cp_times[-1].time = self.client._last_race_time_ms + 10
+        self.client.on_checkpoint_count_changed(iface, 3, 3)  # the game reports the finish
         self._run_step(iface, action=np.array([1.0, 1.0, 0.0], dtype=np.float32), state_data=finished_state)
         iface.set_input_state.assert_called_once()
         self.assertEqual(self.client._state_queue.qsize(), 1)

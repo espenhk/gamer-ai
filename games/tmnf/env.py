@@ -35,8 +35,8 @@ Episode lifecycle
 -----------------
   reset() → respawn car → brake to stop → return initial obs
   step()  → set action, wait for next game tick, compute reward
-  Terminated when: track_progress ≥ 1.0  (finished)
-               or: |lateral_offset| > crash_threshold_m  (crashed)
+  Terminated when: the lap is finished (RLClient, "Finish handling")
+               or: |lateral_offset| or the distance past the centreline's end > crash_threshold_m  (crashed)
                or: the episode's best track_progress hasn't been raised for
                    no_progress_patience_ticks consecutive game ticks
                    (opt-in, issues #492 and #613; 0 = disabled)
@@ -305,18 +305,28 @@ class TMNFEnv(BaseGameEnv):
         if step is None:
             # No state from the game at all: close the episode on the last one.
             assert self._last_step is not None
-            step = dataclasses.replace(self._last_step, ticks_this_step=0, finished=False, done=False)
+            step = dataclasses.replace(
+                self._last_step, ticks_this_step=0, finished=False, done=False, finish_time_ms=None
+            )
         self._last_step = step
 
         data = step.state_data
-        finished = step.finished or (data.track_progress is not None and data.track_progress >= 1.0)
-        crashed = data.lateral_offset is not None and abs(data.lateral_offset) > self._reward_config.crash_threshold_m
+        finished = step.finished  # the client decides: track progress alone does not end a lap
+        # The end of the centreline is an edge like its sides (issue #632).
+        limit_m = self._reward_config.crash_threshold_m
+        off_side = data.lateral_offset is not None and abs(data.lateral_offset) > limit_m
+        crashed = off_side or data.past_end_m > limit_m
         self._track_race_clock(step.race_time_ms)
         lap_s = max(0, step.race_time_ms - self._stale_ms) / 1000.0
         self._elapsed_s = self._prior_laps_s + lap_s
         hung = hung or time.monotonic() - self._clock_moved_s > _STALL_TIMEOUT_S
+        # The lap ends on the game's finish time, which can be before this state.
+        finish_ms = getattr(step, "finish_time_ms", None)
+        if not isinstance(finish_ms, int):
+            finish_ms = step.race_time_ms
+        finish_lap_s = max(0, finish_ms - self._stale_ms) / 1000.0
         if finished:
-            self._note_finish(step)
+            self._note_finish(finish_ms)
         if self._best_lap is not None:
             self._best_lap.step()
             if finished:
@@ -375,7 +385,7 @@ class TMNFEnv(BaseGameEnv):
             prev_state=self._prev_state,
             curr_state=data,
             finished=finished,
-            elapsed_s=lap_s,  # par_time_s is a lap time
+            elapsed_s=finish_lap_s if finished else lap_s,  # par_time_s is a lap time
             info=reward_info,
             n_ticks=step.ticks_this_step,
         )
@@ -419,6 +429,7 @@ class TMNFEnv(BaseGameEnv):
                 "laps_completed": self._laps_completed,
                 "elapsed_s": self._elapsed_s,
                 "finish_time_s": self._best_lap_time_s,
+                **self._finish_time_source(),
                 **self._trace_info(init_step, action),
                 "pos_x": init_step.state_data.position.x,
                 "pos_z": init_step.state_data.position.z,
@@ -482,7 +493,7 @@ class TMNFEnv(BaseGameEnv):
         if mean_lat is not None:
             task_metrics["mean_lateral"] = f"{mean_lat:.2f}m"
         if finished:
-            task_metrics["finish_time"] = f"{lap_s:.1f}s"
+            task_metrics["finish_time"] = f"{finish_lap_s:.1f}s"
         info = {
             "track_progress": data.track_progress or 0.0,
             "lateral_offset": data.lateral_offset or 0.0,
@@ -490,6 +501,7 @@ class TMNFEnv(BaseGameEnv):
             "laps_completed": self._laps_completed,
             "elapsed_s": self._elapsed_s,
             "finish_time_s": self._best_lap_time_s,
+            **self._finish_time_source(),
             **self._trace_info(step, action),
             "pos_x": data.position.x,
             "pos_z": data.position.z,
@@ -557,10 +569,13 @@ class TMNFEnv(BaseGameEnv):
             self._race_clock_ms = race_time_ms
             self._clock_moved_s = time.monotonic()
 
-    def _note_finish(self, step: StepState) -> None:
+    def _finish_time_source(self) -> dict:
+        """Marks ``finish_time_s`` as the game's own time (older saves used 98% progress)."""
+        return {} if self._best_lap_time_s is None else {"finish_time_source": "game"}
+
+    def _note_finish(self, race_time_ms: int) -> None:
         """Keep the fastest lap time; the race clock restarts on every respawn."""
-        race_time_ms = getattr(step, "race_time_ms", None)
-        if isinstance(race_time_ms, int) and race_time_ms > 0:
+        if race_time_ms > 0:
             lap_s = race_time_ms / 1000.0
             if self._best_lap_time_s is None or lap_s < self._best_lap_time_s:
                 self._best_lap_time_s = lap_s

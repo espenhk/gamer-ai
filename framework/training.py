@@ -526,6 +526,8 @@ def _game_extras_from_info(info: dict, improved: bool) -> dict | None:
         "native_return": info.get("episode_native_return"),
         # Marks finish_time_s as race-clock time (older TMNF saves hold wall-clock).
         "finish_time_clock": "race" if info.get("finish_time_s") is not None else None,
+        # Which rule timed it, for games that say (TMNF: "game", issue #599).
+        "finish_time_source": info.get("finish_time_source"),
     }
     if improved:
         extras["build_order"] = info.get("episode_build_order")

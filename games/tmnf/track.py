@@ -37,6 +37,7 @@ class CenterlineProjection:
     vertical_offset: float  # metres above the centreline (negative = below)
     forward: np.ndarray  # unit forward direction of the track at the nearest point
     nearest_idx: int  # index of the nearest centerline point (for hint-based search)
+    past_end_m: float = 0.0  # metres beyond the last point, along the last segment
 
 
 class Centerline:
@@ -69,7 +70,7 @@ class Centerline:
 
         Returns:
             CenterlineProjection with progress, lateral_offset, vertical_offset,
-            forward, and nearest_idx.
+            forward, nearest_idx and past_end_m.
 
         Prefer this over calling project() and forward_at() separately — they each
         did an independent nearest-point search.
@@ -103,6 +104,7 @@ class Centerline:
         ab = b - a
         seg_len = float(np.linalg.norm(ab))
         t = float(np.dot(p - a, ab) / (seg_len**2)) if seg_len > 1e-9 else 0.0
+        past_end_m = max(0.0, t - 1.0) * seg_len if idx == len(self._points) - 2 else 0.0
         t = max(0.0, min(1.0, t))
 
         foot = a + t * ab
@@ -127,6 +129,7 @@ class Centerline:
             vertical_offset=vertical_offset,
             forward=forward,
             nearest_idx=idx,
+            past_end_m=past_end_m,
         )
 
     def project_ahead(self, pos: Vec3, nearest_idx: int, steps: int) -> tuple[float, float]:

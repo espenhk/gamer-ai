@@ -130,10 +130,10 @@ None of the following could be checked against a running game.
   the next tick. Recordings assume it does.
 - Manual key presses or a manual restart during training are not captured (a
   restart discards what was recorded of that race).
-- `finish_time_ms` is when centreline progress passed the finish threshold (0.98),
-  which is not the game's official time. An auto-respawn can restart the race
-  before the car crosses the line, so replaying such a script may stop just short;
-  the last inputs stay held after the script ends.
+- `finish_time_ms` is the game's finish time, set only for a lap the game reported.
+  In recordings made before issue #599 it is when centreline progress passed 0.98,
+  which is not the game's official time. A script recorded before #599 can stop short of the line; the last
+  inputs stay held after the script ends.
 - While recording, the braking phase before an episode sends all three inputs
   (no throttle, brake, straight) instead of the brake alone, so that nothing left
   over from the previous race is applied unrecorded.
@@ -153,8 +153,8 @@ One gzip-compressed JSON object, schema version 1:
 | Key | Meaning |
 |---|---|
 | `schema` | `1` |
-| `lap_time_ms` | race time at which the env counted the finish |
-| `note` | that lap times are taken at 98% centre-line progress, not at the finish line (#599, #632) |
+| `lap_time_ms` | the game's finish time (before #599: when progress passed 0.98) |
+| `note` | how `lap_time_ms` was taken, as a sentence |
 | `episode` | 0-based count of env episodes finished before this one, since tracking began |
 | `total_steps` | env steps taken when the lap ended, since tracking began |
 | `track`, `code_version`, `game_speed`, `action_window_ticks` | as in the episode recording |

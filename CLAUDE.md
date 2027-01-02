@@ -124,6 +124,7 @@ gamer-ai/
 ├── setup_and_run.ps1       # Windows bootstrap script
 ├── scripts/                # Dev scripts (release.py, long_run.py, run_supervised.py, launch_assetto.*, show_replay_maps.py, sc2_headless/, tmnf_headless/)
 ├── CHANGELOG.md            # Running log of user/developer-visible changes
+├── changelog.d/            # One entry file per unreleased change (assembled by scripts/release.py)
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml
 ├── framework/              # Game-agnostic training loop, obs spec, analytics, base policies,
@@ -290,7 +291,11 @@ a change.
 developer-visible changes (new features, new config keys, breaking
 changes, bug fixes, dependency changes, doc-only changes to public
 files). **Every PR that introduces such a change must add an entry
-under `## [Unreleased]`.** Trivial commits — experiment dumps,
+file `changelog.d/<issue-or-pr>-<slug>.md`** instead of editing
+`CHANGELOG.md` (format: [`changelog.d/README.md`](changelog.d/README.md));
+`scripts/release.py` moves the entries into `CHANGELOG.md` at release.
+Direct edits under `## [Unreleased]` are still accepted during the
+transition. Trivial commits — experiment dumps,
 formatting, internal refactors with no behaviour change — can be
 skipped. The PR template's Documentation checklist enforces this.
 
@@ -310,7 +315,7 @@ the change and delete the rest.
   the bug-fix / feature / refactor detail section that matches the
   change.
 - Record validation commands and complete the template's checklist —
-  including the `CHANGELOG.md`, `README.md`, `CLAUDE.md`, and
+  including the changelog entry, `README.md`, `CLAUDE.md`, and
   `tests/README.md` items where they apply.
 - **Resolving review comments.** When a review comment (Copilot or human) is
   addressed, reply on that comment's thread stating what changed (e.g. the
@@ -401,13 +406,14 @@ further episodes before it replaces the champion. See [`docs/policies/README.md`
 
 ## Status board and long-run reports
 
-The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. Three
+The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. These
 tools exist: the seeded StarCraft II scorer (`python -m games.sc2.benchmark score <dir> --seeds 100 --out <file>`), the
-paired difference, standard error and higher / same / lower count (`python -m framework.compare_eval <a> <b>`), and
-recording a TMNF lap with a saved model (`main.py <experiment> --game tmnf --eval`). No tool in the repository yet does
-these, so write them for the report: the StarCraft II episode recorder and replay viewer (SC2 saves no replay of
-`set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's ANIMATED race trace with
-controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
+paired difference, standard error and higher / same / lower count (`python -m framework.compare_eval <a> <b>`), the
+StarCraft II episode recorder and replay viewer (`python -m games.sc2.tools.record_episodes`, with `--check` against the
+scored file, and `python -m games.sc2.tools.build_viewer`;
+[usage](games/sc2/README.md#recording-episodes-and-the-replay-viewer)), and recording a TMNF lap with a saved model
+(`main.py <experiment> --game tmnf --eval`). No tool in the repository yet does the
+following, so write it for the report: the best LAP's ANIMATED race trace with controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
 
 **Every long run's report**
 - What ran and why, parameters that differ from the master config, start and finish (UTC).
@@ -422,8 +428,8 @@ controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static
 **Trackmania (TMNF)**
 - Best lap time is mandatory, against the track's bronze, silver, gold and author times
   ([table](games/tmnf/README.md#medal-times)). Also laps finished, and median lap time over training.
-- Lap times here are taken at 98% centre-line progress, not at the line (about 0.36 s late on A05, track-dependent), and
-  a medal comparison must say so (Refs #599, #632; PR #628 would change this and is not merged).
+- Lap times are the game's own finish times, and only a lap the game reports is finished. Times from runs before #599
+  were taken at 98% centre-line progress, late or early by track, and a medal comparison with them must say so.
 - Throttle and brake application, and an ANIMATED race trace of the best lap: XY (world x/z) from above against the
   centre line (`games/tmnf/tracks/aNN.npy` for track `aNN_centerline`), a car moving along it coloured by speed, with
   steering, throttle and brake as they were at each point, sideways distance along the lap and the first finished lap.

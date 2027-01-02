@@ -50,7 +50,7 @@ def _drive_to_finish(env, game: _FakeGame) -> None:
         game.tick()
     env.step(_DRIVE)
     game.time_ms, game.progress = 1000, 1.0
-    game.tick()
+    game.cross_line()
 
 
 def _delay_give_up(game: _FakeGame, lag: int) -> None:
@@ -124,7 +124,7 @@ class TestLaggedFinish(unittest.TestCase):
             while not client._episode_ready.is_set():
                 game.tick()
             game.time_ms, game.progress = 1000, 1.0
-            game.tick()  # the finish replaces the unread first state
+            game.cross_line()  # the finish replaces the unread first state
             self.assertTrue(client.wait_episode_ready().finished)
             restarts = len(game.races)
             for _ in range(1000):
@@ -351,6 +351,8 @@ class _DrivingGame(_FakeGame):
         accel, brake, _ = self.input
         moving = accel and not brake and self.time_ms > 0
         data = make_state_data(track_progress=self.progress, speed=(20.0 if moving else 0.0, 0.0, 0.0))
+        if self.progress >= 1.0 and self.client._running and self.client._game_finish_ms is None:
+            self.report_finish(self.time_ms)  # the line is at the end of this track
         with (
             patch("games.tmnf.clients.rl_client.StateData", return_value=data),
             patch.object(self.client, "_compute_yaw_error", return_value=0.0),

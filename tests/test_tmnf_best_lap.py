@@ -54,7 +54,7 @@ def test_file_schema(tmp_path):
     with gzip.open(tmp_path / FILE_NAME, "rt") as f:
         saved = json.load(f)
     assert saved["schema"] == 1 and saved["track"] == "a03_centerline" and saved["lap_time_ms"] == 40
-    assert "98%" in saved["note"]
+    assert "the game's own finish time" in saved["note"]
     assert saved["columns"] == list(COLUMNS)
     assert saved["samples"][1] == [10, 1.0, 0.0, 2.0, 20.0, -0.5, 1, 0]
 
@@ -132,7 +132,7 @@ def _finish_lap(env, game: _FakeGame, action: np.ndarray, at_ms: int) -> dict:
         game.tick()
     env.step(action)
     game.time_ms, game.progress = at_ms, 1.0
-    game.tick()
+    game.cross_line()
     return env.step(action)[4]
 
 

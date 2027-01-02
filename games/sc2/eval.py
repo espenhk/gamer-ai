@@ -54,6 +54,7 @@ from games.sc2.actions import (
     TARGET_FUNCTION_IDS,
 )
 from games.sc2.env import SC2Env
+from games.sc2.per_unit import POLICY_ORDERS
 from games.sc2.reward import SC2RewardConfig
 
 if TYPE_CHECKING:
@@ -231,23 +232,30 @@ def _run_episode(
         prev_obs = obs
         action = policy(obs)
 
-        requested_fn_name = ALL_FUNCTION_NAMES.get(int(action[0]), "no_op")
+        # Per-unit control sends one order per unit, not one function.
+        per_unit = np.ndim(action) == 2
+        requested_fn_name = "per_unit" if per_unit else ALL_FUNCTION_NAMES.get(int(action[0]), "no_op")
         obs, reward, terminated, truncated, info = env.step(action)
         done = terminated or truncated
-        executed_fn_name = ALL_FUNCTION_NAMES.get(env._client.last_fn_idx, "no_op")
+        executed_fn_name = requested_fn_name
+        if not per_unit:
+            executed_fn_name = ALL_FUNCTION_NAMES.get(env._client.last_fn_idx, "no_op")
 
         # Let policies that use available_fn_ids masks refresh them.
         # Signature: update(obs, action, reward, next_obs, done, info=...)
         if hasattr(policy, "update"):
             policy.update(prev_obs, action, reward, obs, done, info=info)
 
-        action_counts[executed_fn_name] += 1
+        if per_unit:
+            action_counts.update(env._client.last_orders)
+        else:
+            action_counts[executed_fn_name] += 1
         if executed_fn_name != requested_fn_name:
             substitution_count += 1
         cumulative_reward += reward
         step_count += 1
 
-        if logger.isEnabledFor(logging.DEBUG):
+        if not per_unit and logger.isEnabledFor(logging.DEBUG):
             x_norm = float(np.clip(action[1], 0.0, 1.0))
             y_norm = float(np.clip(action[2], 0.0, 1.0))
             if executed_fn_name != requested_fn_name:
@@ -317,6 +325,10 @@ def _print_action_breakdown(
         groups.append(("slot", list(SLOT_FUNCTION_IDS.values())))
     if any(action_counts.get(name, 0) for name in TARGET_FUNCTION_IDS.values()):
         groups.append(("target", list(TARGET_FUNCTION_IDS.values())))
+    if any(action_counts.get(name, 0) for name in POLICY_ORDERS):
+        # Per-unit orders are counted once per unit, so shares are of all orders.
+        groups = [("per-unit order", list(POLICY_ORDERS))]
+        total_steps = sum(action_counts.values())
     for category, fn_names in groups:
         print(f"  [{category}]")
         for fn_name in fn_names:

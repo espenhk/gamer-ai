@@ -105,6 +105,7 @@ class StateData:
         self.track_progress = None
         self.lateral_offset = None
         self.vertical_offset = None
+        self.past_end_m = 0.0  # metres beyond the end of the centreline
         self.track_forward = None  # unit np.ndarray of track direction at car position
         self._centerline_idx = None  # nearest centerline point index (for windowed search)
         steps = lookahead_steps if lookahead_steps is not None else LOOKAHEAD_STEPS
@@ -114,6 +115,7 @@ class StateData:
             self.track_progress = proj.progress
             self.lateral_offset = proj.lateral_offset
             self.vertical_offset = proj.vertical_offset
+            self.past_end_m = proj.past_end_m
             self.track_forward = proj.forward
             self._centerline_idx = proj.nearest_idx
             self.lookahead = [centerline.project_ahead(self.position, self._centerline_idx, s) for s in steps]

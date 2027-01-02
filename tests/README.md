@@ -81,6 +81,7 @@
   - [test\_tmnf\_lap\_trace.py — controls in traces and the best-lap race trace (issue #723)](#test_tmnf_lap_tracepy--controls-in-traces-and-the-best-lap-race-trace-issue-723)
   - [test\_tmnf\_eval\_laps.py — `main.py --eval` for TMNF (issue #723)](#test_tmnf_eval_lapspy--mainpy---eval-for-tmnf-issue-723)
   - [test\_tmnf\_missed\_finish.py — finishes around a restart (issues #577, #587)](#test_tmnf_missed_finishpy--finishes-around-a-restart-issues-577-587)
+  - [test\_tmnf\_finish\_time.py — finish and lap time from the game (issue #599)](#test_tmnf_finish_timepy--finish-and-lap-time-from-the-game-issue-599)
   - [test\_tmnf\_headless\_launch.py — headless launch and TMInterface connect (issue #752)](#test_tmnf_headless_launchpy--headless-launch-and-tminterface-connect-issue-752)
   - [test\_tmnf\_respawn\_projection.py — track projection after a restart (issue #586)](#test_tmnf_respawn_projectionpy--track-projection-after-a-restart-issue-586)
 - [TORCS](#torcs)
@@ -99,6 +100,7 @@
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
+  - [test\_sc2\_per\_unit.py — per-unit control (issue #766)](#test_sc2_per_unitpy--per-unit-control-issue-766)
   - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
   - [test\_sc2\_neutral\_attack\_mask.py — attack mask and the start of a search (issue #667)](#test_sc2_neutral_attack_maskpy--attack-mask-and-the-start-of-a-search-issue-667)
   - [test\_sc2\_spread\_line.py — `spread_line` action (issue #691)](#test_sc2_spread_linepy--spread_line-action-issue-691)
@@ -353,7 +355,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - no game binary; no run shows how the mode learns a game
 
 ### test_sc2_readme_cmaes_table.py — SC2 weight-count / CMA-ES memory table (issue #695)
-- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate
+- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate; `per_unit`, which has neither functions nor other policy types, is left out of both tables and its 147-weight figure is checked in the text
 - issue #692: the table of the other policies, the weight and memory figures in the text, the preset dims and the `minigame` / `ladder` / `rich` index tables equal the code; the diagonal CMA-ES figure against a measured peak
 - every shipped SC2 grid config needs under 4 GiB for its policies at its real population size (arithmetic; `test_grid_configs.py` builds them at a capped one); the genetic template uses the README's recommended action set and states its own size
 - not tested: run times, and the memory of the SC2 binaries
@@ -391,8 +393,9 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 
 ### test_tmnf_medal_times.py — medal times in the registry and on the finish-time plots (issue #726)
 - the registry matches what the shipped replays' map headers say; lookup by `a03` or `a03_centerline`; an unreadable replay or a damaged map body leaves its entry alone and the other tracks are still written; on both finish-time figures the personal-best label moves off a medal line, and to a place clear of both the medal lines and the median curve
-- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the 98%-progress note
+- medals in range are drawn with labels; the time axis grows only down to a close next medal; far medals are listed under the axis; tracks without medals get only the lap-time note
 - the note reaches `finish_progression.png` and `task_metrics.png`, and the report passes the run's track through
+- a run whose finished episodes are all marked as game-timed gets the game-time note; one with an unmarked episode keeps the note naming both rules
 - Not tested: how the lines and legend look
 
 ### test_analytics_task_metrics.py — `TaskMetrics` dataclass + summary table formatting
@@ -857,6 +860,12 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 ### test_release_script.py — `scripts/release.py`
 - rejects a version equal to or below the latest tag and leaves files untouched
 - a newer version sets `FALLBACK_VERSION` and promotes `[Unreleased]` in `CHANGELOG.md`
+- `changelog.d/` entry files are gathered into their `### <section>` blocks (existing or new) by number then name, then deleted; `README.md` is kept; CRLF and a BOM are accepted
+- without entry files the written changelog is byte-identical to the previous behaviour
+- `--preview-unreleased` prints the assembled section and writes nothing
+- a second run for the same version changes nothing and keeps a late entry file
+- a non-UTF-8 entry file is named and nothing is written
+- an invalid name, section, empty or heading-carrying text, or conflict markers stop the script with the file named, before any write; the repository's own entry files pass `--check-entries`
 
 ### test_policy_registry.py — `POLICY_REGISTRY` + `BasePolicy` registry machinery
 - `register_policy` raises on duplicate `POLICY_TYPE`
@@ -1065,7 +1074,7 @@ game itself are mocked.
 - `TMNFEnv` on the fake game: `info["applied_inputs"]` is what the game is driven with (action windows of 1 and 3), with the race time
 - SB3 trace sampler: controls and times at the sampled steps, `throttle_counts` over every step, buffers cleared per episode, nothing extra for games without the hooks, thinning keeps the first and fastest lap
 - framework loop records `time_ms`; old saved traces load and new fields survive JSON round trips
-- `lap_trace`: cut at respawns and at 98%, derived timing without sample times, unfinished episodes are no lap, sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
+- `lap_trace`: cut at respawns, the last race of an episode at 98%, derived timing without sample times, unfinished episodes are no lap, an episode's last race only counts when it ended in a finish (or no reason was saved), sideways sign matches `Centerline`, recorded script inputs (short taps kept), figure written from recordings and training data
 - Not tested: how the figure looks; a real track's lap in TMNF
 
 ### test_tmnf_eval_laps.py — `main.py --eval` for TMNF (issue #723)
@@ -1085,6 +1094,17 @@ game itself are mocked.
 - a respawn requested while a tick is declaring the episode ready discards that tick's state
 - a real game thread (about 1 ms a tick), random `give_up()` lag and reader delays over 30 episodes: every lap counted once, no episode starts on the old race
 - Not tested: real TMNF/TMInterface timing
+
+### test_tmnf_finish_time.py — finish and lap time from the game (issue #599)
+- `RLClient` + `TMNFEnv` driven by a fake game: the game's last-checkpoint report ends the lap on the next tick with the checkpoint's time, in the reward, `finish_time_s` and the recording, with action windows of 1 and 3 ticks
+- the time is read before `prevent_simulation_finish()`; an unusable checkpoint time falls back to the crossing tick's race clock, with a warning
+- the finish stays on the states until a lagging reader gets it; earlier checkpoints and a report during a restart are no finish
+- the best-lap trace takes the game's time, not that of the tick that saw the report
+- report and 0.98 progress for one crossing, in either order or on one tick, count each of two laps once with the right time, with action windows of 1, 3 and 5 ticks; a second report keeps the first time, and a report after the finish was handed over is not read
+- on a real centre line, past its end with no report: the episode ends as `crash`, with no bonus or lap time; a finish just before the end still counts
+- as on A02 (line past 0.98): the race runs on without a restart until the report; a lap cut off by the episode limit past 0.98 is no finish, also as the second lap
+- a car beside the finish gate (past 0.98 and past the end of the centre line, no report) gets no finish, bonus, lap time, restart or best lap, and times out
+- Not tested: what a real TMNF returns as the finish checkpoint's time during the callback
 
 ### test_tmnf_headless_launch.py — headless launch and TMInterface connect (issue #752)
 - `connect()` with a fake interface on a fake clock: waits past 15 s, makes an unanswered or refused registration again
@@ -1344,12 +1364,24 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - CMA-ES and genetic members save and reload with the subset; `all` weights have no slot rows; slot actions are rejected without slots in the observation; `SC2Env` steps a slot action; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): `feature_units` to slot to `select_point` / `select_rect` protobuf; a recorded click still maps to `select_point`
 
+### test_sc2_per_unit.py — per-unit control (issue #766)
+
+Stand-in `pysc2.lib.actions` (with `RAW_FUNCTIONS`) and a stand-in raw game.
+
+- unit view: rows in tag order with zero padding and a row cap; distances, counts and flags relative to each unit; absent things flagged and read far
+- orders: each attack order's target, focus-fire ranking, retreat and spread points, wall fallback, units on one spot
+- policy: 147 weights; two units get different orders from the same weights, one row at a time or all at once; unusable orders never picked; save / load / pickle; foreign files and references refused
+- client and env: one raw command per unit in one step; screen actions send nothing; the training loop and the `--eval` loop play an episode and report order counts; a replay recording names no function for per-unit steps; no state grows; only `per_unit` asks PySC2 for raw actions, other presets' interface arguments are unchanged; unsupported modes refused
+- trainers: `sc2_cmaes` starts at a reference, saves, resumes and is loaded by the champion loader; `sc2_genetic` likewise
+- the committed long-run grid config is one combination starting at its reference; the adapter refuses per-unit control and `fn_subset` for policy types that cannot use them
+
 ### test_sc2_target_orders.py — `move_target_*` / `attack_target_*` actions (issue #649)
 
 - the functions are outside `FUNCTION_IDS` / `all`; `minigame_targets` resolves; `move_attack_targets` is `move_attack_split` plus ten busy flags; other presets reject the functions
 - targets are ranked from the selected units (any own unit with all or none selected), live and in replay extraction; `move_attack_split` keeps its ranking
 - availability: only targets that exist and orders PySC2 lists; the policy never picks an absent one
 - translation (stand-in `pysc2`): move and attack click the target's pixel and ignore `x` / `y`; absent target is `no_op`; targets forgotten between episodes; a self-play opponent uses its own
+- edge cases: an order PySC2 does not list is `no_op`; a cluster slot reports the share of its units that are busy; targets are cleared when no own unit is on screen
 - splitting: a scripted `SC2Env` sequence sends two marines to two shards, with reward shaping seeing the real order and click; hand-set linear weights produce that sequence and send a marine on again after its shard is taken; episode action names and categories
 - CMA-ES and genetic save and resume with the subset; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): two marines click two shards through `transform_obs` / `transform_action`, and `order_length` sets the busy flag
@@ -1457,6 +1489,13 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - reset returns obs+info; step 5-tuple; score-delta reward; done terminates; loss outcome
 - close calls client.close; info keys; prev_score threaded; prev_army_count + prev_total_self_hp seeded from reset and updated each step; executed `last_fn_idx` (not merely requested fn_idx) drives reward-shaping metadata; skipped-frame counters (default 0, per-step accumulation from game_loop deltas); custom reward config
 - end-screen analytics: series absent on mid-episode step; present on terminal step; supply_capped_fraction correct; army series value; resource series sums minerals+vespene; starting units excluded from build order; new units produce events; empty build order when no unit_counts
+
+### test_sc2_replay_viewer.py — episode recorder and replay viewer (issue #725)
+- The real `SC2Env`, policy loading and `SC2Client` observation code around a fake game, with `sc2_cmaes`, `sc2_genetic` and `sc2_neural_dqn` weights saved by the policies: recording schema, one frame per step plus the end state, byte-identical re-recording, nothing written into the experiment folder, running from outside the repository
+- `--check` against a `benchmark score --seeds` file (match, wrong action hash, missing seed, another policy); a weights file with a long-run config; a `fn_subset` that does not fit is refused; an unsettled old grid folder is refused without a traceback, by folder or weights file
+- Bounds: step and unit caps (score still the episode's), seed limit, no overwriting
+- Viewer: self-contained (no `http`, `src`, `href`), deterministic, both policies and all episodes, one recording, only shared seeds, different maps or seeding refused, labels / map / unit names cannot leave their `<script>` element, `--fragment` is the page's block; dropped units and undrawn unit kinds are said in the page
+- Not tested in CI: the viewer in a browser, and a real game
 
 ### test_sc2_replay.py — SC2 replay saving on new-best events (issue #210)
 - `SC2Client.save_replay`: returns None when SC2 env not running; delegates to pysc2 save_replay with correct dir and prefix keyword; `os.makedirs` inside try block so directory creation failures are swallowed; swallows SC2 exceptions and returns None
@@ -2095,6 +2134,18 @@ push to GitHub are not tested.
   it is refused without `--track` (nothing written or pushed) and restored with it.
 - `test_the_first_snapshot_of_a_run_records_its_folder_and_track` — the commit pushed before training has both.
 
+### test_long_run_restart.py — where a chunk counts from (issue #748)
+
+A fake trainer and a local bare repository, plus the real `train_rl` on CartPole; the last test runs the real `long_run.py` and `main.py` (SB3 PPO,
+CartPole, one chunk), so it needs `stable_baselines3` and runs in the `test-sb3` job.
+
+- `test_resume_model_is_the_checkpoint_else_the_best_model` — the rule shared with the trainer, and reading `num_timesteps` from the zip.
+- `test_a_chunk_trains_the_asked_number_of_iterations` — SB3 with no model, a matching model and a model behind the record; `cmaes`, `genetic` and `hill_climbing` with nothing saved.
+- `test_a_framework_run_with_any_learner_state_counts_on` — weights, `_mean`, trainer state, `es_theta.npy` or `resume/`.
+- `test_a_framework_run_does_not_inherit_a_leftover_score` — `genetic`, `neural_net`, `cmaes`, `epsilon_greedy`, `hill_climbing` with a leftover best of 900: a champion is saved, two chunks end at 3 and 5.
+- `test_a_fresh_chunk_that_ends_late_after_progress_is_not_failed`, `test_a_stuck_fresh_chunk_is_not_taken_for_the_earlier_run` — the "advanced" check after a fresh start, with a leftover record that may say `complete`.
+- `test_the_real_trainer_agrees_with_the_harness` — leftover record at step 2,000, no model, 500 asked for: the chunk ends at 500.
+
 ### test_long_run.py — long-run harness (issue #558, fake training script)
 
 - `test_decide_restore`, `test_other_runner_active_...` — resume and live-runner decisions.
@@ -2375,6 +2426,7 @@ both execute end-to-end against the real SC2 binary.
 - SC2Env lifecycle: reset obs shape; step 5-tuple; reward finite; obs shape consistent; episode terminates; close idempotent; multiple resets
 - full episode: varied actions; info contains score
 - training loop: genetic 1 generation (pop=2); epsilon_greedy 1 episode
+- per-unit control (issue #766): nine marines given nine different raw move orders in one step each walk towards their own
 
 ### integration/test_vizdoom.py — ViZDoom real-engine end-to-end tests
 

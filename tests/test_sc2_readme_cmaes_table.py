@@ -18,6 +18,7 @@ from games.sc2.actions import DISCRETE_ACTIONS, FN_SUBSET_PRESETS, resolve_fn_su
 from games.sc2.adapter import _get_obs_spec
 from games.sc2.cnn_policy import _N_SPATIAL_CELLS, SC2CNNModel
 from games.sc2.obs_spec import _PRESETS
+from games.sc2.per_unit import POLICY_ORDERS, SC2PerUnitPolicy, is_per_unit_spec
 from games.sc2.sc2_policies import (
     SC2CMAESPolicy,
     SC2LSTMPolicy,
@@ -32,6 +33,9 @@ _SC2 = Path(__file__).resolve().parents[1] / "games" / "sc2"
 _README = _SC2 / "README.md"
 _CONFIG_DIR = _SC2 / "config"
 _SUBSETS = ["all", *FN_SUBSET_PRESETS]
+# The tables' columns are function subsets and the other policy types; per_unit
+# takes neither, and its figures are a sentence of their own.
+_TABLE_PRESETS = [name for name, spec in _PRESETS.items() if not is_per_unit_spec(spec)]
 
 
 def _size(n_bytes: int) -> str:
@@ -55,7 +59,7 @@ def _table() -> str:
     header = ["`obs_spec_preset`", "Belief", "Inputs", *(f"`{s}`" for s in _SUBSETS)]
     rows = [header, ["---", "---", "---:", *["---:"] * len(_SUBSETS)]]
     for belief in (False, True):
-        for preset in _PRESETS:
+        for preset in _TABLE_PRESETS:
             dim = _get_obs_spec("DefeatRoaches", preset, belief).dim
             rows.append(
                 [f"`{preset}`", "on" if belief else "off", f"{dim:,}", *(_cell(preset, belief, s) for s in _SUBSETS)]
@@ -110,7 +114,7 @@ def _policy_table() -> str:
     header = ["`obs_spec_preset`", "Belief", "Inputs", *_POLICIES]
     rows = [header, ["---", "---", "---:", *["---:"] * len(_POLICIES)]]
     for belief in (False, True):
-        for preset in _PRESETS:
+        for preset in _TABLE_PRESETS:
             spec = _spec(preset, belief)
             counts = [f"{count(spec):,}" for count in _POLICIES.values()]
             rows.append([f"`{preset}`", "on" if belief else "off", f"{spec.dim:,}", *counts])
@@ -125,6 +129,16 @@ def _linear(preset: str, subset, belief: bool = False) -> int:
 def _rows(subset) -> int:
     """Weight rows of a linear policy: one per function plus the x and y heads."""
     return len(resolve_fn_subset(subset)) + 2
+
+
+def _per_unit_figure() -> str:
+    spec = _spec("per_unit")
+    n = len(SC2PerUnitPolicy(spec).to_flat())
+    return (
+        f"`per_unit` is in neither table: it has {len(POLICY_ORDERS)} orders instead of functions, so "
+        f"{len(POLICY_ORDERS)} x {spec.dim} = {n} weights\n"
+        f"(full covariance {_size(_full_covariance_bytes(n))}), with `sc2_genetic` and `sc2_cmaes` only."
+    )
 
 
 def _figures() -> list[str]:
@@ -142,6 +156,7 @@ def _figures() -> list[str]:
     split_on_split = _rows("minigame_split") * _spec("move_attack_split").dim
     targets_on_split = _rows("minigame_targets") * _spec("move_attack_split").dim
     return [
+        _per_unit_figure(),
         f"needs about {_size(_full_covariance_bytes(move))} at {move:,} weights and "
         f"{_size(_full_covariance_bytes(move_all))} at {move_all:,}",
         f"= {split:,} weights, against {move:,} for `move_attack`",
@@ -242,6 +257,8 @@ def _config_weights(t: dict) -> int:
     params = build_policy_params(t)
     spec = _get_obs_spec(t["map_name"], t.get("obs_spec_preset"), t.get("enable_belief", False))
     kind = t.get("policy_type", "sc2_genetic")
+    if is_per_unit_spec(spec):
+        return len(SC2PerUnitPolicy(spec).to_flat())
     if kind in ("sc2_genetic", "sc2_cmaes"):
         return len(SC2MultiHeadLinearPolicy(spec, fn_ids=resolve_fn_subset(params.get("fn_subset"))).to_flat())
     if kind == "sc2_lstm":

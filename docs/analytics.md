@@ -28,6 +28,12 @@ There is no verdict by default. `--threshold-se X` adds `verdict`: `PASS` when B
 else `FAIL` with exit code 1. Exit code 2 means the files could not be compared. One training run per policy says
 nothing about run-to-run spread, whatever the standard error.
 
+## StarCraft II replay viewer (`games.sc2.tools`)
+
+`python -m games.sc2.tools.record_episodes` records a saved policy on fixed episode seeds, and
+`python -m games.sc2.tools.build_viewer` turns one or two recordings into a self-contained HTML viewer. See
+[Recording episodes and the replay viewer](../games/sc2/README.md#recording-episodes-and-the-replay-viewer).
+
 ## Analytics (`framework/analytics.py`)
 
 Called automatically at end of each experiment/grid-search run. Writes plots and summary JSON to `experiments/<track>/<name>/results/`. Skipped phases produce no output files.
@@ -57,9 +63,10 @@ so a left turn looks like a left turn. Figures saved before issue #739 (all but 
 plot x to the right and are mirror images; `redo_analytics.py` redraws them.
 
 The finish-time panels draw the track's medal times from `tracks/registry.yaml` when it has them,
-and say that laps are timed at 98% centre-line progress.
+and say that lap times are the game's finish times.
 
-Finish times are race-clock seconds. TMNF keeps driving after a finish (auto-respawn), so the env
+Finish times are race-clock seconds (TMNF: the game's own finish time; see the
+[TMNF README](../games/tmnf/README.md#termination)). TMNF keeps driving after a finish (auto-respawn), so the env
 reports the episode's best lap as `finish_time_s`; an episode with any completed lap counts as
 finished, and paths are broken at the respawn. Runs saved before this hold wall-clock
 `elapsed_s` (and no time at all for lapped episodes); the TMNF report scales those by
@@ -85,8 +92,8 @@ before #723 have no controls.
 `best_lap_trace.png` (TMNF) shows the lap of `best_lap_trace.json.gz` when the run has one (every
 tick, real controls), else the fastest traced finished lap, cut at its finish: the path
 against the centre line coloured by speed, sideways distance and speed next to the first finished lap, and
-throttle, brake and steering where recorded. Lap times are taken at 98% centre-line progress, not
-at the line (#599, #632).
+throttle, brake and steering where recorded. Lap times are the game's finish times (runs from before
+#599: 98% centre-line progress).
 
 The speed map also needs `RunTrace.speed_trace`: TMNF runs saved before #560, and SB3 runs saved
 before it, have none (nor, for SB3, progress or finish times), so those plots are skipped.

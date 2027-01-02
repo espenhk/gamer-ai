@@ -65,6 +65,7 @@ def _make_step_state(
     sd.track_progress = track_progress
     sd.lateral_offset = lateral_offset
     sd.vertical_offset = 0.0
+    sd.past_end_m = 0.0
     sd.turning_rate = 0.0
     sd.velocity = Vec3(5.0, 0.0, 0.0)
     sd.angular_velocity = Vec3(0.0, 0.0, 0.0)

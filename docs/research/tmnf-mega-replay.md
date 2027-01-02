@@ -129,8 +129,8 @@ and optionally a manifest (`episodes.json`, `manifest.json` or
 
 The recorder of issue #561 writes exactly these: `python -m games.tmnf.recording
 <experiment_dir> <scripts_dir>` gives `episode_NNNNNN.txt` and `manifest.json`
-(`docs/tmnf_recording_format.md`, added by that issue). It counts a finish at
-98 % track progress, so a replayed script may end before the line. The plugin
+(`docs/tmnf_recording_format.md`, added by that issue). Before #599 it counted a
+finish at 98 % track progress, so such a script may end before the line. The plugin
 therefore holds the last inputs for 5 s more on `finished` episodes before
 forcing a finish; unfinished ones end at `end_time_ms`. Whether a short script
 still reaches the line is untested.

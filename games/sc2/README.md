@@ -208,6 +208,48 @@ The flat observation vector is assembled per step from PySC2's structured fields
 
 This name-driven assembly is why **switching presets is just a config change** — no extractor logic depends on which preset is active, and existing weight files migrate cleanly via "missing key → 0.0".
 
+### Own units under another unit (issue #758)
+
+A screen layer holds one unit per pixel, the one drawn on top, so a beacon or an enemy over an own unit used to remove
+it from `player_relative`. Runs now add those pixels back: a pixel that two or more units cover (`unit_density`), that
+is not drawn as own, and that lies in an own unit's circle (`feature_units`) counts as that unit's
+(`games/sc2/own_units.py`). With nothing on an own unit the observation is unchanged, and enemy and neutral pixels are
+never taken away. The one rare exception: the circle is a little larger than what is drawn, so two *other* units
+overlapping right beside an own unit can add a pixel or two (none seen in 5,807 real frames).
+
+| What | Affected features |
+|---|---|
+| `minigame`, `ladder`, `rich` | `screen_self_count`, `screen_self_cx`, `screen_self_cy` |
+| `ladder`, `rich` | `screen_self_hp_mean`, `topk_enemy_*` (measured from the own centroid) |
+| `rich` | `screen_self_*_count` (quadrants), `screen_self_shield_mean`, `screen_self_energy_mean` |
+| `sc2_cnn` spatial input | the `player_relative`, `unit_type`, `unit_hit_points*`, `unit_shields*`, `unit_energy*`, `selected` and `player_id` screen layers |
+| `move_attack*`, `per_unit` | no input (they read `feature_units` / `raw_units`); the `screen_self_*` values that rewards use |
+| all presets, rewards | distance and idle terms that use the own centroid now work while a unit is covered |
+
+Not affected: `unit_count_*` and the weapon cooldown (already from `feature_units`), and the minimap.
+
+**Saved policies see what they were trained on.** The record beside the weights (`policy_weights_obs_scales.json`) lists
+`"behaviours": ["own_units_on_top_v1"]` for runs that started with this. A saved policy without it (everything saved
+before) is resumed, evaluated (`--eval`, `--play`, the benchmark, the episode recorder) and warm-started from a BC clone
+as before. A run that
+starts over (new name or `--re-initialize`) uses the new observation. To try an old policy with it, copy the experiment
+directory and add that key to the copy's record (`{"names": [...], "scales": [...], "behaviours": [...]}`).
+
+Measured on SC2 4.10, `MoveToBeacon`, the search mean of the finished `sc2_cmaes` run (trained without), seeds
+100000 to 100099:
+
+| Observation | Score (mean, SE) | Std |
+|---|---|---|
+| as trained (beacon hides the marine) | 17.53 (0.73) | 7.3 |
+| with `own_units_on_top_v1` | 23.80 (0.18) | 1.8 |
+
+Paired difference +6.27 (SE 0.75): 62 episodes higher, 38 the same, none lower. Under the beacon the policy had no
+own pixel at all in 13% of the steps played the old way. A policy trained with the new observation was not measured.
+
+That gain is specific to `MoveToBeacon`. On two other maps a hidden own unit is rare (random actions, changed every 12
+steps): 3 of 746 frames of `DefeatZerglingsAndBanelings` (4 episodes) and 0 of 241 of `CollectMineralShards`
+(1 episode).
+
 ### Choosing a preset
 
 Set `obs_spec_preset` in `games/sc2/config/training_params.yaml` (or the per-experiment copy under `experiments/`):
@@ -1065,7 +1107,8 @@ If `sc2_genetic` cannot approach the reference range at the full budget on `Move
 Where two units overlap, the feature layers (`player_relative`, which the observation is built from) draw only the
 unit in the higher unit slot on top. Which of the two that is changes with the restart history. The game itself plays
 the same either way, but on `MoveToBeacon` the observation does not: with the beacon on top, the marine disappears
-from the screen (`screen_self_count` 0, self centroid 0, 0) when it is under the beacon.
+from the screen (`screen_self_count` 0, self centroid 0, 0) when it is under the beacon. The measurements below are of
+that observation; runs started since [issue #758](#own-units-under-another-unit-issue-758) see the marine.
 
 Measured on SC2 4.10 with the search mean of one finished `sc2_cmaes` run (issue #734):
 

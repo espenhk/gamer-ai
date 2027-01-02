@@ -35,6 +35,7 @@ from typing import Any
 import numpy as np
 
 from framework.policies import start_evaluation
+from framework.training import _mean_weights_path
 from framework.version import code_version
 from games.sc2 import benchmark
 from games.sc2.tools.recording import FORMAT, MAX_EPISODES, MAX_STEPS, MAX_UNITS, SIDES, VERSION, dumps
@@ -172,6 +173,10 @@ def _resolve_policy_files(source: str, map_name: str | None, params_file: str | 
             raise SystemExit("--eval-model applies to an experiment; name the search-mean file itself instead")
         weights = champion = Path(source)
         directory = weights.parent
+        # The search mean has no record of its own: the champion's beside it applies.
+        beside = directory / "policy_weights.yaml"
+        if str(weights) == _mean_weights_path(str(beside)):
+            champion = beside
         run = weights.stem
         params_file = params_file or str(directory / "training_params.yaml")
         if not os.path.isfile(params_file):
@@ -274,7 +279,7 @@ def record(
         "limits": {"max_steps": MAX_STEPS, "max_units": MAX_UNITS},
     }
 
-    env = make_env(experiment_dir=str(directory), **benchmark.env_settings(params))
+    env = make_env(experiment_dir=str(directory), **benchmark.env_settings(params, champion))
     episodes: list[dict] = []  # summaries only; bounded by len(seeds)
     differences: list[str] = []
     try:

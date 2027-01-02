@@ -16,6 +16,11 @@ A game that changes only the scale of a feature names the former scales
 (``GameSpec.former_obs_scales``): a saved policy is then loaded with the scales
 it was trained with (:func:`obs_spec_as_trained`).
 
+A game that changes how it computes a feature, with the same name and scale,
+names a behaviour (``ObsSpec.behaviours``).  The record lists them, and a saved
+policy is loaded with those it was trained with: one recorded without a
+behaviour, or not recorded at all, keeps the former computation.
+
 A game can also tag the record with an ``io_encoding``.  Saved weights without
 that tag are refused, not just warned about: they would load and then act
 differently, with a champion reward they can no longer earn.
@@ -64,6 +69,8 @@ def write_obs_fingerprint(weights_file: str, obs_spec: ObsSpec, *, io_encoding: 
     data = {"names": obs_spec.names, "scales": [float(s) for s in obs_spec.scales]}
     if io_encoding is not None:
         data["io_encoding"] = io_encoding
+    if obs_spec.behaviours:
+        data["behaviours"] = list(obs_spec.behaviours)
     path = fingerprint_path(weights_file)
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -86,6 +93,7 @@ def obs_fingerprint_diffs(weights_file: str, obs_spec: ObsSpec) -> list[str] | N
             data = json.load(fh)
         saved = dict(zip(data["names"], map(float, data["scales"]), strict=True))
         saved_names = list(data["names"])
+        behaviours = set(map(str, data.get("behaviours", ())))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         logger.warning("Unreadable observation-scale record %s: %s", path, exc)
         return None
@@ -97,6 +105,8 @@ def obs_fingerprint_diffs(weights_file: str, obs_spec: ObsSpec) -> list[str] | N
     ]
     diffs += [f"{n}: added" for n in names if n not in saved]
     diffs += [f"{n}: removed" for n in saved_names if n not in current]
+    diffs += [f"{b}: added" for b in obs_spec.behaviours if b not in behaviours]
+    diffs += [f"{b}: removed" for b in sorted(behaviours.difference(obs_spec.behaviours))]
     if not diffs and names != saved_names:
         diffs = ["feature order changed"]
     return diffs
@@ -117,29 +127,70 @@ def read_record_scales(path: str) -> dict[str, float]:
     return scales
 
 
+def recorded_behaviours(weights_file: str, obs_spec: ObsSpec) -> ObsSpec:
+    """*obs_spec* with the behaviours the saved policy of *weights_file* was trained with.
+
+    For a file known to hold a policy: one with no record was saved before there
+    were behaviours, so it gets none.  Returns *obs_spec* itself for a game
+    without behaviours.  Raises ValueError if the record cannot be read, or names
+    a behaviour this code does not have.
+    """
+    if not obs_spec.behaviours:
+        return obs_spec
+    path = fingerprint_path(weights_file)
+    saved: list[str] = []
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                saved = [str(b) for b in json.load(fh).get("behaviours", [])]
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise _unreadable(weights_file, path, exc) from exc
+    unknown = [b for b in saved if b not in obs_spec.behaviours]
+    if unknown:
+        raise ValueError(
+            f"The saved policy of {weights_file} was trained with observations this code cannot compute "
+            f"({', '.join(unknown)}). Use the code version it was trained with."
+        )
+    behaviours = tuple(b for b in obs_spec.behaviours if b in saved)
+    if behaviours == obs_spec.behaviours:
+        return obs_spec
+    logger.info(
+        "The saved policy of %s was trained without %s, and keeps the observation it was trained with.",
+        weights_file,
+        ", ".join(b for b in obs_spec.behaviours if b not in saved),
+    )
+    return obs_spec.with_behaviours(behaviours)
+
+
+def _unreadable(weights_file: str, record: str, exc: Exception) -> ValueError:
+    return ValueError(
+        f"Cannot tell which observation scales the saved policy of {weights_file} was trained with: "
+        f"its record {record} is unreadable ({exc}). Restore that file, or train under a new experiment name."
+    )
+
+
 def obs_spec_as_trained(weights_file: str, obs_spec: ObsSpec, former_scales: Mapping[str, float] | None) -> ObsSpec:
-    """*obs_spec* with the scales the saved policy of *weights_file* was trained with.
+    """*obs_spec* with the scales and behaviours the saved policy of *weights_file* was trained with.
 
     *former_scales* (name -> scale) is what the game used before it changed them;
     it stands in for the record of a policy saved without one.  Returns *obs_spec*
-    itself if the game gives none, nothing is saved, or the scales are the same.
+    itself if the game has neither former scales nor behaviours, nothing is saved,
+    or both are the same.
     Features the record does not name keep their current scale.
 
     Raises ValueError if there is a record but it cannot be read: the scales are
     then unknown.
     """
-    if not former_scales or not any(os.path.exists(p) for p in _saved_model_paths(weights_file)):
+    if not (former_scales or obs_spec.behaviours) or not has_saved_model(weights_file):
         return obs_spec
+    obs_spec = recorded_behaviours(weights_file, obs_spec)
     path = fingerprint_path(weights_file)
-    saved: Mapping[str, float] = former_scales
+    saved: Mapping[str, float] = former_scales or {}
     if os.path.exists(path):
         try:
             saved = read_record_scales(path)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise ValueError(
-                f"Cannot tell which observation scales the saved policy of {weights_file} was trained with: "
-                f"its record {path} is unreadable ({exc}). Restore that file, or train under a new experiment name."
-            ) from exc
+            raise _unreadable(weights_file, path, exc) from exc
     changed = [d.name for d in obs_spec.dims if d.name in saved and not np.isclose(saved[d.name], d.scale)]
     if not changed:
         return obs_spec
@@ -148,7 +199,7 @@ def obs_spec_as_trained(weights_file: str, obs_spec: ObsSpec, former_scales: Map
         weights_file,
         ", ".join(changed[:_MAX_LISTED]),
     )
-    return ObsSpec([replace(d, scale=saved.get(d.name, d.scale)) for d in obs_spec.dims])
+    return ObsSpec([replace(d, scale=saved.get(d.name, d.scale)) for d in obs_spec.dims], obs_spec.behaviours)
 
 
 def check_obs_fingerprint(weights_file: str, obs_spec: ObsSpec) -> None:

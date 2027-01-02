@@ -125,6 +125,9 @@ class SC2Env(BaseGameEnv):
         Number of initial episodes to execute in extreme-random mode. In this
         mode each step samples a random *valid* function id and random spatial
         target coordinates.
+    own_units_on_top :
+        See own units that another unit is drawn over (:mod:`games.sc2.own_units`).
+        False for a policy saved without it.
     realtime :
         If True, synchronise env steps with wall-clock time so the game
         advances at natural game pace rather than as fast as possible.
@@ -156,6 +159,7 @@ class SC2Env(BaseGameEnv):
         self_play: bool = False,
         opponent_policy: Any = None,
         spread_line_params: dict | None = None,
+        own_units_on_top: bool = True,
     ) -> None:
         super().__init__()
 
@@ -243,6 +247,7 @@ class SC2Env(BaseGameEnv):
             self_play=self_play,
             opponent_policy=opponent_policy,
             spread_line_params=spread_line_params,
+            own_units_on_top=own_units_on_top,
         )
 
         # APM limiter — None when no limit is requested.
@@ -693,6 +698,7 @@ def make_env(
     self_play: bool = False,
     opponent_policy: Any = None,
     spread_line_params: dict | None = None,
+    own_units_on_top: bool = True,
 ) -> SC2Env:
     """Factory that wires up an :class:`SC2Env` from an experiment directory.
 
@@ -724,4 +730,5 @@ def make_env(
         self_play=self_play,
         opponent_policy=opponent_policy,
         spread_line_params=spread_line_params,
+        own_units_on_top=own_units_on_top,
     )

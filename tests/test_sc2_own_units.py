@@ -133,7 +133,8 @@ def test_enemy_features_keep_the_pixels_an_own_unit_is_under():
     assert new["screen_self_hp_mean"] == 45
 
 
-@pytest.mark.parametrize("preset", sorted(_PRESETS))
+# per_unit reads raw_units only, which the fake screen here does not have.
+@pytest.mark.parametrize("preset", sorted(set(_PRESETS) - {"per_unit"}))
 def test_identical_when_no_own_unit_is_covered(preset):
     # Own marines overlapping each other, and two other units overlapping away from them.
     units = [unit(10, 10), unit(11, 10), ENEMY_UNIT, unit(51, 50, ENEMY, 9)]

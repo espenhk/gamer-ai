@@ -69,6 +69,36 @@ def _check_masked_map_actions(map_name: str, policy_type: str, fn_subset, initia
         )
 
 
+#: Policy types that can take ``fn_subset`` or drive the per-unit orders.
+_ACTION_SET_POLICIES = ("sc2_genetic", "sc2_cmaes")
+
+
+def _check_action_set(map_name: str, policy_type: str, training_params: dict, policy_params: dict) -> None:
+    """Refuse, before any game starts, an action set the run cannot use (issues #649, #766)."""
+    from games.sc2 import per_unit
+
+    is_per_unit = training_params.get("obs_spec_preset") == per_unit.PRESET
+    asked = [k for k in ("fn_subset", "initial_fn_bias", "initial_weights") if policy_params.get(k) is not None]
+    if is_per_unit:
+        asked = [f"obs_spec_preset: {per_unit.PRESET}", *asked]
+    if asked and policy_type not in _ACTION_SET_POLICIES:
+        raise ValueError(
+            f"policy_type {policy_type!r} cannot use {', '.join(asked)}: opt-in action sets and per-unit control "
+            f"work with {' and '.join(_ACTION_SET_POLICIES)} only. See 'Which policies can use which action set' "
+            "in games/sc2/README.md."
+        )
+    if not is_per_unit:
+        return
+    if map_name not in per_unit.MAPS:
+        raise ValueError(
+            f"obs_spec_preset per_unit gives attack and spacing orders against enemy units; use it on one of "
+            f"{', '.join(sorted(per_unit.MAPS))}, not {map_name}."
+        )
+    unsupported = [k for k in ("enable_belief", "self_play", "max_apm") if training_params.get(k)]
+    if unsupported:
+        raise ValueError(f"obs_spec_preset per_unit does not support {', '.join(unsupported)}.")
+
+
 def _check_spread_line(map_name: str, policy_type: str, fn_subset, params) -> None:
     """Reject bad ``spread_line_params``, and ``spread_line`` on a map without enemies."""
     from games.sc2.actions import SPREAD_LINE_FN_IDX, resolve_fn_subset
@@ -221,6 +251,7 @@ class SC2Adapter:
             pp = {}
             training_params["policy_params"] = pp
         pp["_agent_race"] = training_params.get("agent_race", "random")
+        _check_action_set(map_name, policy_type, training_params, pp)
         _check_masked_map_actions(map_name, policy_type, pp.get("fn_subset"), pp.get("initial_fn_bias"))
         spread_line_params = training_params.get("spread_line_params")
         _check_spread_line(map_name, policy_type, pp.get("fn_subset"), spread_line_params)

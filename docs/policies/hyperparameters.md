@@ -541,6 +541,10 @@ all functions. `sc2_cmaes` also takes `covariance`. Details and the matching rul
 [Function subset](../../games/sc2/README.md#function-subset-fn_subset). They also take `initial_fn_bias`
 (function name to starting weight on the constant input, unset by default); see
 [Starting prior](../../games/sc2/README.md#starting-prior-initial_fn_bias).
+With `obs_spec_preset: per_unit` the policy is one shared per-unit scorer instead: `fn_subset` and
+`initial_fn_bias` are rejected, and `initial_weights` (a reference name or an order-to-weights mapping,
+unset by default, rejected with other presets) sets the start. See
+[Per-unit control](../../games/sc2/README.md#per-unit-control-issue-766).
 
 ## SC2 REINFORCE (`sc2_reinforce`)
 

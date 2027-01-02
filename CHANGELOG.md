@@ -25,6 +25,19 @@ formatting, internal refactors with no behaviour change — can be skipped.
   `"behaviours": ["own_units_on_top_v1"]`; a run saved without it is resumed, evaluated, played, scored and recorded
   as before. See "Own units under another unit" in `games/sc2/README.md`.
 
+### Added — SC2 per-unit control: `obs_spec_preset: per_unit` (issues #766, #649)
+
+- One small policy (147 weights) looks at each own unit's own view and gives that unit its own order, all units in
+  one game step, through PySC2's raw unit commands. `sc2_cmaes` and `sc2_genetic` train it; the new
+  `policy_params.initial_weights` starts a run from a hand-written reference. Built for
+  `DefeatZerglingsAndBanelings`, where hand-written per-unit play scores far above the best whole-army play
+  (table in `games/sc2/README.md`). Long-run config: `games/sc2/config/long_cmaes_dzb_per_unit.yaml`.
+- Other presets, their actions and saved runs are unchanged.
+- `fn_subset` or per-unit control with a policy type that cannot use them is now refused with a message naming the
+  types that can (before: "unknown `policy_params` key").
+- The SC2 README records the in-game findings on the slot selections (misses when units stand 2 px or closer) and
+  that a move onto an enemy follows it.
+
 ### Fixed — `long_run.py`: a chunk is measured from where the trainer really starts (issue #748)
 
 - The chunk's stop step (`--max-iterations`) and the "did it advance" check took their starting

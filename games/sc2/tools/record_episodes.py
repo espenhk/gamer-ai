@@ -50,6 +50,10 @@ _TYPE, _ALLIANCE, _HEALTH, _X, _Y = 0, 1, 2, 12, 13
 _SIDE_OF_ALLIANCE = {1: "own", 3: "neutral", 4: "enemy"}
 
 
+#: Recorded as the function of a per-unit step, which has none.
+_PER_UNIT = -1
+
+
 class EpisodeRecorder:
     """Taps one SC2Env and collects the frames of the episode being played.
 
@@ -119,12 +123,15 @@ class EpisodeRecorder:
         return {"score": float(info.get("score", 0.0)), "loop": int(info.get("game_loop", 0)), **sides}
 
     def _chosen(self, action: Any) -> dict:
+        # Per-unit control sends one order per unit: no function to name.
+        if np.ndim(action) == 2:
+            return {"action": _PER_UNIT, "args": [0.0, 0.0, 0]}
         values = [float(v) for v in np.asarray(action, dtype=np.float32).ravel()]
         values += [0.0] * (4 - len(values))
         return {"action": int(values[0]), "args": [round(values[1], 4), round(values[2], 4), int(round(values[3]))]}
 
     def _add_order(self, frame: dict) -> None:
-        sent = int(self._client.last_fn_idx)
+        sent = _PER_UNIT if frame["action"] == _PER_UNIT else int(self._client.last_fn_idx)
         deferred = bool(self._client.last_was_deferred)
         # A deferred step sends the previous step's choice, not this one's.
         ran, args = (self._previous_action, self._previous_args) if deferred else (frame["action"], frame["args"])
@@ -355,7 +362,8 @@ def _scored_rows(path: str, seeds) -> dict[int, dict]:
 def _function_names(ids: set[int]) -> dict[str, str]:
     from games.sc2.actions import ALL_FUNCTION_NAMES
 
-    return {str(i): ALL_FUNCTION_NAMES.get(i, f"function {i}") for i in sorted(ids)}
+    names = {**ALL_FUNCTION_NAMES, _PER_UNIT: "per-unit orders"}
+    return {str(i): names.get(i, f"function {i}") for i in sorted(ids)}
 
 
 def _unit_type_names(client: Any, ids: set[int]) -> dict[str, str]:

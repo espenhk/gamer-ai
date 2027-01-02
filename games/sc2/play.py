@@ -246,6 +246,11 @@ def _load_champion_policy(
     policy_type = cfg.get("policy_type")
     logger.info("[Play] Loading champion policy (type=%s) from %s", policy_type, weights_file)
 
+    if "per_unit_orders" in cfg:
+        from games.sc2.per_unit import SC2PerUnitPolicy
+
+        return SC2PerUnitPolicy.load(weights_file, obs_spec)
+
     if policy_type in ("sc2_genetic", "sc2_cmaes"):
         return _multi_head()
 

@@ -4,7 +4,7 @@ The PySC2 API exposes a rich observation: structured ``player`` totals, two
 spatial feature-layer stacks (minimap and screen), per-unit feature lists, and
 score breakdowns.  The framework policies (linear, MLP, evolutionary) consume
 flat fixed-size vectors, so the SC2 integration projects PySC2's observation
-into one of six preset specs (issue #126, #637, #641, #649):
+into preset specs (issue #126, #637, #641, #649):
 
 ``SC2_MINIGAME_OBS_SPEC``  (15 dims)
     Compact spec covering player totals plus a few spatial summary statistics.
@@ -43,6 +43,10 @@ into one of six preset specs (issue #126, #637, #641, #649):
 ``SC2_MOVE_ATTACK_SPLIT_OBS_SPEC``  (84 dims)
     ``move_attack`` plus one "selected" input per own-unit slot, for runs that
     use the ``select_slot_*`` actions (issue #641).  Never a map default.
+
+``SC2_PER_UNIT_OBS_SPEC``  (21 dims per unit)
+    One own unit's view, for per-unit control (issue #766).  The observation is
+    a matrix of such rows.  Never a map default.
 
 Map → preset selection is done by ``get_spec(map_name, preset=None)``.  Pass
 an explicit ``preset`` (``"minigame"`` / ``"ladder"`` / ``"rich"`` / ``"move_attack"`` /
@@ -323,7 +327,7 @@ def _pick(dims: list[ObsDim], *names: str) -> list[ObsDim]:
 
 # How features are computed, where that has changed (ObsSpec.behaviours).  Every
 # preset has it: the move_attack ones take no input from the picture's own
-# units, but the screen_self_* values their rewards use do.
+# units, nor does per_unit, but the screen_self_* values their rewards use do.
 _BEHAVIOURS = (OWN_UNITS_ON_TOP,)
 
 # Minigame preset — kept exactly as before #126 for backward compatibility
@@ -424,6 +428,40 @@ _SPREAD_DIMS: list[ObsDim] = [
 SC2_MOVE_ATTACK_SPREAD_OBS_SPEC: ObsSpec = ObsSpec(SC2_MOVE_ATTACK_TARGETS_OBS_SPEC.dims + _SPREAD_DIMS, _BEHAVIOURS)
 
 
+# For per-unit control (issue #766): one unit's own view.  Unlike the presets
+# above, the observation is a matrix with one such row per own unit (see
+# games.sc2.per_unit).  Distances are in game units.
+_UNIT_VIEW: list[tuple[str, float, str]] = [
+    ("present", 1.0, "1 for a row holding a unit (the constant input), 0 for padding"),
+    ("hp", 45.0, "Health of the unit"),
+    ("weapon_ready", 1.0, "1 while the weapon is off cooldown"),
+    ("baneling_present", 1.0, "1 while any baneling is visible"),
+    ("baneling_dist", 10.0, "Distance to the nearest baneling (20 when none)"),
+    ("baneling_dx", 10.0, "x of the nearest baneling, relative to the unit"),
+    ("baneling_dy", 10.0, "y of the nearest baneling, relative to the unit (screen axis: down is positive)"),
+    ("banelings_in_blast", 4.0, "Banelings within a baneling's blast radius"),
+    ("banelings_in_range", 4.0, "Banelings within attack range"),
+    ("baneling_on_me", 1.0, "1 when a close baneling has this unit as its nearest"),
+    ("baneling_near", 1.0, "1 when a baneling is close"),
+    ("zergling_present", 1.0, "1 while any other enemy is visible"),
+    ("zergling_dist", 10.0, "Distance to the nearest other enemy (20 when none)"),
+    ("zergling_dx", 10.0, "x of the nearest other enemy, relative to the unit"),
+    ("zergling_dy", 10.0, "y of the nearest other enemy, relative to the unit"),
+    ("zerglings_in_blast", 4.0, "Other enemies within a baneling's blast radius"),
+    ("zerglings_in_range", 4.0, "Other enemies within attack range"),
+    ("ally_present", 1.0, "1 when there is another own unit"),
+    ("ally_dist", 10.0, "Distance to the nearest own unit (20 when alone)"),
+    ("allies_in_blast", 4.0, "Own units within a baneling's blast radius"),
+    ("threatened_crowded", 1.0, "1 when a baneling is close and another own unit is within its blast radius"),
+]
+
+#: 21-dim view of one own unit, for ``obs_spec_preset: per_unit`` (issue #766).
+SC2_PER_UNIT_OBS_SPEC: ObsSpec = ObsSpec(
+    [ObsDim(f"unit_{n}", scale, text) for n, scale, text in _UNIT_VIEW],
+    _BEHAVIOURS,
+)
+
+
 # ---------------------------------------------------------------------------
 # Derived constants — mirror the style used by games.tmnf / games.torcs.
 # ---------------------------------------------------------------------------
@@ -463,6 +501,7 @@ _PRESETS: dict[str, ObsSpec] = {
     "move_attack_split": SC2_MOVE_ATTACK_SPLIT_OBS_SPEC,
     "move_attack_targets": SC2_MOVE_ATTACK_TARGETS_OBS_SPEC,
     "move_attack_spread": SC2_MOVE_ATTACK_SPREAD_OBS_SPEC,
+    "per_unit": SC2_PER_UNIT_OBS_SPEC,
 }
 
 
@@ -476,7 +515,7 @@ def get_spec(map_name: str, preset: str | None = None) -> ObsSpec:
         minigame names → ``minigame``; anything else → ``ladder``.
     preset :
         Optional explicit preset key (``"minigame"`` / ``"ladder"`` / ``"rich"`` / ``"move_attack"`` /
-        ``"move_attack_split"`` / ``"move_attack_targets"`` / ``"move_attack_spread"``).  When set, overrides the map-name default.  Lets users opt into the
+        ``"move_attack_split"`` / ``"move_attack_targets"`` / ``"move_attack_spread"`` / ``"per_unit"``).  When set, overrides the map-name default.  Lets users opt into the
         ``rich`` superset without renaming their map.
 
     Raises

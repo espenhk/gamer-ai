@@ -397,5 +397,42 @@ class TestSC2TrainingLoop(unittest.TestCase):
             env.close()
 
 
+# ---------------------------------------------------------------------------
+# Per-unit control (issue #766)
+# ---------------------------------------------------------------------------
+
+
+@_skip_no_sc2
+class TestSC2PerUnitOrders(unittest.TestCase):
+    """Each marine takes its own order in one game step, through the raw interface."""
+
+    def test_nine_marines_take_nine_move_orders_in_one_step(self):
+        from pysc2.lib import actions  # type: ignore[import-untyped]
+
+        from games.sc2.client import SC2Client
+
+        client = SC2Client(map_name="DefeatZerglingsAndBanelings", step_mul=8, obs_spec_preset="per_unit")
+        try:
+            client.reset()
+            frame = client._per_unit_frame
+            self.assertEqual(len(frame.own_tags), 9)
+            px = client._raw_px_per_unit()[0]
+            # A different point for every marine, 5 units from where it stands.
+            angles = [2 * math.pi * i / 9 for i in range(9)]
+            goals = [frame.own_xy[i] + 5 * np.array([math.cos(a), math.sin(a)]) for i, a in enumerate(angles)]
+            calls = [
+                actions.RAW_FUNCTIONS.Move_pt("now", int(tag), [int(v * px) for v in goal])
+                for tag, goal in zip(frame.own_tags, goals)
+            ]
+            client._sc2_env.step([calls])
+            client.step(np.zeros((32, 1), dtype=np.float32))  # no new orders
+            after = client._per_unit_frame
+            self.assertEqual(list(after.own_tags), list(frame.own_tags))
+            for start, end, goal in zip(frame.own_xy, after.own_xy, goals):
+                self.assertLess(np.linalg.norm(goal - end), np.linalg.norm(goal - start))
+        finally:
+            client.close()
+
+
 if __name__ == "__main__":
     unittest.main()

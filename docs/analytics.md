@@ -28,6 +28,12 @@ There is no verdict by default. `--threshold-se X` adds `verdict`: `PASS` when B
 else `FAIL` with exit code 1. Exit code 2 means the files could not be compared. One training run per policy says
 nothing about run-to-run spread, whatever the standard error.
 
+## StarCraft II replay viewer (`games.sc2.tools`)
+
+`python -m games.sc2.tools.record_episodes` records a saved policy on fixed episode seeds, and
+`python -m games.sc2.tools.build_viewer` turns one or two recordings into a self-contained HTML viewer. See
+[Recording episodes and the replay viewer](../games/sc2/README.md#recording-episodes-and-the-replay-viewer).
+
 ## Analytics (`framework/analytics.py`)
 
 Called automatically at end of each experiment/grid-search run. Writes plots and summary JSON to `experiments/<track>/<name>/results/`. Skipped phases produce no output files.

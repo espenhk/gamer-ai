@@ -52,6 +52,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from framework import run_budget
+from framework.discard import orphaned_progress
 from framework.fsio import atomic_path
 from framework.snapshot import (
     MANIFEST,
@@ -356,13 +357,38 @@ def archive_chunk(exp_dir: Path, max_bytes: int) -> None:
         kept = sorted(chunks.glob("chunk_*.json.gz"))
 
 
-def build_status(exp_dir: Path, *, meta: dict, state: str, history: list, note: str = "") -> dict:
-    progress = run_budget.read_progress(str(exp_dir / PROGRESS_FILE))
+def saved_policy_type(exp_dir: Path) -> str | None:
+    """``policy_type`` in the experiment's ``training_params.yaml``, or None."""
     try:
         with open(exp_dir / "training_params.yaml", encoding="utf-8") as fh:
-            policy_type = (yaml.safe_load(fh) or {}).get("policy_type")
+            return (yaml.safe_load(fh) or {}).get("policy_type")
     except (OSError, yaml.YAMLError):
-        policy_type = None
+        return None
+
+
+def starting_iteration(exp_dir: Path, progress: dict) -> int:
+    """The iteration the trainer will count on from in *exp_dir*, given its progress record.
+
+    The framework loops count on from the record, unless they have no learner
+    state left.  SB3 counts the saved model's timesteps: 0 without a checkpoint
+    or best model.  In both "nothing saved" cases the trainer moves the record aside.
+    """
+    recorded = progress.get("iterations_done", 0)
+    weights = str(exp_dir / "policy_weights.yaml")
+    if unit_for(saved_policy_type(exp_dir)) != "timesteps":
+        return 0 if orphaned_progress(weights) else recorded
+    from framework.sb3_policies import resume_model_path, saved_timesteps
+
+    model = resume_model_path(weights)
+    if model is None:
+        return 0
+    steps = saved_timesteps(model)
+    return recorded if steps is None else steps  # unreadable: the trainer will say so
+
+
+def build_status(exp_dir: Path, *, meta: dict, state: str, history: list, note: str = "") -> dict:
+    progress = run_budget.read_progress(str(exp_dir / PROGRESS_FILE))
+    policy_type = saved_policy_type(exp_dir)
     checkpoint = rs.newest_progress_mtime(exp_dir) if exp_dir.is_dir() else None
     return {
         **meta,
@@ -1007,7 +1033,8 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
         deadline = started + args.max_minutes * 60
         env[run_budget.DEADLINE_ENV] = str(deadline)
         hard_deadline = started + (args.max_minutes + args.grace_minutes) * 60
-    done_before = run_budget.read_progress(str(progress_path)).get("iterations_done", 0)
+    record_before = run_budget.read_progress(str(progress_path))
+    done_before = starting_iteration(exp_dir, record_before)  # not always what the record says
     if args.max_iterations is not None:
         env[run_budget.STOP_AT_ENV] = str(done_before + args.max_iterations)
 
@@ -1053,16 +1080,21 @@ def run_chunk(args, store, meta: dict, tip: str | None, previous: dict, exp_dir:
 
     progress = run_budget.read_progress(str(progress_path))
     note = ""
-    advanced = progress.get("iterations_done", 0) > done_before
+    # An untouched record says nothing about this chunk.  When the chunk did not
+    # start from its count, it describes an earlier run or a state that is gone.
+    untouched = progress == record_before
+    advanced = not untouched and progress.get("iterations_done", 0) > done_before
+    stale = untouched and done_before != record_before.get("iterations_done", 0)
+    finished = not stale and progress.get("complete")
     if interrupted:
         state, note = "paused", "The chunk was interrupted."
     elif not completed or (runner.late_failure is not None and not advanced):
         state, note = "failed", f"Training exited with code {runner.late_failure or code}; see the session log."
-    elif runner.overran and not advanced and not progress.get("complete"):
+    elif runner.overran and not advanced and not finished:
         state = "failed"
         note = "No iteration finished within the budget plus grace period; "
         note += "the next chunk may repeat this (see the session log)."
-    elif progress.get("complete"):
+    elif finished:
         state = "complete"
         marker.write_text(f"run '{run_name}' completed {now_iso()}\n", encoding="utf-8")
     else:

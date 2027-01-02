@@ -39,6 +39,43 @@ formatting, internal refactors with no behaviour change — can be skipped.
   the note without the old rule. The race-trace plot counts an episode's last race as a lap only if
   the episode ended in a finish.
 
+### Added — SC2 per-unit control: `obs_spec_preset: per_unit` (issues #766, #649)
+
+- One small policy (147 weights) looks at each own unit's own view and gives that unit its own order, all units in
+  one game step, through PySC2's raw unit commands. `sc2_cmaes` and `sc2_genetic` train it; the new
+  `policy_params.initial_weights` starts a run from a hand-written reference. Built for
+  `DefeatZerglingsAndBanelings`, where hand-written per-unit play scores far above the best whole-army play
+  (table in `games/sc2/README.md`). Long-run config: `games/sc2/config/long_cmaes_dzb_per_unit.yaml`.
+- Other presets, their actions and saved runs are unchanged.
+- `fn_subset` or per-unit control with a policy type that cannot use them is now refused with a message naming the
+  types that can (before: "unknown `policy_params` key").
+- The SC2 README records the in-game findings on the slot selections (misses when units stand 2 px or closer) and
+  that a move onto an enemy follows it.
+
+### Fixed — `long_run.py`: a chunk is measured from where the trainer really starts (issue #748)
+
+- The chunk's stop step (`--max-iterations`) and the "did it advance" check took their starting
+  count from `run_progress.json`, even when an SB3 run was about to start elsewhere. With a
+  leftover record at step 2,000 and no model, `--max-iterations 500` trained 2,500 steps, and a
+  chunk that overran or exited late after real progress could be reported `failed`. An SB3 run now
+  counts from its checkpoint's (else best model's) timesteps, 0 without either, by the same rule
+  the trainer uses. This also covers a record that is ahead of or behind the saved model.
+- A record the chunk never touched no longer counts as progress or as `complete` when the chunk
+  did not start from it.
+- The same for the other policies: under a run budget, a run whose record counts something but that
+  has no learner state (weights, `_mean`, `_qtable`, `trainer_state.npz`, `es_theta.npy`, `resume/`)
+  now starts from 0 and moves the record into `discarded/<timestamp>-leftovers/`. Before, it took
+  over the old best score and could run for ever without saving a champion. A run with any learner
+  state counts on as before.
+
+### Added — StarCraft II episode recorder and replay viewer (issue #725)
+
+- `python -m games.sc2.tools.record_episodes <experiment | weights.yaml> --out x.json.gz` plays a saved policy on fixed
+  episode seeds and records unit positions, health, the order at each step and the score. It loads and plays as
+  `games.sc2.benchmark score --seeds` does; `--check` fails unless score, steps and action hash match a scored file.
+- `python -m games.sc2.tools.build_viewer a.json.gz [b.json.gz] --out viewer.html [--fragment]` builds one HTML file with
+  no network access: two policies side by side on the same seeds, a scrubber, play / pause, light and dark, phone width.
+
 ### Fixed (TORCS observations, #689)
 - The TORCS env now reads the raw SCR sensors, so each feature is scaled once by the `ObsSpec`.
   Before, `speed_ms` reached the policy 21.6 times too large, the track edges 200 times too small,

@@ -938,6 +938,8 @@ def _run_inline_bc(
     belief = training_spec.get("enable_belief", False)
     enable_belief = any(belief) if isinstance(belief, list) else bool(belief)
     obs_spec = _get_obs_spec(map_name, obs_spec_preset, enable_belief)
+    if "unit_present" in obs_spec.names:  # as SC2BCAdapter: a linear clone does not fit per-unit weights
+        raise ValueError("SC2 BC does not support obs_spec_preset per_unit.")
 
     # BC experiment dir is a sibling of the per-combo experiment dirs.
     listed_in_spec = bool(training_spec.get("policy_type"))

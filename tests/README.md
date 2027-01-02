@@ -98,6 +98,7 @@
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
+  - [test\_sc2\_per\_unit.py — per-unit control (issue #766)](#test_sc2_per_unitpy--per-unit-control-issue-766)
   - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
   - [test\_sc2\_neutral\_attack\_mask.py — attack mask and the start of a search (issue #667)](#test_sc2_neutral_attack_maskpy--attack-mask-and-the-start-of-a-search-issue-667)
   - [test\_sc2\_spread\_line.py — `spread_line` action (issue #691)](#test_sc2_spread_linepy--spread_line-action-issue-691)
@@ -354,7 +355,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - no game binary; no run shows how the mode learns a game
 
 ### test_sc2_readme_cmaes_table.py — SC2 weight-count / CMA-ES memory table (issue #695)
-- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate
+- the table in `games/sc2/README.md` equals the one computed from the observation presets, function subsets and the memory estimate; `per_unit`, which has neither functions nor other policy types, is left out of both tables and its 147-weight figure is checked in the text
 - issue #692: the table of the other policies, the weight and memory figures in the text, the preset dims and the `minigame` / `ladder` / `rich` index tables equal the code; the diagonal CMA-ES figure against a measured peak
 - every shipped SC2 grid config needs under 4 GiB for its policies at its real population size (arithmetic; `test_grid_configs.py` builds them at a capped one); the genetic template uses the README's recommended action set and states its own size
 - not tested: run times, and the memory of the SC2 binaries
@@ -1337,12 +1338,24 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - CMA-ES and genetic members save and reload with the subset; `all` weights have no slot rows; slot actions are rejected without slots in the observation; `SC2Env` steps a slot action; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): `feature_units` to slot to `select_point` / `select_rect` protobuf; a recorded click still maps to `select_point`
 
+### test_sc2_per_unit.py — per-unit control (issue #766)
+
+Stand-in `pysc2.lib.actions` (with `RAW_FUNCTIONS`) and a stand-in raw game.
+
+- unit view: rows in tag order with zero padding and a row cap; distances, counts and flags relative to each unit; absent things flagged and read far
+- orders: each attack order's target, focus-fire ranking, retreat and spread points, wall fallback, units on one spot
+- policy: 147 weights; two units get different orders from the same weights, one row at a time or all at once; unusable orders never picked; save / load / pickle; foreign files and references refused
+- client and env: one raw command per unit in one step; screen actions send nothing; the training loop and the `--eval` loop play an episode and report order counts; a replay recording names no function for per-unit steps; no state grows; only `per_unit` asks PySC2 for raw actions, other presets' interface arguments are unchanged; unsupported modes refused
+- trainers: `sc2_cmaes` starts at a reference, saves, resumes and is loaded by the champion loader; `sc2_genetic` likewise
+- the committed long-run grid config is one combination starting at its reference; the adapter refuses per-unit control and `fn_subset` for policy types that cannot use them
+
 ### test_sc2_target_orders.py — `move_target_*` / `attack_target_*` actions (issue #649)
 
 - the functions are outside `FUNCTION_IDS` / `all`; `minigame_targets` resolves; `move_attack_targets` is `move_attack_split` plus ten busy flags; other presets reject the functions
 - targets are ranked from the selected units (any own unit with all or none selected), live and in replay extraction; `move_attack_split` keeps its ranking
 - availability: only targets that exist and orders PySC2 lists; the policy never picks an absent one
 - translation (stand-in `pysc2`): move and attack click the target's pixel and ignore `x` / `y`; absent target is `no_op`; targets forgotten between episodes; a self-play opponent uses its own
+- edge cases: an order PySC2 does not list is `no_op`; a cluster slot reports the share of its units that are busy; targets are cleared when no own unit is on screen
 - splitting: a scripted `SC2Env` sequence sends two marines to two shards, with reward shaping seeing the real order and click; hand-set linear weights produce that sequence and send a marine on again after its shard is taken; episode action names and categories
 - CMA-ES and genetic save and resume with the subset; `--play` refreshes the mask
 - with the real PySC2 (skipped without it): two marines click two shards through `transform_obs` / `transform_action`, and `order_length` sets the busy flag
@@ -1744,6 +1757,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - a weights file of another format is refused and left as it is, for each SC2 policy
 - clones without the current `replay_extraction` are recognised; a run and a grid warm start warn
 - an inline grid `bc:` with no target follows `policy_type`, listed values included; one no clone can serve is refused before cloning
+- per-unit and linear champions each resume under their own `sc2_cmaes` / `sc2_genetic` run and are refused, naming the file, under the other; the inline grid `bc:` refuses `obs_spec_preset: per_unit`
 - `bc_step_mul` empty means `step_mul`; moving a policy aside takes `bc_summary.json`, which alone is no saved policy beside a progress record (#748)
 - not tested: reading replays (the dataset is faked), and training after loading
 
@@ -2399,6 +2413,7 @@ both execute end-to-end against the real SC2 binary.
 - SC2Env lifecycle: reset obs shape; step 5-tuple; reward finite; obs shape consistent; episode terminates; close idempotent; multiple resets
 - full episode: varied actions; info contains score
 - training loop: genetic 1 generation (pop=2); epsilon_greedy 1 episode
+- per-unit control (issue #766): nine marines given nine different raw move orders in one step each walk towards their own
 
 ### integration/test_vizdoom.py — ViZDoom real-engine end-to-end tests
 

@@ -71,6 +71,7 @@ from games.sc2.actions import (
     resolve_fn_subset,
 )
 from games.sc2.obs_spec import SC2_MINIGAME_OBS_SPEC
+from games.sc2.per_unit import POLICY_ORDERS, SC2PerUnitPolicy, is_per_unit_spec, reference_weights
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,18 @@ def _check_slot_spec(fn_ids: tuple[int, ...], obs_spec: ObsSpec) -> None:
         )
     if SPREAD_LINE_FN_IDX in fn_ids and "spread_unplaced" not in obs_spec.names:
         raise ValueError("fn_subset contains spread_line. Set obs_spec_preset: move_attack_spread.")
+
+
+def _check_per_unit_params(is_per_unit: bool, fn_subset: Any, initial_fn_bias: Any, initial_weights: Any) -> None:
+    """The per-unit policy has orders, not functions: reject keys of the other action head."""
+    if not is_per_unit:
+        if initial_weights is not None:
+            raise ValueError("initial_weights is only used with obs_spec_preset: per_unit.")
+    elif fn_subset is not None or initial_fn_bias:
+        raise ValueError(
+            "obs_spec_preset per_unit has per-unit orders, not functions: remove fn_subset and initial_fn_bias "
+            "(initial_weights sets the start)."
+        )
 
 
 def _check_fn_rows(cfg: dict, fn_ids: tuple[int, ...]) -> None:
@@ -621,6 +634,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             "eval_episodes",
             "fn_subset",
             "initial_fn_bias",
+            "initial_weights",
         }
     )
 
@@ -644,16 +658,26 @@ class SC2GeneticPolicy(GeneticPolicy):
         race: str = "random",
         fn_subset: Any = None,
         initial_fn_bias: dict | None = None,
+        initial_weights: Any = None,
     ) -> None:
-        self._fn_ids = resolve_fn_subset(fn_subset)
-        _check_race_subset(self._fn_ids, race)
-        _check_slot_spec(self._fn_ids, obs_spec)
-        self._prior = _prior_weights(initial_fn_bias, self._fn_ids, obs_spec, race)
+        # With the per_unit preset an individual is an SC2PerUnitPolicy.
+        self._per_unit = is_per_unit_spec(obs_spec)
+        _check_per_unit_params(self._per_unit, fn_subset, initial_fn_bias, initial_weights)
+        if self._per_unit:
+            self._fn_ids = _BASE_FN_IDS
+            self._prior = None if initial_weights is None else reference_weights(initial_weights, obs_spec)
+            head_names = [f"order_{name}" for name in POLICY_ORDERS]
+        else:
+            self._fn_ids = resolve_fn_subset(fn_subset)
+            _check_race_subset(self._fn_ids, race)
+            _check_slot_spec(self._fn_ids, obs_spec)
+            self._prior = _prior_weights(initial_fn_bias, self._fn_ids, obs_spec, race)
+            head_names = [f"fn_idx_{i}" for i in self._fn_ids] + _SPATIAL_HEAD_NAMES
         # Pass the flat row-names as head_names so the parent's
         # initialize_random() builds the correct {row_name}_weights keys.
         super().__init__(
             obs_spec=obs_spec,
-            head_names=[f"fn_idx_{i}" for i in self._fn_ids] + _SPATIAL_HEAD_NAMES,
+            head_names=head_names,
             population_size=population_size,
             elite_k=elite_k,
             mutation_scale=mutation_scale,
@@ -668,6 +692,8 @@ class SC2GeneticPolicy(GeneticPolicy):
 
     def _make_member(self, cfg: dict) -> SC2MultiHeadLinearPolicy:  # type: ignore[override]
         """Build an SC2MultiHeadLinearPolicy from a ``to_cfg()`` dict."""
+        if self._per_unit:
+            return SC2PerUnitPolicy.from_cfg(cfg, self._obs_spec)
         return SC2MultiHeadLinearPolicy.from_cfg(cfg, self._obs_spec, race=self._race, fn_ids=self._fn_ids)
 
     def initialize_from_champion(self, champion: SC2MultiHeadLinearPolicy) -> None:
@@ -679,13 +705,16 @@ class SC2GeneticPolicy(GeneticPolicy):
         if self._prior is None:
             super().initialize_random()
             return
-        prior = SC2MultiHeadLinearPolicy(
-            self._obs_spec,
-            self._prior,
-            np.zeros((N_SPATIAL_ROWS, self._obs_spec.dim), dtype=np.float32),
-            race=self._race,
-            fn_ids=self._fn_ids,
-        )
+        if self._per_unit:
+            prior = SC2PerUnitPolicy(self._obs_spec, self._prior)
+        else:
+            prior = SC2MultiHeadLinearPolicy(
+                self._obs_spec,
+                self._prior,
+                np.zeros((N_SPATIAL_ROWS, self._obs_spec.dim), dtype=np.float32),
+                race=self._race,
+                fn_ids=self._fn_ids,
+            )
         self.initialize_from_champion(prior)
         self._placeholder = prior  # never scored: the first winner takes the title
 
@@ -695,7 +724,10 @@ class SC2GeneticPolicy(GeneticPolicy):
 
     def initialize_from_file(self, path: str) -> None:
         """Load champion from YAML and seed the population by mutation."""
-        champion = SC2MultiHeadLinearPolicy.load(path, self._obs_spec, race=self._race, fn_ids=self._fn_ids)
+        if self._per_unit:
+            champion = SC2PerUnitPolicy.load(path, self._obs_spec)
+        else:
+            champion = SC2MultiHeadLinearPolicy.load(path, self._obs_spec, race=self._race, fn_ids=self._fn_ids)
         self.initialize_from_champion(champion)
         logger.info("[SC2GeneticPolicy] seeded population from champion at %s", path)
 
@@ -762,6 +794,7 @@ class SC2GeneticPolicy(GeneticPolicy):
             fn_subset=pp.get("fn_subset"),
             race=pp.get("_agent_race", "random"),
             initial_fn_bias=pp.get("initial_fn_bias"),
+            initial_weights=pp.get("initial_weights"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             policy.initialize_from_file(weights_file)
@@ -1829,7 +1862,15 @@ class SC2CMAESPolicy(_FrameworkCMAES):
     POLICY_TYPE = "sc2_cmaes"
     LOOP_TYPE = "cmaes"
     VALID_POLICY_PARAMS = frozenset(
-        {"population_size", "initial_sigma", "eval_episodes", "fn_subset", "initial_fn_bias", "covariance"}
+        {
+            "population_size",
+            "initial_sigma",
+            "eval_episodes",
+            "fn_subset",
+            "initial_fn_bias",
+            "initial_weights",
+            "covariance",
+        }
     )
 
     @classmethod
@@ -1851,13 +1892,28 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         fn_subset: Any = None,
         initial_fn_bias: dict | None = None,
         covariance: str = "full",
+        initial_weights: Any = None,
     ) -> None:
-        fn_ids = resolve_fn_subset(fn_subset)
-        _check_race_subset(fn_ids, race)
-        n_params = len(SC2MultiHeadLinearPolicy(obs_spec, fn_ids=fn_ids).to_flat())
+        # With the per_unit preset the search is over the shared per-unit weights.
+        per_unit = is_per_unit_spec(obs_spec)
+        _check_per_unit_params(per_unit, fn_subset, initial_fn_bias, initial_weights)
+        if per_unit:
+            fn_ids = _BASE_FN_IDS
 
-        def _factory(flat: np.ndarray, spec: ObsSpec) -> SC2MultiHeadLinearPolicy:
-            return SC2MultiHeadLinearPolicy(spec, fn_ids=fn_ids).with_flat(flat.astype(np.float32))
+            def _individual(spec: ObsSpec) -> Any:
+                return SC2PerUnitPolicy(spec)
+
+        else:
+            fn_ids = resolve_fn_subset(fn_subset)
+            _check_race_subset(fn_ids, race)
+
+            def _individual(spec: ObsSpec) -> Any:
+                return SC2MultiHeadLinearPolicy(spec, fn_ids=fn_ids)
+
+        n_params = len(_individual(obs_spec).to_flat())
+
+        def _factory(flat: np.ndarray, spec: ObsSpec) -> Any:
+            return _individual(spec).with_flat(flat.astype(np.float32))
 
         super().__init__(
             obs_spec,
@@ -1871,8 +1927,12 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         )
         # Parallel evaluation (n_workers > 1) rebuilds candidates in the
         # workers via ``_template.with_flat``.
-        self._template = SC2MultiHeadLinearPolicy(obs_spec, fn_ids=fn_ids)
-        self._prior = _prior_weights(initial_fn_bias, fn_ids, obs_spec, race)
+        self._per_unit = per_unit
+        self._template = _individual(obs_spec)
+        if per_unit:
+            self._prior = None if initial_weights is None else reference_weights(initial_weights, obs_spec)
+        else:
+            self._prior = _prior_weights(initial_fn_bias, fn_ids, obs_spec, race)
         self._fn_ids = fn_ids
         self._race: str = race
         self._race_fn_ids: frozenset[int] = fn_ids_for_race(race)
@@ -1883,9 +1943,11 @@ class SC2CMAESPolicy(_FrameworkCMAES):
         super().initialize_from_champion(champion)
 
     def initialize_random(self) -> None:
-        """Zero search mean, except the ``initial_fn_bias`` prior when configured."""
+        """Zero search mean, except the ``initial_fn_bias`` or ``initial_weights`` prior when configured."""
         super().initialize_random()
-        if self._prior is not None:
+        if self._prior is not None and self._per_unit:
+            self._dist._mean = self._prior.ravel().astype(np.float64)
+        elif self._prior is not None:
             spatial = np.zeros((N_SPATIAL_ROWS, self._obs_spec.dim), dtype=np.float32)
             prior = SC2MultiHeadLinearPolicy(self._obs_spec, self._prior, spatial, fn_ids=self._fn_ids)
             self._dist._mean = prior.to_flat().astype(np.float64)
@@ -1942,16 +2004,22 @@ class SC2CMAESPolicy(_FrameworkCMAES):
             race=pp.get("_agent_race", "random"),
             initial_fn_bias=pp.get("initial_fn_bias"),
             covariance=pp.get("covariance") or "full",
+            initial_weights=pp.get("initial_weights"),
         )
         if os.path.exists(weights_file) and not re_initialize:
             with open(weights_file) as _f:
                 cfg = yaml.safe_load(_f) or {}
-            _check_linear_file(cfg, weights_file)
-            try:
-                champion = SC2MultiHeadLinearPolicy.from_cfg(cfg, obs_spec, fn_ids=policy._fn_ids)
-            except ValueError as exc:
-                raise ValueError(f"{weights_file}: {exc}") from exc
-            policy.initialize_from_champion(champion)
+            if not policy._per_unit:
+                _check_linear_file(cfg, weights_file)
+            if isinstance(cfg, dict):
+                try:
+                    if policy._per_unit:
+                        champion = SC2PerUnitPolicy.from_cfg(cfg, obs_spec)
+                    else:
+                        champion = SC2MultiHeadLinearPolicy.from_cfg(cfg, obs_spec, fn_ids=policy._fn_ids)
+                except ValueError as exc:
+                    raise ValueError(f"{weights_file}: {exc}") from exc
+                policy.initialize_from_champion(champion)
             ts = trainer_state_path(weights_file)
             if os.path.exists(ts):
                 try:
@@ -1965,6 +2033,8 @@ class SC2CMAESPolicy(_FrameworkCMAES):
                 except CovarianceModeMismatch:
                     raise  # going on would overwrite the saved distribution
                 except (ValueError, KeyError) as exc:
+                    if isinstance(exc, ValueError) and policy._per_unit:
+                        raise ValueError(f"{ts} does not fit the per-unit weights: {exc}") from exc
                     if isinstance(exc, ValueError) and policy._fn_ids != _BASE_FN_IDS:
                         raise ValueError(
                             f"{ts} does not fit the configured fn_subset ({_fmt_ids(policy._fn_ids)}): {exc}"

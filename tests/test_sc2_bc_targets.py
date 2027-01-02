@@ -24,8 +24,12 @@ from framework.discard import discard_saved_policy, orphaned_progress
 from framework.experiment import new_training_params
 from framework.game_adapter import GAME_ADAPTERS
 from framework.training import _make_policy
+from games.sc2.actions import DISCRETE_ACTIONS
 from games.sc2.bc_adapter import SUPPORTED_TARGETS, SC2BCAdapter
+from games.sc2.obs_spec import get_spec
+from games.sc2.per_unit import SC2PerUnitPolicy
 from games.sc2.replay_bc import REPLAY_EXTRACTION_VERSION, stale_clone_warning
+from games.sc2.sc2_policies import SC2CMAESPolicy, SC2GeneticPolicy, SC2MultiHeadLinearPolicy
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SMALL = {"population_size": 4, "elite_k": 2}
@@ -178,7 +182,7 @@ def test_replays_are_read_at_step_mul_unless_bc_step_mul_says_otherwise(bc_step_
     params.update(step_mul=8, **({"bc_step_mul": bc_step_mul} if bc_step_mul else {}))
 
     with mock.patch("games.sc2.replay_bc.build_dataset") as build:
-        SC2BCAdapter().build_dataset("replays", "demos.npz", obs_spec=None, training_params=params)
+        SC2BCAdapter().build_dataset("replays", "demos.npz", obs_spec=get_spec("MoveToBeacon"), training_params=params)
 
     assert build.call_args.kwargs["step_mul"] == read_at
 
@@ -299,6 +303,64 @@ def test_weights_of_another_format_are_refused_and_left_alone(policy_type, saved
 
     assert (folder / "policy_weights.yaml").read_text() == text
     assert not (folder / "policy_weights.npz").exists()
+
+
+def _champion_file(per_unit_format: bool) -> str:
+    """Save a champion of one of the two linear formats; return its path."""
+    if per_unit_format:
+        champion = SC2PerUnitPolicy(get_spec("DefeatRoaches", preset="per_unit"))
+    else:
+        champion = SC2MultiHeadLinearPolicy(get_spec("DefeatRoaches"))
+    champion.save("champion.yaml")
+    return "champion.yaml"
+
+
+def _resume(cls, path: str, *, per_unit_run: bool):
+    spec = get_spec("DefeatRoaches", preset="per_unit" if per_unit_run else None)
+    return cls.make(
+        obs_spec=spec,
+        head_names=["fn_idx", "x", "y", "queue"],
+        discrete_actions=DISCRETE_ACTIONS,
+        weights_file=path,
+        policy_params={"population_size": 4},
+        re_initialize=False,
+    )
+
+
+@pytest.mark.parametrize("cls", [SC2CMAESPolicy, SC2GeneticPolicy])
+@pytest.mark.parametrize("per_unit_run", [True, False])
+def test_a_champion_of_the_runs_own_format_resumes(cls, per_unit_run):
+    path = _champion_file(per_unit_run)
+    saved = yaml.safe_load(Path(path).read_text())
+
+    champion = _resume(cls, path, per_unit_run=per_unit_run)._champion
+
+    assert type(champion) is (SC2PerUnitPolicy if per_unit_run else SC2MultiHeadLinearPolicy)
+    row = "order_attack_nearest_weights" if per_unit_run else "fn_idx_2_weights"
+    assert champion.to_cfg()[row] == pytest.approx(saved[row])
+
+
+@pytest.mark.parametrize("cls", [SC2CMAESPolicy, SC2GeneticPolicy])
+@pytest.mark.parametrize("per_unit_run", [True, False])
+def test_a_champion_of_the_other_format_is_refused_by_name(cls, per_unit_run):
+    path = _champion_file(not per_unit_run)
+    before = Path(path).read_bytes()
+
+    with pytest.raises(ValueError, match="champion.yaml"):
+        _resume(cls, path, per_unit_run=per_unit_run)
+
+    assert Path(path).read_bytes() == before
+
+
+def test_inline_grid_bc_refuses_per_unit_before_anything_is_written():
+    training_spec = {"policy_type": "sc2_cmaes", "obs_spec_preset": "per_unit", "map_name": "DefeatRoaches"}
+    before = _tree()
+
+    with mock.patch("games.sc2.replay_bc.run") as bc_run, pytest.raises(ValueError, match="per_unit"):
+        grid_search._run_inline_bc({"replay_dir": "replays"}, _adapter(), "gs", training_spec, None, "sc2")
+
+    bc_run.assert_not_called()
+    assert _tree() == before
 
 
 @pytest.mark.parametrize(

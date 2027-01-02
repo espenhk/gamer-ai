@@ -64,6 +64,8 @@ class SC2BCAdapter:
 
         if replay_dir is None:
             raise ValueError("SC2 BC requires a non-None replay directory.")
+        if "unit_present" in obs_spec.names:
+            raise ValueError("SC2 BC does not support obs_spec_preset per_unit.")
 
         player_id = _resolve_player_id(training_params)
         return _build(

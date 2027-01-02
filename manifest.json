@@ -14,17 +14,17 @@
   {
    "path": "policy_weights_sb3_checkpoint.zip",
    "gzip": false,
-   "size": 3242437
+   "size": 3242441
   },
   {
    "path": "policy_weights_sb3_model.zip",
    "gzip": false,
-   "size": 3242429
+   "size": 3242445
   },
   {
    "path": "best_lap_trace.json.gz",
    "gzip": false,
-   "size": 50246
+   "size": 32228
   },
   {
    "path": "training_params.yaml",
@@ -188,5 +188,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798893473.4136944
+ "created_at": 1798895273.8316963
 }

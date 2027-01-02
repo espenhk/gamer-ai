@@ -11,8 +11,8 @@ and ``--eval`` (:func:`laps_from_recording`, or from the command line)::
     python -m games.tmnf.lap_trace <directory holding recordings/> [--output FILE]
 
 An episode runs on after a finish, so its trace is cut into laps at each respawn
-and at the finish.  Lap times are taken at 98% centre-line progress, not at the
-finish line (issues #599, #632).  No Windows-only imports.
+and at the finish.  Lap times are the game's finish times (before issue #599:
+taken at 98% centre-line progress).  No Windows-only imports.
 """
 
 from __future__ import annotations
@@ -144,11 +144,17 @@ def _trace_laps(sim: GreedySimResult, centerline: np.ndarray) -> list[Lap]:
             continue
         distance, offset = project(centerline, x[a:b], z[a:b])
         over = np.flatnonzero(distance >= _FINISH_PROGRESS * length)
-        if len(over):
+        if b < n and distance[-1] >= _MIN_LAP_SHARE * length:
+            # Only a finish restarts the race inside an episode (its own sample
+            # is replaced by the respawn).  The line can be on either side of 98%.
+            end = b
+        elif b == n and sim.termination_reason == "finish":
+            end = b
+        elif b == n and sim.termination_reason is not None:
+            continue  # cut off, or past the gate: 98% is not a finish
+        elif len(over):  # no reason saved (an old file): the last race of the episode
             end = a + int(over[0]) + 1
-        elif distance[-1] >= _MIN_LAP_SHARE * length and (b < n or (not laps and distance[-1] >= 0.95 * length)):
-            # Only a finish restarts the race inside an episode; its own sample
-            # is replaced by the respawn, so the lap ends just short of 98%.
+        elif b == n and not laps and distance[-1] >= 0.95 * length:
             end = b
         else:
             continue

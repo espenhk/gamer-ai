@@ -43,6 +43,8 @@ class _Lapping(_FakeGame):
             track_progress=self.progress,
             speed=(20.0 if self.time_ms > 0 else 0.0, 0.0, 0.0),
         )
+        if self.progress >= 1.0 and self.client._running and self.client._game_finish_ms is None:
+            self.report_finish(self.time_ms)  # the line is at the end of this centre line
         with (
             patch("games.tmnf.clients.rl_client.StateData", return_value=data),
             patch.object(self.client, "_compute_yaw_error", return_value=0.0),

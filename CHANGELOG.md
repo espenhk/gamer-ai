@@ -38,6 +38,28 @@ formatting, internal refactors with no behaviour change — can be skipped.
 - SC2 policies raise on a saved weights file of another format instead of loading all-zero weights
   or starting a random policy over it.
 
+### Changed — TMNF finishes and lap times come from the game (issues #599, #632, #745)
+
+- A TMNF lap now ends when the game reports the finish line, and is timed with the game's own
+  finish time. Before, it ended when centreline progress reached 0.98: 0.36 to 1.3 s late on A03
+  and A05, and 0.2 to 0.4 s early on A02, where a lap restarted before the line could count.
+- The 0.98 progress fallback is gone (issue #632): track progress never ends a lap. A car passing
+  beside the finish gate gets no `finish_bonus`, no `finish_time` term and no lap time. Its episode
+  ends as a crash once the car is `crash_threshold_m` past the last centreline point (the end of the
+  line now counts like its sides), or earlier by another rule. Before, such a lap was paid
+  as a finish (45 of 976 threshold laps in one A03 run's log had no finish report).
+- Behaviour change: `finish_time_s`, recorded `finish_time_ms`, the best-lap trace, `--eval` lap
+  times and the `finish_time` reward term use the game's time. Progress is earned up to the line, so
+  on A05 (line at 0.96) a finished lap's total reward is **lower**, by about 285 with the master
+  weights and 57 with the headless long-horizon weights (estimated from recorded ticks).
+- Do not compare times or rewards directly with earlier runs, and do not update an off-policy
+  run (such as SAC) that is in progress: its replay buffer keeps the old rewards.
+- The lap-time notes on the finish-time plots, in the best-lap and `--eval` files and in the docs
+  say this.
+- Finished episodes are stored with `finish_time_source: "game"`; a run in which every one has it gets
+  the note without the old rule. The race-trace plot counts an episode's last race as a lap only if
+  the episode ended in a finish.
+
 ### Added — SC2 per-unit control: `obs_spec_preset: per_unit` (issues #766, #649)
 
 - One small policy (147 weights) looks at each own unit's own view and gives that unit its own order, all units in
@@ -252,7 +274,7 @@ formatting, internal refactors with no behaviour change — can be skipped.
 ### Added (TMNF medal times, #726)
 - `games/tmnf/tracks/registry.yaml` holds each shipped track's medal times (`medal_times_s`, read from
   the replays by `python -m games.tmnf.tools.medal_times`), and the finish-time plots draw them, with
-  the note that laps are timed at 98% centre-line progress.
+  a note on how laps are timed.
 - The registry's `source_replay` paths for a01, a02, a04 and a05 now name the files that exist.
 
 ### Fixed (docs, #726)

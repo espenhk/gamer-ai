@@ -76,7 +76,7 @@ PYTHONPATH=. poetry run python -m pytest tests/ \
 - [ ] Updated `CLAUDE.md` if architecture, config knobs, or training-loop semantics changed
 - [ ] Updated the relevant `games/<name>/README.md` for per-game changes
 - [ ] Updated `tests/README.md` if tests were added, removed, or substantially changed (required by the repo's test-suite contract)
-- [ ] Added an entry under `## [Unreleased]` in `CHANGELOG.md` for any user- or developer-visible change (new feature, new config key, breaking change, bug fix, dependency change). Trivial commits — experiment dumps, formatting, no-op refactors — can be skipped.
+- [ ] Added a `changelog.d/<number>-<slug>.md` entry file (see `changelog.d/README.md`) for any user- or developer-visible change (new feature, new config key, breaking change, bug fix, dependency change). Trivial commits — experiment dumps, formatting, no-op refactors — can be skipped.
 - [ ] New config keys appear in the relevant `config/*.yaml` master file with a sensible default
 - [ ] Scope is limited to this issue/PR
 - [ ] Tests updated where needed

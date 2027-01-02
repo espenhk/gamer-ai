@@ -175,7 +175,7 @@ class TestClientTimeout(unittest.TestCase):
         client._state_queue = queue.Queue(maxsize=1)
         client._state_queue.put(state)
         self.assertEqual(
-            dataclasses.astuple(client.get_step_state(timeout=0.01))[1:], (0.0, False, False, 1, 0, 0, None)
+            dataclasses.astuple(client.get_step_state(timeout=0.01))[1:], (0.0, False, False, 1, 0, 0, None, None)
         )
 
 

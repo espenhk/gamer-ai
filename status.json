@@ -5,17 +5,17 @@
  "branch": "runs/sc2-cmaes-roaches-per-unit",
  "experiment_path": "experiments/sc2/sc2_cmaes/DefeatRoaches/long_cmaes_roaches_per_unit",
  "track": null,
- "state": "running",
- "note": "",
+ "state": "paused",
+ "note": "The chunk was interrupted.",
  "policy_type": "sc2_cmaes",
  "unit": "iterations",
- "iterations_done": 107,
+ "iterations_done": 108,
  "target": 400,
  "best_reward": 106.5,
- "last_checkpoint": "2027-01-02 07:21:24 UTC",
+ "last_checkpoint": "2027-01-02 07:27:24 UTC",
  "code_version": "0.10.12+ga8347de",
- "updated_at": 1798874685.12081,
- "updated": "2027-01-02 07:24:45 UTC",
+ "updated_at": 1798874856.9725003,
+ "updated": "2027-01-02 07:27:36 UTC",
  "history": [
   {
    "ended": "2027-01-02 02:39:27 UTC",
@@ -33,6 +33,12 @@
    "ended": "2027-01-02 06:24:39 UTC",
    "iterations_done": 92,
    "best_reward": 104.375,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 07:27:36 UTC",
+   "iterations_done": 108,
+   "best_reward": 106.5,
    "relaunches": 0
   }
  ],

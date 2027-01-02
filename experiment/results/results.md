@@ -4,13 +4,13 @@
 
 ## Timings
 
-- **Start:** 2027-01-02 04:31:25
-- **End:** 2027-01-02 06:24:26
-- **Total runtime:** 1h 53m 00.5s
+- **Start:** 2027-01-02 06:24:45
+- **End:** 2027-01-02 07:27:24
+- **Total runtime:** 1h 02m 39.3s
 
 | Phase | Duration |
 |-------|----------|
-| Greedy | 1h 52m 59.4s |
+| Greedy | 1h 02m 38.2s |
 
 ## Run Parameters
 
@@ -89,40 +89,26 @@
 
 ## Greedy Phase
 
-Best reward: **+103.0**
+Best reward: **+106.5**
 
 | Sim  | Reward   | Steps  | Reason       | Result       |
 |------|----------|--------|--------------|-------------|
-|   63 |    +67.2 | 31892  | finish       | **NEW BEST** |
-|   64 |    +56.0 | 29755  | finish       |  |
-|   65 |    +79.5 | 32294  | finish       |  |
-|   66 |    +56.4 | 29104  | finish       |  |
-|   67 |    +66.0 | 24841  | finish       |  |
-|   68 |    +60.4 | 31068  | finish       | **NEW BEST** |
-|   69 |    +63.5 | 28930  | finish       |  |
-|   70 |    +59.0 | 24401  | finish       |  |
-|   71 |    +56.5 | 28000  | finish       |  |
-|   72 |    +60.4 | 29630  | finish       |  |
-|   73 |    +60.2 | 29201  | finish       |  |
-|   74 |   +103.0 | 35523  | finish       |  |
-|   75 |    +57.9 | 29311  | finish       | **NEW BEST** |
-|   76 |    +54.6 | 30402  | finish       | **NEW BEST** |
-|   77 |    +61.5 | 33501  | finish       | **NEW BEST** |
-|   78 |    +57.1 | 30431  | finish       | **NEW BEST** |
-|   79 |    +72.4 | 30372  | finish       |  |
-|   80 |    +59.8 | 29184  | finish       |  |
-|   81 |    +63.4 | 31642  | finish       | **NEW BEST** |
-|   82 |    +77.2 | 34589  | finish       |  |
-|   83 |    +51.5 | 24276  | finish       |  |
-|   84 |    +77.2 | 34051  | finish       |  |
-|   85 |    +63.4 | 29050  | finish       |  |
-|   86 |    +69.1 | 30728  | finish       | **NEW BEST** |
-|   87 |    +51.5 | 27748  | finish       | **NEW BEST** |
-|   88 |    +60.4 | 29690  | finish       |  |
-|   89 |    +54.6 | 27757  | finish       |  |
-|   90 |   +101.8 | 35214  | finish       | **NEW BEST** |
-|   91 |    +59.0 | 29324  | finish       | **NEW BEST** |
-|   92 |    +55.2 | 29133  | finish       | **NEW BEST** |
+|   93 |    +69.1 | 31421  | finish       | **NEW BEST** |
+|   94 |    +63.4 | 29709  | finish       | **NEW BEST** |
+|   95 |    +64.1 | 28843  | finish       | **NEW BEST** |
+|   96 |    +75.6 | 32139  | finish       |  |
+|   97 |    +74.0 | 31238  | finish       | **NEW BEST** |
+|   98 |    +65.4 | 29785  | finish       |  |
+|   99 |    +85.4 | 31906  | finish       | **NEW BEST** |
+|  100 |    +70.2 | 31252  | finish       | **NEW BEST** |
+|  101 |   +106.5 | 40414  | finish       |  |
+|  102 |    +55.9 | 26613  | finish       |  |
+|  103 |    +57.9 | 28628  | finish       | **NEW BEST** |
+|  104 |    +82.9 | 27933  | finish       |  |
+|  105 |    +69.8 | 28962  | finish       |  |
+|  106 |    +60.4 | 30294  | finish       |  |
+|  107 |    +72.1 | 30943  | finish       |  |
+|  108 |    +55.9 | 29077  | finish       |  |
 ## Task Metrics
 
 | Metric | Value |

@@ -5,17 +5,17 @@
  "branch": "runs/tmnf-sac-a03-gold",
  "experiment_path": "experiments/tmnf/sac/a03_centerline/gs_sac_a03_gold",
  "track": null,
- "state": "running",
+ "state": "paused",
  "note": "",
  "policy_type": "sac",
  "unit": "timesteps",
- "iterations_done": 355000,
+ "iterations_done": 387256,
  "target": 2000000,
  "best_reward": 7282.202619,
- "last_checkpoint": "2027-01-02 12:02:59 UTC",
+ "last_checkpoint": "2027-01-02 12:28:05 UTC",
  "code_version": "0.10.12+ga25722d",
- "updated_at": 1798891686.2967618,
- "updated": "2027-01-02 12:08:06 UTC",
+ "updated_at": 1798892911.546843,
+ "updated": "2027-01-02 12:28:31 UTC",
  "history": [
   {
    "ended": "2027-01-02 01:49:39 UTC",
@@ -44,6 +44,12 @@
   {
    "ended": "2027-01-02 10:35:35 UTC",
    "iterations_done": 250000,
+   "best_reward": 7282.202619,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 12:28:31 UTC",
+   "iterations_done": 387256,
    "best_reward": 7282.202619,
    "relaunches": 0
   }

@@ -4,17 +4,22 @@
   {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 210
+   "size": 209
+  },
+  {
+   "path": "policy_weights.yaml",
+   "gzip": false,
+   "size": 481
+  },
+  {
+   "path": "policy_weights_sb3_checkpoint.zip",
+   "gzip": false,
+   "size": 3242316
   },
   {
    "path": "best_lap_state.json",
    "gzip": false,
    "size": 41
-  },
-  {
-   "path": "policy_weights_sb3_checkpoint.zip",
-   "gzip": false,
-   "size": 3242259
   },
   {
    "path": "training_params.yaml",
@@ -25,11 +30,6 @@
    "path": "reward_config.yaml",
    "gzip": false,
    "size": 579
-  },
-  {
-   "path": "policy_weights.yaml",
-   "gzip": false,
-   "size": 481
   },
   {
    "path": "policy_weights_sb3_model.zip",
@@ -45,6 +45,11 @@
    "path": "policy_weights_obs_scales.json",
    "gzip": false,
    "size": 595
+  },
+  {
+   "path": "chunks/chunk_00005.json.gz",
+   "gzip": false,
+   "size": 973728
   },
   {
    "path": "chunks/chunk_00004.json.gz",
@@ -69,112 +74,112 @@
   {
    "path": "results/experiment_data.json",
    "gzip": false,
-   "size": 238899
+   "size": 340816
   },
   {
    "path": "results/results.md",
    "gzip": false,
-   "size": 29339
+   "size": 38824
   },
   {
    "path": "results/reward_trajectory.png",
    "gzip": false,
-   "size": 172081
+   "size": 224580
   },
   {
    "path": "results/greedy_action_dist.png",
    "gzip": false,
-   "size": 337646
+   "size": 384384
   },
   {
    "path": "results/reward_components.png",
    "gzip": false,
-   "size": 839229
+   "size": 1125425
   },
   {
    "path": "results/task_metrics.png",
    "gzip": false,
-   "size": 127367
+   "size": 147273
   },
   {
    "path": "results/greedy_canonical.png",
    "gzip": false,
-   "size": 107762
+   "size": 121301
   },
   {
    "path": "results/greedy_progress.png",
    "gzip": false,
-   "size": 115489
+   "size": 146089
   },
   {
    "path": "results/greedy_rewards.png",
    "gzip": false,
-   "size": 114599
+   "size": 143192
   },
   {
    "path": "results/termination_reasons.png",
    "gzip": false,
-   "size": 37186
+   "size": 33347
   },
   {
    "path": "results/greedy_best_run.png",
    "gzip": false,
-   "size": 126521
+   "size": 124514
   },
   {
    "path": "results/best_lap_trace.png",
    "gzip": false,
-   "size": 241094
+   "size": 233599
   },
   {
    "path": "results/summary.md",
    "gzip": false,
-   "size": 2312
+   "size": 2433
   },
   {
    "path": "results/action_mix_trend.png",
    "gzip": false,
-   "size": 60377
+   "size": 55739
   },
   {
    "path": "results/reward_components_trend.png",
    "gzip": false,
-   "size": 216673
+   "size": 207582
   },
   {
    "path": "results/speed_map.png",
    "gzip": false,
-   "size": 81686
+   "size": 82622
   },
   {
    "path": "results/trajectory_overlay.png",
    "gzip": false,
-   "size": 287963
+   "size": 280420
   },
   {
    "path": "results/finish_progression.png",
    "gzip": false,
-   "size": 137951
+   "size": 142487
   },
   {
    "path": "results/termination_share.png",
    "gzip": false,
-   "size": 54785
+   "size": 58723
   },
   {
    "path": "results/progress_heatmap.png",
    "gzip": false,
-   "size": 42718
+   "size": 44092
   },
   {
    "path": "results/learning_curves.png",
    "gzip": false,
-   "size": 388088
+   "size": 526682
   },
   {
    "path": "results/long_run_dashboard.png",
    "gzip": false,
-   "size": 394782
+   "size": 405784
   },
   {
    "path": "eval_laps/20270102T103635Z/best_lap_trace.png",
@@ -243,5 +248,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798891686.7211597
+ "created_at": 1798892911.9516718
 }

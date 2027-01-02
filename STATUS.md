@@ -2,20 +2,21 @@
 
 | | |
 |---|---|
-| State | running |
+| State | paused |
 | Game / experiment | tmnf / gs_sac_a03_gold |
 | Folder | experiments/tmnf/sac/a03_centerline/gs_sac_a03_gold |
 | Policy | sac |
-| Progress | 355000 of 2000000 timesteps |
+| Progress | 387256 of 2000000 timesteps |
 | Best reward | 7282.202619 |
-| Last checkpoint | 2027-01-02 12:02:59 UTC |
+| Last checkpoint | 2027-01-02 12:28:05 UTC |
 | Code version | 0.10.12+ga25722d |
-| Updated | 2027-01-02 12:08:06 UTC |
+| Updated | 2027-01-02 12:28:31 UTC |
 
 ## Recent chunks
 
 | Ended | Done | Best reward | Relaunches |
 |---|---|---|---|
+| 2027-01-02 12:28:31 UTC | 387256 | 7282.202619 | 0 |
 | 2027-01-02 10:35:35 UTC | 250000 | 7282.202619 | 0 |
 | 2027-01-02 09:19:53 UTC | 156892 | 7282.202619 | 0 |
 | 2027-01-02 01:57:09 UTC | 13187 | 7282.202619 | 0 |

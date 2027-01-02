@@ -265,6 +265,13 @@ behind the last finished episode, because the trainer was killed, the harness wa
 in the status note. A warm-started run ([warm start](policies/README.md#warm-start)) needs its
 source experiment on the machine when it first starts.
 
+**Where a chunk counts from.** `--max-iterations` is measured from the step the trainer starts at.
+For SB3 that is the timestep count of the checkpoint, else of the best model, and 0 when the folder
+has neither, even if a leftover `run_progress.json` says otherwise (the trainer moves that file to
+`discarded/`). The other policies count on from `run_progress.json` as long as the folder holds some
+learner state (weights, `_mean`, `_qtable`, `trainer_state.npz`, `es_theta.npy` or `resume/`).
+Without any, the record is an earlier run's: it is moved to `discarded/` and the run starts at 0.
+
 **Native Windows** (no `--runner`): only the budget stops (`--max-minutes`, `--max-iterations`)
 save. Stopping the harness, and a grace overrun, end the trainer with `proc.terminate()`, which
 runs no Python handler, so everything since the last checkpoint is lost. Rely on the budget, keep

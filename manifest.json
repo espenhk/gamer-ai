@@ -14,7 +14,7 @@
   {
    "path": "policy_weights_sb3_checkpoint.zip",
    "gzip": false,
-   "size": 3242315
+   "size": 3242303
   },
   {
    "path": "training_params.yaml",
@@ -248,5 +248,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798894722.2434852
+ "created_at": 1798896522.681871
 }

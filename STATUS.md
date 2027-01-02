@@ -6,11 +6,11 @@
 | Game / experiment | tmnf / gs_sac_a03_gold |
 | Folder | experiments/tmnf/sac/a03_centerline/gs_sac_a03_gold |
 | Policy | sac |
-| Progress | 417256 of 2000000 timesteps |
+| Progress | 462256 of 2000000 timesteps |
 | Best reward | 7282.202619 |
-| Last checkpoint | 2027-01-02 12:53:03 UTC |
+| Last checkpoint | 2027-01-02 13:26:10 UTC |
 | Code version | 0.10.12+ga25722d |
-| Updated | 2027-01-02 12:58:41 UTC |
+| Updated | 2027-01-02 13:28:42 UTC |
 
 ## Recent chunks
 

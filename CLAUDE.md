@@ -124,6 +124,7 @@ gamer-ai/
 ├── setup_and_run.ps1       # Windows bootstrap script
 ├── scripts/                # Dev scripts (release.py, long_run.py, run_supervised.py, launch_assetto.*, show_replay_maps.py, sc2_headless/, tmnf_headless/)
 ├── CHANGELOG.md            # Running log of user/developer-visible changes
+├── changelog.d/            # One entry file per unreleased change (assembled by scripts/release.py)
 ├── CONTRIBUTING.md         # Contribution guide
 ├── pyproject.toml
 ├── framework/              # Game-agnostic training loop, obs spec, analytics, base policies,
@@ -290,7 +291,11 @@ a change.
 developer-visible changes (new features, new config keys, breaking
 changes, bug fixes, dependency changes, doc-only changes to public
 files). **Every PR that introduces such a change must add an entry
-under `## [Unreleased]`.** Trivial commits — experiment dumps,
+file `changelog.d/<issue-or-pr>-<slug>.md`** instead of editing
+`CHANGELOG.md` (format: [`changelog.d/README.md`](changelog.d/README.md));
+`scripts/release.py` moves the entries into `CHANGELOG.md` at release.
+Direct edits under `## [Unreleased]` are still accepted during the
+transition. Trivial commits — experiment dumps,
 formatting, internal refactors with no behaviour change — can be
 skipped. The PR template's Documentation checklist enforces this.
 
@@ -310,7 +315,7 @@ the change and delete the rest.
   the bug-fix / feature / refactor detail section that matches the
   change.
 - Record validation commands and complete the template's checklist —
-  including the `CHANGELOG.md`, `README.md`, `CLAUDE.md`, and
+  including the changelog entry, `README.md`, `CLAUDE.md`, and
   `tests/README.md` items where they apply.
 - **Resolving review comments.** When a review comment (Copilot or human) is
   addressed, reply on that comment's thread stating what changed (e.g. the

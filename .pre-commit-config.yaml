@@ -1,4 +1,13 @@
 repos:
+  - repo: local
+    hooks:
+      - id: changelog-entries
+        name: changelog.d entry files
+        entry: python scripts/release.py --check-entries
+        language: python
+        files: ^changelog\.d/
+        pass_filenames: false
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:

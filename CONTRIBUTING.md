@@ -333,7 +333,7 @@ When you change code, ask which of these need to follow:
 
 | Change | Update |
 |---|---|
-| Any user- or developer-visible change (new feature, new config key, breaking change, bug fix, dependency change) | `CHANGELOG.md` — add a bullet under `## [Unreleased]` |
+| Any user- or developer-visible change (new feature, new config key, breaking change, bug fix, dependency change) | `changelog.d/<number>-<slug>.md` — add one entry file ([format](changelog.d/README.md)) instead of editing `CHANGELOG.md` (direct edits are still accepted during the transition) |
 | New / changed CLI flag, config key, or install step | `README.md` + relevant `games/<name>/README.md` |
 | New training-loop semantics, observation features, or policy | `CLAUDE.md` |
 | New / removed / substantially-changed tests | `tests/README.md` |
@@ -389,7 +389,8 @@ python scripts/release.py 0.2.0
 
 The script updates `FALLBACK_VERSION` in `framework/version.py` and
 promotes `## [Unreleased]` in `CHANGELOG.md` to
-`## [0.2.0] - YYYY-MM-DD`; commit and open a PR. Merging it tags exactly
+`## [0.2.0] - YYYY-MM-DD`, adding the `changelog.d/` entry files to it and
+deleting them; commit (deletions included) and open a PR. Merging it tags exactly
 `v0.2.0`. Follow
 [SemVer](https://semver.org/): patch for bug fixes, minor for
 backward-compatible features, major for breaking changes to configs,

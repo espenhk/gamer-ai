@@ -1,1 +1,1 @@
-{"iterations_done": 171, "target": 350, "episodes": 171, "best_reward": 642.75, "mutation_scale": null, "baseline_s": 300.0, "last_step": null, "complete": false, "updated_at": 1798892924.0840578}
+{"iterations_done": 178, "target": 350, "episodes": 178, "best_reward": 642.75, "mutation_scale": null, "baseline_s": 450.0, "last_step": null, "complete": false, "updated_at": 1798894980.7543242}

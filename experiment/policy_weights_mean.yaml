@@ -1,0 +1,162 @@
+per_unit_orders:
+- attack_nearest
+- attack_baneling
+- attack_zergling
+- attack_focus
+- retreat_baneling
+- spread
+- hold
+order_attack_nearest_weights:
+  unit_present: -1.2837145328521729
+  unit_hp: -1.229265570640564
+  unit_weapon_ready: 0.34423828125
+  unit_baneling_present: -0.20550969243049622
+  unit_baneling_dist: 1.3447729349136353
+  unit_baneling_dx: 0.717974066734314
+  unit_baneling_dy: -0.7914186120033264
+  unit_banelings_in_blast: -0.005942885763943195
+  unit_banelings_in_range: 1.192535400390625
+  unit_baneling_on_me: -0.3611815571784973
+  unit_baneling_near: 0.16706536710262299
+  unit_zergling_present: 0.8043379187583923
+  unit_zergling_dist: -0.5498048067092896
+  unit_zergling_dx: 0.4227003753185272
+  unit_zergling_dy: -0.7345304489135742
+  unit_zerglings_in_blast: 0.2953672409057617
+  unit_zerglings_in_range: -1.072774052619934
+  unit_ally_present: -0.3750973641872406
+  unit_ally_dist: -1.6759836673736572
+  unit_allies_in_blast: -0.06680385023355484
+  unit_threatened_crowded: 0.2204395979642868
+order_attack_baneling_weights:
+  unit_present: -0.6414446234703064
+  unit_hp: 0.956521213054657
+  unit_weapon_ready: 0.6702231168746948
+  unit_baneling_present: -0.45617038011550903
+  unit_baneling_dist: 1.9792462587356567
+  unit_baneling_dx: -0.4227825999259949
+  unit_baneling_dy: 0.5174437761306763
+  unit_banelings_in_blast: 0.3640572130680084
+  unit_banelings_in_range: -0.20165054500102997
+  unit_baneling_on_me: 0.4233981966972351
+  unit_baneling_near: -0.11046071350574493
+  unit_zergling_present: 0.33205997943878174
+  unit_zergling_dist: 0.8575934171676636
+  unit_zergling_dx: 0.3727736175060272
+  unit_zergling_dy: 0.47841379046440125
+  unit_zerglings_in_blast: 0.14732009172439575
+  unit_zerglings_in_range: -0.33772191405296326
+  unit_ally_present: -0.4598329961299896
+  unit_ally_dist: 0.9878168702125549
+  unit_allies_in_blast: -0.5565859079360962
+  unit_threatened_crowded: -0.4191531538963318
+order_attack_zergling_weights:
+  unit_present: -1.5068318843841553
+  unit_hp: 0.5662240982055664
+  unit_weapon_ready: 1.0705029964447021
+  unit_baneling_present: 1.2426785230636597
+  unit_baneling_dist: -0.06883060187101364
+  unit_baneling_dx: 1.2923226356506348
+  unit_baneling_dy: 0.8565396666526794
+  unit_banelings_in_blast: -0.5390036106109619
+  unit_banelings_in_range: 0.5871639847755432
+  unit_baneling_on_me: -0.7935865521430969
+  unit_baneling_near: 0.7724571824073792
+  unit_zergling_present: 0.3729607164859772
+  unit_zergling_dist: 0.6170234084129333
+  unit_zergling_dx: -0.6147059202194214
+  unit_zergling_dy: -0.2550342381000519
+  unit_zerglings_in_blast: 0.41667988896369934
+  unit_zerglings_in_range: -1.02162766456604
+  unit_ally_present: -0.6593826413154602
+  unit_ally_dist: -0.19960831105709076
+  unit_allies_in_blast: -0.10902640223503113
+  unit_threatened_crowded: 0.5433200001716614
+order_attack_focus_weights:
+  unit_present: 0.9528453946113586
+  unit_hp: 1.1067614555358887
+  unit_weapon_ready: 0.009318103082478046
+  unit_baneling_present: 1.470691204071045
+  unit_baneling_dist: 1.5739492177963257
+  unit_baneling_dx: -0.20760338008403778
+  unit_baneling_dy: 0.1452205777168274
+  unit_banelings_in_blast: 0.9329116940498352
+  unit_banelings_in_range: -0.5260361433029175
+  unit_baneling_on_me: 1.5130689144134521
+  unit_baneling_near: -0.38983654975891113
+  unit_zergling_present: 0.2701755166053772
+  unit_zergling_dist: 1.7393808364868164
+  unit_zergling_dx: -1.2449634075164795
+  unit_zergling_dy: 0.0716240182518959
+  unit_zerglings_in_blast: -0.8009585738182068
+  unit_zerglings_in_range: 0.24446314573287964
+  unit_ally_present: 0.367301881313324
+  unit_ally_dist: -0.3389202058315277
+  unit_allies_in_blast: -1.8408734798431396
+  unit_threatened_crowded: -1.1892695426940918
+order_retreat_baneling_weights:
+  unit_present: -0.5311562418937683
+  unit_hp: -0.44508302211761475
+  unit_weapon_ready: -0.7492907047271729
+  unit_baneling_present: 1.768014669418335
+  unit_baneling_dist: -0.22305092215538025
+  unit_baneling_dx: 1.0829578638076782
+  unit_baneling_dy: 1.1230891942977905
+  unit_banelings_in_blast: -0.5427694916725159
+  unit_banelings_in_range: 0.6708643436431885
+  unit_baneling_on_me: 0.7767752408981323
+  unit_baneling_near: -0.2959609031677246
+  unit_zergling_present: -1.1813387870788574
+  unit_zergling_dist: 0.7440217137336731
+  unit_zergling_dx: 0.6089335680007935
+  unit_zergling_dy: -0.9019941687583923
+  unit_zerglings_in_blast: -0.9145772457122803
+  unit_zerglings_in_range: -0.4317137598991394
+  unit_ally_present: -0.5430886149406433
+  unit_ally_dist: -0.1792920082807541
+  unit_allies_in_blast: -0.2568674087524414
+  unit_threatened_crowded: -2.203808546066284
+order_spread_weights:
+  unit_present: -2.1833202838897705
+  unit_hp: 1.0813082456588745
+  unit_weapon_ready: 0.5063839554786682
+  unit_baneling_present: -1.2283291816711426
+  unit_baneling_dist: -0.9910727143287659
+  unit_baneling_dx: -0.5593847036361694
+  unit_baneling_dy: -0.8997375965118408
+  unit_banelings_in_blast: 0.7174970507621765
+  unit_banelings_in_range: -0.5516948103904724
+  unit_baneling_on_me: 0.36197906732559204
+  unit_baneling_near: -0.06637133657932281
+  unit_zergling_present: -1.5481005907058716
+  unit_zergling_dist: -0.6975294351577759
+  unit_zergling_dx: -0.3693747818470001
+  unit_zergling_dy: 1.5753086805343628
+  unit_zerglings_in_blast: -0.6052893400192261
+  unit_zerglings_in_range: -0.9383055567741394
+  unit_ally_present: 1.0731409788131714
+  unit_ally_dist: -0.21028019487857819
+  unit_allies_in_blast: 0.6397696137428284
+  unit_threatened_crowded: -0.5844570398330688
+order_hold_weights:
+  unit_present: -1.4690666198730469
+  unit_hp: -1.0658290386199951
+  unit_weapon_ready: 1.6464985609054565
+  unit_baneling_present: -0.0728747695684433
+  unit_baneling_dist: 0.018433233723044395
+  unit_baneling_dx: -0.5424210429191589
+  unit_baneling_dy: -1.3995944261550903
+  unit_banelings_in_blast: -1.4760392904281616
+  unit_banelings_in_range: 1.1737656593322754
+  unit_baneling_on_me: -0.04971076548099518
+  unit_baneling_near: -0.8592981100082397
+  unit_zergling_present: 1.9793140888214111
+  unit_zergling_dist: 0.17681103944778442
+  unit_zergling_dx: -1.2505836486816406
+  unit_zergling_dy: 0.28525230288505554
+  unit_zerglings_in_blast: 0.45026084780693054
+  unit_zerglings_in_range: -0.42578136920928955
+  unit_ally_present: 0.3439396619796753
+  unit_ally_dist: -2.134666681289673
+  unit_allies_in_blast: 1.128116250038147
+  unit_threatened_crowded: -1.4774688482284546

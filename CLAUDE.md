@@ -401,13 +401,14 @@ further episodes before it replaces the champion. See [`docs/policies/README.md`
 
 ## Status board and long-run reports
 
-The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. Three
+The `status-board` skill gives a status page its general structure; what a run's report shows is defined here. These
 tools exist: the seeded StarCraft II scorer (`python -m games.sc2.benchmark score <dir> --seeds 100 --out <file>`), the
-paired difference, standard error and higher / same / lower count (`python -m framework.compare_eval <a> <b>`), and
-recording a TMNF lap with a saved model (`main.py <experiment> --game tmnf --eval`). No tool in the repository yet does
-these, so write them for the report: the StarCraft II episode recorder and replay viewer (SC2 saves no replay of
-`set_episode_seed`'s quickloaded games: log positions and orders from the env); the best LAP's ANIMATED race trace with
-controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
+paired difference, standard error and higher / same / lower count (`python -m framework.compare_eval <a> <b>`), the
+StarCraft II episode recorder and replay viewer (`python -m games.sc2.tools.record_episodes`, with `--check` against the
+scored file, and `python -m games.sc2.tools.build_viewer`;
+[usage](games/sc2/README.md#recording-episodes-and-the-replay-viewer)), and recording a TMNF lap with a saved model
+(`main.py <experiment> --game tmnf --eval`). No tool in the repository yet does the
+following, so write it for the report: the best LAP's ANIMATED race trace with controls (`best_lap_trace.json.gz` is its source; `best_lap_trace.png` is static).
 
 **Every long run's report**
 - What ran and why, parameters that differ from the master config, start and finish (UTC).

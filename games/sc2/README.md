@@ -942,6 +942,53 @@ python -m framework.compare_eval champion.jsonl mean.jsonl --out comparison.json
 
 `compare_eval` is described in [`docs/analytics.md`](../../docs/analytics.md#paired-comparison-frameworkcompare_eval).
 
+### Recording episodes and the replay viewer
+
+SC2 saves no replay of a quickloaded game, so a seeded episode is shown by logging it from the env and drawing it in a
+browser. Both commands are in `games/sc2/tools/`. Single-agent minigames only.
+
+```bash
+# 1. Record: one file per policy, on the same seeds (default 100000 to 100004)
+python -m games.sc2.tools.record_episodes <experiment_dir> --out learned.json.gz --label Learned \
+    --check champion.jsonl
+python -m games.sc2.tools.record_episodes start.weights.yaml --params training_params.yaml \
+    --out start.json.gz --label Start
+
+# 2. Build the viewer (the first file is the left / upper map)
+python -m games.sc2.tools.build_viewer start.json.gz learned.json.gz --out viewer.html
+python -m games.sc2.tools.build_viewer start.json.gz learned.json.gz --fragment --out viewer_fragment.html
+```
+
+**`record_episodes`** takes an experiment name or folder, or a weights file.
+
+| Option | Meaning |
+|---|---|
+| `--out` | Recording to write (gzip JSON). Required, never overwritten. Nothing else is written. |
+| `--seeds` | Episode seeds, at most 20. |
+| `--map` | Minigame map, instead of the one in the training parameters. |
+| `--params` | `training_params.yaml` for a weights file (default: the one beside it). A long-run config with a `training_params:` block works too. |
+| `--eval-model` | `final` (champion) or `mean` (search mean) of an experiment. |
+| `--check` | A `benchmark score --seeds` file: the policy and settings must be the same, and each episode must have the same score, steps and action hash. |
+| `--verify` | Play every seed a second time and compare. |
+
+Policies are loaded by the same code as `score --seeds` (so a `fn_subset` that does not fit the weights is refused, and
+changed observation scales are warned about) and played the same way. The settings are read as `--eval` reads them, so an
+old grid folder that `score` accepts may be refused until `settings_format` is settled as the message says. One game
+process is started. A failed check or a crash leaves the data in `<out>.partial`; remove it before the next run with the
+same `--out`. Per step the recording holds every unit in `feature_units` (type, screen position, health),
+the chosen function and its arguments, the function actually sent, the clicked pixel and the score. It is capped at 3000
+steps per episode and 200 units per side per step; play goes on past the caps, so the score is still the episode's, and
+the file says what was cut. `feature_units` covers the screen only, which on the minigames is the whole map except where
+a map is larger than the camera (`FindAndDefeatZerglings`). The format is documented in
+`games/sc2/tools/recording.py`.
+
+**`build_viewer`** writes one file with style, script and data inline: no network, no external fonts. With two
+recordings it shows the seeds both hold, side by side on a wide screen and stacked on a phone, with one scrubber, play /
+pause and an episode picker; each map has its score, the chosen function (and what was sent, if different), unit counts
+and a strip of the orders over the episode. Colours follow `prefers-color-scheme`. `--label` renames a recording,
+`--fragment` writes only the block to embed in another page, and equal input gives a byte-identical file. Recordings of
+different maps, screen sizes or episode seeding are refused; other setting differences are listed in the viewer.
+
 **Cost.** Short runs did roughly 0.9–1.6 episodes per second with two workers on two shared CPU cores of a busy machine, so the two grids (192,000 episodes) are roughly 1.5–2.5 days at that throughput. More free cores should shorten it.
 
 **Long single runs.** `long_{genetic,cmaes}_{mtb,cms}.yaml` are single-combination versions (40,000 episodes, `n_workers: 4`; roughly 7–12 hours each at the throughput above) for the chunked long-run harness ([`docs/long_runs.md`](../../docs/long_runs.md)):

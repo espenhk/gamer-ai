@@ -99,6 +99,7 @@
   - [test\_sc2\_headless\_install.py — headless SC2 install script (issue #711)](#test_sc2_headless_installpy--headless-sc2-install-script-issue-711)
   - [test\_sc2\_obs\_spec.py — SC2 obs spec](#test_sc2_obs_specpy--sc2-obs-spec)
   - [test\_sc2\_unit\_slots.py — `move_attack` preset (issue #637)](#test_sc2_unit_slotspy--move_attack-preset-issue-637)
+  - [test\_sc2\_own\_units.py — own units under another unit (issue #758)](#test_sc2_own_unitspy--own-units-under-another-unit-issue-758)
   - [test\_sc2\_slot\_select.py — `select_slot_*` actions (issue #641)](#test_sc2_slot_selectpy--select_slot_-actions-issue-641)
   - [test\_sc2\_per\_unit.py — per-unit control (issue #766)](#test_sc2_per_unitpy--per-unit-control-issue-766)
   - [test\_sc2\_target\_orders.py — `*_target_*` actions (issue #649)](#test_sc2_target_orderspy--move_target_--attack_target_-actions-issue-649)
@@ -134,6 +135,8 @@
   - [test\_sc2\_replay\_bc\_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)](#test_sc2_replay_bc_realmodulespy--sc2-replay-bc-with-the-real-pysc2-issue-592)
   - [test\_sc2\_replay\_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)](#test_sc2_replay_bcpy--sc2-replay-bc-dataset-fit-run-and---bc-cli-issues-351354)
   - [test\_sc2\_bc\_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)](#test_sc2_bc_adapterpy--sc2-bc-adapter--framework-integration-issue-394)
+  - [test\_sc2\_replay\_live\_parity.py — replay and live observation vectors (issues #635, #643)](#test_sc2_replay_live_paritypy--replay-and-live-observation-vectors-issues-635-643)
+  - [test\_sc2\_bc\_targets.py — `--bc` writes what the run can load (issue #645)](#test_sc2_bc_targetspy----bc-writes-what-the-run-can-load-issue-645)
 - [Framework BC seam](#framework-bc-seam)
   - [test\_framework\_bc.py — `BCAdapter` Protocol + `framework.bc.run` orchestrator (issue #393)](#test_framework_bcpy--bcadapter-protocol--frameworkbcrun-orchestrator-issue-393)
 - [TMNF BC](#tmnf-bc)
@@ -299,7 +302,8 @@ fails otherwise):
 `tests/test_sb3_policies.py` is registered in `DEP_INSTALLED_BY` as
 `tests.yml:test-sb3`: that job installs CPU-only torch + `stable-baselines3` +
 `sb3-contrib` (pinned to the `poetry.lock` versions) and runs the file (with the
-`car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`). It is
+`car_racing` group, for the SB3 case of `test_car_racing_evaluate.py`, and the
+`atari` group, for `test_atari_eval.py` and `test_atari_actions.py`). It is
 gated by its own `sb3` path filter in `detect-changes` (`framework/**`, its test
 files, `games/car_racing/**`, `games/gym_classic/**`, game READMEs and adapters, `main.py`, `tests/conftest.py`, `tests/helpers.py`, `pyproject.toml`,
 `poetry.lock`, the workflow); `framework/**` rather than a narrow list because
@@ -636,6 +640,15 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - real ALE (Breakout, Pong, Seaquest; skipped without ale-py): random linear policies reach every action; the head size is the game's action count
 - runs in the `test-atari` CI job (with ale-py) and, for the SB3 cases, in `test-sb3`; not tested: how well any policy learns
 
+### test_atari_eval.py — Atari `--eval` on real ALE games (issue #680)
+- `ppo` and `qr_dqn` trained for 200 steps on Breakout: `--eval` loads the `final` and `best` zip, plays held-out seeds greedily (checked against the saved model's own `predict(deterministic=True)`), repeats the file exactly, changes nothing but `results/eval_*.json`, and `compare_eval` pairs the two files
+- no saved model: a clean "No final/best model" exit, nothing written
+- `genetic` and `lstm` champions: `--eval-output`, `settings`, repeatable; `--eval-model` refused for them and for a Q-table
+- a training seed in the held-out range is rejected, by the check and by `eval_atari` (nothing written)
+- the printed score is the native game score (shaped by a scale and step penalty so the two differ)
+- a `reinforce` champion, which samples, plays the same actions in a second evaluation
+- the game window is switched off; skipped without ale-py; runs in `test-atari` (SB3 cases skip there) and `test-sb3` (all). Not tested: the window itself
+
 ### test_atari_reward.py — Atari reward calculator
 - defaults: `native_reward_scale=1.0`, `clip_sign=False`, `step_penalty=0.0`
 - `from_yaml` loads known fields and ignores unknown ones
@@ -916,6 +929,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - graceful stop (issue #662, POSIX): an env that signals its own process mid-episode under a run budget (SIGTERM, SIGINT, SIGINT ignored as in a background job) leaves a checkpoint and replay buffer at exactly that step, records the last logged step, restores the signal handlers, and the next run resumes at the same step; without a budget (`sac`, `ppo`) the state is saved and `KeyboardInterrupt` is then raised
 - warm start (issue #657): for all six algorithms a new experiment acts exactly like the source at step 0, with an empty replay buffer and fresh optimisers (SAC keeps the entropy coefficient, QR-DQN skips the 1.0 epsilon), and the source folder stays byte-identical; the warm-up is filled by the policy, not random actions, without updates; a resume ignores `warm_start_from` (source deleted); `best`/`final`/file selection and the opt-in buffer copy; mismatched scales, observation space, action bounds, algorithm or `hidden_sizes` and bad config values are refused; across PPO/A2C (and with another QR-DQN `batch_size`) the new run's own optimiser settings apply
 - two signals during the save: under a run budget everything is still saved, without one `KeyboardInterrupt` gives up; a save cut short between model and buffer resumes from the model's step and says so
+- a `warm_start_from` source without a record has no observation behaviours: refused for a spec that has one (issue #758)
 
 ### test_action_head.py — score head, one output per discrete action (issue #699)
 - `ScoredActions` marks a table; `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm` return its rows, the linear one the row of the highest weighted sum
@@ -1241,7 +1255,7 @@ section because both the minigame and Simple64 ladder paths,
 plus six policy variants and three obs encodings (flat / dict / spatial),
 have to be covered.
 
-**Tested.** All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
+**Tested.** Own units under another unit are tested against a drawn fake screen; that SC2 draws the layers that way was checked by hand on 4.10, not in CI. All six observation specs (15-dim minigame, 46-dim ladder, 74-dim move_attack,
 84-dim move_attack_split, 94-dim move_attack_targets, 96-dim move_attack_spread, 323-dim rich) and the get-spec dispatch; the `select_slot_*` and
 `*_target_*` actions up to the PySC2 protobuf (not their effect in a running game, and not whether training learns to
 split with them); the `spread_line` sequence, mask and resets against a fake game (not its score in the game); the shard-map attack mask, the no-`no_op` tie break and `initial_fn_bias`; the minimap enemy centroid
@@ -1356,6 +1370,15 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - client: beacon and unit reach the observation, replay extraction gives the same vector, reset clears slots; neutral maps read from replay info
 - `--play` passes the experiment's `obs_spec_preset` to the policy loader and the client
 - PySC2's own `feature_units` transform (skipped without `pysc2`)
+
+### test_sc2_own_units.py — own units under another unit (issue #758)
+
+- a marine under the beacon, an ally, a neutral or an enemy is seen with the behaviour and not without; partial cover
+- ladder and rich own-unit features (HP, shields, energy, top-k, quadrants) and the `sc2_cnn` screen layers; enemy features keep their pixels
+- every preset is unchanged when no own unit is covered; `move_attack*` inputs are unchanged either way; replay extraction matches the client
+- a hidden unit's pixels take its own HP and shields, not another own unit's
+- `--eval`, `--play`, both benchmark scorers, the recorder (also from a search-mean file) and `framework/evaluate.py` build the client by the saved record (replay extraction: `test_sc2_replay_bc.py`)
+- a saved policy's record decides (none or no key: as before; unreadable or unknown: refused); `train_rl` keeps a saved run's observation until `--re-initialize`; the adapter builds the env to match
 
 ### test_sc2_slot_select.py — `select_slot_*` actions (issue #641)
 
@@ -1698,7 +1721,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - every unit name in the attack-range table and the immobile list exists in `pysc2.lib.units`; every `_FU` column matches `features.FeatureUnit`. Skipped without PySC2; run by the Integration Tests `sc2` job
 
 ### test_sc2_replay_bc_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)
-- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action with a warning and a count in `bc_summary.json`, and `run` writes the weights; checks the interface options, the map data and that a relative replay path is made absolute. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
+- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action with a warning and a count in `bc_summary.json`, and `run` writes the weights; checks the interface options (fog of war as live), the map data, that a relative replay path is made absolute and that each action is paired with the observation before it, the last step's included. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
 
 ### test_sc2_replay_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)
 - `TestValidateReplayDir`: nonexistent folder raises `ValueError`; file path raises `ValueError`; empty
@@ -1713,7 +1736,7 @@ No SC2 binary. Training on the game with a subset is not tested.
   explicit int id with zero winner
 - `TestPickBestAction`: empty returns None; `"first"` returns first even if no_op; `"first_non_noop"` skips
   no_op; fallback to first when all no_op; single action returned regardless of strategy
-- `TestReplayObservations`: obs shape matches spec (float32, `[D]`); action shape+dtype `([4], float32)`;
+- `TestReplayObservations`: `last_fn_*` holds the action that led to the observation; `TestPickBestAction` also covers actions outside the action set and screen actions after a camera move; each action is paired with the observation before the one that lists it (issue #635); obs shape matches spec (float32, `[D]`); action shape+dtype `([4], float32)`;
   fn_idx preserved in action vector; temporal order preserved via monotonically increasing x-coord;
   steps with no actions skipped; `[no_op, Move_screen]` → `Move_screen` selected; unknown PySC2 fn_id
   skipped; `winner_id=0` falls back to player 1; explicit `player_id=2` overrides winner; `controller.step()`
@@ -1771,6 +1794,23 @@ No SC2 binary. Training on the game with a subset is not tested.
   DQN terminal transitions store a zero-vector `next_obs` (not the next episode's first obs);
   `sc2_lstm` raises `ValueError` with "episode_starts" in the message when those keys are absent
 - `sc2_neural_dqn` takes `hidden_sizes` (PR #686)
+- replay extraction follows the spec's observation behaviour (issue #758)
+
+### test_sc2_replay_live_parity.py — replay and live observation vectors (issues #635, #643)
+- The same observation sequence through `SC2Client` and through `extract_flat_obs` as replay cloning calls it gives equal vectors, feature by feature, for `minigame`, `ladder`, `rich` and `move_attack` on both neutral-target maps and `DefeatRoaches`
+- on `MoveToBeacon` and `CollectMineralShards` the neutral pixels are in the `screen_enemy_*` inputs
+- synthetic observations, no PySC2; not tested: `move_attack_targets` and `move_attack_spread`, and what a real replay records
+
+### test_sc2_bc_targets.py — `--bc` writes what the run can load (issue #645)
+- `main.py --bc` with a made-up dataset, then the policy as the training run builds it: the default config clones `sc2_genetic` and the champion loads; every supported `policy_type` clones into itself and loads
+- `--track Simple64` fits on the ladder observation
+- a target the `policy_type` cannot load, or a `policy_type` without cloning, is refused with and without `--re-initialize`, new experiment or existing, with the whole tree unchanged
+- a weights file of another format is refused and left as it is, for each SC2 policy
+- clones without the current `replay_extraction` are recognised; a run and a grid warm start warn
+- an inline grid `bc:` with no target follows `policy_type`, listed values included; one no clone can serve is refused before cloning
+- per-unit and linear champions each resume under their own `sc2_cmaes` / `sc2_genetic` run and are refused, naming the file, under the other; the inline grid `bc:` refuses `obs_spec_preset: per_unit`
+- `bc_step_mul` empty means `step_mul`; moving a policy aside takes `bc_summary.json`, which alone is no saved policy beside a progress record (#748)
+- not tested: reading replays (the dataset is faked), and training after loading
 
 ### test_sc2_bc_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)
 - Protocol surface: `name="sc2"`, `default_target="sc2_reinforce"`, all nine

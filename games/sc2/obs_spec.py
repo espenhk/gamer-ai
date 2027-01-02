@@ -59,6 +59,7 @@ import numpy as np
 
 from framework.obs_spec import ObsDim, ObsSpec
 from games.sc2.actions import FN_SUBSET_PRESETS, FUNCTION_IDS
+from games.sc2.own_units import OWN_UNITS_ON_TOP
 from games.sc2.unit_slots import N_OWN_SLOTS, N_TARGETS, OWN_FIELDS, TARGET_FIELDS
 
 # ---------------------------------------------------------------------------
@@ -324,12 +325,17 @@ def _pick(dims: list[ObsDim], *names: str) -> list[ObsDim]:
 # Preset assembly
 # ---------------------------------------------------------------------------
 
+# How features are computed, where that has changed (ObsSpec.behaviours).  Every
+# preset has it: the move_attack ones take no input from the picture's own
+# units, nor does per_unit, but the screen_self_* values their rewards use do.
+_BEHAVIOURS = (OWN_UNITS_ON_TOP,)
+
 # Minigame preset — kept exactly as before #126 for backward compatibility
 # with existing minigame champion weight files.
 _MINIGAME_DIMS: list[ObsDim] = _PLAYER_BASE_DIMS + _SELECTED_DIMS + _SCREEN_SUMMARY_DIMS + _MINIMAP_BEACON_DIMS
 
 #: 13-dim preset for PySC2 minigames.
-SC2_MINIGAME_OBS_SPEC: ObsSpec = ObsSpec(_MINIGAME_DIMS)
+SC2_MINIGAME_OBS_SPEC: ObsSpec = ObsSpec(_MINIGAME_DIMS, _BEHAVIOURS)
 
 # Ladder preset — minigame baseline plus economy / minimap / score / HP
 # summaries and top-K enemy counts.
@@ -344,7 +350,7 @@ _LADDER_DIMS: list[ObsDim] = (
 )
 
 #: ~46-dim preset for 1v1 ladder play.
-SC2_LADDER_OBS_SPEC: ObsSpec = ObsSpec(_LADDER_DIMS)
+SC2_LADDER_OBS_SPEC: ObsSpec = ObsSpec(_LADDER_DIMS, _BEHAVIOURS)
 
 # Rich preset — full superset for research / CNN policies.
 _RICH_DIMS: list[ObsDim] = (
@@ -365,7 +371,7 @@ _RICH_DIMS: list[ObsDim] = (
 )
 
 #: ~323-dim research preset.
-SC2_RICH_OBS_SPEC: ObsSpec = ObsSpec(_RICH_DIMS)
+SC2_RICH_OBS_SPEC: ObsSpec = ObsSpec(_RICH_DIMS, _BEHAVIOURS)
 
 # Move-and-attack preset.  Only the availability bits of the ``minigame_move``
 # action subset are kept; ``available_fn_0`` (no_op) is always 1 and so also
@@ -381,7 +387,7 @@ _MOVE_ATTACK_DIMS: list[ObsDim] = (
 )
 
 #: 74-dim opt-in preset for the move-and-attack minigames.
-SC2_MOVE_ATTACK_OBS_SPEC: ObsSpec = ObsSpec(_MOVE_ATTACK_DIMS)
+SC2_MOVE_ATTACK_OBS_SPEC: ObsSpec = ObsSpec(_MOVE_ATTACK_DIMS, _BEHAVIOURS)
 
 # The selected flags come after the move_attack inputs so that the first 74
 # keep their positions.  They are a separate preset because adding inputs to
@@ -392,7 +398,7 @@ _OWN_SELECTED_DIMS: list[ObsDim] = [
 ]
 
 #: 84-dim opt-in preset for runs with the ``select_slot_*`` actions (issue #641).
-SC2_MOVE_ATTACK_SPLIT_OBS_SPEC: ObsSpec = ObsSpec(_MOVE_ATTACK_DIMS + _OWN_SELECTED_DIMS)
+SC2_MOVE_ATTACK_SPLIT_OBS_SPEC: ObsSpec = ObsSpec(_MOVE_ATTACK_DIMS + _OWN_SELECTED_DIMS, _BEHAVIOURS)
 
 # For the move_target_* / attack_target_* actions (issue #649): the same names,
 # but the target slots are ranked by distance to the selected units, and each
@@ -408,7 +414,8 @@ _SELECTION_TARGET_DIMS: dict[str, ObsDim] = {
 
 #: 94-dim opt-in preset for runs with the target orders (issue #649).
 SC2_MOVE_ATTACK_TARGETS_OBS_SPEC: ObsSpec = ObsSpec(
-    [_SELECTION_TARGET_DIMS.get(d.name, d) for d in _MOVE_ATTACK_DIMS] + _OWN_SELECTED_DIMS + _OWN_BUSY_DIMS
+    [_SELECTION_TARGET_DIMS.get(d.name, d) for d in _MOVE_ATTACK_DIMS] + _OWN_SELECTED_DIMS + _OWN_BUSY_DIMS,
+    _BEHAVIOURS,
 )
 
 # For the spread_line action (issue #691).
@@ -418,7 +425,7 @@ _SPREAD_DIMS: list[ObsDim] = [
 ]
 
 #: 96-dim opt-in preset for runs with ``spread_line`` (issue #691).
-SC2_MOVE_ATTACK_SPREAD_OBS_SPEC: ObsSpec = ObsSpec(SC2_MOVE_ATTACK_TARGETS_OBS_SPEC.dims + _SPREAD_DIMS)
+SC2_MOVE_ATTACK_SPREAD_OBS_SPEC: ObsSpec = ObsSpec(SC2_MOVE_ATTACK_TARGETS_OBS_SPEC.dims + _SPREAD_DIMS, _BEHAVIOURS)
 
 
 # For per-unit control (issue #766): one unit's own view.  Unlike the presets
@@ -449,7 +456,10 @@ _UNIT_VIEW: list[tuple[str, float, str]] = [
 ]
 
 #: 21-dim view of one own unit, for ``obs_spec_preset: per_unit`` (issue #766).
-SC2_PER_UNIT_OBS_SPEC: ObsSpec = ObsSpec([ObsDim(f"unit_{n}", scale, text) for n, scale, text in _UNIT_VIEW])
+SC2_PER_UNIT_OBS_SPEC: ObsSpec = ObsSpec(
+    [ObsDim(f"unit_{n}", scale, text) for n, scale, text in _UNIT_VIEW],
+    _BEHAVIOURS,
+)
 
 
 # ---------------------------------------------------------------------------

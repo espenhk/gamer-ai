@@ -99,6 +99,17 @@ written. A grid search's BC warm start never moves a policy without
 `--re-initialize`: a combination with progress of its own is resumed instead. See
 [Behaviour cloning over a saved policy](../../README.md#behaviour-cloning-over-a-saved-policy).
 
+## Which target `--bc` clones
+
+The run that follows must be able to load the clone. For SC2, `main.py --bc` takes the target from
+`--bc-target`, else `bc_target`, else the experiment's `policy_type`, and refuses a target that the
+`policy_type` cannot load before anything is written; `--track` chooses the observation spec as in
+training. An inline grid `bc:` section with no target follows `policy_type` too. SC2 policies refuse
+a saved weights file of another format.
+
+SC2 records `extras.replay_extraction` (observation and action extraction version, now 2) in
+`bc_summary.json`; a run or grid warm start from an older clone warns.
+
 ## What a warm start takes from a clone
 
 A clone supplies **what was learned and the shape it has**. Every **setting is the

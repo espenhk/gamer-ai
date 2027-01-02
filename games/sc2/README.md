@@ -208,6 +208,48 @@ The flat observation vector is assembled per step from PySC2's structured fields
 
 This name-driven assembly is why **switching presets is just a config change** — no extractor logic depends on which preset is active, and existing weight files migrate cleanly via "missing key → 0.0".
 
+### Own units under another unit (issue #758)
+
+A screen layer holds one unit per pixel, the one drawn on top, so a beacon or an enemy over an own unit used to remove
+it from `player_relative`. Runs now add those pixels back: a pixel that two or more units cover (`unit_density`), that
+is not drawn as own, and that lies in an own unit's circle (`feature_units`) counts as that unit's
+(`games/sc2/own_units.py`). With nothing on an own unit the observation is unchanged, and enemy and neutral pixels are
+never taken away. The one rare exception: the circle is a little larger than what is drawn, so two *other* units
+overlapping right beside an own unit can add a pixel or two (none seen in 5,807 real frames).
+
+| What | Affected features |
+|---|---|
+| `minigame`, `ladder`, `rich` | `screen_self_count`, `screen_self_cx`, `screen_self_cy` |
+| `ladder`, `rich` | `screen_self_hp_mean`, `topk_enemy_*` (measured from the own centroid) |
+| `rich` | `screen_self_*_count` (quadrants), `screen_self_shield_mean`, `screen_self_energy_mean` |
+| `sc2_cnn` spatial input | the `player_relative`, `unit_type`, `unit_hit_points*`, `unit_shields*`, `unit_energy*`, `selected` and `player_id` screen layers |
+| `move_attack*`, `per_unit` | no input (they read `feature_units` / `raw_units`); the `screen_self_*` values that rewards use |
+| all presets, rewards | distance and idle terms that use the own centroid now work while a unit is covered |
+
+Not affected: `unit_count_*` and the weapon cooldown (already from `feature_units`), and the minimap.
+
+**Saved policies see what they were trained on.** The record beside the weights (`policy_weights_obs_scales.json`) lists
+`"behaviours": ["own_units_on_top_v1"]` for runs that started with this. A saved policy without it (everything saved
+before) is resumed, evaluated (`--eval`, `--play`, the benchmark, the episode recorder) and warm-started from a BC clone
+as before. A run that
+starts over (new name or `--re-initialize`) uses the new observation. To try an old policy with it, copy the experiment
+directory and add that key to the copy's record (`{"names": [...], "scales": [...], "behaviours": [...]}`).
+
+Measured on SC2 4.10, `MoveToBeacon`, the search mean of the finished `sc2_cmaes` run (trained without), seeds
+100000 to 100099:
+
+| Observation | Score (mean, SE) | Std |
+|---|---|---|
+| as trained (beacon hides the marine) | 17.53 (0.73) | 7.3 |
+| with `own_units_on_top_v1` | 23.80 (0.18) | 1.8 |
+
+Paired difference +6.27 (SE 0.75): 62 episodes higher, 38 the same, none lower. Under the beacon the policy had no
+own pixel at all in 13% of the steps played the old way. A policy trained with the new observation was not measured.
+
+That gain is specific to `MoveToBeacon`. On two other maps a hidden own unit is rare (random actions, changed every 12
+steps): 3 of 746 frames of `DefeatZerglingsAndBanelings` (4 episodes) and 0 of 241 of `CollectMineralShards`
+(1 episode).
+
 ### Choosing a preset
 
 Set `obs_spec_preset` in `games/sc2/config/training_params.yaml` (or the per-experiment copy under `experiments/`):
@@ -1065,7 +1107,8 @@ If `sc2_genetic` cannot approach the reference range at the full budget on `Move
 Where two units overlap, the feature layers (`player_relative`, which the observation is built from) draw only the
 unit in the higher unit slot on top. Which of the two that is changes with the restart history. The game itself plays
 the same either way, but on `MoveToBeacon` the observation does not: with the beacon on top, the marine disappears
-from the screen (`screen_self_count` 0, self centroid 0, 0) when it is under the beacon.
+from the screen (`screen_self_count` 0, self centroid 0, 0) when it is under the beacon. The measurements below are of
+that observation; runs started since [issue #758](#own-units-under-another-unit-issue-758) see the marine.
 
 Measured on SC2 4.10 with the search mean of one finished `sc2_cmaes` run (issue #734):
 
@@ -1552,9 +1595,12 @@ high-level AI) SC2 gameplay before any RL fine-tuning:
 # 1. Behaviour-clone from a folder of replays (winner of each game, Terran-only)
 python main.py myrun --game sc2 --bc --replay-dir /path/to/replays --bc-race terran
 
-# 2. Fine-tune from the BC weights with whatever policy_type is configured
+# 2. Fine-tune from the BC weights; the clone is of the configured policy_type
 python main.py myrun --game sc2
 ```
+
+Give `--track` to both steps or to neither: the clone is fitted on that map's
+observation.
 
 `--bc` is game-agnostic — any game whose `GameAdapter` exposes a
 `BCAdapter` can use it.  The mode flag is mutually exclusive with
@@ -1575,6 +1621,30 @@ Replays are read by the installed SC2 binary, so they must come from a build it
 can play. The replay's map is looked up under `$SC2PATH/Maps` and sent with the
 replay when found. Actions PySC2 cannot reverse are skipped, with a warning per
 replay and a total in `bc_summary.json` (`n_actions_unreversible`).
+
+**What the clone is fitted on** is what the live agent would have seen before
+each action: fog of war as in training, the same observation features (on
+`MoveToBeacon` and `CollectMineralShards`, going by the replay's map, the
+neutral beacon or shards count as targets), and the observation from before the
+action. Where a replay cannot give that:
+
+- An order that changes nothing, such as `select_army` with the army already
+  selected, is not recorded in a replay. Such a step is not cloned, and the next
+  observation of the `rich` preset does not have it as last action: in two
+  scripted `MoveToBeacon` episodes read at the live `step_mul`, 8 of 33 and 5 of
+  13 `rich` pairs differed from live in the `last_fn_*` inputs only. With a
+  `bc_step_mul` finer than `step_mul` those inputs are almost always "no_op".
+- The `enable_belief` inputs and the two `spread_line` inputs are 0.
+- The replay is read every `bc_step_mul` ticks (empty: `step_mul`). Of several
+  actions in one such window, the first in our action set other than `no_op` is
+  kept. A window is skipped if it has none, or if that one takes screen
+  coordinates and the camera moved before it.
+
+**Clones made before replay extraction version 2** (`replay_extraction` missing
+from `bc_summary.json`) were fitted with fog of war off, on the state after each
+action and without neutral targets. A run or grid warm start from one logs a
+warning; run `--bc` on the replays again. An inline grid `bc:` section reuses its
+`<base_name>__bc_warmstart` directory, so delete that directory first.
 
 ### Getting replay data
 
@@ -1637,7 +1707,7 @@ and emits `WARNING` log messages when:
 | `--replay-dir DIR` | `bc_replay_dir` | — | Folder of `*.SC2Replay` files |
 | `--bc-player winner\|1\|2` | `bc_player_id` | `winner` | Which player to clone |
 | `--bc-race RACE` | `bc_race` | `any` | Race filter (`terran`, `zerg`, `protoss`, or `any`) |
-| `--bc-target POLICY` | `bc_target` | `sc2_reinforce` | Target policy family for BC fit (see table below) |
+| `--bc-target POLICY` | `bc_target` | `policy_type` | Target policy family for BC fit (see table below) |
 | *(config only)* | `bc_max_replays` | *(null)* | Cap number of replays processed; `null` = all |
 | *(config only)* | `bc_step_mul` | `step_mul` | Game ticks per replay step (usually matches `step_mul`) |
 | *(config only)* | `bc_epochs` | `10` | Gradient-descent passes over the dataset (MLP/LSTM targets only) |
@@ -1668,6 +1738,14 @@ differs by architecture:
 `sc2_genetic` ↔ `sc2_cmaes` are cross-compatible because both use
 `SC2MultiHeadLinearPolicy` as the underlying weight format. All other pairs are
 incompatible — the weight layout differs.
+
+Without `--bc-target` or `bc_target` the target is the experiment's `policy_type`. `--bc` refuses
+a target that the `policy_type` cannot load, before anything is written, and says which key to
+set: for a new experiment `policy_type` in the master `games/sc2/config/training_params.yaml`,
+for an existing one in its own copy. Experiments copied from an older master config hold
+`bc_target: sc2_reinforce`; empty that key. `sc2_hierarchical` cannot be cloned.
+A run also refuses a saved weights file of another policy's format, which it used to read as
+all-zero weights or replace with a random policy.
 
 **What the clone takes from the config.** `hidden_sizes`, `n_bins`, `hidden_size`, `covariance`,
 `fn_subset` and `agent_race` are the training run's own (`agent_race` is recorded in the
@@ -1922,7 +2000,7 @@ game-agnostic `--bc` section under **Running** above and in
 | `bc_replay_dir` | *(null)* | Directory of `.SC2Replay` files for `--bc` mode. Also settable via `--replay-dir`. |
 | `bc_player_id` | `winner` | Which player to clone: `winner`, `1`, or `2`. |
 | `bc_race` | `any` | Race filter: `terran`, `zerg`, `protoss`, or `any`. |
-| `bc_target` | `sc2_reinforce` | Policy architecture to pre-train. Supported: `sc2_reinforce`, `sc2_genetic`, `sc2_cmaes`, `sc2_neural_net`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, `epsilon_greedy`, `ucb_q`. |
+| `bc_target` | *(empty: `policy_type`)* | Policy architecture to pre-train. Supported: `sc2_reinforce`, `sc2_genetic`, `sc2_cmaes`, `sc2_neural_net`, `sc2_neural_dqn`, `sc2_lstm`, `sc2_cnn`, `epsilon_greedy`, `ucb_q`. |
 | `bc_max_replays` | *(null)* | Cap on how many replays to process; `null` = all. |
 | `bc_step_mul` | `step_mul` | Game ticks per replay step (should match the training `step_mul`). |
 | `bc_epochs` | `10` | Gradient-descent passes (MLP/LSTM BC targets only). |

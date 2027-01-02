@@ -103,4 +103,4 @@ def belief_obs_dims(cfg: dict[str, Any] | None = None) -> list[ObsDim]:
 def extend_obs_spec(base_spec: ObsSpec, cfg: dict[str, Any] | None = None) -> ObsSpec:
     """Return a new ObsSpec with belief + staleness dimensions appended."""
     extra = belief_obs_dims(cfg)
-    return ObsSpec(list(base_spec.dims) + extra)
+    return base_spec.with_extra_dims(extra)

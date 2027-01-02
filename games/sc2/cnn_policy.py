@@ -462,7 +462,16 @@ class SC2CNNEvolutionPolicy(_CNNESBase):
         first champion would overwrite the saved one.
         """
         champion_path = weights_file.replace(".yaml", ".npz")
-        if re_initialize or not os.path.exists(champion_path):
+        if re_initialize:
+            return
+        if not os.path.exists(champion_path):
+            # The CNN saves only the .npz, so a .yaml here is another policy's.
+            if os.path.exists(weights_file):
+                raise ValueError(
+                    f"{weights_file} is not a sc2_cnn champion (that is {os.path.basename(champion_path)}), so a "
+                    "sc2_cnn run cannot load it. Set policy_type to match the file, use another experiment name, "
+                    "or pass --re-initialize (the file is moved into discarded/)."
+                )
             return
         path = champion_path
         try:

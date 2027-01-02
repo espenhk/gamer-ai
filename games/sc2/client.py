@@ -39,6 +39,7 @@ from games.sc2.actions import (
     pysc2_function,
 )
 from games.sc2.obs_spec import get_spec
+from games.sc2.own_units import HiddenOwn, find_hidden_own
 from games.sc2.spread import SpreadLine, SpreadLineParams
 from games.sc2.tech_tree import (
     GEYSER_NAMES,
@@ -369,6 +370,9 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
     return _pysc2_id_to_fn_idx
 
 
+# Fog of war of the agent's observations, live and in replay cloning (issue #635).
+DISABLE_FOG = False
+
 # What SC2Client keeps per player.  In self-play the opponent's values are swapped
 # in for its turn, so neither player reads or overwrites the other's.  Anything
 # new that _action_to_call or _timestep_to_obs_info writes belongs here.
@@ -492,8 +496,11 @@ class SC2Client:
         self_play: bool = False,
         opponent_policy: Any = None,
         spread_line_params: dict | None = None,
+        own_units_on_top: bool = True,
     ) -> None:
         self._map_name = map_name
+        # See games/sc2/own_units.py; off for a run saved without it (issue #758).
+        self._own_units_on_top = own_units_on_top
         self._masked_fn_ids = masked_fn_ids(map_name)
         self._step_mul = step_mul
         self._screen_size = screen_size
@@ -1078,7 +1085,7 @@ class SC2Client:
             game_steps_per_episode=0,
             visualize=self._visualize,
             realtime=self._realtime,
-            disable_fog=False,
+            disable_fog=DISABLE_FOG,
             random_seed=random_seed,
         )
 
@@ -1478,20 +1485,7 @@ class SC2Client:
     def _neutral_target_features(
         self, feat_screen: np.ndarray | None, feat_minimap: np.ndarray | None
     ) -> dict[str, float]:
-        """``*_enemy_*`` obs values that also count neutral pixels as targets.
-
-        Only the observation vector uses these; reward shaping keeps the true
-        enemy values.
-        """
-        out: dict[str, float] = {}
-        for prefix, feat, screen in (("screen", feat_screen, True), ("minimap", feat_minimap, False)):
-            layer = self._extract_player_relative(feat, screen=screen)
-            if layer is None:
-                continue
-            mask = (layer == 3) | (layer == 4)
-            out[f"{prefix}_enemy_count"] = float(mask.sum())
-            out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = self._centroid(mask)
-        return out
+        return _neutral_target_features(feat_screen, feat_minimap)
 
     def _timestep_to_obs_info(self, timestep: Any, unit_slots: UnitSlots | None = None) -> tuple[np.ndarray, dict]:
         """Convert a PySC2 TimeStep into ``(flat_obs, info)``.
@@ -1506,15 +1500,16 @@ class SC2Client:
 
         feats: dict[str, float] = {}
         feats.update(self._player_features(ob))
+        hidden = self._hidden_own(ob, feat_screen) if self._own_units_on_top else None
         feats.update(self._selected_features(ob))
         self._selected_count = float(feats.get("selected_count", 0.0))
-        feats.update(self._screen_summary_features(feat_screen))
+        feats.update(self._screen_summary_features(feat_screen, hidden))
         feats.update(self._minimap_summary_features(feat_minimap))
         # Ladder preset adds economy/minimap/score/HP/topk/alerts features.
         if self._use_ladder_obs:
             feats.update(self._score_features(ob))
-            feats.update(self._screen_hp_features(feat_screen))
-            feats.update(self._topk_enemy_features(feat_screen))
+            feats.update(self._screen_hp_features(feat_screen, hidden))
+            feats.update(self._topk_enemy_features(feat_screen, hidden))
             feats.update(self._alerts_features(ob))
         # _per_unit_type_features is always needed: info["unit_counts"] drives
         # build-order tracking in SC2Env regardless of obs preset.
@@ -1523,11 +1518,11 @@ class SC2Client:
         self._update_unit_screen_positions(ob)
         # Rich preset adds quadrants, action features, enemy types, etc.
         if self._use_rich_obs:
-            feats.update(self._quadrant_features(feat_screen))
+            feats.update(self._quadrant_features(feat_screen, hidden))
             feats.update(self._available_actions_features(ob))
             feats.update(self._last_action_features())
             feats.update(self._enemy_unit_type_features(ob))
-            feats.update(self._shield_energy_features(feat_screen))
+            feats.update(self._shield_energy_features(feat_screen, hidden))
             feats.update(self._creep_features(feat_minimap))
             feats.update(self._economy_pipeline_features(ob))
             feats.update(self._screen_visibility_features(feat_screen))
@@ -1683,6 +1678,8 @@ class SC2Client:
                 layer = self._extract_named_layer(feat_screen, name)
                 scale = _LAYER_SCALE.get(name, 1.0)
                 if layer is not None:
+                    if hidden is not None:
+                        layer = hidden.draw(name, layer)
                     channels.append((layer / scale).astype(np.float32))
                 else:
                     channels.append(np.zeros((self._screen_size, self._screen_size), dtype=np.float32))
@@ -1714,14 +1711,25 @@ class SC2Client:
     # _timestep_to_obs_info projects onto self._obs_names at the end.
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _hidden_own(ob: Any, feat_screen: np.ndarray | None) -> HiddenOwn | None:
+        """Own-unit pixels of *feat_screen* that another unit is drawn over."""
+        return find_hidden_own(
+            SC2Client._extract_player_relative(feat_screen, screen=True),
+            SC2Client._extract_named_layer(feat_screen, "unit_density"),
+            SC2Client._safe_array(ob, "feature_units"),
+        )
+
     def _player_features(self, ob: Any) -> dict[str, float]:
         return _player_features(ob)
 
     def _selected_features(self, ob: Any) -> dict[str, float]:
         return _selected_features(ob)
 
-    def _screen_summary_features(self, feat_screen: np.ndarray | None) -> dict[str, float]:
-        return _screen_summary_features(feat_screen)
+    def _screen_summary_features(
+        self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None
+    ) -> dict[str, float]:
+        return _screen_summary_features(feat_screen, hidden)
 
     def _minimap_summary_features(self, feat_minimap: np.ndarray | None) -> dict[str, float]:
         out, self._explored_mask = _minimap_summary_features(feat_minimap, self._explored_mask)
@@ -1730,18 +1738,18 @@ class SC2Client:
     def _score_features(self, ob: Any) -> dict[str, float]:
         return _score_features(ob)
 
-    def _screen_hp_features(self, feat_screen: np.ndarray | None) -> dict[str, float]:
-        return _screen_hp_features(feat_screen)
+    def _screen_hp_features(self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
+        return _screen_hp_features(feat_screen, hidden)
 
-    def _topk_enemy_features(self, feat_screen: np.ndarray | None) -> dict[str, float]:
-        return _topk_enemy_features(feat_screen)
+    def _topk_enemy_features(self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
+        return _topk_enemy_features(feat_screen, hidden)
 
     def _per_unit_type_features(self, ob: Any) -> dict[str, float]:
         out, self._unit_type_id_to_name = _per_unit_type_features(ob, self._unit_type_id_to_name)
         return out
 
-    def _quadrant_features(self, feat_screen: np.ndarray | None) -> dict[str, float]:
-        return _quadrant_features(feat_screen)
+    def _quadrant_features(self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
+        return _quadrant_features(feat_screen, hidden)
 
     def _available_actions_features(self, ob: Any) -> dict[str, float]:
         return _available_actions_features(ob)
@@ -1753,8 +1761,10 @@ class SC2Client:
         out, self._unit_type_id_to_name = _enemy_unit_type_features(ob, self._unit_type_id_to_name)
         return out
 
-    def _shield_energy_features(self, feat_screen: np.ndarray | None) -> dict[str, float]:
-        return _shield_energy_features(feat_screen)
+    def _shield_energy_features(
+        self, feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None
+    ) -> dict[str, float]:
+        return _shield_energy_features(feat_screen, hidden)
 
     def _creep_features(self, feat_minimap: np.ndarray | None) -> dict[str, float]:
         return _creep_features(feat_minimap)
@@ -2508,12 +2518,12 @@ class SC2Client:
 # ---------------------------------------------------------------------------
 # Shared, stateless observation extraction (issue #350)
 # ---------------------------------------------------------------------------
-# The functions below are the single implementation of the PySC2-TimeStep →
-# flat-observation projection.  ``SC2Client._timestep_to_obs_info`` delegates
-# its obs-building half to :func:`extract_flat_obs`, and the per-block instance
-# methods on ``SC2Client`` are thin wrappers around the matching free function
-# here.  The offline replay reader (BC, issue #349) imports these directly, so
-# training and behaviour cloning never drift.
+# The functions below are the per-block implementation of the PySC2-TimeStep →
+# flat-observation projection; the instance methods on ``SC2Client`` are thin
+# wrappers around them.  The replay reader (BC) uses :func:`extract_flat_obs`.
+# ``SC2Client._timestep_to_obs_info`` assembles the blocks itself, because which
+# blocks it computes also decides what goes into ``info``;
+# ``tests/test_sc2_replay_live_parity.py`` checks that the two give one vector.
 #
 # Low-level PySC2 accessors (``_safe_array`` / ``_centroid`` / …) remain
 # ``@staticmethod`` on ``SC2Client`` and are reused by reference; cross-step
@@ -2536,6 +2546,14 @@ class _ObsExtractState:
     unit_slots: UnitSlots = field(default_factory=UnitSlots)
     #: Count neutral units as targets (beacon / shard maps).
     neutral_targets: bool = False
+    #: See own_units under another unit (games/sc2/own_units.py).
+    own_units_on_top: bool = True
+
+
+def _self_mask(player_relative: np.ndarray, hidden: HiddenOwn | None) -> np.ndarray:
+    """Pixels of own units.  Those under another unit do not stop being that unit's too."""
+    mask = player_relative == 1
+    return mask if hidden is None else mask | hidden.mask
 
 
 def _player_features(ob: Any) -> dict[str, float]:
@@ -2587,7 +2605,7 @@ def _selected_features(ob: Any) -> dict[str, float]:
     }
 
 
-def _screen_summary_features(feat_screen: np.ndarray | None) -> dict[str, float]:
+def _screen_summary_features(feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
     out = {
         "screen_self_count": 0.0,
         "screen_enemy_count": 0.0,
@@ -2599,7 +2617,7 @@ def _screen_summary_features(feat_screen: np.ndarray | None) -> dict[str, float]
     layer = SC2Client._extract_player_relative(feat_screen, screen=True)
     if layer is None:
         return out
-    self_mask = layer == 1
+    self_mask = _self_mask(layer, hidden)
     enemy_mask = layer == 4
     out["screen_self_count"] = float(self_mask.sum())
     out["screen_enemy_count"] = float(enemy_mask.sum())
@@ -2697,7 +2715,7 @@ def _score_features(ob: Any) -> dict[str, float]:
     return out
 
 
-def _screen_hp_features(feat_screen: np.ndarray | None) -> dict[str, float]:
+def _screen_hp_features(feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
     out = {
         "screen_unit_density_mean": 0.0,
         "screen_self_hp_mean": 0.0,
@@ -2711,16 +2729,17 @@ def _screen_hp_features(feat_screen: np.ndarray | None) -> dict[str, float]:
     hp = SC2Client._extract_named_layer(feat_screen, "unit_hit_points")
     rel = SC2Client._extract_player_relative(feat_screen, screen=True)
     if hp is not None and rel is not None:
-        self_mask = rel == 1
+        self_mask = _self_mask(rel, hidden)
         enemy_mask = rel == 4
         if self_mask.any():
-            out["screen_self_hp_mean"] = float(hp[self_mask].mean())
+            own_hp = hp if hidden is None else hidden.draw("unit_hit_points", hp)
+            out["screen_self_hp_mean"] = float(own_hp[self_mask].mean())
         if enemy_mask.any():
             out["screen_enemy_hp_mean"] = float(hp[enemy_mask].mean())
     return out
 
 
-def _topk_enemy_features(feat_screen: np.ndarray | None) -> dict[str, float]:
+def _topk_enemy_features(feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
     # Counts within radii 8 and 24 of the friendly centroid plus the top-3
     # closest enemies' relative positions and HP ratios.
     out = {"topk_enemy_within_8": 0.0, "topk_enemy_within_24": 0.0}
@@ -2733,7 +2752,7 @@ def _topk_enemy_features(feat_screen: np.ndarray | None) -> dict[str, float]:
     rel = SC2Client._extract_player_relative(feat_screen, screen=True)
     if rel is None:
         return out
-    self_mask = rel == 1
+    self_mask = _self_mask(rel, hidden)
     enemy_mask = rel == 4
     if not self_mask.any() or not enemy_mask.any():
         return out
@@ -2783,7 +2802,7 @@ def _per_unit_type_features(
     return out, unit_type_lookup
 
 
-def _quadrant_features(feat_screen: np.ndarray | None) -> dict[str, float]:
+def _quadrant_features(feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
     out = {
         "screen_self_NE_count": 0.0,
         "screen_self_NW_count": 0.0,
@@ -2799,8 +2818,7 @@ def _quadrant_features(feat_screen: np.ndarray | None) -> dict[str, float]:
         return out
     h, w = rel.shape
     mid_y, mid_x = h // 2, w // 2
-    for tag, value in (("self", 1), ("enemy", 4)):
-        mask = rel == value
+    for tag, mask in (("self", _self_mask(rel, hidden)), ("enemy", rel == 4)):
         ne = mask[:mid_y, mid_x:]
         nw = mask[:mid_y, :mid_x]
         se = mask[mid_y:, mid_x:]
@@ -2861,7 +2879,7 @@ def _enemy_unit_type_features(
     return out, unit_type_lookup
 
 
-def _shield_energy_features(feat_screen: np.ndarray | None) -> dict[str, float]:
+def _shield_energy_features(feat_screen: np.ndarray | None, hidden: HiddenOwn | None = None) -> dict[str, float]:
     out = {
         "screen_self_shield_mean": 0.0,
         "screen_enemy_shield_mean": 0.0,
@@ -2872,16 +2890,19 @@ def _shield_energy_features(feat_screen: np.ndarray | None) -> dict[str, float]:
     rel = SC2Client._extract_player_relative(feat_screen, screen=True)
     if rel is None:
         return out
-    self_mask = rel == 1
+    self_mask = _self_mask(rel, hidden)
     enemy_mask = rel == 4
     shield = SC2Client._extract_named_layer(feat_screen, "unit_shields")
     if shield is not None:
         if self_mask.any():
-            out["screen_self_shield_mean"] = float(shield[self_mask].mean())
+            own_shield = shield if hidden is None else hidden.draw("unit_shields", shield)
+            out["screen_self_shield_mean"] = float(own_shield[self_mask].mean())
         if enemy_mask.any():
             out["screen_enemy_shield_mean"] = float(shield[enemy_mask].mean())
     energy = SC2Client._extract_named_layer(feat_screen, "unit_energy")
     if energy is not None and self_mask.any():
+        if hidden is not None:
+            energy = hidden.draw("unit_energy", energy)
         out["screen_self_energy_mean"] = float(energy[self_mask].mean())
     return out
 
@@ -2948,6 +2969,23 @@ def _weapon_cooldown_features(ob: Any) -> dict[str, float]:
     return out
 
 
+def _neutral_target_features(feat_screen: np.ndarray | None, feat_minimap: np.ndarray | None) -> dict[str, float]:
+    """``*_enemy_*`` obs values that also count neutral pixels as targets.
+
+    Only the observation vector uses these; reward shaping keeps the true
+    enemy values.
+    """
+    out: dict[str, float] = {}
+    for prefix, feat, screen in (("screen", feat_screen, True), ("minimap", feat_minimap, False)):
+        layer = SC2Client._extract_player_relative(feat, screen=screen)
+        if layer is None:
+            continue
+        mask = (layer == 3) | (layer == 4)
+        out[f"{prefix}_enemy_count"] = float(mask.sum())
+        out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = SC2Client._centroid(mask)
+    return out
+
+
 def extract_flat_obs(
     timestep: Any,
     obs_names: tuple[str, ...] | list[str],
@@ -2956,9 +2994,8 @@ def extract_flat_obs(
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Project a PySC2 ``TimeStep`` onto a flat observation vector.
 
-    This is the single source of truth for SC2 observation building, shared
-    by the live :class:`SC2Client` and the offline replay reader (issue #350)
-    so training and behaviour cloning use identical features.
+    The replay reader's observation vector (issue #350), built from the same
+    per-block functions as the live :class:`SC2Client`'s.
 
     Parameters
     ----------
@@ -2971,7 +3008,7 @@ def extract_flat_obs(
     state :
         Optional :class:`_ObsExtractState` carrying cross-step state
         (explored-mask accumulation, last-action one-hot index, unit-type
-        lookup cache).  A fresh state is created when omitted; pass a
+        lookup cache) and whether neutral units count as targets.  A fresh state is created when omitted; pass a
         persistent instance to reproduce the live client's exact,
         history-dependent output.  Mutated in place.
 
@@ -2991,21 +3028,22 @@ def extract_flat_obs(
 
     feats: dict[str, float] = {}
     feats.update(_player_features(ob))
+    hidden = SC2Client._hidden_own(ob, feat_screen) if state.own_units_on_top else None
     feats.update(_selected_features(ob))
-    feats.update(_screen_summary_features(feat_screen))
+    feats.update(_screen_summary_features(feat_screen, hidden))
     minimap_feats, state.explored_mask = _minimap_summary_features(feat_minimap, state.explored_mask)
     feats.update(minimap_feats)
     feats.update(_score_features(ob))
-    feats.update(_screen_hp_features(feat_screen))
-    feats.update(_topk_enemy_features(feat_screen))
+    feats.update(_screen_hp_features(feat_screen, hidden))
+    feats.update(_topk_enemy_features(feat_screen, hidden))
     unit_feats, state.unit_type_lookup = _per_unit_type_features(ob, state.unit_type_lookup)
     feats.update(unit_feats)
-    feats.update(_quadrant_features(feat_screen))
+    feats.update(_quadrant_features(feat_screen, hidden))
     feats.update(_available_actions_features(ob))
     feats.update(_last_action_features(state.last_fn_idx))
     enemy_feats, state.unit_type_lookup = _enemy_unit_type_features(ob, state.unit_type_lookup)
     feats.update(enemy_feats)
-    feats.update(_shield_energy_features(feat_screen))
+    feats.update(_shield_energy_features(feat_screen, hidden))
     feats.update(_creep_features(feat_minimap))
     feats.update(_economy_pipeline_features(ob))
     feats.update(_screen_visibility_features(feat_screen))
@@ -3032,11 +3070,9 @@ def extract_flat_obs(
                 by_selection="own_0_busy" in obs_names,
             )
         )
-        if state.neutral_targets:
-            # As in the live client: this preset's minimap target is the neutral one.
-            layer = SC2Client._extract_player_relative(feat_minimap, screen=False)
-            if layer is not None:
-                feats["minimap_enemy_cx"], feats["minimap_enemy_cy"] = SC2Client._centroid((layer == 3) | (layer == 4))
+
+    if state.neutral_targets:
+        feats.update(_neutral_target_features(feat_screen, feat_minimap))
 
     # Project feature dict → ordered ndarray driven by the active spec.
     flat = np.array(

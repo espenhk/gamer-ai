@@ -11,7 +11,7 @@ python -m framework.compare_eval a.jsonl b.jsonl [--out comparison.json] [--thre
 ```
 
 A file is either the JSON lines of [`games.sc2.benchmark score --seeds`](../games/sc2/README.md#seeded-evaluation-and-paired-comparison)
-or the `results/eval_*.json` of `main.py <experiment> --eval` (CarRacing and the other seeded-eval games). The score
+or the `results/eval_*.json` of `main.py <experiment> --eval` (CarRacing, Atari and the other seeded-eval games). The score
 compared is `score`, else `standard_score`; never the shaped `reward` unless `--score-key reward` asks for it.
 
 Episodes are matched by seed. The JSON (printed, and written with `--out`, never overwriting) holds both means and

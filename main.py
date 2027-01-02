@@ -153,7 +153,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
             "Loads the saved policy from the experiment and runs it for "
             "--num-episodes episodes, reporting aggregate statistics.  "
             "For Atari, opens a human-visible game window automatically.  "
-            "car_racing and the Gymnasium games play a fixed list of held-out seeds "
+            "Atari, car_racing and the Gymnasium games play a fixed list of held-out seeds "
             "and write the results to a JSON file.  TMNF drives the saved policy "
             "with episode recording on and writes laps, results and a race trace "
             "into a new eval_laps/ folder.  No weight updates occur."
@@ -230,7 +230,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help=(
             "Which SB3 model --eval loads: 'final' (default, the last resume checkpoint) or "
             "'best' (saved at the best single training episode), or 'mean' for the CMA-ES search "
-            "mean instead of its champion.  tmnf / car_racing / gym_* only."
+            "mean instead of its champion.  tmnf / atari / car_racing / gym_* only."
         ),
     )
     parser.add_argument(
@@ -238,7 +238,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help=(
-            "JSON file for --eval results (tmnf / car_racing / gym_*; default "
+            "JSON file for --eval results (tmnf / atari / car_racing / gym_*; default "
             "<experiment>/results/eval_<model>.json, for tmnf in its eval_laps/ folder)."
         ),
     )
@@ -495,6 +495,13 @@ def _run_one(adapter, args: argparse.Namespace) -> None:
         else:
             logger.warning("--render is only supported for Atari; flag ignored for game %r", adapter.name)
 
+    if adapter.name == "sc2" and not args.re_initialize:
+        from games.sc2.replay_bc import stale_clone_warning
+
+        stale = stale_clone_warning(experiment_dir)
+        if stale:
+            logger.warning(stale)
+
     with _decorated_reward_cfg(adapter, reward_cfg_file, p, found.track) as (env_reward_cfg_file, commit):
         game_spec = adapter.build_game_spec(
             found.name,
@@ -606,18 +613,21 @@ def _run_bc(adapter, args: argparse.Namespace) -> None:
         check_movable(weights_file)  # the saved policy is moved aside before BC saves
     except DiscardError as exc:
         raise SystemExit(str(exc)) from exc
-    if found.params is not None and not args.re_initialize:
+    sc2_target = None
+    if adapter.name == "sc2":
+        sc2_target = _sc2_bc_target(adapter, args, experiment_dir, found.params)
+    elif found.params is not None and not args.re_initialize:
         target = getattr(args, "bc_target", None) or found.params.get("bc_target")
         _check_bc_target(adapter, args, experiment_dir, found.params, target)
     # Some games (e.g. TMNF) build an env during BC and need reward_config.yaml too.
     p, reward_cfg_file = _open_experiment(adapter, found, reward_required=False)
 
-    obs_spec = _build_bc_obs_spec(args.game, p)
+    obs_spec = _build_bc_obs_spec(args.game, p, found.track)
 
     # CLI flags override config; config overrides BCAdapter default.
     replay_dir = getattr(args, "replay_dir", None) or p.get("bc_replay_dir")
     race = getattr(args, "bc_race", None) or p.get("bc_race", "any")
-    target = getattr(args, "bc_target", None) or p.get("bc_target", bc_adapter.default_target)
+    target = sc2_target or getattr(args, "bc_target", None) or p.get("bc_target", bc_adapter.default_target)
 
     # SC2-specific: --bc-player overrides bc_player_id in the training params
     # the BCAdapter will read.  Other games can ignore the key.
@@ -706,7 +716,45 @@ def _check_bc_target(adapter, args, experiment_dir: str, p: dict, target: str | 
     )
 
 
-def _build_bc_obs_spec(game: str, training_params: dict):
+def _sc2_bc_target(adapter, args, experiment_dir: str, p: dict | None) -> str:
+    """The SC2 clone target, refused unless the experiment's own ``policy_type`` can load it (issue #645).
+
+    *p* is None for a new experiment, which gets the master config.  Writes nothing.
+    """
+    from grid_search import _BC_COMPATIBLE_POLICY_TYPES
+
+    params_file = os.path.join(experiment_dir, "training_params.yaml")
+    if p is None:
+        params_file = os.path.join(adapter.config_dir, "training_params.yaml")
+        with open(params_file) as f:
+            p = yaml.safe_load(f)
+    policy_type = p.get("policy_type", "sc2_genetic")
+    flag = getattr(args, "bc_target", None)
+    target = flag or p.get("bc_target") or policy_type
+    if target not in adapter.bc.supported_targets:
+        if target != policy_type:
+            return target  # framework.bc.run refuses an unknown target by name
+        raise SystemExit(
+            f"--bc cannot clone into policy_type {policy_type!r} ({params_file}). Set policy_type to one of "
+            f"{', '.join(adapter.bc.supported_targets)}."
+        )
+    if policy_type in _BC_COMPATIBLE_POLICY_TYPES[target]:
+        return target
+    source = "--bc-target" if flag else f"bc_target in {params_file}"
+    usable = [t for t in adapter.bc.supported_targets if policy_type in _BC_COMPATIBLE_POLICY_TYPES[t]]
+    other = (
+        f"leave bc_target empty in that file, or set it to {' or '.join(usable)}"
+        if usable
+        else "use a policy_type that behaviour cloning supports"
+    )
+    raise SystemExit(
+        f"--bc would write a {target!r} policy, which the {policy_type!r} run in {experiment_dir} cannot load "
+        f"(the target is from {source}). To clone into {target!r}, set policy_type: {target} in {params_file}; "
+        f"else {other}."
+    )
+
+
+def _build_bc_obs_spec(game: str, training_params: dict, track: str | None = None):
     """Build the active observation spec for a BC run.
 
     Each game decides its own obs_spec wiring.  The CLI asks the game
@@ -715,7 +763,7 @@ def _build_bc_obs_spec(game: str, training_params: dict):
     if game == "sc2":
         from games.sc2.adapter import _get_obs_spec
 
-        map_name = training_params.get("map_name", "MoveToBeacon")
+        map_name = track or training_params.get("map_name", "MoveToBeacon")
         preset = training_params.get("obs_spec_preset")
         enable_belief = training_params.get("enable_belief", False)
         return _get_obs_spec(map_name, preset, enable_belief)

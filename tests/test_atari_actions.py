@@ -466,7 +466,7 @@ def test_warm_start_accepts_an_old_row_policy_source(tmp_path):
 
 @pytest.mark.parametrize(("policy_type", "refused"), [("genetic", True), ("neural_dqn", False)])
 def test_eval_applies_the_same_check_and_mapping(policy_type, refused, tmp_path, monkeypatch):
-    import games.atari.env as atari_env
+    import games.atari.adapter as atari_adapter
     from framework.obs_fingerprint import write_obs_fingerprint
     from games.atari.adapter import AtariAdapter
     from games.atari.eval import eval_atari
@@ -479,7 +479,7 @@ def test_eval_applies_the_same_check_and_mapping(policy_type, refused, tmp_path,
     construct(spec, params, policy_type).save(spec.weights_file)
     write_obs_fingerprint(spec.weights_file, ATARI_OBS_SPEC)  # untagged, as main wrote it
     make_env = mock.Mock(side_effect=KeyboardInterrupt("env built"))
-    monkeypatch.setattr(atari_env, "make_env", make_env)
+    monkeypatch.setattr(atari_adapter, "make_env", make_env)
     args = SimpleNamespace(track=None, num_episodes=1)
     if refused:
         with pytest.raises(ValueError, match="would not behave as trained"):
@@ -498,7 +498,7 @@ def test_eval_applies_the_same_check_and_mapping(policy_type, refused, tmp_path,
 
 @_needs_ale
 def test_trained_score_head_champion_reloads_and_evaluates(tmp_path, monkeypatch):
-    import games.atari.env as atari_env
+    import games.atari.adapter as atari_adapter
     from games.atari.adapter import AtariAdapter
     from games.atari.eval import eval_atari
 
@@ -521,8 +521,8 @@ def test_trained_score_head_champion_reloads_and_evaluates(tmp_path, monkeypatch
         seen.update(kwargs)
         raise KeyboardInterrupt("env built")
 
-    monkeypatch.setattr(atari_env, "make_env", _make)
-    monkeypatch.setattr(atari_env, "legal_action_count", lambda _: 6)
+    monkeypatch.setattr(atari_adapter, "make_env", _make)
+    monkeypatch.setattr(atari_adapter, "legal_action_count", lambda _: 6)
     with pytest.raises(KeyboardInterrupt):
         eval_atari("x", SimpleNamespace(track=None, num_episodes=1))
     assert seen["centre_obs"] is True and seen["row_actions"] is False

@@ -74,7 +74,7 @@ class SC2BCAdapter:
             obs_spec=obs_spec,
             player_id=player_id,
             race=race,
-            step_mul=training_params.get("bc_step_mul", training_params.get("step_mul", 1)),
+            step_mul=training_params.get("bc_step_mul") or training_params.get("step_mul", 1),
             screen_size=training_params.get("screen_size", 64),
             minimap_size=training_params.get("minimap_size", 64),
             max_replays=max_replays,
@@ -91,6 +91,8 @@ class SC2BCAdapter:
         """Per-game summary stats: fn_idx histogram + replay-counting fields."""
         import numpy as np
 
+        from games.sc2.replay_bc import REPLAY_EXTRACTION_VERSION
+
         fn_idx_all = dataset["actions"][:, 0].astype(int)
         unique_fns, counts = np.unique(fn_idx_all, return_counts=True)
         fn_histogram = {int(k): int(v) for k, v in zip(unique_fns, counts)}
@@ -100,6 +102,7 @@ class SC2BCAdapter:
             "n_replays_skipped_race": int(meta.get("n_replays_skipped_race", 0)),
             "n_actions_unreversible": int(meta.get("n_actions_unreversible", 0)),
             "fn_idx_histogram": fn_histogram,
+            "replay_extraction": REPLAY_EXTRACTION_VERSION,
             # Preserve the resolved type ("winner" / 1 / 2) so consumers that
             # distinguish "1" from 1 see the same value as the legacy summary.
             "bc_player_id": _resolve_player_id(training_params),

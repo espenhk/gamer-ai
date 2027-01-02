@@ -75,6 +75,19 @@ refused, and so is a saved policy whose record cannot be read
 scale that is not a positive number counts as unreadable. The rest of this
 section is what happens otherwise.
 
+## Changing how a feature is computed
+
+A change that keeps names and scales (what a feature counts, say) is invisible in the record, so the game gives the
+new computation a versioned name in `ObsSpec(dims, behaviours=("own_units_on_top_v1",))` (StarCraft II does). The
+record lists the names; a saved policy is continued with those it was recorded with (none for one saved before), and a
+run that starts over gets the current ones. A source of other behaviours is refused as a `warm_start_from` source; a
+BC warm start is run with the clone's. The env computes the features, so the game also sets
+`GameSpec.env_factory_for(obs_spec)`, which returns the env factory for those behaviours
+(used only when they differ from `GameSpec.obs_spec`'s)
+(`obs_spec_as_trained` and `recorded_behaviours` in `framework/obs_fingerprint.py`).
+
+## Loading under another scale
+
 For `--eval`, only the path in `framework/evaluate.py` applies
 `former_obs_scales`. `games/tmnf/eval.py`, `games/atari/eval.py` and
 `games/sc2/play.py` load saved policies without it, so one of those games must

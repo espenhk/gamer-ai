@@ -178,7 +178,7 @@ class _AtariEnv:
         self.actions: list[int] = []
         self._steps = 0
 
-    def reset(self):
+    def reset(self, *, seed=None):
         self._steps = 0
         return self.obs, {}
 
@@ -220,7 +220,7 @@ class TestAtariEval(unittest.TestCase):
                 args = SimpleNamespace(track=None, num_episodes=10)
                 with (
                     patch.object(AtariAdapter, "experiment_dir", return_value=d),
-                    patch("games.atari.env.make_env", return_value=env),
+                    patch("games.atari.adapter.make_env", return_value=env),
                     patch("sys.stdout", new_callable=io.StringIO) as out,
                 ):
                     eval_atari("x", args)

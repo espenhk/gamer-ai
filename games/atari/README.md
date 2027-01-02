@@ -136,17 +136,22 @@ Results saved to `experiments/atari/genetic/Pong-v5/pong_genetic/results/`.
 
 ### Watch the champion play (eval mode)
 
-Load the best saved weights and watch the agent play rendered in real time — no weight updates. DQN and Q-table champions play greedily (epsilon 0, no UCB bonus), whatever `epsilon` they were saved with; `reinforce` champions still sample. The header's `Actions:` line says which.
+Load the saved policy and watch the agent play rendered in real time — no weight updates. DQN and Q-table champions play greedily (epsilon 0, no UCB bonus), whatever `epsilon` they were saved with; `reinforce` champions still sample. The header's `Actions:` line says which.
 
 Q-table policies (`epsilon_greedy`, `ucb_q`) form a state by binning each RAM byte: with the default `n_bins: 4`, whether it is below 128 or not ([How states are formed](../../docs/policies/hyperparameters.md#how-states-are-formed)). 5,000 steps of random play gave 210 states on `Breakout-v5`, 226 on `Pong-v5` and about 2,200 on `SpaceInvaders-v5`. A state that training never visited plays action 0 (NOOP); how often that happens depends on the game, `n_bins` and the amount of training. Q-tables saved before this binning are refused. The `Unseen states:` line after the results gives the share of such steps. Greedy play can also stall: in Breakout a champion whose row never picks FIRE after a lost ball waits until the episode's step limit.
 
 ```bash
 python main.py pong_genetic --game atari --eval
 python main.py pong_genetic --game atari --eval --num-episodes 5
+python main.py pong_ppo --game atari --eval --eval-model best               # SB3: final (default) or best
 python main.py experiments/atari/neural_dqn/Pong-v5/<name> --game atari --eval   # by directory
 ```
 
 The name or directory may be of any `policy_type` (see "Naming an experiment" in the root README).
+
+- **Which saved file.** SB3 policies (`ppo`, `a2c`, `qr_dqn`, ...) load the `final` model (the last resume checkpoint) or, with `--eval-model best`, the one saved at the best training episode; their actions are deterministic. The others load their champion; `cmaes` also takes `--eval-model mean`. With no saved file, `--eval` exits and says so.
+- **Episodes** (default 1) are played on the fixed held-out seeds that `car_racing` and the Gymnasium games use, so a second run repeats the first (`reinforce` still samples its actions, from a generator that `--eval` seeds) and two experiments play the same games. A training `policy_params.seed` in that range (1,000,000,000 to 1,000,009,999) is rejected, by training, resuming and `--eval`.
+- **Output:** the printed score is the un-clipped native game score, and `results/eval_<final|best|champion|mean>.json` (or `--eval-output PATH`) holds the per-episode rows and `settings` (game and episode step cap). Pair two with `python -m framework.compare_eval a/results/eval_final.json b/results/eval_final.json` ([paired comparison](../../docs/analytics.md#paired-comparison-frameworkcompare_eval)); it needs at least 2 episodes. Nothing else in the experiment is written, and an interrupted evaluation writes no file.
 
 ### Grid search
 

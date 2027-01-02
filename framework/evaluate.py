@@ -11,7 +11,10 @@ it either resets without a seed (OS entropy) or, for SB3 with
 ``policy_params.seed``, from that seed's stream, and :func:`check_training_seed`
 rejects a training seed inside the reserved range.
 
-SC2 and Atari have their own evaluation modes.
+SC2 and Atari have their own evaluation modes.  Atari's (``games/atari/eval.py``)
+opens a game window and also loads the Q-learning, REINFORCE and LSTM champions,
+but loads SB3 models, plays held-out seeds and writes its results file with the
+functions here.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import dataclasses
 import json
 import logging
 import os
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -30,6 +34,9 @@ from framework.fsio import atomic_path
 logger = logging.getLogger(__name__)
 
 SEEDED_EVAL_GAMES: tuple[str, ...] = ("car_racing", "gym_classic", "gym_mujoco")
+
+#: Games whose ``--eval`` plays the held-out seeds, so training may not use them.
+_HELD_OUT_SEED_GAMES: tuple[str, ...] = (*SEEDED_EVAL_GAMES, "atari")
 
 HELD_OUT_SEED_BASE = 1_000_000_000
 #: Size of the reserved range, and so the most episodes one evaluation can play.
@@ -48,9 +55,9 @@ def held_out_seeds(n: int) -> list[int]:
 
 
 def check_training_seed(game_name: str, policy_params: dict | None) -> None:
-    """Raise if a seeded-eval game is asked to train on a held-out seed."""
+    """Raise if a game with held-out evaluation seeds is asked to train on a held-out seed."""
     seed = (policy_params or {}).get("seed")
-    if game_name not in SEEDED_EVAL_GAMES or seed is None:
+    if game_name not in _HELD_OUT_SEED_GAMES or seed is None:
         return
     if HELD_OUT_SEED_BASE <= int(seed) < HELD_OUT_SEED_BASE + HELD_OUT_SEED_COUNT:
         raise ValueError(
@@ -104,7 +111,7 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
     """
     from framework.obs_fingerprint import check_io_encoding, check_obs_fingerprint
     from framework.policies import POLICY_REGISTRY, start_evaluation
-    from framework.sb3_policies import _SB3Policy
+    from framework.sb3_policies import _checkpoint_zip_path, _model_zip_path, _SB3Policy
     from framework.training import _make_policy, _mean_weights_path
 
     weights_file = game_spec.weights_file
@@ -112,7 +119,10 @@ def load_saved_policy(game_spec: Any, policy_type: str, policy_params: dict, mod
     if cls is None:
         raise ValueError(f"Unknown policy_type {policy_type!r}")
     io_encoding = getattr(game_spec, "io_encoding", None)
-    if io_encoding is not None:
+
+    # An experiment with nothing saved has no record either: say "no model", not "wrong encoding".
+    saved = (weights_file, _checkpoint_zip_path(weights_file), _model_zip_path(weights_file))
+    if io_encoding is not None and any(os.path.exists(path) for path in saved):
         check_io_encoding(weights_file, io_encoding)
 
     policy: Any
@@ -212,11 +222,18 @@ def summarise(rows: list[dict], solved_score: float | None = None, setting_note:
     return summary
 
 
-def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int], settings: dict | None = None) -> list[dict]:
+def evaluate_policy(
+    game_spec: Any,
+    policy: Any,
+    seeds: list[int],
+    settings: dict | None = None,
+    on_row: Callable[[dict], None] | None = None,
+) -> list[dict]:
     """Play one episode per seed in a fresh env from *game_spec*.
 
     *settings*, if given, gets the env's step cap: ``max_episode_steps``, what the
-    experiment's length keys resolve to.
+    experiment's length keys resolve to.  *on_row* is called with each episode's row
+    as it finishes.
     """
     env = game_spec.make_env_fn()
     try:
@@ -232,6 +249,8 @@ def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int], settings: dic
         rows = []
         for i, seed in enumerate(seeds):
             rows.append(_run_episode(env, policy, seed))
+            if on_row is not None:
+                on_row(rows[-1])
             logger.info(
                 "[eval] %d/%d seed=%d  %s",
                 i + 1,
@@ -246,10 +265,49 @@ def evaluate_policy(game_spec: Any, policy: Any, seeds: list[int], settings: dic
         env.close()
 
 
+def write_eval_result(
+    adapter: Any,
+    experiment_dir: str,
+    params: dict,
+    loaded: dict,
+    settings: dict,
+    rows: list[dict],
+    output: str | None = None,
+) -> dict:
+    """Write the ``--eval`` results JSON that ``framework.compare_eval`` reads; return it.
+
+    *output* defaults to ``<experiment_dir>/results/eval_<model>.json``.
+    """
+    from framework.version import code_version
+
+    result = {
+        "game": adapter.name,
+        "experiment_dir": experiment_dir,
+        "policy_type": params.get("policy_type", "hill_climbing"),
+        **loaded,
+        "code_version": code_version(),
+        "settings": settings,
+        "first_seed": rows[0]["seed"],
+        "summary": summarise(
+            rows,
+            getattr(adapter, "eval_solved_score", None),
+            getattr(adapter, "eval_setting_note", lambda _: None)(params),
+        ),
+        "episodes": rows,
+    }
+    output = output or os.path.join(experiment_dir, "results", f"eval_{loaded['model']}.json")
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    with atomic_path(output) as tmp, open(tmp, "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=2)
+        f.write("\n")
+    print(json.dumps({k: v for k, v in result.items() if k != "episodes"}, indent=2))
+    print(f"Wrote {output}")
+    return result
+
+
 def eval_saved_policy(adapter: Any, args: Any) -> dict:
     """``main.py --eval`` for :data:`SEEDED_EVAL_GAMES`; returns what it wrote."""
     from framework.obs_fingerprint import obs_spec_as_trained
-    from framework.version import code_version
 
     try:
         found = find_experiment(adapter, args.experiment, args.track, must_exist=True)
@@ -274,8 +332,11 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
         check_training_seed(adapter.name, policy_params)
         seeds = held_out_seeds(args.num_episodes or DEFAULT_EVAL_EPISODES)
         former = getattr(game_spec, "former_obs_scales", None)
-        if former:
-            spec = obs_spec_as_trained(game_spec.weights_file, game_spec.obs_spec, former)
+        spec = obs_spec_as_trained(game_spec.weights_file, game_spec.obs_spec, former)
+        if spec is not game_spec.obs_spec:
+            env_factory_for = getattr(game_spec, "env_factory_for", None)
+            if env_factory_for is not None and spec.behaviours != game_spec.obs_spec.behaviours:
+                game_spec = dataclasses.replace(game_spec, make_env_fn=env_factory_for(spec))
             game_spec = dataclasses.replace(game_spec, obs_spec=spec)
         policy, loaded = load_saved_policy(game_spec, policy_type, policy_params, args.eval_model)
     except (ValueError, FileNotFoundError) as exc:
@@ -284,26 +345,4 @@ def eval_saved_policy(adapter: Any, args: Any) -> dict:
     # What framework.compare_eval checks before pairing two files.
     settings = {"track": game_spec.track}
     rows = evaluate_policy(game_spec, policy, seeds, settings)
-    result = {
-        "game": adapter.name,
-        "experiment_dir": experiment_dir,
-        "policy_type": policy_type,
-        **loaded,
-        "code_version": code_version(),
-        "settings": settings,
-        "first_seed": seeds[0],
-        "summary": summarise(
-            rows,
-            getattr(adapter, "eval_solved_score", None),
-            getattr(adapter, "eval_setting_note", lambda _: None)(p),
-        ),
-        "episodes": rows,
-    }
-    output = args.eval_output or os.path.join(experiment_dir, "results", f"eval_{loaded['model']}.json")
-    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
-    with atomic_path(output) as tmp, open(tmp, "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=2)
-        f.write("\n")
-    print(json.dumps({k: v for k, v in result.items() if k != "episodes"}, indent=2))
-    print(f"Wrote {output}")
-    return result
+    return write_eval_result(adapter, experiment_dir, p, loaded, settings, rows, args.eval_output)

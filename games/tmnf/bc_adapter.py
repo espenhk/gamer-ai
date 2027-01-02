@@ -243,6 +243,11 @@ def fit_weighted_linear(obs_matrix, act_matrix, obs_spec: ObsSpec):
     :class:`games.tmnf.policies.WeightedLinearPolicy`."""
     from games.tmnf.policies import WeightedLinearPolicy
 
+    if obs_matrix.shape[1] != obs_spec.dim:
+        raise ValueError(
+            f"TMNF BC: the demonstrations have {obs_matrix.shape[1]} observation features, but the experiment's "
+            f"observation has {obs_spec.dim} (n_lidar_rays, n_lookahead_points, lookahead_step_spacing)."
+        )
     scales = obs_spec.scales.astype(float)
     norm_obs = obs_matrix / scales[np.newaxis, :]
     w_steer, *_ = np.linalg.lstsq(norm_obs, act_matrix[:, 0], rcond=None)
@@ -257,6 +262,7 @@ def fit_weighted_linear(obs_matrix, act_matrix, obs_spec: ObsSpec):
             "brake_weights": {name: float(w_brake[i]) for i, name in enumerate(names)},
         },
         n_lidar_rays=n_lidar,
+        obs_spec=obs_spec,
     )
 
 
@@ -299,6 +305,7 @@ def _make_tmnf_env(training_params: dict):
         )
 
     from games.tmnf.env import make_env  # deferred — needs TMInterface
+    from games.tmnf.obs_spec import lookahead_steps_from_params
 
     n_lidar_rays = training_params.get("n_lidar_rays", 0)
     return make_env(
@@ -307,6 +314,7 @@ def _make_tmnf_env(training_params: dict):
         speed=training_params.get("speed", 1.0),
         in_game_episode_s=training_params.get("in_game_episode_s", 30.0),
         n_lidar_rays=n_lidar_rays,
+        lookahead_steps=lookahead_steps_from_params(training_params),
         decision_offset_pct=training_params.get("decision_offset_pct", 0.75),
         action_window_ticks=training_params.get("action_window_ticks", 1),
         track_best_lap=False,  # the demonstrator's laps are not the saved policy's

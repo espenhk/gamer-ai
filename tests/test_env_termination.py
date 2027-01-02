@@ -258,7 +258,6 @@ class TestDefaultCuriosityOff(unittest.TestCase):
         with (
             patch("games.tmnf.env.RLClient"),
             patch("games.tmnf.env.TMInterface"),
-            patch.object(TMNFEnv, "_run_iface_loop"),
         ):
             return TMNFEnv(reward_config=RewardConfig(**data))
 
@@ -433,7 +432,6 @@ class TestDefaultPaths(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch("games.tmnf.env.RLClient") as client_cls,
             patch("games.tmnf.env.TMInterface"),
-            patch.object(TMNFEnv, "_run_iface_loop"),
         ):
             os.chdir(tmp)
             try:

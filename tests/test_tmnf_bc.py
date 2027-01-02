@@ -456,3 +456,87 @@ def test_run_config_from_training_params_ignores_do_pretrain():
         }
     )
     assert not hasattr(cfg, "do_pretrain")
+
+
+# ---------------------------------------------------------------------------
+# Configured lookahead (issue #630)
+# ---------------------------------------------------------------------------
+
+_LOOKAHEAD_PARAMS = {"n_lookahead_points": 5, "lookahead_step_spacing": 8, "n_lidar_rays": 2}
+
+
+def _training_obs_spec(training_params: dict, tmp_path) -> ObsSpec:
+    from games.tmnf.adapter import TMNFAdapter
+
+    game = TMNFAdapter().build_game_spec(
+        experiment_name="x",
+        experiment_dir=str(tmp_path),
+        weights_file=str(tmp_path / "policy_weights.yaml"),
+        reward_cfg_file=str(tmp_path / "reward_config.yaml"),
+        training_params={"speed": 1.0, "in_game_episode_s": 10.0, **training_params},
+        track_override="a03",
+    )
+    return game.obs_spec
+
+
+def _run_lookahead_bc(training_params: dict, tmp_path):
+    """``--bc`` with the env factory replaced by one whose observation has the
+    size the real env would have for the ``lookahead_steps`` it is given."""
+    import sys
+    import types
+
+    from games.tmnf.obs_spec import LOOKAHEAD_STEPS, build_tmnf_obs_spec_from_steps
+    from main import _build_bc_obs_spec
+
+    def make_env(*, lookahead_steps=None, n_lidar_rays=0, **_):
+        dim = build_tmnf_obs_spec_from_steps(lookahead_steps or LOOKAHEAD_STEPS).dim + n_lidar_rays
+        return _FakeTMNFEnv(obs_dim=dim, ep_steps=50)
+
+    env_module = types.ModuleType("games.tmnf.env")
+    env_module.make_env = make_env
+    p = {**training_params, "bc_n_demo_laps": 1, "_bc_experiment_dir": str(tmp_path)}
+    with patch.dict(sys.modules, {"games.tmnf.env": env_module}):
+        fw_run(
+            TMNFBCAdapter(),
+            None,
+            tmp_path,
+            obs_spec=_build_bc_obs_spec("tmnf", p),
+            target="hill_climbing",
+            training_params=p,
+        )
+
+
+@pytest.mark.parametrize("params", [{}, _LOOKAHEAD_PARAMS])
+def test_bc_clone_has_the_training_runs_observation(params, tmp_path, caplog):
+    from framework.obs_fingerprint import check_obs_fingerprint, obs_fingerprint_diffs
+    from framework.policies import WeightedLinearPolicy
+
+    _run_lookahead_bc(params, tmp_path)
+    weights = tmp_path / "policy_weights.yaml"
+    spec = _training_obs_spec(params, tmp_path)
+    assert spec.dim == (15 + 2 * 5 + 2 if params else 21)
+    assert obs_fingerprint_diffs(str(weights), spec) == []
+
+    caplog.set_level("INFO")
+    check_obs_fingerprint(str(weights), spec)
+    policy = WeightedLinearPolicy(spec, ["steer", "accel", "brake"], str(weights))
+    assert list(policy.to_cfg()["steer_weights"]) == spec.names
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_bc_clone_of_another_lookahead_is_not_loaded_silently(tmp_path, caplog):
+    from framework.obs_fingerprint import check_obs_fingerprint, obs_fingerprint_diffs
+
+    _run_lookahead_bc(_LOOKAHEAD_PARAMS, tmp_path)
+    spec = _training_obs_spec({**_LOOKAHEAD_PARAMS, "lookahead_step_spacing": 9}, tmp_path)
+    check_obs_fingerprint(str(tmp_path / "policy_weights.yaml"), spec)
+    assert "lookahead_9_lat: added" in caplog.text
+    assert "will not behave as trained" in caplog.text
+    assert "lookahead_8_lat: removed" in obs_fingerprint_diffs(str(tmp_path / "policy_weights.yaml"), spec)
+
+
+def test_fit_rejects_demos_of_another_observation():
+    from games.tmnf.obs_spec import TMNF_OBS_SPEC
+
+    with pytest.raises(ValueError, match="n_lookahead_points"):
+        fit_weighted_linear(np.zeros((4, 25)), np.zeros((4, 3)), TMNF_OBS_SPEC)

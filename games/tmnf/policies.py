@@ -21,6 +21,7 @@ from framework.cmaes import LinearCMAESPolicy as CMAESPolicy  # noqa: F401 — r
 from framework.dqn import NeuralDQNPolicy  # noqa: F401 — re-export
 from framework.fsio import atomic_path
 from framework.lstm import LSTMCoreEvolutionPolicy as LSTMEvolutionPolicy  # noqa: F401 — re-export
+from framework.obs_spec import ObsSpec
 from framework.policies import (
     DEFAULT_N_BINS,
     _discretize_obs,  # noqa: F401 — re-exported for test helpers
@@ -82,8 +83,9 @@ class WeightedLinearPolicy(_FrameworkWLP):
     def get_obs_scales(cls, n_lidar_rays: int = 0) -> np.ndarray:
         return obs_scales_with_lidar(n_lidar_rays)
 
-    def __init__(self, weights_file: str, n_lidar_rays: int = 0) -> None:
-        self._obs_spec = TMNF_OBS_SPEC.with_lidar(n_lidar_rays)
+    def __init__(self, weights_file: str, n_lidar_rays: int = 0, obs_spec: ObsSpec | None = None) -> None:
+        """*obs_spec* (LIDAR included) replaces the default 3-point lookahead one."""
+        self._obs_spec = obs_spec if obs_spec is not None else TMNF_OBS_SPEC.with_lidar(n_lidar_rays)
         self._head_names = _HEAD_NAMES
         self._weights_file = weights_file
         cfg = self._tmnf_load_or_init()
@@ -91,9 +93,19 @@ class WeightedLinearPolicy(_FrameworkWLP):
         logger.info("[WeightedLinearPolicy] loaded weights from %s", weights_file)
 
     @classmethod
-    def from_cfg(cls, cfg: dict, n_lidar_rays: int = 0, head_names: list[str] | None = None) -> WeightedLinearPolicy:
-        """Create a policy from a weights dict (not backed by a file)."""
-        obs_spec = TMNF_OBS_SPEC.with_lidar(n_lidar_rays)
+    def from_cfg(
+        cls,
+        cfg: dict,
+        n_lidar_rays: int = 0,
+        head_names: list[str] | None = None,
+        obs_spec: ObsSpec | None = None,
+    ) -> WeightedLinearPolicy:
+        """Create a policy from a weights dict (not backed by a file).
+
+        *obs_spec* (LIDAR included) replaces the default 3-point lookahead one.
+        """
+        if obs_spec is None:
+            obs_spec = TMNF_OBS_SPEC.with_lidar(n_lidar_rays)
         normalized = _normalize_weight_cfg(cfg, obs_spec.names)
         obj = object.__new__(cls)
         obj._weights_file = None

@@ -41,14 +41,14 @@ in_chroot() {
 }
 
 # Run Windows Python under Wine. It needs a valid stdin and a piped stdout.
-# The run budget (framework/run_budget.py) is passed on, and nothing else: the
-# variables end up on a command line.
+# The run budget (framework/run_budget.py) and the connect wait are passed on, and
+# nothing else: the variables end up on a command line.
 # OMP_NUM_THREADS: one by default, because the game needs the other cores; with
 # torch's own default (4 on 4 CPUs) SAC fell several times further behind.
 # Not set for the game itself.
 win_python() {
     local name vars=("OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}")
-    for name in GAMER_AI_PROGRESS_FILE GAMER_AI_DEADLINE GAMER_AI_STOP_AT GAMER_AI_FLUSH_S; do
+    for name in GAMER_AI_PROGRESS_FILE GAMER_AI_DEADLINE GAMER_AI_STOP_AT GAMER_AI_FLUSH_S TMNF_CONNECT_TIMEOUT_S; do
         [ -z "${!name+set}" ] || vars+=("$name=${!name}")
     done
     in_chroot env "${vars[@]}" bash -o pipefail -c \
@@ -141,6 +141,11 @@ game_running() {
 click() {
     in_chroot xdotool mousemove "$(($1 - 4))" "$2" sleep 0.3 mousemove "$1" "$2" sleep 0.7 \
         mousedown 1 sleep 0.3 mouseup 1 >/dev/null 2>&1 || true
+}
+
+# Ends the map intro. Held down for a moment: the game polls the keyboard once a frame.
+press_return() {
+    in_chroot xdotool keydown Return sleep 0.5 keyup Return >/dev/null 2>&1 || true
 }
 
 # Save what is on the virtual display to $TMNF_ROOT/failure.png, for diagnosis.

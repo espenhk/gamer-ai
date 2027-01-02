@@ -107,6 +107,9 @@ masters):
 | `TMNF_ROOT` | `/opt/tmnf-headless` | where the chroot and downloads live |
 | `TMNF_DISPLAY` | `:77` | X display for Xvfb |
 | `OMP_NUM_THREADS` | `1` | torch and BLAS threads in the command |
+| `TMNF_LOAD_TIMEOUT` | `180` | seconds each launch attempt has to reach a running race |
+| `TMNF_LOAD_ATTEMPTS` | `5` | launch attempts before `run.sh` gives up |
+| `TMNF_CONNECT_TIMEOUT_S` | `120` | seconds the command waits for TMInterface, over all its connection attempts (also read on Windows) |
 | `TMNF_CA_BUNDLE` | `$SSL_CERT_FILE` | extra CA certificate for TLS-intercepting proxies (`install.sh`) |
 
 A game that exits or freezes during a run ends `run.sh` with a non-zero status;
@@ -114,9 +117,29 @@ a freeze takes about three minutes to detect. `run.sh` itself does not restart
 it. SIGINT or SIGTERM to `run.sh` during a run interrupts the command as Ctrl+C
 would, so that it can save, before the game is shut down.
 
-Loading the track can hang on all five attempts, mostly seen with a busy machine
-or a second game instance. `run.sh` then fails without having run the command:
-start it again (`long_run.py` relaunches by itself).
+**How a launch ends.** Each attempt ends in one of two states within
+`TMNF_LOAD_TIMEOUT` (plus a minute for a hung Wine): a race whose clock has
+advanced by a second, or a logged failure that names the stage, after which the
+game and everything it started is killed and the next attempt begins. The command
+is only run after the first; after the last failed attempt `run.sh` exits
+non-zero. Start it again then (`long_run.py` relaunches by itself).
+
+| Stage in the error | Meaning |
+|---|---|
+| `server` | the game never started TMInterface |
+| `connect` | TMInterface did not accept a client |
+| `menu` | the map did not load (dialogs, or "Please wait") |
+| `intro` | the map loaded but the race did not start |
+| `countdown` | the race started but its clock did not advance |
+
+The map command is ignored while the menus load, so it is sent again, after 30,
+then 60, 90, ... seconds, but not once the map is loaded, because it would start
+the load over. While the map intro shows, `run.sh` presses Return to end it.
+
+**Connecting.** The game answers a new client only from its own loop, which can
+stall on a loaded machine. The command waits up to `TMNF_CONNECT_TIMEOUT_S`, and
+asks again if 15 s pass without an answer or if the game refuses the client
+(an older one not yet dropped); each failed attempt is logged as a warning.
 
 For long runs in chunks, with snapshots on a git branch and relaunch after a
 freeze, start it through `scripts/long_run.py --runner scripts/tmnf_headless/run.sh`:
@@ -194,6 +217,11 @@ the only BC mode available for TMNF today.
 
 Settings in `training_params.yaml` (only `bc_target: hill_climbing` is
 supported):
+
+The demonstrations and the fit use the experiment's observation, including
+`n_lidar_rays`, `n_lookahead_points` and `lookahead_step_spacing`. If those are
+changed between `--bc` and the training run, the run warns that the weights were
+saved with other features; run `--bc` again.
 
 | Key | Default | Description |
 |---|---|---|
@@ -1285,7 +1313,7 @@ TMInterface callback-driven (`on_run_step`); RL loop step-driven (`env.step()`).
 - `_state_queue` (game thread → RL thread, maxsize=1; drain before put)
 - With auto-respawn, the game thread calls `give_up()` only after the RL thread has read the finish state, so it cannot be overwritten
 - `_episode_ready` event (signals env reset complete)
-- `give_up()` can take effect some ticks after the call (up to 500 on headless TMNF): no episode starts until the race clock is back below its value on that tick (or equal to it, at zero or during the countdown). After 1500 ticks `give_up()` is called again, with a warning
-- while waiting, the client holds no throttle or steering and brakes only until the car stops, because a brake held on a standing car makes it reverse
+- `give_up()` can take effect some ticks after the call (up to 500 on headless TMNF): no episode starts until the race clock is back below its value on that tick (or equal to it, at zero or during the countdown). After 1500 ticks `give_up()` is called again, with a warning; if the clock never goes back, the reset raises after 120 s (600 s for the first), saying so
+- while waiting, the client holds no throttle or steering and brakes only until the car stops or its speed rises, because a brake held on a standing car makes it reverse
 
-Daemon keepalive thread keeps `iface.running` alive. `on_registered` sets event that `TMNFEnv.__init__` waits on before returning.
+`TMNFEnv.__init__` connects through `clients/connect.py`, which waits for `on_registered` (bounded, see [Headless Linux](#headless-linux-wine)); TMInterface's own thread delivers the callbacks.

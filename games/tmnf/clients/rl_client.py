@@ -260,6 +260,7 @@ class RLClient(PhaseAwareClient):
         # restart has not shown yet (else None), and the ticks waited for it.
         self._restart_clock_ms: int | None = None
         self._restart_wait_ticks: int = 0
+        self._restart_repeats: int = 0  # give_up() calls repeated during this wait
         # Game thread only.  Braking of the car during that wait.
         self._wait_brake_released = False
         self._wait_min_speed = math.inf
@@ -373,7 +374,13 @@ class RLClient(PhaseAwareClient):
             if self._episode_ready.wait(timeout=max(0.0, min(1.0, deadline - time.monotonic()))):
                 break
             if time.monotonic() >= deadline:
-                raise RuntimeError(f"no new episode from the game after {timeout:g} s: TMNF is frozen or gone")
+                cause = "TMNF is frozen or gone"
+                if self._restart_clock_ms is not None:
+                    cause = (
+                        f"give_up() did not restart the race (called {1 + self._restart_repeats} times), "
+                        "or TMNF is frozen or gone"
+                    )
+                raise RuntimeError(f"no new episode from the game after {timeout:g} s: {cause}")
             wait_count += 1
             logger.warning(
                 "[RLClient] wait_episode_ready: still waiting after %ds "
@@ -648,9 +655,11 @@ class RLClient(PhaseAwareClient):
                     race_time_ms,
                     self._restart_clock_ms,
                 )
+                self._restart_repeats += 1
                 self._give_up(iface, race_time_ms)
             return False
         self._restart_clock_ms = None
+        self._restart_repeats = 0
         return True
 
     def _brake_while_waiting(self, speed_ms: float) -> bool:

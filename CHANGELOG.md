@@ -17,6 +17,18 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed (headless TMNF launch and TMNF `--bc`, #752, #598, #630)
+- **Headless launches no longer stall in the map intro.** The loader sent the `map` command again every 30 s,
+  which started the load over, so an intro that ended later than that never ended. It is now not sent once
+  the map is loaded, and `run.sh` presses Return to end the intro.
+- A launch attempt now ends with a race whose clock advances, or with an error naming the stage and the game
+  killed. New: `TMNF_LOAD_TIMEOUT` (180) and `TMNF_LOAD_ATTEMPTS` (5) for `run.sh`.
+- Connecting to TMInterface waits up to 120 s instead of 15 s (`TMNF_CONNECT_TIMEOUT_S`), tries again if the
+  game does not answer or refuses the client, and logs each failed attempt.
+- When `give_up()` never restarts the race, the reset's error now says so.
+- TMNF `--bc` uses the configured `n_lookahead_points` / `lookahead_step_spacing` for the demonstrations and
+  the fit. Before, it always used the 3-point default. Clones made with another schedule: run `--bc` again.
+
 ### Fixed (TORCS observations, #689)
 - The TORCS env now reads the raw SCR sensors, so each feature is scaled once by the `ObsSpec`.
   Before, `speed_ms` reached the policy 21.6 times too large, the track edges 200 times too small,

@@ -65,7 +65,6 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
-import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -82,6 +81,7 @@ from tminterface.interface import TMInterface
 from framework.base_env import BaseGameEnv
 from framework.version import code_version
 from games.tmnf.best_lap import BestLapTracker
+from games.tmnf.clients.connect import connect, connect_timeout_s
 from games.tmnf.clients.rl_client import RLClient, StepState, game_inputs
 from games.tmnf.constants import STEER_SCALE
 from games.tmnf.curiosity import make_curiosity
@@ -217,19 +217,8 @@ class TMNFEnv(BaseGameEnv):
             recorder=(RaceRecorder(episode_writer.config.trace_every_ticks) if episode_writer is not None else None),
             capture_laps=best_lap is not None,
         )
-        self._iface = TMInterface()
-
-        # The keepalive thread owns register() so the message-pump is already
-        # running when the game sends S_ON_REGISTERED.  Calling register() on the
-        # main thread first and then starting the pump is the race condition that
-        # causes the 2000 ms timeout.
-        self._keepalive = threading.Thread(target=self._run_iface_loop, daemon=True)
-        self._keepalive.start()
-
-        logger.info("Waiting for TMInterface connection...")
-        if not self._client.wait_registered(timeout=15.0):
-            raise RuntimeError("TMInterface did not connect within 15 s — is the game running?")
-        logger.info("Connected.")
+        # register() starts the library's own message thread.
+        self._iface = connect(self._client, self._client.wait_registered, TMInterface, connect_timeout_s())
 
         # Episode tracking
         self._prev_state = None
@@ -651,13 +640,6 @@ class TMNFEnv(BaseGameEnv):
             rays = lidar_rays if lidar_rays is not None else self._lidar.get_distances()
             state = np.concatenate([state, rays])
         return state
-
-    def _run_iface_loop(self) -> None:
-        """Keepalive thread: owns register() so the message pump is live before
-        the game sends S_ON_REGISTERED, eliminating the 2000 ms timeout race."""
-        self._iface.register(self._client)
-        while self._iface.running:
-            time.sleep(0.001)
 
 
 def make_env(

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | running |
 | Game / experiment | tmnf / tmnf-sac-a03-noline |
 | Folder | experiments/tmnf/sac/a03_centerline/gs_sac_long_horizon_headless |
 | Policy | sac |
@@ -10,7 +10,7 @@
 | Best reward | 6218.049473 |
 | Last checkpoint | 2027-01-02 13:27:52 UTC |
 | Code version | 0.10.12+ga25722d |
-| Updated | 2027-01-02 13:28:29 UTC |
+| Updated | 2027-01-02 13:28:40 UTC |
 
 ## Recent chunks
 

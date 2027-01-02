@@ -1,0 +1,57 @@
+{
+ "run_name": "tmnf-sac-a03-gold",
+ "game": "tmnf",
+ "experiment": "gs_sac_a03_gold",
+ "branch": "runs/tmnf-sac-a03-gold",
+ "experiment_path": "experiments/tmnf/sac/a03_centerline/gs_sac_a03_gold",
+ "track": null,
+ "state": "running",
+ "note": "",
+ "policy_type": "sac",
+ "unit": "timesteps",
+ "iterations_done": 355000,
+ "target": 2000000,
+ "best_reward": 7282.202619,
+ "last_checkpoint": "2027-01-02 12:02:59 UTC",
+ "code_version": "0.10.12+ga25722d",
+ "updated_at": 1798891686.2967618,
+ "updated": "2027-01-02 12:08:06 UTC",
+ "history": [
+  {
+   "ended": "2027-01-02 01:49:39 UTC",
+   "iterations_done": 8000,
+   "best_reward": 7282.202619,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 01:54:24 UTC",
+   "iterations_done": 13000,
+   "best_reward": 7282.202619,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 01:57:09 UTC",
+   "iterations_done": 13187,
+   "best_reward": 7282.202619,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 09:19:53 UTC",
+   "iterations_done": 156892,
+   "best_reward": 7282.202619,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 10:35:35 UTC",
+   "iterations_done": 250000,
+   "best_reward": 7282.202619,
+   "relaunches": 0
+  }
+ ],
+ "excluded": [
+  {
+   "path": "policy_weights_sb3_replay_buffer.pkl",
+   "reason": "replay buffer (--include-replay-buffer to store it)"
+  }
+ ]
+}

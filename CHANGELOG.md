@@ -17,6 +17,27 @@ formatting, internal refactors with no behaviour change — can be skipped.
 
 ## [Unreleased]
 
+### Fixed — SC2 behaviour cloning learns from what the live agent sees, and writes what the run can load (issues #635, #643, #645)
+
+- Replays are observed with fog of war as in training (it was off), each action is paired with the
+  observation before it (it was the one after), and on `MoveToBeacon` and `CollectMineralShards` the
+  neutral targets are in the `*_enemy_*` inputs of every preset, as live.
+- **Older clones are not equivalent.** `bc_summary.json` now records `replay_extraction: 2`; a run or
+  grid warm start from a clone without it warns. Run `--bc` on the replays again.
+- `bc_target` is now empty in the SC2 master config and means the experiment's `policy_type`. `--bc`
+  refuses a target the `policy_type` cannot load, before writing anything. Experiments copied from the
+  old master config hold `bc_target: sc2_reinforce`: empty that key.
+- `--bc --track` fits on that map's observation.
+- **Changed default:** `bc_step_mul` is now empty in the SC2 master config and means `step_mul` (it was
+  1). Existing experiment copies keep their explicit `bc_step_mul: 1`.
+- Replay windows with several actions keep the first one in the action set (an unmapped one, such as
+  `select_control_group`, no longer drops the step). A screen action after a camera move is still skipped.
+- An inline grid `bc:` section takes the target from listed `policy_type` values and refuses, before
+  cloning, a grid that one clone cannot serve.
+- Moving a saved policy into `discarded/` now takes `bc_summary.json` with it.
+- SC2 policies raise on a saved weights file of another format instead of loading all-zero weights
+  or starting a random policy over it.
+
 ### Changed — TMNF finishes and lap times come from the game (issues #599, #632, #745)
 
 - A TMNF lap now ends when the game reports the finish line, and is timed with the game's own

@@ -369,6 +369,9 @@ def _get_pysc2_id_to_fn_idx() -> dict[int, int]:
     return _pysc2_id_to_fn_idx
 
 
+# Fog of war of the agent's observations, live and in replay cloning (issue #635).
+DISABLE_FOG = False
+
 # What SC2Client keeps per player.  In self-play the opponent's values are swapped
 # in for its turn, so neither player reads or overwrites the other's.  Anything
 # new that _action_to_call or _timestep_to_obs_info writes belongs here.
@@ -1078,7 +1081,7 @@ class SC2Client:
             game_steps_per_episode=0,
             visualize=self._visualize,
             realtime=self._realtime,
-            disable_fog=False,
+            disable_fog=DISABLE_FOG,
             random_seed=random_seed,
         )
 
@@ -1478,20 +1481,7 @@ class SC2Client:
     def _neutral_target_features(
         self, feat_screen: np.ndarray | None, feat_minimap: np.ndarray | None
     ) -> dict[str, float]:
-        """``*_enemy_*`` obs values that also count neutral pixels as targets.
-
-        Only the observation vector uses these; reward shaping keeps the true
-        enemy values.
-        """
-        out: dict[str, float] = {}
-        for prefix, feat, screen in (("screen", feat_screen, True), ("minimap", feat_minimap, False)):
-            layer = self._extract_player_relative(feat, screen=screen)
-            if layer is None:
-                continue
-            mask = (layer == 3) | (layer == 4)
-            out[f"{prefix}_enemy_count"] = float(mask.sum())
-            out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = self._centroid(mask)
-        return out
+        return _neutral_target_features(feat_screen, feat_minimap)
 
     def _timestep_to_obs_info(self, timestep: Any, unit_slots: UnitSlots | None = None) -> tuple[np.ndarray, dict]:
         """Convert a PySC2 TimeStep into ``(flat_obs, info)``.
@@ -2508,12 +2498,12 @@ class SC2Client:
 # ---------------------------------------------------------------------------
 # Shared, stateless observation extraction (issue #350)
 # ---------------------------------------------------------------------------
-# The functions below are the single implementation of the PySC2-TimeStep →
-# flat-observation projection.  ``SC2Client._timestep_to_obs_info`` delegates
-# its obs-building half to :func:`extract_flat_obs`, and the per-block instance
-# methods on ``SC2Client`` are thin wrappers around the matching free function
-# here.  The offline replay reader (BC, issue #349) imports these directly, so
-# training and behaviour cloning never drift.
+# The functions below are the per-block implementation of the PySC2-TimeStep →
+# flat-observation projection; the instance methods on ``SC2Client`` are thin
+# wrappers around them.  The replay reader (BC) uses :func:`extract_flat_obs`.
+# ``SC2Client._timestep_to_obs_info`` assembles the blocks itself, because which
+# blocks it computes also decides what goes into ``info``;
+# ``tests/test_sc2_replay_live_parity.py`` checks that the two give one vector.
 #
 # Low-level PySC2 accessors (``_safe_array`` / ``_centroid`` / …) remain
 # ``@staticmethod`` on ``SC2Client`` and are reused by reference; cross-step
@@ -2948,6 +2938,23 @@ def _weapon_cooldown_features(ob: Any) -> dict[str, float]:
     return out
 
 
+def _neutral_target_features(feat_screen: np.ndarray | None, feat_minimap: np.ndarray | None) -> dict[str, float]:
+    """``*_enemy_*`` obs values that also count neutral pixels as targets.
+
+    Only the observation vector uses these; reward shaping keeps the true
+    enemy values.
+    """
+    out: dict[str, float] = {}
+    for prefix, feat, screen in (("screen", feat_screen, True), ("minimap", feat_minimap, False)):
+        layer = SC2Client._extract_player_relative(feat, screen=screen)
+        if layer is None:
+            continue
+        mask = (layer == 3) | (layer == 4)
+        out[f"{prefix}_enemy_count"] = float(mask.sum())
+        out[f"{prefix}_enemy_cx"], out[f"{prefix}_enemy_cy"] = SC2Client._centroid(mask)
+    return out
+
+
 def extract_flat_obs(
     timestep: Any,
     obs_names: tuple[str, ...] | list[str],
@@ -2956,9 +2963,8 @@ def extract_flat_obs(
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Project a PySC2 ``TimeStep`` onto a flat observation vector.
 
-    This is the single source of truth for SC2 observation building, shared
-    by the live :class:`SC2Client` and the offline replay reader (issue #350)
-    so training and behaviour cloning use identical features.
+    The replay reader's observation vector (issue #350), built from the same
+    per-block functions as the live :class:`SC2Client`'s.
 
     Parameters
     ----------
@@ -2971,7 +2977,7 @@ def extract_flat_obs(
     state :
         Optional :class:`_ObsExtractState` carrying cross-step state
         (explored-mask accumulation, last-action one-hot index, unit-type
-        lookup cache).  A fresh state is created when omitted; pass a
+        lookup cache) and whether neutral units count as targets.  A fresh state is created when omitted; pass a
         persistent instance to reproduce the live client's exact,
         history-dependent output.  Mutated in place.
 
@@ -3032,11 +3038,9 @@ def extract_flat_obs(
                 by_selection="own_0_busy" in obs_names,
             )
         )
-        if state.neutral_targets:
-            # As in the live client: this preset's minimap target is the neutral one.
-            layer = SC2Client._extract_player_relative(feat_minimap, screen=False)
-            if layer is not None:
-                feats["minimap_enemy_cx"], feats["minimap_enemy_cy"] = SC2Client._centroid((layer == 3) | (layer == 4))
+
+    if state.neutral_targets:
+        feats.update(_neutral_target_features(feat_screen, feat_minimap))
 
     # Project feature dict → ordered ndarray driven by the active spec.
     flat = np.array(

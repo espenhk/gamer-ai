@@ -133,6 +133,8 @@
   - [test\_sc2\_replay\_bc\_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)](#test_sc2_replay_bc_realmodulespy--sc2-replay-bc-with-the-real-pysc2-issue-592)
   - [test\_sc2\_replay\_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)](#test_sc2_replay_bcpy--sc2-replay-bc-dataset-fit-run-and---bc-cli-issues-351354)
   - [test\_sc2\_bc\_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)](#test_sc2_bc_adapterpy--sc2-bc-adapter--framework-integration-issue-394)
+  - [test\_sc2\_replay\_live\_parity.py — replay and live observation vectors (issues #635, #643)](#test_sc2_replay_live_paritypy--replay-and-live-observation-vectors-issues-635-643)
+  - [test\_sc2\_bc\_targets.py — `--bc` writes what the run can load (issue #645)](#test_sc2_bc_targetspy----bc-writes-what-the-run-can-load-issue-645)
 - [Framework BC seam](#framework-bc-seam)
   - [test\_framework\_bc.py — `BCAdapter` Protocol + `framework.bc.run` orchestrator (issue #393)](#test_framework_bcpy--bcadapter-protocol--frameworkbcrun-orchestrator-issue-393)
 - [TMNF BC](#tmnf-bc)
@@ -1688,7 +1690,7 @@ No SC2 binary. Training on the game with a subset is not tested.
 - every unit name in the attack-range table and the immobile list exists in `pysc2.lib.units`; every `_FU` column matches `features.FeatureUnit`. Skipped without PySC2; run by the Integration Tests `sc2` job
 
 ### test_sc2_replay_bc_realmodules.py — SC2 replay BC with the real PySC2 (issue #592)
-- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action with a warning and a count in `bc_summary.json`, and `run` writes the weights; checks the interface options, the map data and that a relative replay path is made absolute. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
+- `test_replays_to_weights_with_real_protocol_modules`: a fake SC2 process answers with real protobuf messages; `replay_observations` yields the expected action vectors for a UI action and a feature-layer command and skips a raw-only action with a warning and a count in `bc_summary.json`, and `run` writes the weights; checks the interface options (fog of war as live), the map data, that a relative replay path is made absolute and that each action is paired with the observation before it, the last step's included. Runs in a subprocess (other modules stub `pysc2`); skipped when PySC2 is not installed
 
 ### test_sc2_replay_bc.py — SC2 replay BC: dataset, fit, run, and `--bc` CLI (issues #351–#354)
 - `TestValidateReplayDir`: nonexistent folder raises `ValueError`; file path raises `ValueError`; empty
@@ -1703,7 +1705,7 @@ No SC2 binary. Training on the game with a subset is not tested.
   explicit int id with zero winner
 - `TestPickBestAction`: empty returns None; `"first"` returns first even if no_op; `"first_non_noop"` skips
   no_op; fallback to first when all no_op; single action returned regardless of strategy
-- `TestReplayObservations`: obs shape matches spec (float32, `[D]`); action shape+dtype `([4], float32)`;
+- `TestReplayObservations`: `last_fn_*` holds the action that led to the observation; `TestPickBestAction` also covers actions outside the action set and screen actions after a camera move; each action is paired with the observation before the one that lists it (issue #635); obs shape matches spec (float32, `[D]`); action shape+dtype `([4], float32)`;
   fn_idx preserved in action vector; temporal order preserved via monotonically increasing x-coord;
   steps with no actions skipped; `[no_op, Move_screen]` → `Move_screen` selected; unknown PySC2 fn_id
   skipped; `winner_id=0` falls back to player 1; explicit `player_id=2` overrides winner; `controller.step()`
@@ -1761,6 +1763,22 @@ No SC2 binary. Training on the game with a subset is not tested.
   DQN terminal transitions store a zero-vector `next_obs` (not the next episode's first obs);
   `sc2_lstm` raises `ValueError` with "episode_starts" in the message when those keys are absent
 - `sc2_neural_dqn` takes `hidden_sizes` (PR #686)
+
+### test_sc2_replay_live_parity.py — replay and live observation vectors (issues #635, #643)
+- The same observation sequence through `SC2Client` and through `extract_flat_obs` as replay cloning calls it gives equal vectors, feature by feature, for `minigame`, `ladder`, `rich` and `move_attack` on both neutral-target maps and `DefeatRoaches`
+- on `MoveToBeacon` and `CollectMineralShards` the neutral pixels are in the `screen_enemy_*` inputs
+- synthetic observations, no PySC2; not tested: `move_attack_targets` and `move_attack_spread`, and what a real replay records
+
+### test_sc2_bc_targets.py — `--bc` writes what the run can load (issue #645)
+- `main.py --bc` with a made-up dataset, then the policy as the training run builds it: the default config clones `sc2_genetic` and the champion loads; every supported `policy_type` clones into itself and loads
+- `--track Simple64` fits on the ladder observation
+- a target the `policy_type` cannot load, or a `policy_type` without cloning, is refused with and without `--re-initialize`, new experiment or existing, with the whole tree unchanged
+- a weights file of another format is refused and left as it is, for each SC2 policy
+- clones without the current `replay_extraction` are recognised; a run and a grid warm start warn
+- an inline grid `bc:` with no target follows `policy_type`, listed values included; one no clone can serve is refused before cloning
+- per-unit and linear champions each resume under their own `sc2_cmaes` / `sc2_genetic` run and are refused, naming the file, under the other; the inline grid `bc:` refuses `obs_spec_preset: per_unit`
+- `bc_step_mul` empty means `step_mul`; moving a policy aside takes `bc_summary.json`, which alone is no saved policy beside a progress record (#748)
+- not tested: reading replays (the dataset is faked), and training after loading
 
 ### test_sc2_bc_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)
 - Protocol surface: `name="sc2"`, `default_target="sc2_reinforce"`, all nine

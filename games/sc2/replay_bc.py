@@ -70,6 +70,11 @@ logger = logging.getLogger(__name__)
 
 _WINNER_SENTINEL = "winner"
 
+# How observations and actions are read from a replay, recorded in bc_summary.json.
+# 2: fog of war and neutral targets as live, each action with the observation
+# before it (issues #635 and #643).  Clones without it are version 1.
+REPLAY_EXTRACTION_VERSION = 2
+
 
 class _TimestepAdapter:
     """Wraps a raw obs dict so it satisfies ``extract_flat_obs``'s protocol.
@@ -222,6 +227,9 @@ def _resolve_player_id(player_id: int | str, winner_id: int) -> int:
     return pid
 
 
+_MOVE_CAMERA_ID = 1  # PySC2 function id; not in the action set
+
+
 def _pick_best_action(function_calls: list[Any], strategy: str) -> Any | None:
     """Select one FunctionCall from a per-step list.
 
@@ -230,8 +238,11 @@ def _pick_best_action(function_calls: list[Any], strategy: str) -> Any | None:
     function_calls:
         Non-empty list of PySC2 ``FunctionCall`` objects for this step.
     strategy:
-        ``"first_non_noop"`` — return the first non-no_op, falling back to
-        the first element when all are no_op.
+        ``"first_non_noop"`` — return the first call that maps to a function
+        other than no_op, falling back to the first element.  If the camera
+        moved before it and it takes screen coordinates, the camera move is
+        returned instead, so the step is skipped: the observation shows the
+        old camera.
         ``"first"`` — always return the first element regardless of type.
 
     Returns ``None`` when *function_calls* is empty.
@@ -240,11 +251,40 @@ def _pick_best_action(function_calls: list[Any], strategy: str) -> Any | None:
         return None
     if strategy == "first":
         return function_calls[0]
-    # "first_non_noop" (default): skip no_op (PySC2 fn id 0)
+    # "first_non_noop" (default)
+    from games.sc2.actions import FUNCTION_IDS, SPATIAL_FN_IDS
+    from games.sc2.client import _get_pysc2_id_to_fn_idx
+
+    fn_idx_of = _get_pysc2_id_to_fn_idx()
+    camera_move = None
     for fc in function_calls:
-        if int(fc.function) != 0:
-            return fc
+        fn_idx = fn_idx_of.get(int(fc.function))
+        if fn_idx is None:
+            if int(fc.function) == _MOVE_CAMERA_ID:
+                camera_move = fc
+            continue
+        if fn_idx == 0:
+            continue
+        on_screen = fn_idx in SPATIAL_FN_IDS and not FUNCTION_IDS[fn_idx].endswith("_minimap")
+        return camera_move if on_screen and camera_move is not None else fc
     return function_calls[0]
+
+
+def stale_clone_warning(bc_dir: str | pathlib.Path) -> str | None:
+    """A warning if *bc_dir* holds an SC2 clone fitted before this version's replay extraction, else None."""
+    try:
+        with open(pathlib.Path(bc_dir) / "bc_summary.json") as f:
+            summary = json.load(f)
+        version = summary.get("replay_extraction") or (summary.get("extras") or {}).get("replay_extraction")
+        if summary.get("game", "sc2") != "sc2" or int(version or 1) >= REPLAY_EXTRACTION_VERSION:
+            return None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None  # no clone here, or not a summary this code wrote
+    return (
+        f"The clone in {bc_dir} was fitted by an older version of --bc, on observations that differ from "
+        "what the agent sees (fog of war off, each action paired with the state after it, no neutral targets). "
+        "It is not equivalent to a new one: run --bc on the replays again."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +325,10 @@ def _play_replay(
 ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
     """Start the replay on *controller* and yield its ``(obs_vec, action_vec)`` pairs.
 
+    A replay observation lists the actions that led to it, so each action is
+    paired with the observation before that one: what its player saw.  The
+    observation itself carries the action as its last action, as live.
+
     Actions PySC2 cannot reverse are skipped, logged once per replay and added
     to ``stats["n_actions_unreversible"]``.
     """
@@ -293,7 +337,7 @@ def _play_replay(
     from s2clientprotocol import sc2api_pb2 as sc2_api
 
     from games.sc2.actions import function_call_to_action
-    from games.sc2.client import _ObsExtractState, extract_flat_obs
+    from games.sc2.client import DISABLE_FOG, _ObsExtractState, extract_flat_obs
 
     # ``raw`` and ``score`` mirror what PySC2's SC2Env requests for the live
     # agent: feature_units and the map size come from the raw interface.
@@ -321,7 +365,7 @@ def _play_replay(
             map_data=map_data,
             options=iface_options,
             observed_player_id=observed_player_id,
-            disable_fog=True,
+            disable_fog=DISABLE_FOG,
         )
     )
 
@@ -338,14 +382,14 @@ def _play_replay(
     n_actions = 0
     unreversible = 0
 
+    obs_vec: np.ndarray | None = None  # the previous observation
     while True:
         obs_proto = controller.observe()
+        # player_result is a repeated field — truthy when the game is over.  The
+        # last observation still lists the actions of the step before it.
+        over = bool(obs_proto.player_result)
 
-        # player_result is a repeated field — truthy when the game is over.
-        if obs_proto.player_result:
-            break
-
-        # Extract actions issued during this step.
+        # The actions issued since the previous observation.
         raw_actions = list(obs_proto.actions)
         function_calls = []
         n_actions += len(raw_actions)
@@ -355,36 +399,28 @@ def _play_replay(
             except ValueError as exc:
                 unreversible += 1
                 logger.debug("Skipping unreversible action in %s: %s", path.name, exc)
+
+        chosen_fc = _pick_best_action(function_calls, multi_action_strategy)
+        action_vec = None
+        if chosen_fc is not None:
+            action_vec = function_call_to_action(chosen_fc, screen_size=screen_size, minimap_size=minimap_size)
+            if action_vec is None:
+                skipped_unknown += 1
+                logger.debug("Skipping step in %s: unknown PySC2 fn_id %d", path.name, int(chosen_fc.function))
+
+        if action_vec is not None and obs_vec is not None:
+            yield obs_vec, action_vec
+        if over:
+            break
+
         if len(function_calls) != len(raw_actions):
             # transform_obs reverses every action itself and would raise again.
             del obs_proto.actions[:]
-
-        # Build flat obs vector via the shared extractor (issue #350).
+        # These actions led to this observation (none or unknown: no_op).
+        state.last_fn_idx = 0 if action_vec is None else int(action_vec[0])
         # transform_obs takes the whole ResponseObservation.
         timestep = _TimestepAdapter(feat.transform_obs(obs_proto))
         obs_vec, _feats = extract_flat_obs(timestep, obs_spec.names, state=state)
-
-        chosen_fc = _pick_best_action(function_calls, multi_action_strategy)
-        if chosen_fc is None:
-            state.last_fn_idx = 0  # idle frame → no_op for next obs
-            controller.step(step_mul)
-            continue
-
-        action_vec = function_call_to_action(chosen_fc, screen_size=screen_size, minimap_size=minimap_size)
-        if action_vec is None:
-            skipped_unknown += 1
-            state.last_fn_idx = 0
-            logger.debug(
-                "Skipping step in %s: unknown PySC2 fn_id %d",
-                path.name,
-                int(chosen_fc.function),
-            )
-            controller.step(step_mul)
-            continue
-
-        # Update last-action state for next step's obs extraction.
-        state.last_fn_idx = int(action_vec[0])
-        yield obs_vec, action_vec
         controller.step(step_mul)
 
     if unreversible:
@@ -440,7 +476,8 @@ def replay_observations(
     (obs_vec, action_vec):
         ``obs_vec`` is float32 of shape ``(obs_spec.n_dims,)``;
         ``action_vec`` is float32 of shape ``(4,)`` = ``[fn_idx, x, y, queue]``.
-        Steps with no actions or only unknown fn_idx values are skipped.
+        The observation is the one before the action.  Steps with no actions or
+        only unknown fn_idx values are skipped.
 
     Notes
     -----
@@ -709,6 +746,7 @@ def build_dataset(
         "obs_dim": int(obs_arr.shape[1]),
         "n_replays_skipped_race": skipped_race,
         "n_actions_unreversible": stats["n_actions_unreversible"],
+        "replay_extraction": REPLAY_EXTRACTION_VERSION,
     }
 
     logger.info(
@@ -1764,6 +1802,7 @@ def run(
         "bc_race": race if race else "any",
         "bc_target": target,
         "final_bc_loss": float(bc_loss),
+        "replay_extraction": REPLAY_EXTRACTION_VERSION,
     }
     save_summary(experiment_dir, summary)
     logger.info("BC summary written → %s", experiment_dir / "bc_summary.json")

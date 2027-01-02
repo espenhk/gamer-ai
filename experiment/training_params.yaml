@@ -1,0 +1,25 @@
+map_name: DefeatZerglingsAndBanelings
+policy_type: sc2_cmaes
+obs_spec_preset: per_unit
+n_sims: 350
+population_size: 24
+initial_sigma: 0.3
+eval_episodes: 4
+common_episode_seeds: true
+champion_confirm_episodes: 20
+n_workers: 3
+policy_params:
+  initial_weights: spread_focus
+  population_size: 24
+  initial_sigma: 0.3
+  eval_episodes: 4
+agent_race: terran
+step_mul: 8
+in_game_episode_s: 600.0
+screen_size: 64
+minimap_size: 64
+enable_belief: false
+self_play: false
+initial_extreme_random_fraction: 0.0
+log_stats_every_n_sims: 1
+settings_format: 2

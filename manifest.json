@@ -4,22 +4,17 @@
   {
    "path": "run_progress.json",
    "gzip": false,
-   "size": 209
-  },
-  {
-   "path": "policy_weights.yaml",
-   "gzip": false,
-   "size": 481
-  },
-  {
-   "path": "policy_weights_sb3_checkpoint.zip",
-   "gzip": false,
-   "size": 3242316
+   "size": 210
   },
   {
    "path": "best_lap_state.json",
    "gzip": false,
    "size": 41
+  },
+  {
+   "path": "policy_weights_sb3_checkpoint.zip",
+   "gzip": false,
+   "size": 3242315
   },
   {
    "path": "training_params.yaml",
@@ -30,6 +25,11 @@
    "path": "reward_config.yaml",
    "gzip": false,
    "size": 579
+  },
+  {
+   "path": "policy_weights.yaml",
+   "gzip": false,
+   "size": 481
   },
   {
    "path": "policy_weights_sb3_model.zip",
@@ -248,5 +248,5 @@
    "reason": "replay buffer (--include-replay-buffer to store it)"
   }
  ],
- "created_at": 1798892918.6222737
+ "created_at": 1798894722.2434852
 }

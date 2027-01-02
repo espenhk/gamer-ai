@@ -9,13 +9,13 @@
  "note": "",
  "policy_type": "sc2_cmaes",
  "unit": "iterations",
- "iterations_done": 92,
+ "iterations_done": 98,
  "target": 400,
  "best_reward": 104.375,
- "last_checkpoint": "2027-01-02 06:24:26 UTC",
+ "last_checkpoint": "2027-01-02 06:51:49 UTC",
  "code_version": "0.10.12+ga8347de",
- "updated_at": 1798871082.7973943,
- "updated": "2027-01-02 06:24:42 UTC",
+ "updated_at": 1798872885.060123,
+ "updated": "2027-01-02 06:54:45 UTC",
  "history": [
   {
    "ended": "2027-01-02 02:39:27 UTC",

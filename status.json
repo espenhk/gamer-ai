@@ -1,0 +1,39 @@
+{
+ "run_name": "tmnf-sac-a03-noline",
+ "game": "tmnf",
+ "experiment": "tmnf-sac-a03-noline",
+ "branch": "runs/tmnf-sac-a03-noline",
+ "experiment_path": "experiments/tmnf/sac/a03_centerline/gs_sac_long_horizon_headless",
+ "track": null,
+ "state": "running",
+ "note": "",
+ "policy_type": "sac",
+ "unit": "timesteps",
+ "iterations_done": 280000,
+ "target": 3000000,
+ "best_reward": 4362.153625,
+ "last_checkpoint": "2027-01-02 12:05:18 UTC",
+ "code_version": "0.10.12+ga25722d",
+ "updated_at": 1798891672.9546893,
+ "updated": "2027-01-02 12:07:52 UTC",
+ "history": [
+  {
+   "ended": "2027-01-02 09:53:50 UTC",
+   "iterations_done": 134359,
+   "best_reward": 3036.184187,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 11:35:36 UTC",
+   "iterations_done": 250000,
+   "best_reward": 3041.546623,
+   "relaunches": 0
+  }
+ ],
+ "excluded": [
+  {
+   "path": "policy_weights_sb3_replay_buffer.pkl",
+   "reason": "replay buffer (--include-replay-buffer to store it)"
+  }
+ ]
+}

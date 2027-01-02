@@ -22,8 +22,16 @@ formatting, internal refactors with no behaviour change — can be skipped.
   (`screen_self_*`, ladder / rich own-unit summaries, `sc2_cnn` layers, and the `screen_self_*` values rewards use).
   With nothing covered the observation is unchanged. No feature names or counts change.
 - **Fresh and `--re-initialize` runs get this; saved policies do not.** It is recorded beside the weights as
-  `"behaviours": ["own_units_on_top_v1"]`; a run saved without it is resumed, evaluated and played as before, and
-  `warm_start_from` across the two is refused. See "Own units under another unit" in `games/sc2/README.md`.
+  `"behaviours": ["own_units_on_top_v1"]`; a run saved without it is resumed, evaluated, played, scored and recorded
+  as before. See "Own units under another unit" in `games/sc2/README.md`.
+
+### Added — StarCraft II episode recorder and replay viewer (issue #725)
+
+- `python -m games.sc2.tools.record_episodes <experiment | weights.yaml> --out x.json.gz` plays a saved policy on fixed
+  episode seeds and records unit positions, health, the order at each step and the score. It loads and plays as
+  `games.sc2.benchmark score --seeds` does; `--check` fails unless score, steps and action hash match a scored file.
+- `python -m games.sc2.tools.build_viewer a.json.gz [b.json.gz] --out viewer.html [--fragment]` builds one HTML file with
+  no network access: two policies side by side on the same seeds, a scrubber, play / pause, light and dark, phone width.
 
 ### Fixed (TORCS observations, #689)
 - The TORCS env now reads the raw SCR sensors, so each feature is scaled once by the `ObsSpec`.

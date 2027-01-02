@@ -1,22 +1,29 @@
 """Own units drawn under another unit (issue #758)."""
 
+import argparse
 import json
 import os
+import shutil
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+import yaml
 
+from framework import evaluate
 from framework import obs_fingerprint as fp
 from framework.run_config import GameSpec, RunConfig
 from framework.training import train_rl
+from games.sc2 import benchmark
 from games.sc2.adapter import SC2Adapter
 from games.sc2.client import SC2Client, _ObsExtractState, extract_flat_obs
+from games.sc2.eval import eval_sc2
 from games.sc2.obs_spec import _PRESETS, get_spec
 from games.sc2.own_units import OWN_UNITS_ON_TOP, find_hidden_own
-from games.sc2.play import champion_own_units_on_top
+from games.sc2.play import champion_own_units_on_top, play_sc2
 from games.sc2.sc2_policies import SC2MultiHeadLinearPolicy
+from games.sc2.tools import record_episodes
 
 SELF, ALLY, NEUTRAL, ENEMY = 1, 2, 3, 4
 MARINE, BEACON = 48, 317
@@ -234,6 +241,79 @@ def test_the_adapter_builds_the_env_for_the_spec():
 
 class _Stop(Exception):
     pass
+
+
+# ---------------------------------------------------------------------------
+# Every tool that builds an env for a saved policy follows its record
+# ---------------------------------------------------------------------------
+
+
+class _Built(Exception):
+    """Carries the observation mode a client was built with."""
+
+
+def _spy_client(self, *args, own_units_on_top=True, **kwargs):
+    raise _Built(own_units_on_top)
+
+
+def _experiment(tmp_path, behaviours):
+    _saved(tmp_path, behaviours=behaviours)
+    params = {
+        "map_name": "MoveToBeacon",
+        "policy_type": "sc2_genetic",
+        "agent_race": "terran",
+        "in_game_episode_s": 60.0,
+        "n_sims": 1,
+    }
+    (tmp_path / "training_params.yaml").write_text(yaml.safe_dump(params))
+    return tmp_path
+
+
+def _args(directory):
+    return argparse.Namespace(
+        experiment=str(directory), track=None, num_episodes=1, eval_model=None, eval_output=None, eval_speed=None
+    )
+
+
+def _mean_file(directory):
+    mean = directory / "policy_weights_mean.yaml"
+    shutil.copyfile(directory / "policy_weights.yaml", mean)
+    return mean
+
+
+def _evaluate(directory, monkeypatch):
+    policy = MagicMock(LOOP_TYPE="genetic")
+    monkeypatch.setattr(evaluate, "load_saved_policy", lambda *a: (policy, {"model": "champion"}))
+    evaluate.eval_saved_policy(SC2Adapter(), _args(directory))
+
+
+LOADERS = {
+    "eval": lambda d, mp: eval_sc2(str(d), _args(d)),
+    "play": lambda d, mp: play_sc2(str(d), _args(d)),
+    "score": lambda d, mp: benchmark.score_experiment(d, 1),
+    "score_seeds": lambda d, mp: benchmark.score_seeded(d, range(1), d / "rows.jsonl"),
+    "recorder": lambda d, mp: record_episodes.record(str(d), d / "a.json.gz"),
+    "recorder_mean_file": lambda d, mp: record_episodes.record(str(_mean_file(d)), d / "a.json.gz"),
+    "framework_evaluate": _evaluate,
+}
+
+
+@pytest.mark.parametrize("behaviours,expected", [(None, False), ((OWN_UNITS_ON_TOP,), True)])
+@pytest.mark.parametrize("loader", sorted(LOADERS))
+def test_every_loader_follows_the_record(tmp_path, monkeypatch, loader, behaviours, expected):
+    directory = _experiment(tmp_path, behaviours)
+    monkeypatch.setattr(SC2Client, "__init__", _spy_client)
+    with pytest.raises(_Built) as built:
+        LOADERS[loader](directory, monkeypatch)
+    assert built.value.args == (expected,)
+
+
+def test_a_hidden_unit_gets_its_own_values_not_another_own_units():
+    units = [unit(10, 10, hp=45, shield=3), unit(30, 30, hp=20, shield=9), unit(30, 30, NEUTRAL, BEACON, 5, hp=1)]
+    new = observe(units, "rich", "Simple64")[0]
+    assert new["screen_self_count"] == 8.0
+    assert new["screen_self_hp_mean"] == pytest.approx((45 + 20) / 2)
+    assert new["screen_self_shield_mean"] == pytest.approx((3 + 9) / 2)
 
 
 def _trained_with(tmp_path, weights, *, re_initialize=False):

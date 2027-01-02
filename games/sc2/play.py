@@ -27,7 +27,7 @@ import yaml
 from framework.obs_fingerprint import check_obs_fingerprint, recorded_behaviours
 from framework.policies import start_evaluation
 from games.sc2.client import SC2Client
-from games.sc2.own_units import OWN_UNITS_ON_TOP
+from games.sc2.own_units import sees_hidden_own
 
 if TYPE_CHECKING:
     import argparse
@@ -161,7 +161,7 @@ def champion_own_units_on_top(record_file: str) -> bool:
     """Whether the champion recorded beside *record_file* was trained seeing hidden own units."""
     from games.sc2.obs_spec import SC2_OBS_SPEC
 
-    return OWN_UNITS_ON_TOP in recorded_behaviours(record_file, SC2_OBS_SPEC).behaviours
+    return sees_hidden_own(recorded_behaviours(record_file, SC2_OBS_SPEC))
 
 
 def _load_champion_policy(

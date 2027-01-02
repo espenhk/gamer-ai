@@ -137,14 +137,19 @@ def _load_champion(weights_file: str, training_params: dict, record_file: str | 
     return _load_champion_policy(weights_file, training_params["map_name"], training_params, **extra)
 
 
-def _observation_settings(champion_file: Path) -> dict:
-    """The ``make_env`` arguments that the champion's record gives."""
+def env_settings(params: dict, champion_file: str | Path) -> dict:
+    """The ``make_env`` arguments of a saved policy.
+
+    Every tool that plays one builds its env from these: the experiment's
+    ``training_params``, and from the record of *champion_file* the observation
+    the policy was trained with.
+    """
     from games.sc2.play import champion_own_units_on_top
 
-    return {"own_units_on_top": champion_own_units_on_top(str(champion_file))}
+    return {**_training_settings(params), "own_units_on_top": champion_own_units_on_top(str(champion_file))}
 
 
-def env_settings(params: dict) -> dict:
+def _training_settings(params: dict) -> dict:
     """The ``make_env`` arguments that the experiment's ``training_params`` give."""
     return {
         "map_name": params["map_name"],
@@ -188,7 +193,7 @@ def score_experiment(experiment_dir: str | Path, episodes: int, model: str = "fi
     action_note = start_evaluation(policy)
     if action_note:
         logger.info("actions: %s", action_note)
-    env = make_env(experiment_dir=str(experiment_dir), **env_settings(params), **_observation_settings(champion_file))
+    env = make_env(experiment_dir=str(experiment_dir), **env_settings(params, champion_file))
     scores: list[float] = []  # bounded by `episodes`
     try:
         for i in range(episodes):
@@ -227,7 +232,7 @@ def score_settings(params: dict) -> dict:
     """Everything besides the weights and the seed that can change an episode's score."""
     from games.sc2.actions import resolve_fn_subset
 
-    settings = env_settings(params)
+    settings = _training_settings(params)
     settings["fn_subset"] = list(resolve_fn_subset((params.get("policy_params") or {}).get("fn_subset")))
     # Which episode a seed means; bump when set_episode_seed changes, so that
     # compare_eval refuses to pair files that played different episodes.
@@ -338,9 +343,9 @@ def score_seeded(
         "settings": settings,
     }
 
-    observation = _observation_settings(champion_file)
-    common.update(observation)
-    env = make_env(experiment_dir=str(experiment_dir), **env_settings(params), **observation)
+    arguments = env_settings(params, champion_file)
+    common["own_units_on_top"] = arguments["own_units_on_top"]
+    env = make_env(experiment_dir=str(experiment_dir), **arguments)
     scores: list[float] = []  # bounded by len(seeds)
     first_rows: list[dict] = []  # bounded by `verify`
     try:

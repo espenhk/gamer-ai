@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 
 # ---------------------------------------------------------------------------
 # Fake PySC2 + s2clientprotocol modules — injected before any import of
@@ -256,6 +257,44 @@ def _reset_fakes() -> None:
     """Reset the injected fakes to avoid test cross-contamination."""
     _run_configs_mod.get.reset_mock(return_value=True, side_effect=True)
     _features_mod.features_from_game_info.reset_mock(return_value=True, side_effect=True)
+
+
+@pytest.mark.parametrize("behaviours,expected", [((), False), (("own_units_on_top_v1",), True)])
+def test_replay_extraction_follows_the_specs_behaviour(behaviours, expected):
+    from unittest.mock import patch
+
+    from games.sc2 import replay_bc
+    from games.sc2.obs_spec import get_spec
+
+    class _Seen(Exception):
+        pass
+
+    def spy(timestep, names, *, state):
+        raise _Seen(state.own_units_on_top)
+
+    info = MagicMock(local_map_path="")
+    controller = _build_mock_controller(info, [{}], [[]])
+    feat = _build_mock_features()
+    _features_mod.features_from_game_info.return_value = feat
+    pairs = replay_bc._play_replay(
+        MagicMock(),
+        controller,
+        path=Path("x.SC2Replay"),
+        replay_data=b"",
+        info=info,
+        observed_player_id=1,
+        obs_spec=get_spec("MoveToBeacon").with_behaviours(behaviours),
+        step_mul=8,
+        screen_size=64,
+        minimap_size=64,
+        multi_action_strategy="first_non_noop",
+    )
+    try:
+        with patch("games.sc2.client.extract_flat_obs", spy), pytest.raises(_Seen) as seen:
+            next(pairs)
+    finally:
+        _reset_fakes()
+    assert seen.value.args == (expected,)
 
 
 # ---------------------------------------------------------------------------

@@ -65,7 +65,7 @@ from framework.bc_io import load_dataset
 from framework.obs_fingerprint import write_obs_fingerprint
 from framework.obs_spec import ObsSpec
 from framework.policies import DEFAULT_N_BINS
-from games.sc2.own_units import OWN_UNITS_ON_TOP
+from games.sc2.own_units import sees_hidden_own
 
 logger = logging.getLogger(__name__)
 
@@ -336,7 +336,7 @@ def _play_replay(
 
     state = _ObsExtractState(
         neutral_targets=_has_neutral_targets(info),
-        own_units_on_top=OWN_UNITS_ON_TOP in obs_spec.behaviours,
+        own_units_on_top=sees_hidden_own(obs_spec),
     )
     skipped_unknown = 0
     n_actions = 0

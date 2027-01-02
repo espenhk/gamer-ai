@@ -1232,6 +1232,19 @@ def test_warm_start_picks_best_or_final_and_can_carry_the_buffer(tmp_path):
     assert built.replay_buffer.size() == 64
 
 
+@pytest.mark.parametrize("behaviours", [(), ("something_v1",)])
+def test_warm_start_from_a_source_without_a_record_has_no_behaviours(tmp_path, caplog, behaviours):
+    source, spec = _trained(tmp_path, "qr_dqn", seed=0, buffer_size=200, learning_starts=10, batch_size=8)
+    os.remove(fingerprint_path(spec.weights_file))
+    new = dataclasses.replace(spec, obs_spec=spec.obs_spec.with_behaviours(behaviours))
+    if behaviours:
+        with pytest.raises(ValueError, match="something_v1: added"):
+            _built(tmp_path, new, "qr_dqn", warm_start_from=str(source))
+    else:
+        _built(tmp_path, new, "qr_dqn", warm_start_from=str(source))
+        assert "no observation-scale record" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("change", "match"),
     [

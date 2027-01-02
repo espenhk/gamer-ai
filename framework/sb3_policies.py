@@ -374,7 +374,9 @@ class _SB3Policy(BasePolicy):
                 f"{a.name}: {a.scale:g} -> {b.scale:g}"
                 for a, b in zip(trained.dims, self._obs_spec.dims)
                 if a.scale != b.scale
-            ] or None
+            ]
+            # A source without a record was trained with none of the behaviours.
+            diffs = diffs + [f"{b}: added" for b in self._obs_spec.behaviours] or None
         if diffs:
             raise ValueError(
                 f"Cannot warm-start from {path}: it was trained with different observations ({', '.join(diffs[:8])})."

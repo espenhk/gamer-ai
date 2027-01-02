@@ -6,8 +6,10 @@ beside it.  ``unit_density`` still counts every unit on a pixel and
 ``feature_units`` lists every unit: a pixel with two or more units that is not
 drawn as own, inside an own unit's circle, is taken to be that unit's.
 
-With nothing on an own unit no pixel is found, and the observation is exactly
-the one from the layers as drawn.  Runs saved before this keep that one: see
+With nothing on an own unit the observation is the one from the layers as
+drawn, with one rare exception: the circle is a little larger than what is
+drawn, so two other units overlapping right beside an own unit can add a pixel
+or two (none seen in 5,807 real frames).  Runs saved before this keep that one: see
 :data:`OWN_UNITS_ON_TOP`.
 """
 
@@ -16,6 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+
+from framework.obs_spec import ObsSpec
 
 #: Observation behaviour (``ObsSpec.behaviours``): hidden own units are seen.
 #: A change to what :func:`find_hidden_own` returns needs a new version.
@@ -62,6 +66,11 @@ class HiddenOwn:
         elif self.rows.shape[1] > column:
             out[self.mask] = self.rows[self.owner[self.mask], column]
         return out
+
+
+def sees_hidden_own(obs_spec: ObsSpec) -> bool:
+    """Whether runs on *obs_spec* see hidden own units (a saved policy's spec carries its own behaviours)."""
+    return OWN_UNITS_ON_TOP in obs_spec.behaviours
 
 
 def find_hidden_own(

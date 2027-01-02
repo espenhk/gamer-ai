@@ -907,6 +907,7 @@ a module-level `pytestmark = pytest.mark.skipif(...)` (skips a whole file, not d
 - graceful stop (issue #662, POSIX): an env that signals its own process mid-episode under a run budget (SIGTERM, SIGINT, SIGINT ignored as in a background job) leaves a checkpoint and replay buffer at exactly that step, records the last logged step, restores the signal handlers, and the next run resumes at the same step; without a budget (`sac`, `ppo`) the state is saved and `KeyboardInterrupt` is then raised
 - warm start (issue #657): for all six algorithms a new experiment acts exactly like the source at step 0, with an empty replay buffer and fresh optimisers (SAC keeps the entropy coefficient, QR-DQN skips the 1.0 epsilon), and the source folder stays byte-identical; the warm-up is filled by the policy, not random actions, without updates; a resume ignores `warm_start_from` (source deleted); `best`/`final`/file selection and the opt-in buffer copy; mismatched scales, observation space, action bounds, algorithm or `hidden_sizes` and bad config values are refused; across PPO/A2C (and with another QR-DQN `batch_size`) the new run's own optimiser settings apply
 - two signals during the save: under a run budget everything is still saved, without one `KeyboardInterrupt` gives up; a save cut short between model and buffer resumes from the model's step and says so
+- a `warm_start_from` source without a record has no observation behaviours: refused for a spec that has one (issue #758)
 
 ### test_action_head.py — score head, one output per discrete action (issue #699)
 - `ScoredActions` marks a table; `hill_climbing`, `neural_net`, `genetic`, `cmaes`, `lstm` return its rows, the linear one the row of the highest weighted sum
@@ -1333,6 +1334,8 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - a marine under the beacon, an ally, a neutral or an enemy is seen with the behaviour and not without; partial cover
 - ladder and rich own-unit features (HP, shields, energy, top-k, quadrants) and the `sc2_cnn` screen layers; enemy features keep their pixels
 - every preset is unchanged when no own unit is covered; `move_attack*` inputs are unchanged either way; replay extraction matches the client
+- a hidden unit's pixels take its own HP and shields, not another own unit's
+- `--eval`, `--play`, both benchmark scorers, the recorder (also from a search-mean file) and `framework/evaluate.py` build the client by the saved record (replay extraction: `test_sc2_replay_bc.py`)
 - a saved policy's record decides (none or no key: as before; unreadable or unknown: refused); `train_rl` keeps a saved run's observation until `--re-initialize`; the adapter builds the env to match
 
 ### test_sc2_slot_select.py — `select_slot_*` actions (issue #641)
@@ -1456,6 +1459,13 @@ and the game; run `scripts/sc2_headless/install.sh` for real when changing it).
 - reset returns obs+info; step 5-tuple; score-delta reward; done terminates; loss outcome
 - close calls client.close; info keys; prev_score threaded; prev_army_count + prev_total_self_hp seeded from reset and updated each step; executed `last_fn_idx` (not merely requested fn_idx) drives reward-shaping metadata; skipped-frame counters (default 0, per-step accumulation from game_loop deltas); custom reward config
 - end-screen analytics: series absent on mid-episode step; present on terminal step; supply_capped_fraction correct; army series value; resource series sums minerals+vespene; starting units excluded from build order; new units produce events; empty build order when no unit_counts
+
+### test_sc2_replay_viewer.py — episode recorder and replay viewer (issue #725)
+- The real `SC2Env`, policy loading and `SC2Client` observation code around a fake game, with `sc2_cmaes`, `sc2_genetic` and `sc2_neural_dqn` weights saved by the policies: recording schema, one frame per step plus the end state, byte-identical re-recording, nothing written into the experiment folder, running from outside the repository
+- `--check` against a `benchmark score --seeds` file (match, wrong action hash, missing seed, another policy); a weights file with a long-run config; a `fn_subset` that does not fit is refused; an unsettled old grid folder is refused without a traceback, by folder or weights file
+- Bounds: step and unit caps (score still the episode's), seed limit, no overwriting
+- Viewer: self-contained (no `http`, `src`, `href`), deterministic, both policies and all episodes, one recording, only shared seeds, different maps or seeding refused, labels / map / unit names cannot leave their `<script>` element, `--fragment` is the page's block; dropped units and undrawn unit kinds are said in the page
+- Not tested in CI: the viewer in a browser, and a real game
 
 ### test_sc2_replay.py — SC2 replay saving on new-best events (issue #210)
 - `SC2Client.save_replay`: returns None when SC2 env not running; delegates to pysc2 save_replay with correct dir and prefix keyword; `os.makedirs` inside try block so directory creation failures are swallowed; swallows SC2 exceptions and returns None
@@ -1730,6 +1740,7 @@ No SC2 binary. Training on the game with a subset is not tested.
   DQN terminal transitions store a zero-vector `next_obs` (not the next episode's first obs);
   `sc2_lstm` raises `ValueError` with "episode_starts" in the message when those keys are absent
 - `sc2_neural_dqn` takes `hidden_sizes` (PR #686)
+- replay extraction follows the spec's observation behaviour (issue #758)
 
 ### test_sc2_bc_adapter.py — SC2 BC adapter ↔ framework integration (issue #394)
 - Protocol surface: `name="sc2"`, `default_target="sc2_reinforce"`, all nine

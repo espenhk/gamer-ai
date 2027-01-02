@@ -7,7 +7,7 @@ import math
 
 from framework.policies import register_continuous_action_incompatible
 from framework.run_config import GameSpec, ProbeSpec, WarmupSpec
-from games.sc2.own_units import OWN_UNITS_ON_TOP
+from games.sc2.own_units import sees_hidden_own
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ class _SC2EnvFactory:
 
     def for_obs_spec(self, obs_spec) -> _SC2EnvFactory:
         """This factory computing observations by *obs_spec*'s behaviours."""
-        return _SC2EnvFactory(**{**self._kwargs, "own_units_on_top": OWN_UNITS_ON_TOP in obs_spec.behaviours})
+        return _SC2EnvFactory(**{**self._kwargs, "own_units_on_top": sees_hidden_own(obs_spec)})
 
 
 def _get_obs_spec(map_name: str, preset: str | None, enable_belief: bool):

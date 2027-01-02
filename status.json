@@ -5,17 +5,17 @@
  "branch": "runs/sc2-cmaes-dzb-per-unit",
  "experiment_path": "experiments/sc2/sc2_cmaes/DefeatZerglingsAndBanelings/long_cmaes_dzb_per_unit",
  "track": null,
- "state": "running",
+ "state": "paused",
  "note": "",
  "policy_type": "sc2_cmaes",
  "unit": "iterations",
- "iterations_done": 178,
+ "iterations_done": 183,
  "target": 350,
  "best_reward": 642.75,
- "last_checkpoint": "2027-01-02 13:03:00 UTC",
+ "last_checkpoint": "2027-01-02 13:29:04 UTC",
  "code_version": "0.10.12+ga8347de",
- "updated_at": 1798895174.3207552,
- "updated": "2027-01-02 13:06:14 UTC",
+ "updated_at": 1798896557.8819716,
+ "updated": "2027-01-02 13:29:17 UTC",
  "history": [
   {
    "ended": "2027-01-02 02:06:20 UTC",
@@ -51,6 +51,12 @@
    "ended": "2027-01-02 11:35:44 UTC",
    "iterations_done": 159,
    "best_reward": 633.0,
+   "relaunches": 0
+  },
+  {
+   "ended": "2027-01-02 13:29:17 UTC",
+   "iterations_done": 183,
+   "best_reward": 642.75,
    "relaunches": 0
   }
  ],

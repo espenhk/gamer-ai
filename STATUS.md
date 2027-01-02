@@ -2,20 +2,21 @@
 
 | | |
 |---|---|
-| State | running |
+| State | paused |
 | Game / experiment | sc2 / long_cmaes_dzb_per_unit |
 | Folder | experiments/sc2/sc2_cmaes/DefeatZerglingsAndBanelings/long_cmaes_dzb_per_unit |
 | Policy | sc2_cmaes |
-| Progress | 178 of 350 iterations |
+| Progress | 183 of 350 iterations |
 | Best reward | 642.75 |
-| Last checkpoint | 2027-01-02 13:03:00 UTC |
+| Last checkpoint | 2027-01-02 13:29:04 UTC |
 | Code version | 0.10.12+ga8347de |
-| Updated | 2027-01-02 13:06:14 UTC |
+| Updated | 2027-01-02 13:29:17 UTC |
 
 ## Recent chunks
 
 | Ended | Done | Best reward | Relaunches |
 |---|---|---|---|
+| 2027-01-02 13:29:17 UTC | 183 | 642.75 | 0 |
 | 2027-01-02 11:35:44 UTC | 159 | 633.0 | 0 |
 | 2027-01-02 09:41:12 UTC | 133 | 627.0 | 0 |
 | 2027-01-02 07:47:06 UTC | 107 | 627.0 | 0 |

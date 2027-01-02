@@ -102,6 +102,27 @@ start_game() {
     in_chroot bash -c "cd $GAME_DIR && exec wine TMInterface.exe" >"$TMNF_ROOT/game.log" 2>&1 &
 }
 
+# Run a command or shell function for at most $1 seconds; fails if it takes longer.
+# In the background, because bash runs a trap only between foreground commands.
+# What it leaves running in the chroot is for the caller to kill.
+bounded() {
+    local limit=$1 pid end
+    shift
+    "$@" &
+    pid=$!
+    end=$((SECONDS + limit))
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$SECONDS" -ge "$end" ]; then
+            kill -KILL "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            return 1
+        fi
+        sleep 0.2 &
+        wait $!
+    done
+    wait "$pid"
+}
+
 # Start wineserver and the Wine services with no pipes attached. Otherwise they
 # inherit win_python's pipe and keep it open after Python has exited.
 start_wine() {
@@ -110,7 +131,8 @@ start_wine() {
 
 # Stops only the Wine processes of this prefix.
 stop_game() {
-    in_chroot wineserver -k >/dev/null 2>&1 || true
+    # A frozen wineserver does not answer; kill_chroot_processes ends it.
+    bounded 10 in_chroot wineserver -k >/dev/null 2>&1 || true
     sleep 3
 }
 
@@ -150,7 +172,7 @@ press_return() {
 
 # Save what is on the virtual display to $TMNF_ROOT/failure.png, for diagnosis.
 save_screenshot() {
-    in_chroot import -window root /tmp/failure.png >/dev/null 2>&1 && cp "$CHROOT/tmp/failure.png" "$TMNF_ROOT/failure.png"
+    bounded 20 in_chroot import -window root /tmp/failure.png >/dev/null 2>&1 && cp "$CHROOT/tmp/failure.png" "$TMNF_ROOT/failure.png"
     log "screenshot: $TMNF_ROOT/failure.png"
 }
 

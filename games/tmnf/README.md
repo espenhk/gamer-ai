@@ -120,15 +120,15 @@ would, so that it can save, before the game is shut down.
 **How a launch ends.** Each attempt ends in one of two states within
 `TMNF_LOAD_TIMEOUT` (plus a minute for a hung Wine): a race whose clock has
 advanced by a second, or a logged failure that names the stage, after which the
-game and everything it started is killed and the next attempt begins. The command
+game and everything it started is killed and the next attempt begins. Starting Wine itself, before that, has 60 s. The command
 is only run after the first; after the last failed attempt `run.sh` exits
 non-zero. Start it again then (`long_run.py` relaunches by itself).
 
 | Stage in the error | Meaning |
 |---|---|
 | `server` | the game never started TMInterface |
-| `connect` | TMInterface did not accept a client |
-| `menu` | the map did not load (dialogs, or "Please wait") |
+| `connect` | TMInterface started but never answered: the game hangs, often on "Please wait..." |
+| `menu` | TMInterface answers, but the map did not load (still in the dialogs or menus) |
 | `intro` | the map loaded but the race did not start |
 | `countdown` | the race started but its clock did not advance |
 

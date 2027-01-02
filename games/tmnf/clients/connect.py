@@ -97,6 +97,20 @@ def connect(
             time.sleep(_RETRY_PAUSE_S)
 
 
+def release(iface: Any) -> None:
+    """Deregister *iface*, after its message thread has stopped.
+
+    While the thread runs, its answer to a game call (a race step, say) can
+    overwrite the request, and the game then keeps the old client and misses the
+    next one.
+    """
+    iface.running = False
+    thread = getattr(iface, "thread", None)
+    if thread is not None:
+        thread.join(timeout=1.0)
+    iface.close()
+
+
 class _Answered:
     """Stands in for the shared memory of an abandoned, unanswered interface.
 
@@ -119,10 +133,9 @@ class _Answered:
 
 def _abandon(iface: Any) -> None:
     """Drop an interface, ending its message thread."""
-    answered = iface.registered is True
     try:
-        iface.close()
-        if not answered:
+        if iface.registered is not True:
             iface.mfile = _Answered()
+        release(iface)
     except Exception:
         logger.debug("Closing an abandoned TMInterface failed", exc_info=True)

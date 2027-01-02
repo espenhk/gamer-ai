@@ -1111,7 +1111,8 @@ game itself are mocked.
   and logs it, gives up within the timeout; `TMNF_CONNECT_TIMEOUT_S` is read and checked
 - `headless_load_map` with a fake game: a long intro is not restarted by another `map` command; the intro flag file
   exists only during the intro, so that the shell can end it; a slow load is resent at growing intervals; each failure
-  (`server`, `connect`, `menu`, `intro`, `countdown`) is named within the timeout
+  (`server`, `connect`, `menu`, `intro`, `countdown`) is named within the timeout; every client is released with its message thread stopped first (also a refused one), and
+  the loader then waits for the game to drop the last one (`TMNFEnv.close()`: `test_env_termination.py`)
 - Not tested: `run.sh` itself, and the real game's behaviour (checked by hand when #752 was fixed)
 
 ### test_tmnf_respawn_projection.py — track projection after a restart (issue #586)

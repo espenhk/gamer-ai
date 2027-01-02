@@ -40,14 +40,26 @@ class _Clock:
             listener()
 
 
+class _FakeThread:
+    """The library's message thread: records whether it was told to stop before the join."""
+
+    def __init__(self, iface: _FakeIface) -> None:
+        self.iface = iface
+
+    def join(self, timeout: float | None = None) -> None:
+        self.iface.events.append("joined running" if self.iface.running else "joined stopped")
+
+
 class _FakeIface:
     def __init__(self, game: _FakeGame) -> None:
         self.game = game
         self.registered = False
         self.closed = False
         self.client = None
-        self.thread = None
+        self.thread = _FakeThread(self)
         self.running = True
+        self.events: list[str] = []
+        self.closed_at: float | None = None
         self.mfile = MagicMock()
 
     def register(self, client) -> None:
@@ -55,7 +67,9 @@ class _FakeIface:
         self.game.register(self)
 
     def close(self) -> None:
+        self.events.append("deregister")
         self.closed = True
+        self.closed_at = self.game.clock.now
 
     def get_checkpoint_state(self):
         if self.game.loaded_at is None or self.game.clock.now < self.game.loaded_at:
@@ -135,6 +149,10 @@ def clock(monkeypatch):
     return clock
 
 
+#: The thread is stopped and joined, and only then is the client deregistered.
+_RELEASED = ["joined stopped", "deregister"]
+
+
 # ---------------------------------------------------------------------------
 # connect()
 # ---------------------------------------------------------------------------
@@ -179,6 +197,7 @@ def test_connect_tries_again_and_logs_each_failure(clock, problem, caplog):
     game.accepts = lambda number: problem if number < 3 else "yes"
     assert _connect(game, 120) is game.ifaces[2]
     assert [iface.closed for iface in game.ifaces] == [True, True, False]
+    assert [iface.events for iface in game.ifaces] == [_RELEASED, _RELEASED, []]
     assert "attempt 2 failed" in caplog.text
     # The thread of an unanswered attempt is let out of the library's wait.
     assert (game.ifaces[0].mfile.read(4) == (0xFF01).to_bytes(4, "little")) == (problem == "silent")
@@ -222,6 +241,14 @@ def test_a_long_intro_is_not_restarted_by_another_map_command(monkeypatch, clock
     assert _load(monkeypatch, game) is None
     assert [t >= game.menu_at for t in game.map_commands] == [False, True]
     assert clock.now < game.map_commands[-1] + 5 + 60 + 3 + loader._RELEASE_S
+
+
+def test_the_loader_releases_every_client_and_gives_the_game_time_to_drop_the_last(monkeypatch, clock):
+    game = _FakeGame(clock)
+    assert _load(monkeypatch, game) is None
+    assert [iface.events for iface in game.ifaces] == [_RELEASED] * len(game.ifaces)
+    assert loader._RELEASE_S >= 2  # the game drops a silent client after 2 s
+    assert clock.now - game.ifaces[-1].closed_at >= loader._RELEASE_S
 
 
 def test_intro_flag_lets_the_shell_end_the_intro(monkeypatch, clock, tmp_path):

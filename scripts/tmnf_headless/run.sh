@@ -60,6 +60,16 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# Record the failed attempt and leave nothing of it running.
+fail_attempt() {
+    failed=$((failed + 1))
+    log "launch attempt $attempt failed after $((SECONDS - started)) s (failed attempts: $failed)"
+    save_screenshot || log "no screenshot"
+    stop_game
+    kill_chroot_processes # a hung game ignores wineserver -k; this takes Xvfb too
+    restart_xvfb
+}
+
 # Injection occasionally hangs on "Please wait", so allow a few attempts. Each one ends
 # with a race whose clock runs, or with the game and everything it started killed.
 loaded=0
@@ -67,7 +77,12 @@ failed=0
 for attempt in $(seq 1 "$LOAD_ATTEMPTS"); do
     log "starting the game (attempt $attempt of $LOAD_ATTEMPTS)"
     rm -f "$CHROOT$INTRO_FLAG"
-    start_wine
+    started=$SECONDS
+    if ! bounded 60 start_wine; then
+        log "Wine did not start (it failed, or took over 60 s)"
+        fail_attempt
+        continue
+    fi
     start_game
     (
         sleep 20
@@ -80,12 +95,12 @@ for attempt in $(seq 1 "$LOAD_ATTEMPTS"); do
     ) &
     clicker=$!
     # In the background: bash runs a trap only between foreground commands.
-    started=$SECONDS
+    loading=$SECONDS
     win_python -m games.tmnf.tools.headless_load_map "$MAP" --draw "$DRAW" \
         --timeout "$LOAD_TIMEOUT" --intro-flag "$INTRO_FLAG" &
     loader=$!
     # The loader keeps to its timeout; this is for a Wine that hangs under it.
-    while kill -0 "$loader" 2>/dev/null && [ "$SECONDS" -lt $((started + LOAD_TIMEOUT + 60)) ]; do
+    while kill -0 "$loader" 2>/dev/null && [ "$SECONDS" -lt $((loading + LOAD_TIMEOUT + 60)) ]; do
         sleep 1 &
         wait $! || true
     done
@@ -103,12 +118,7 @@ for attempt in $(seq 1 "$LOAD_ATTEMPTS"); do
         log "race running after $((SECONDS - started)) s (failed attempts before it: $failed)"
         break
     fi
-    failed=$((failed + 1))
-    log "launch attempt $attempt failed after $((SECONDS - started)) s (failed attempts: $failed)"
-    save_screenshot
-    stop_game
-    kill_chroot_processes # a hung game ignores wineserver -k; this takes Xvfb too
-    restart_xvfb
+    fail_attempt
 done
 [ "$loaded" = 1 ] || die "could not reach a race on $MAP in $LOAD_ATTEMPTS attempts (the stage each failed at is above)"
 

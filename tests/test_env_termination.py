@@ -424,6 +424,21 @@ class TestNoProgressTermination(unittest.TestCase):
         self.assertEqual(info["termination_reason"], "crash")
 
 
+class TestClose(unittest.TestCase):
+    def test_the_message_thread_is_stopped_before_the_client_is_deregistered(self):
+        """As in the headless loader: else the request can be overwritten (issue #752)."""
+        events: list[str] = []
+        env = object.__new__(TMNFEnv)
+        env._client = MagicMock()
+        env._iface = iface = MagicMock(running=True)
+        iface.thread.join.side_effect = lambda **_: events.append(f"joined, running={iface.running}")
+        iface.close.side_effect = lambda: events.append("deregister")
+
+        env.close()
+
+        self.assertEqual(events, ["joined, running=False", "deregister"])
+
+
 class TestDefaultPaths(unittest.TestCase):
     """TMNFEnv's default config and centerline do not depend on the working directory (issue #605)."""
 

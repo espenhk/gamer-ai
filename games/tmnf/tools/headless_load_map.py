@@ -21,19 +21,18 @@ import pathlib
 import sys
 import threading
 import time
-from typing import Any
 
 from tminterface.client import Client
 from tminterface.interface import TMInterface
 
-from games.tmnf.clients.connect import connect
+from games.tmnf.clients.connect import connect, release
 
 logger = logging.getLogger(__name__)
 
 #: Where a load can stop, in order, with what is missing at that point.
 STAGES = {
     "server": "the game did not start TMInterface",
-    "connect": "TMInterface did not accept a client",
+    "connect": "TMInterface started but never answered (the game hangs, often on 'Please wait...')",
     "menu": "the map did not load",
     "intro": "the map loaded but the race did not start",
     "countdown": "the race started but its clock did not advance",
@@ -104,19 +103,6 @@ def _server_exists() -> bool:
     if handle:
         kernel32.CloseHandle(handle)
     return bool(handle)
-
-
-def _close(iface: Any) -> None:
-    """Deregister, after the message thread has stopped.
-
-    While it runs, its answer to the next race step can overwrite the request,
-    and the game then keeps the old client and misses the next one.
-    """
-    iface.running = False
-    thread = getattr(iface, "thread", None)
-    if thread is not None:
-        thread.join(timeout=1.0)
-    iface.close()
 
 
 class _Progress:
@@ -194,7 +180,7 @@ def load_map(map_name: str, draw: str, timeout_s: float, intro_flag: str | None 
                         break
                     time.sleep(0.1)
             finally:
-                _close(iface)
+                release(iface)
             if client.running:
                 logger.info("after %.1f s: race running", time.monotonic() - progress.start)
                 time.sleep(_RELEASE_S)

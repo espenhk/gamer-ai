@@ -56,7 +56,7 @@ Notes on threading
 ------------------
   TMInterface calls on_run_step() on its own thread.
   The RL training loop runs on the calling thread.
-  A daemon keepalive thread keeps iface.running alive.
+  clients/connect.py connects (bounded wait) and releases the interface.
   See games/tmnf/clients/rl_client.py for the synchronisation details.
 """
 
@@ -81,7 +81,7 @@ from tminterface.interface import TMInterface
 from framework.base_env import BaseGameEnv
 from framework.version import code_version
 from games.tmnf.best_lap import BestLapTracker
-from games.tmnf.clients.connect import connect, connect_timeout_s
+from games.tmnf.clients.connect import connect, connect_timeout_s, release
 from games.tmnf.clients.rl_client import RLClient, StepState, game_inputs
 from games.tmnf.constants import STEER_SCALE
 from games.tmnf.curiosity import make_curiosity
@@ -516,7 +516,7 @@ class TMNFEnv(BaseGameEnv):
 
     def close(self) -> None:
         self._client.stop()
-        self._iface.close()
+        release(self._iface)
 
     def hold_saved_artifacts(self, held: bool) -> None:
         if self._best_lap is not None:
